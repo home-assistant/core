@@ -13,6 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DEFAULT_CHANNEL, DOMAIN, MAX_CHANNEL, MIN_CHANNEL
+from .dataset_change import dataset_change
 from .dataset_store import async_add_dataset, async_get_store
 
 
@@ -166,6 +167,7 @@ async def _async_get_preferred_border_agent(
     return border_agent_id.hex(), extended_address.hex()
 
 
+@dataset_change
 async def async_create_network(
     hass: HomeAssistant,
     domain: str,
@@ -197,6 +199,7 @@ async def async_create_network(
     )
 
 
+@dataset_change
 async def async_set_network(
     hass: HomeAssistant,
     border_router: ThreadBorderRouter,
@@ -240,8 +243,9 @@ async def async_set_network(
         )
 
 
+@dataset_change
 async def async_change_channel(
-    border_router: ThreadBorderRouter, channel: int, delay: int
+    hass: HomeAssistant, border_router: ThreadBorderRouter, channel: int, delay: int
 ) -> None:
     """Move the Thread network of a border router to another channel.
 

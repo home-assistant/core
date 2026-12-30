@@ -3,6 +3,7 @@
     "abort": {
       "addon_managed": "This Thread border router is managed by an app. Its URL is updated automatically.",
       "already_configured": "The Thread border router is already configured",
+      "stopping": "Home Assistant is stopping. Set up the Thread border router once it has started again.",
       "unique_id_mismatch": "The Thread border router at this URL is not the one that was originally set up.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },

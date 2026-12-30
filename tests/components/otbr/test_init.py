@@ -13,10 +13,11 @@ import python_otbr_api
 from zeroconf.asyncio import AsyncServiceInfo
 
 from homeassistant.components import otbr, thread
-from homeassistant.components.thread import discovery
+from homeassistant.components.thread import async_get_dataset_changes, discovery
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import (
     BASE_URL,
@@ -316,6 +317,51 @@ async def test_border_agent_id_not_supported(
         domain=otbr.DOMAIN,
         issue_id=f"get_border_agent_id_unsupported_{config_entry.entry_id}",
     )
+
+
+@pytest.mark.usefixtures("multiprotocol_addon_manager_mock")
+async def test_setup_waits_for_dataset_change(
+    hass: HomeAssistant,
+    get_active_dataset_tlvs: AsyncMock,
+    get_border_agent_id: AsyncMock,
+    get_extended_address: AsyncMock,
+) -> None:
+    """Test a border router is not read while one is being changed."""
+    config_entry = MockConfigEntry(
+        data=CONFIG_ENTRY_DATA_MULTIPAN,
+        domain=otbr.DOMAIN,
+        options={},
+        title="My OTBR",
+        unique_id=TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+    )
+    config_entry.add_to_hass(hass)
+    reads = (get_active_dataset_tlvs, get_border_agent_id, get_extended_address)
+    setting_up = asyncio.Event()
+
+    def get_clientsession(hass: HomeAssistant) -> aiohttp.ClientSession:
+        setting_up.set()
+        return async_get_clientsession(hass)
+
+    with patch(
+        "homeassistant.components.otbr.async_get_clientsession",
+        side_effect=get_clientsession,
+    ):
+        async with async_get_dataset_changes(hass).lock:
+            task = hass.async_create_task(
+                hass.config_entries.async_setup(config_entry.entry_id)
+            )
+            await setting_up.wait()
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert not task.done()
+            for read in reads:
+                read.assert_not_awaited()
+
+        assert await task
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    for read in reads:
+        read.assert_awaited()
 
 
 async def test_config_entry_update(hass: HomeAssistant) -> None:

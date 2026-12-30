@@ -11,6 +11,7 @@ from homeassistant.components.homeassistant_hardware.helpers import (
 )
 from homeassistant.components.thread import (
     async_add_dataset,
+    async_get_dataset_changes,
     async_register_border_router,
 )
 from homeassistant.core import HomeAssistant
@@ -48,11 +49,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None:
-    """Set up an OpenThread Border Router config entry."""
-    api = python_otbr_api.OTBR(entry.data["url"], async_get_clientsession(hass), 10)
-
-    otbrdata = OTBRData(entry.data["url"], api, entry.entry_id)
+async def _async_import_dataset(
+    hass: HomeAssistant, entry: OTBRConfigEntry, otbrdata: OTBRData
+) -> None:
+    """Store the dataset of the border router, and its ID in the config entry."""
     try:
         border_agent_id = await otbrdata.get_border_agent_id()
         dataset_tlvs = await otbrdata.get_active_dataset_tlvs()
@@ -90,6 +90,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
             preferred_border_agent_id=border_agent_id.hex(),
             preferred_extended_address=extended_address.hex(),
         )
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None:
+    """Set up an OpenThread Border Router config entry."""
+    api = python_otbr_api.OTBR(entry.data["url"], async_get_clientsession(hass), 10)
+
+    otbrdata = OTBRData(entry.data["url"], api, entry.entry_id)
+    # A reset can reload the entry while the router is still being changed
+    async with async_get_dataset_changes(hass).lock:
+        await _async_import_dataset(hass, entry, otbrdata)
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     entry.runtime_data = otbrdata

@@ -310,7 +310,7 @@ async def ws_set_channel(
     """Move the Thread network of a border router to another channel."""
     _, border_router = await async_get_border_router(hass, msg["border_agent_id"])
     await async_change_channel(
-        border_router, msg["channel"], PENDING_DATASET_DELAY_TIMER
+        hass, border_router, msg["channel"], PENDING_DATASET_DELAY_TIMER
     )
     connection.send_result(msg["id"], {"delay": PENDING_DATASET_DELAY_TIMER / 1000})
 

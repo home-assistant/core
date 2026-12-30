@@ -15,6 +15,7 @@ from .border_router import (
     new_network_dataset_tlvs,
 )
 from .const import DEFAULT_CHANNEL, DOMAIN
+from .dataset_change import async_get_dataset_changes
 from .dataset_store import (
     DatasetAddResult,
     DatasetEntry,
@@ -35,6 +36,7 @@ __all__ = [
     "async_change_channel",
     "async_create_network",
     "async_get_dataset",
+    "async_get_dataset_changes",
     "async_get_preferred_dataset",
     "async_register_border_router",
     "async_set_network",
@@ -46,6 +48,8 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Thread integration."""
+    # Stopping runs the shutdown jobs added before it started
+    async_get_dataset_changes(hass)
     if not hass.config_entries.async_entries(DOMAIN):
         hass.async_create_task(
             hass.config_entries.flow.async_init(

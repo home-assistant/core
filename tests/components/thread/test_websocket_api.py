@@ -1,7 +1,8 @@
 """Test the thread websocket API."""
 
+import asyncio
 from typing import Any, cast
-from unittest.mock import ANY, AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -12,12 +13,14 @@ from zeroconf.asyncio import AsyncServiceInfo
 from homeassistant.components.thread import (
     BorderRouterFeature,
     ThreadBorderRouter,
+    async_get_dataset_changes,
     async_register_border_router,
     dataset_store,
     discovery,
 )
 from homeassistant.components.thread.const import DOMAIN
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
@@ -660,6 +663,62 @@ async def test_create_network_defaults(
         border_router.async_set_active_dataset_tlvs.await_args.args[0].hex()
     )
     assert cast(tlv_parser.Channel, dataset[MeshcopTLVType.CHANNEL]).channel == 15
+
+
+async def test_create_network_goes_on_while_stopping(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a border router gets its network even if the command is cancelled.
+
+    A stop which doesn't wait any longer cancels the command, here between the
+    reset and the write.
+    """
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    resetting = asyncio.Event()
+    release = asyncio.Event()
+
+    async def async_reset() -> None:
+        resetting.set()
+        await release.wait()
+
+    border_router = _mock_border_router(
+        **{
+            "async_get_active_dataset_tlvs.side_effect": [
+                None,
+                bytes.fromhex(DATASET_1),
+            ],
+            "async_reset.side_effect": async_reset,
+        }
+    )
+    async_register_border_router(hass, "test", border_router)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "thread/create_network",
+            "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+            "reset": True,
+        }
+    )
+    await resetting.wait()
+
+    async def async_finish_reset(event: Event) -> None:
+        border_router.async_set_active_dataset_tlvs.assert_not_awaited()
+        release.set()
+        async with async_get_dataset_changes(hass).lock:
+            pass
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_finish_reset)
+    with (
+        patch("homeassistant.core.STOPPING_STAGE_SHUTDOWN_TIMEOUT", 0),
+        patch(
+            "homeassistant.components.thread.dataset_store.BORDER_AGENT_DISCOVERY_TIMEOUT",
+            0,
+        ),
+    ):
+        await hass.async_stop(force=True)
+
+    border_router.async_set_active_dataset_tlvs.assert_awaited_once()
 
 
 async def test_create_network_no_dataset_afterwards(

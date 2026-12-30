@@ -215,7 +215,7 @@ async def websocket_set_channel(
 
     try:
         await async_change_channel(
-            OTBRBorderRouter(hass, data), channel, PENDING_DATASET_DELAY_TIMER
+            hass, OTBRBorderRouter(hass, data), channel, PENDING_DATASET_DELAY_TIMER
         )
     except HomeAssistantError as exc:
         connection.send_error(msg["id"], "set_channel_failed", str(exc))
