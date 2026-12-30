@@ -87,6 +87,7 @@ def mock_meteoalert() -> Generator[MagicMock]:
         autospec=True,
     ) as mock_class:
         mock_class.return_value.async_get_alert.return_value = dict(ALERT)
+        mock_class.return_value.async_get_alerts.return_value = [dict(ALERT)]
         # Set by the client after each fetch (meteoalarmapi 0.9.0)
         mock_class.return_value.partial = False
         mock_class.return_value.province_matched = True
@@ -115,9 +116,15 @@ def location_entry() -> MockConfigEntry:
 @pytest.fixture
 def mock_update_geocodes() -> Generator[AsyncMock]:
     """Mock async_update_geocodes, returning the EMMA_ID areas of a point."""
-    with patch(
-        "homeassistant.components.meteoalarm.coordinator.async_update_geocodes",
-        autospec=True,
-    ) as mock:
+    with (
+        patch(
+            "homeassistant.components.meteoalarm.coordinator.async_update_geocodes",
+            autospec=True,
+        ) as mock,
+        patch(
+            "homeassistant.components.meteoalarm.config_flow.async_update_geocodes",
+            new=mock,
+        ),
+    ):
         mock.return_value = dict(GEOCODES)
         yield mock

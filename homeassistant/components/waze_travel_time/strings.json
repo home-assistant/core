@@ -40,6 +40,7 @@
       "init": {
         "data": {
           "avoid_ferries": "Avoid ferries?",
+          "avoid_highways": "Avoid highways?",
           "avoid_subscription_roads": "Avoid roads needing a vignette / subscription?",
           "avoid_toll_roads": "Avoid toll roads?",
           "base_coordinates": "Base coordinates",
@@ -88,6 +89,10 @@
         "avoid_ferries": {
           "description": "Whether to avoid ferries.",
           "name": "[%key:component::waze_travel_time::options::step::init::data::avoid_ferries%]"
+        },
+        "avoid_highways": {
+          "description": "Whether to avoid highways.",
+          "name": "[%key:component::waze_travel_time::options::step::init::data::avoid_highways%]"
         },
         "avoid_subscription_roads": {
           "description": "Whether to avoid subscription roads.",

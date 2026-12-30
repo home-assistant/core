@@ -42,7 +42,6 @@ from .storage.const import (
     CONF_REGISTRY,
 )
 from .storage.entity_store_validation import (
-    EntityRegistryOptions,
     EntityStoreValidationException,
     async_validate_registry_options,
     validate_entity_data,
@@ -555,7 +554,7 @@ def _has_group_address(option: Any) -> bool:
 
 async def _entity_store_data(
     knx: KNXModule, args: Mapping[str, Any]
-) -> tuple[dict[str, Any], EntityRegistryOptions]:
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Assemble entity store data and registry options from tool arguments.
 
     A suggestion provides the platform and the `knx` options; arguments given
@@ -601,7 +600,7 @@ async def _entity_store_data(
     return {
         CONF_PLATFORM: platform,
         CONF_DATA: {"entity": entity, "knx": knx_options | args.get("knx", {})},
-    }, cast(EntityRegistryOptions, registry | args.get(CONF_REGISTRY, {}))
+    }, registry | args.get(CONF_REGISTRY, {})
 
 
 def _entity_func(*, create: bool) -> _ToolFunc:

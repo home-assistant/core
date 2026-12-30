@@ -28,8 +28,6 @@ from homeassistant.const import (
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
     ATTR_NAME,
-    ATTR_SERVICE,
-    ATTR_SERVICE_DATA,
     EVENT_CALL_SERVICE,
     EVENT_LOGBOOK_ENTRY,
     EntityStateAttribute,
@@ -360,9 +358,9 @@ def _humanify(  # noqa: C901
                 continue
             event_data = event_cache_get(row).data
             data = {
-                LOGBOOK_ENTRY_DOMAIN: event_data.get(ATTR_DOMAIN),
-                LOGBOOK_ENTRY_SERVICE: event_data.get(ATTR_SERVICE),
-                LOGBOOK_ENTRY_SERVICE_DATA: event_data.get(ATTR_SERVICE_DATA, {}),
+                LOGBOOK_ENTRY_DOMAIN: event_data.get("domain"),
+                LOGBOOK_ENTRY_SERVICE: event_data.get("service"),
+                LOGBOOK_ENTRY_SERVICE_DATA: event_data.get("service_data", {}),
                 LOGBOOK_ENTRY_CONTEXT_ID: bytes_to_ulid_or_none(context_id_bin),
             }
 
@@ -517,8 +515,8 @@ class ContextAugmenter:
         if event_type == EVENT_CALL_SERVICE:
             event = self.event_cache.get(context_row)
             event_data = event.data
-            data[CONTEXT_DOMAIN] = event_data.get(ATTR_DOMAIN)
-            data[CONTEXT_SERVICE] = event_data.get(ATTR_SERVICE)
+            data[CONTEXT_DOMAIN] = event_data.get("domain")
+            data[CONTEXT_SERVICE] = event_data.get("service")
             data[CONTEXT_EVENT_TYPE] = event_type
             return
 

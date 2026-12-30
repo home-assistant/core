@@ -2340,6 +2340,7 @@ async def test_migration_1_1(hass: HomeAssistant, hass_storage: dict[str, Any]) 
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2544,6 +2545,7 @@ async def test_migration_1_11(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2717,6 +2719,7 @@ async def test_migration_1_18(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2965,6 +2968,7 @@ async def test_migration_1_21(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -8621,6 +8625,7 @@ async def test_migration_1_23(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -8774,6 +8779,7 @@ async def test_migration_1_24(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {**entity_with_unit, "original_unit_of_measurement": "°C"},

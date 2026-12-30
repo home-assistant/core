@@ -1,0 +1,245 @@
+# serializer version: 1
+# name: test_get_repository
+  dict({
+    'authors': list([
+    ]),
+    'available_version': '1.0.0',
+    'beta': False,
+    'can_install': True,
+    'category': <RepositoryCategory.INTEGRATION: 'integration'>,
+    'config_flow': False,
+    'custom': False,
+    'default_branch': None,
+    'description': 'This your first repo!',
+    'domain': 'example',
+    'downloads': 0,
+    'full_name': 'hacs-test-org/integration-basic',
+    'homeassistant': None,
+    'id': '1296269',
+    'installed': False,
+    'installed_version': '',
+    'last_updated': '2020-01-20T09:34:52Z',
+    'name': 'Basic integration',
+    'open_issues': 0,
+    'pending_update': False,
+    'replaces_built_in': False,
+    'selected_version': None,
+    'stars': 0,
+    'status': 'default',
+    'topics': list([
+    ]),
+    'update_entity_id': None,
+    'versions': list([
+    ]),
+  })
+# ---
+# name: test_list_releases
+  dict({
+    'releases': list([
+      dict({
+        'name': '3.0.0',
+        'prerelease': True,
+        'published_at': '2013-02-27T19:35:32Z',
+        'tag': '3.0.0',
+      }),
+      dict({
+        'name': '2.5.0',
+        'prerelease': True,
+        'published_at': '2013-02-27T19:35:32Z',
+        'tag': '2.5.0',
+      }),
+      dict({
+        'name': '2.0.0',
+        'prerelease': False,
+        'published_at': '2013-02-27T19:35:32Z',
+        'tag': '2.0.0',
+      }),
+      dict({
+        'name': '1.0.0',
+        'prerelease': False,
+        'published_at': '2013-02-27T19:35:32Z',
+        'tag': '1.0.0',
+      }),
+    ]),
+  })
+# ---
+# name: test_list_repositories
+  dict({
+    'repositories': list([
+      dict({
+        'available_version': '1.0.0',
+        'category': <RepositoryCategory.INTEGRATION: 'integration'>,
+        'custom': False,
+        'description': 'This your first repo!',
+        'domain': 'example',
+        'downloads': 0,
+        'full_name': 'hacs-test-org/integration-basic',
+        'id': '1296269',
+        'installed': False,
+        'installed_version': '',
+        'name': 'Basic integration',
+        'pending_update': False,
+        'stars': 0,
+      }),
+      dict({
+        'available_version': '1.0.0',
+        'category': <RepositoryCategory.PLUGIN: 'plugin'>,
+        'custom': False,
+        'description': 'This your first repo!',
+        'domain': None,
+        'downloads': 0,
+        'full_name': 'hacs-test-org/plugin-basic',
+        'id': '1296267',
+        'installed': False,
+        'installed_version': '',
+        'name': 'Plugin Basic',
+        'pending_update': False,
+        'stars': 0,
+      }),
+      dict({
+        'available_version': '1.0.0',
+        'category': <RepositoryCategory.TEMPLATE: 'template'>,
+        'custom': False,
+        'description': 'This your first repo!',
+        'domain': None,
+        'downloads': 0,
+        'full_name': 'hacs-test-org/template-basic',
+        'id': '1296268',
+        'installed': False,
+        'installed_version': '',
+        'name': 'Template Basic',
+        'pending_update': False,
+        'stars': 0,
+      }),
+      dict({
+        'available_version': '1.0.0',
+        'category': <RepositoryCategory.THEME: 'theme'>,
+        'custom': False,
+        'description': 'This your first repo!',
+        'domain': None,
+        'downloads': 0,
+        'full_name': 'hacs-test-org/theme-basic',
+        'id': '1296266',
+        'installed': False,
+        'installed_version': '',
+        'name': 'Theme Basic',
+        'pending_update': False,
+        'stars': 0,
+      }),
+    ]),
+    'truncated': False,
+  })
+# ---
+# name: test_tool_exposure
+  dict({
+    'marketplace__get_info': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+    }),
+    'marketplace__get_repository': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'repository_id': dict({
+            'description': 'The ID of the repository',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'repository_id',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'marketplace__list_releases': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': True,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'repository_id': dict({
+            'description': 'The ID of the repository',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'repository_id',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'marketplace__list_removed_repositories': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'search': dict({
+            'description': 'Part of the repository name, in any letter case',
+            'type': 'string',
+          }),
+        }),
+        'type': 'object',
+      }),
+    }),
+    'marketplace__list_repositories': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'categories': dict({
+            'description': 'Return only these categories',
+            'items': dict({
+              'enum': list([
+                'integration',
+                'plugin',
+                'template',
+                'theme',
+              ]),
+              'type': 'string',
+            }),
+            'type': 'array',
+          }),
+          'installed_only': dict({
+            'description': 'Return only what is installed',
+            'type': 'boolean',
+          }),
+          'search': dict({
+            'description': 'Text to look for, in any letter case',
+            'type': 'string',
+          }),
+        }),
+        'type': 'object',
+      }),
+    }),
+  })
+# ---

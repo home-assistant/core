@@ -17,7 +17,7 @@ from huawei_lte_api.exceptions import (
     ResponseErrorLoginRequiredException,
     ResponseErrorNotSupportedException,
 )
-from requests.exceptions import RequestException, Timeout
+from requests.exceptions import RequestException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -320,17 +320,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
         connection = await hass.async_add_executor_job(_connect)
     except LoginErrorInvalidCredentialsException as ex:
         raise ConfigEntryAuthFailed from ex
-    except Timeout as ex:
+    except RequestException as ex:
         raise ConfigEntryNotReady from ex
 
     # Set up router
     router = Router(hass, entry, connection, url)
 
     def _initial_update() -> None:
-        """Do initial data update, clean up if it times out."""
+        """Do initial data update, clean up if it fails."""
         try:
             router.update()
-        except Timeout as ex:
+        except RequestException as ex:
             router.cleanup()
             raise ConfigEntryNotReady from ex
 

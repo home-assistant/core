@@ -318,3 +318,44 @@ async def test_zha_logbook_event_device_no_device(hass: HomeAssistant) -> None:
         events[0]["message"]
         == "Shake event was fired with parameters: {'test': 'test'}"
     )
+
+
+async def test_zha_logbook_event_zha_not_loaded(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry, mock_devices
+) -> None:
+    """Test ZHA logbook events are described while ZHA is not loaded."""
+
+    _zigpy_device, zha_device = mock_devices
+    ieee_address = str(zha_device.device.ieee)
+    config_entry = hass.config_entries.async_entries("zha")[0]
+    reg_device = device_registry.async_get_device_by_identifier(
+        ("zha", ieee_address), config_entry.entry_id
+    )
+
+    mock_recorder_loaded(hass)
+    assert await async_setup_component(hass, "logbook", {})
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    events = mock_humanify(
+        hass,
+        [
+            MockRow(
+                ZHA_EVENT,
+                {
+                    CONF_DEVICE_ID: reg_device.id,
+                    COMMAND: COMMAND_SHAKE,
+                    "device_ieee": ieee_address,
+                    CONF_UNIQUE_ID: f"{ieee_address}:1:0x0006",
+                    "endpoint_id": 1,
+                    "cluster_id": 6,
+                },
+            ),
+        ],
+    )
+
+    assert len(events) == 1
+    assert events[0]["name"] == "FakeManufacturer FakeModel"
+    assert events[0]["domain"] == "zha"
+    assert events[0]["message"] == "Shake event was fired"

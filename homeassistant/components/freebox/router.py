@@ -62,7 +62,7 @@ def is_json(json_str: str) -> bool:
 
 def _get_token_file(hass: HomeAssistant, host: str) -> Path:
     """Return the path of the stored application token file for a host."""
-    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY).path
+    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN).path
     return Path(f"{freebox_path}/{slugify(host)}.conf")
 
 
@@ -83,7 +83,7 @@ def _unlink_if_exists(path: Path) -> None:
 
 async def get_api(hass: HomeAssistant, host: str, registration_name: str) -> Freepybox:
     """Get the Freebox API."""
-    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY).path
+    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN).path
 
     if not os.path.exists(freebox_path):
         await hass.async_add_executor_job(os.makedirs, freebox_path)
