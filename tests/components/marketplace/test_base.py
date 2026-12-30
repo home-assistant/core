@@ -36,6 +36,7 @@ from homeassistant.components.marketplace.exceptions import (
     DownloadFailedError,
     ExecutionInProgressError,
     ExpectedError,
+    MarketplaceError,
 )
 from homeassistant.components.marketplace.repositories.base import (
     Repository,
@@ -947,10 +948,14 @@ async def test_register_refuses_an_unknown_category(
 
 
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    "error", [OSError("connection error"), MarketplaceError("connection error")]
+)
 async def test_mark_installed_integrations_survives_write_error(
     marketplace: MarketplaceManager,
     mock_repository: Repository,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
 ) -> None:
     """Test a marker that can not be written is logged and the flow carries on."""
     marketplace.repositories = Repositories()
@@ -963,7 +968,7 @@ async def test_mark_installed_integrations_survives_write_error(
     with (
         patch(
             "homeassistant.components.marketplace.base.write_marketplace_marker",
-            side_effect=OSError("connection error"),
+            side_effect=error,
         ),
         patch(
             "homeassistant.components.marketplace.base.async_mark_marketplace_integration"

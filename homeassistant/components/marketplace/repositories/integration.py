@@ -1,6 +1,7 @@
 """Class for integration repositories."""
 
 from collections.abc import Awaitable, Callable
+import contextlib
 from functools import partial
 from pathlib import Path
 import sys
@@ -35,8 +36,10 @@ from ..exceptions import (
 )
 from ..utils.decode import decode_content
 from ..utils.decorator import concurrent
+from ..utils.file_system import async_run_to_completion
 from ..utils.filters import get_first_directory_in_directory
 from ..utils.logger import LOGGER
+from ..utils.path import resolve_in_directory
 from ..utils.url import github_raw_file, ref_version
 from ..utils.validate import INTEGRATION_MANIFEST_VALUES, VALID_DOMAIN
 from .base import Repository
@@ -127,10 +130,19 @@ def _check_loadable_manifest(directory: Path, domain: str | None) -> None:
         )
 
 
-def write_marketplace_marker(directory: Path) -> None:
-    """Mark the integration as installed from the Marketplace."""
-    if directory.is_dir():
-        (directory / MARKETPLACE_MARKER).touch()
+def write_marketplace_marker(custom_components: str, domain: str) -> None:
+    """Mark the integration as installed from the Marketplace.
+
+    The domain can come from storage, so it is validated again, and a symlink
+    must not take the write out of custom_components.
+    """
+    directory = resolve_in_directory(custom_components, _validated_domain(domain))
+    if not directory.is_dir():
+        return
+
+    # Only ever creates the file, which does not follow a symlink in its place
+    with contextlib.suppress(FileExistsError):
+        (directory / MARKETPLACE_MARKER).touch(exist_ok=False)
 
 
 class IntegrationRepository(Repository):
@@ -201,14 +213,9 @@ class IntegrationRepository(Repository):
     async def async_post_installation(self) -> None:
         """Run post installation steps."""
         self.pending_restart = True
+        async_mark_marketplace_integration(self.marketplace.hass, str(self.data.domain))
         try:
             found = await self.reload_custom_components()
-            await self.marketplace.hass.async_add_executor_job(
-                write_marketplace_marker, Path(self.content.path.local)
-            )
-            async_mark_marketplace_integration(
-                self.marketplace.hass, str(self.data.domain)
-            )
             if self.data.config_flow:
                 # Code new to this run is found like any other integration, code
                 # the loader already knows keeps running until a restart.
@@ -229,9 +236,18 @@ class IntegrationRepository(Repository):
 
     @override
     async def async_check_written_content(self) -> None:
-        """Refuse an integration the loader would not load."""
+        """Refuse an integration the loader would not load, mark one it would."""
         await self.marketplace.hass.async_add_executor_job(
             _check_loadable_manifest, Path(self.content.path.local), self.data.domain
+        )
+        # Part of the content, the old content comes back when it can not be written
+        await async_run_to_completion(
+            self.marketplace.hass,
+            partial(
+                write_marketplace_marker,
+                f"{self.marketplace.core.config_path}/custom_components",
+                str(self.data.domain),
+            ),
         )
 
     @override

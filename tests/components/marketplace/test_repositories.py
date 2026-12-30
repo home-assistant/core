@@ -63,6 +63,7 @@ from homeassistant.components.marketplace.repositories.base import (
 )
 from homeassistant.components.marketplace.repositories.integration import (
     IntegrationRepository,
+    write_marketplace_marker,
 )
 from homeassistant.components.marketplace.repositories.plugin import PluginRepository
 from homeassistant.components.marketplace.repositories.theme import ThemeRepository
@@ -3895,6 +3896,80 @@ async def test_install_writes_the_marketplace_marker(
     assert (await _install(hass, hass_ws_client, repository.data.id))["success"]
 
     assert (config_dir / "custom_components/example/.marketplace").is_file()
+
+
+@pytest.mark.parametrize("github_token", [None])
+async def test_failed_marketplace_marker_restores_the_installed_files(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    config_dir: Path,
+) -> None:
+    """Test the old content comes back when the marker can not be written."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    directory = config_dir / "custom_components/example"
+    directory.mkdir(parents=True)
+    (directory / "__init__.py").write_text("installed")
+
+    with patch(
+        "homeassistant.components.marketplace.repositories.integration"
+        ".write_marketplace_marker",
+        side_effect=OSError(28, "No space left on device"),
+    ):
+        response = await _install(hass, hass_ws_client, repository.data.id)
+
+    assert not response["success"]
+    assert not repository.data.installed
+    assert [path.name for path in directory.iterdir()] == ["__init__.py"]
+    assert (directory / "__init__.py").read_text() == "installed"
+
+
+@pytest.mark.parametrize("domain", ["", ".", "..", "../outside", "/outside"])
+def test_marketplace_marker_refuses_an_invalid_domain(
+    tmp_path: Path, domain: str
+) -> None:
+    """Test a domain that is not a slug does not name where the marker goes."""
+    custom_components = tmp_path / "custom_components"
+    custom_components.mkdir()
+    (tmp_path / "outside").mkdir()
+
+    with pytest.raises(MarketplaceError):
+        write_marketplace_marker(str(custom_components), domain)
+
+    assert not list(tmp_path.rglob(loader.MARKETPLACE_MARKER))
+
+
+def test_marketplace_marker_stays_inside_custom_components(tmp_path: Path) -> None:
+    """Test a symlinked integration does not take the marker elsewhere."""
+    custom_components = tmp_path / "custom_components"
+    custom_components.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (custom_components / "example").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(MarketplaceError):
+        write_marketplace_marker(str(custom_components), "example")
+
+    assert not list(outside.iterdir())
+
+
+def test_marketplace_marker_does_not_follow_a_symlink(tmp_path: Path) -> None:
+    """Test a symlink in the place of the marker does not create its target."""
+    directory = tmp_path / "custom_components/example"
+    directory.mkdir(parents=True)
+    target = tmp_path / "target"
+    (directory / loader.MARKETPLACE_MARKER).symlink_to(target)
+
+    write_marketplace_marker(str(tmp_path / "custom_components"), "example")
+
+    assert not target.exists()
+
+
+def test_marketplace_marker_without_the_integration(tmp_path: Path) -> None:
+    """Test no marker is written for an integration that is not there."""
+    write_marketplace_marker(str(tmp_path), "example")
+
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("github_token", [None])

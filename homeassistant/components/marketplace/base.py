@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 import gzip
 import math
 import os
-from pathlib import Path
 import shutil
 import tempfile
 from typing import TYPE_CHECKING, Any, Literal, Self, overload
@@ -976,9 +975,11 @@ class MarketplaceManager:
                 ):
                     try:
                         await self.hass.async_add_executor_job(
-                            write_marketplace_marker, Path(repository.localpath)
+                            write_marketplace_marker,
+                            f"{self.core.config_path}/custom_components",
+                            repository.data.domain,
                         )
-                    except OSError as err:
+                    except (OSError, MarketplaceError) as err:
                         LOGGER.warning(
                             "Could not write Marketplace marker for %s: %s",
                             repository.data.domain,
