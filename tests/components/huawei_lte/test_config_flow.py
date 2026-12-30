@@ -627,7 +627,7 @@ async def test_ssdp_login_error(
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input=FIXTURE_USER_INPUT,
+        user_input={**FIXTURE_USER_INPUT, CONF_PASSWORD: "wrong-password"},
     )
 
     assert result["type"] is FlowResultType.FORM
