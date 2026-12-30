@@ -6,6 +6,7 @@ import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.temperature import display_temp
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.util.unit_conversion import TemperatureConverter
 
@@ -56,14 +57,27 @@ async def _async_service_temperature_set(
     """Handle set temperature service."""
     hass = entity.hass
     kwargs = {}
+    min_temp = entity.min_temp
+    max_temp = entity.max_temp
+    temp_unit = entity.native_temperature_unit
+
+    # min_temp and max_temp are shown converted to the configured unit and rounded
+    # to the precision, so a limit picked in the UI can be slightly outside the
+    # native range. Clamp a value between a native and a shown limit to the
+    # native limit.
+    shown_min_temp = display_temp(hass, min_temp, temp_unit, entity.precision)
+    shown_max_temp = display_temp(hass, max_temp, temp_unit, entity.precision)
 
     for value, temp in service.data.items():
         if value in CONVERTIBLE_ATTRIBUTE:
-            kwargs[value] = TemperatureConverter.convert(
-                temp,
-                hass.config.units.temperature_unit,
-                entity.native_temperature_unit,
+            native_temp = TemperatureConverter.convert(
+                temp, hass.config.units.temperature_unit, temp_unit
             )
+            if native_temp < min_temp and temp >= shown_min_temp:
+                native_temp = min_temp
+            elif native_temp > max_temp and temp <= shown_max_temp:
+                native_temp = max_temp
+            kwargs[value] = native_temp
         else:
             kwargs[value] = temp
 
