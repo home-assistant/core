@@ -7,13 +7,19 @@ import logging
 
 from arcam.fmj.client import Client
 from arcam.fmj.errors import ConnectionFailed
+from arcam.fmj.packets import AmxDuetResponse
 
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
-from .const import DEFAULT_SCAN_INTERVAL
-from .coordinator import ArcamFmjConfigEntry, ArcamFmjCoordinator, ArcamFmjRuntimeData
+from .const import CONF_AMXDUET, DEFAULT_SCAN_INTERVAL
+from .coordinator import (
+    ArcamFmjConfigEntry,
+    ArcamFmjCoordinator,
+    ArcamFmjRuntimeData,
+    async_store_amxduet,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,7 +33,11 @@ PLATFORMS = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: ArcamFmjConfigEntry) -> None:
     """Set up config entry."""
-    client = Client(entry.data[CONF_HOST], entry.data[CONF_PORT])
+    client = Client(
+        entry.data[CONF_HOST],
+        entry.data[CONF_PORT],
+        amxduet=entry.data.get(CONF_AMXDUET),
+    )
 
     coordinators: dict[int, ArcamFmjCoordinator] = {}
     for zone in (1, 2):
@@ -49,7 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcamFmjConfigEntry) -> 
 
     entry.async_create_background_task(
         hass,
-        _run_client(hass, entry.runtime_data, DEFAULT_SCAN_INTERVAL),
+        _run_client(hass, entry, DEFAULT_SCAN_INTERVAL),
         "arcam_fmj",
     )
 
@@ -63,11 +73,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ArcamFmjConfigEntry) ->
 
 async def _run_client(
     hass: HomeAssistant,
-    runtime_data: ArcamFmjRuntimeData,
+    entry: ArcamFmjConfigEntry,
     interval: float,
 ) -> None:
-    client = runtime_data.client
-    coordinators = runtime_data.coordinators
+    client = entry.runtime_data.client
+    coordinators = entry.runtime_data.coordinators
+
+    @callback
+    def _async_packet_received(packet: object) -> None:
+        # The client asks the device for its AMX data on every connection.
+        if isinstance(packet, AmxDuetResponse):
+            async_store_amxduet(hass, entry, packet)
 
     while True:
         try:
@@ -75,6 +91,7 @@ async def _run_client(
                 async with timeout(interval):
                     await client.start()
                 stack.push_async_callback(client.stop)
+                stack.enter_context(client.listen(_async_packet_received))
 
                 _LOGGER.debug("Client connected %s", client.host)
 

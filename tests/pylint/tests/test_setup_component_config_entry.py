@@ -6,7 +6,7 @@ from pathlib import Path
 import astroid
 from astroid import nodes
 from pylint.testutils import MessageTest, UnittestLinter
-from pylint_home_assistant.checkers.tests.setup_component_config_entry import (
+from pylint_homeassistant.checkers.tests.setup_component_config_entry import (
     SetupComponentConfigEntry,
 )
 import pytest

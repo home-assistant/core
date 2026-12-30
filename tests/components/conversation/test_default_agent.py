@@ -3329,6 +3329,59 @@ async def test_name_match_scope(
 
 @pytest.mark.usefixtures("init_components")
 @pytest.mark.parametrize(
+    ("kitchen_alias", "bedroom_alias"),
+    [
+        pytest.param("light.", "light", id="punctuation_outside"),
+        pytest.param("light", "light.", id="punctuation_inside"),
+    ],
+)
+async def test_name_match_scope_punctuation(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    kitchen_alias: str,
+    bedroom_alias: str,
+) -> None:
+    """Test that names only differing in punctuation do not share their areas."""
+    turn_on_calls = async_mock_service(hass, "light", "turn_on")
+
+    area_kitchen = area_registry.async_get_or_create("kitchen")
+    area_bedroom = area_registry.async_get_or_create("bedroom")
+
+    # The kitchen light is first, so hassil reports its name
+    for object_id, alias, area_id in (
+        ("kitchen_fixture", kitchen_alias, area_kitchen.id),
+        ("bedroom_fixture", bedroom_alias, area_bedroom.id),
+    ):
+        entry = entity_registry.async_get_or_create(
+            "light", "demo", object_id, suggested_object_id=object_id
+        )
+        entity_registry.async_update_entity(
+            entry.entity_id, area_id=area_id, aliases=[alias]
+        )
+        hass.states.async_set(entry.entity_id, STATE_OFF)
+
+    satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
+    entity_registry.async_update_entity(satellite.entity_id, area_id=area_bedroom.id)
+
+    result = await conversation.async_converse(
+        hass,
+        "turn on the light",
+        None,
+        Context(),
+        None,
+        satellite_id=satellite.entity_id,
+    )
+    await hass.async_block_till_done()
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert [call.data["entity_id"] for call in turn_on_calls] == [
+        ["light.bedroom_fixture"]
+    ]
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
     ("domain", "name", "area", "attributes", "text", "service"),
     [
         pytest.param(
@@ -3407,6 +3460,52 @@ async def test_name_match_fallback(
     assert [state.entity_id for state in result.response.matched_states] == [
         entry.entity_id
     ]
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    "kitchen_alias",
+    [
+        pytest.param("light.", id="punctuation_alias"),
+        pytest.param("light", id="identical_alias"),
+    ],
+)
+async def test_punctuation_alias_scope(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    kitchen_alias: str,
+) -> None:
+    """A raw alias cannot borrow another alias's area after punctuation removal."""
+    calls = async_mock_service(hass, "light", "turn_on")
+    kitchen = area_registry.async_create("Kitchen")
+    bedroom = area_registry.async_create("Bedroom")
+    for name, area, alias in (
+        ("kitchen_fixture", kitchen, kitchen_alias),
+        ("bedroom_fixture", bedroom, "light"),
+    ):
+        entry = entity_registry.async_get_or_create(
+            "light", "demo", name, suggested_object_id=name, original_name=name
+        )
+        entity_registry.async_update_entity(
+            entry.entity_id, area_id=area.id, aliases=[alias]
+        )
+        hass.states.async_set(
+            entry.entity_id, STATE_OFF, {EntityStateAttribute.FRIENDLY_NAME: name}
+        )
+    satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
+    entity_registry.async_update_entity(satellite.entity_id, area_id=bedroom.id)
+
+    await conversation.async_converse(
+        hass,
+        "turn on the light",
+        None,
+        Context(),
+        None,
+        satellite_id=satellite.entity_id,
+    )
+    await hass.async_block_till_done()
+    assert [call.data["entity_id"] for call in calls] == [["light.bedroom_fixture"]]
 
 
 @pytest.mark.usefixtures("init_components")

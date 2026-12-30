@@ -8,7 +8,7 @@ from probatio import UNSUPPORTED, to_field_list
 from homeassistant.const import Platform
 from homeassistant.helpers import selector
 
-from .entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
+from .entity_store_schema import KNX_SCHEMA_FOR_PLATFORM, REGISTRY_SCHEMA_FOR_PLATFORM
 from .knx_selector import (
     AllSerializeFirst,
     GroupSelectSchema,
@@ -55,3 +55,13 @@ def get_serialized_schema(
     if knx_schema := KNX_SCHEMA_FOR_PLATFORM.get(platform):
         return to_field_list(knx_schema, custom_serializer=knx_serializer)
     return None
+
+
+def get_serialized_registry_schema(platform: Platform) -> list[dict[str, Any]]:
+    """Get the form fields of the registry options of a new entity."""
+    return cast(
+        list[dict[str, Any]],
+        to_field_list(
+            REGISTRY_SCHEMA_FOR_PLATFORM[platform], custom_serializer=knx_serializer
+        ),
+    )

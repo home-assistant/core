@@ -14,8 +14,8 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import IZoneConfigEntry, IZoneCoordinator
-from .entity import IZoneCoordinatorEntity, zone_device_info
+from .coordinator import IZoneConfigEntry
+from .entity import IZoneZoneEntity
 
 PARALLEL_UPDATES = 0
 
@@ -74,26 +74,10 @@ async def async_setup_entry(
     )
 
 
-class IZoneZoneNumber(IZoneCoordinatorEntity, NumberEntity):
+class IZoneZoneNumber(IZoneZoneEntity, NumberEntity):
     """Zone damper limit; unavailable while the installer airflow lock is on."""
 
-    _attr_has_entity_name = True
     entity_description: IZoneZoneNumberEntityDescription
-
-    def __init__(
-        self,
-        coordinator: IZoneCoordinator,
-        description: IZoneZoneNumberEntityDescription,
-        zone: Zone,
-    ) -> None:
-        """Initialize the number for *zone*."""
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._zone = zone
-        self._attr_unique_id = (
-            f"{coordinator.controller.device_uid}_z{zone.index + 1}_{description.key}"
-        )
-        self._attr_device_info = zone_device_info(coordinator, zone)
 
     @property
     @override

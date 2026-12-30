@@ -4,6 +4,7 @@ import asyncio
 import copy
 from unittest.mock import create_autospec, patch
 
+import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 import smarttub
@@ -13,12 +14,14 @@ from homeassistant.components.smarttub.const import MAX_STALE_POLLS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import trigger_update
 
 FAILURES = [
     pytest.param(TimeoutError, id="timeout"),
     pytest.param(smarttub.APIError, id="api_error"),
+    pytest.param(aiohttp.ClientConnectionError, id="client_error"),
 ]
 
 
@@ -83,6 +86,7 @@ async def test_failed_poll_keeps_last_data(
 @pytest.mark.parametrize("failure", FAILURES)
 async def test_entities_unavailable_after_repeated_failures(
     hass: HomeAssistant,
+    config_entry: MockConfigEntry,
     spa: smarttub.Spa,
     setup_entry: None,
     failure: type[Exception],
@@ -94,6 +98,9 @@ async def test_entities_unavailable_after_repeated_failures(
         await trigger_update(hass)
 
     assert _thermostat_state(hass, spa) == STATE_UNAVAILABLE
+    assert isinstance(
+        config_entry.runtime_data.coordinator.last_exception, UpdateFailed
+    )
 
 
 async def test_successful_poll_resets_failure_count(

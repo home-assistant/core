@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
+from homeassistant.components.climate import ClimateEntityCapabilityAttribute
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
@@ -15,7 +16,7 @@ from homeassistant.components.homekit.const import (
     SHORT_BRIDGE_NAME,
 )
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT, ConfigFlowResult
-from homeassistant.const import CONF_NAME, CONF_PORT, EntityCategory
+from homeassistant.const import CONF_NAME, CONF_PORT, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -560,6 +561,197 @@ async def test_options_flow_include_mode_with_non_existant_entity(
             "exclude_entities": [],
             "include_domains": ["fan", "vacuum"],
             "include_entities": ["climate.new", "climate.front_gate"],
+        },
+    }
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_options_flow_include_mode_does_not_preselect_domain_of_missing_entity(
+    hass: HomeAssistant,
+) -> None:
+    """Test a missing included entity does not turn into a whole domain include."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            "filter": {
+                "include_entities": ["switch.not_exist", "light.kitchen"],
+            },
+        },
+    )
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("light.kitchen", "off")
+    hass.states.async_set("switch.porch", "off")
+    hass.states.async_set("input_boolean.guest_mode", "off")
+
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    defaults = result["data_schema"]({})
+    assert defaults["include_exclude_mode"] == "include"
+    assert defaults["domains"] == ["light"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "domains": [*defaults["domains"], "input_boolean"],
+            "include_exclude_mode": "include",
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "include"
+
+    result2 = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "entities": ["light.kitchen", "input_boolean.guest_mode"],
+        },
+    )
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["step_id"] == "bridged_device_triggers"
+
+    result3 = await hass.config_entries.options.async_configure(
+        result2["flow_id"],
+        user_input={},
+    )
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "devices": [],
+        "mode": "bridge",
+        "filter": {
+            "exclude_domains": [],
+            "exclude_entities": [],
+            "include_domains": [],
+            "include_entities": ["light.kitchen", "input_boolean.guest_mode"],
+        },
+    }
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_options_flow_include_mode_all_included_entities_missing(
+    hass: HomeAssistant,
+) -> None:
+    """Test an include list whose entities are all gone is not saved as empty."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={"filter": {"include_entities": ["switch.not_exist"]}},
+    )
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("switch.porch", "off")
+    hass.states.async_set("light.kitchen", "off")
+
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    defaults = result["data_schema"]({})
+    assert defaults["include_exclude_mode"] == "include"
+    assert defaults["domains"] == []
+
+    # Accepting the defaults would save an empty filter that exposes everything
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=defaults
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert result["errors"] == {"domains": "include_no_domains"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={**defaults, "domains": ["light"]},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "include"
+    assert result["data_schema"]({})["entities"] == []
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"entities": ["light.kitchen"]}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "bridged_device_triggers"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "devices": [],
+        "mode": "bridge",
+        "filter": {
+            "exclude_domains": [],
+            "exclude_entities": [],
+            "include_domains": [],
+            "include_entities": ["light.kitchen"],
+        },
+    }
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_options_flow_accessory_mode_missing_accessory_entity(
+    hass: HomeAssistant,
+) -> None:
+    """Test a missing accessory entity keeps its domain to offer a replacement."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            "mode": "accessory",
+            "filter": {"include_entities": ["switch.not_exist"]},
+        },
+    )
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("switch.porch", "off")
+    hass.states.async_set("light.kitchen", "off")
+
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    defaults = result["data_schema"]({})
+    assert defaults["mode"] == "accessory"
+    assert defaults["domains"] == ["switch"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=defaults
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "accessory"
+    selector_config = next(
+        value.config
+        for key, value in result["data_schema"].schema.items()
+        if key == "entities"
+    )
+    assert selector_config["include_entities"] == ["switch.porch"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"entities": "switch.porch"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "mode": "accessory",
+        "filter": {
+            "exclude_domains": [],
+            "exclude_entities": [],
+            "include_domains": [],
+            "include_entities": ["switch.porch"],
         },
     }
     await hass.async_block_till_done()
@@ -1846,7 +2038,11 @@ async def test_options_flow_climate_step_shows_current_accessory(
     config_entry.add_to_hass(hass)
 
     # A basic climate entity bridges as a Thermostat
-    hass.states.async_set("climate.new", "off")
+    hass.states.async_set(
+        "climate.new",
+        "off",
+        {ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS},
+    )
     await hass.async_block_till_done()
 
     with (

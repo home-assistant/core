@@ -28,6 +28,8 @@ AUDIO_CODEC_COPY = "copy"
 
 # #### Attributes ####
 ATTR_DISPLAY_NAME = "display_name"
+ATTR_ENTITY_ID = "entity_id"
+ATTR_SERVICE = "service"
 ATTR_VALUE = "value"
 ATTR_INTEGRATION = "platform"
 ATTR_HW_VERSION = "hw_version"
@@ -35,6 +37,8 @@ ATTR_MANUFACTURER = "manufacturer"
 ATTR_MODEL = "model"
 ATTR_SW_VERSION = "sw_version"
 ATTR_KEY_NAME = "key_name"
+ATTR_BATTERY_CHARGING = "battery_charging"
+ATTR_BATTERY_LEVEL = "battery_level"
 # Current attribute used by homekit_controller
 ATTR_OBSTRUCTION_DETECTED = "obstruction-detected"
 

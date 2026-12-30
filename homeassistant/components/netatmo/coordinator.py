@@ -411,7 +411,11 @@ class NetatmoDataHandler:
         self, signal_name: str, update_callback: CALLBACK_TYPE | None
     ) -> None:
         """Unsubscribe from publisher."""
-        if update_callback not in self.publisher[signal_name].subscriptions:
+        # The publisher is dropped for all its subscribers if its first fetch fails
+        if (
+            signal_name not in self.publisher
+            or update_callback not in self.publisher[signal_name].subscriptions
+        ):
             return
 
         self.publisher[signal_name].subscriptions.remove(update_callback)
@@ -437,7 +441,6 @@ class NetatmoDataHandler:
             signal_home = f"{HOME}-{home.entity_id}"
 
             await self.subscribe(HOME, signal_home, None, home_id=home.entity_id)
-            await self.subscribe(EVENT, signal_home, None, home_id=home.entity_id)
 
             self.setup_climate_schedule_select(home, signal_home)
             self.setup_rooms(home, signal_home)

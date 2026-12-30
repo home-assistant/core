@@ -17,6 +17,13 @@
       }
     }
   },
+  "entity": {
+    "sensor": {
+      "forecast_latitude": { "name": "Forecast latitude" },
+      "forecast_longitude": { "name": "Forecast longitude" },
+      "last_forecast_retrieval": { "name": "Last forecast retrieval" }
+    }
+  },
   "exceptions": {
     "no_home_location": {
       "message": "No home location has been set"

@@ -1,11 +1,15 @@
 """Tests for the Data Grand Lyon integration setup."""
 
+from dataclasses import replace
+from datetime import timedelta
 from types import MappingProxyType
 from unittest.mock import AsyncMock
 
 from aiohttp import ClientConnectionError, ClientResponseError
+from data_grand_lyon_ha import TclAlertSeverityType, TclAlertType
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.data_grand_lyon.const import (
     CONF_LINE,
@@ -14,7 +18,10 @@ from homeassistant.components.data_grand_lyon.const import (
     SUBENTRY_TYPE_STOP,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState, ConfigSubentry
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+
+from .conftest import MOCK_TCL_ALERTS
 
 
 async def test_subentry_added_reloads(
@@ -98,3 +105,73 @@ async def test_alerts_fetch_failure_retries_setup(
     await hass.async_block_till_done()
 
     assert mock_line_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize(
+    ("alert_changes", "raw_value"),
+    [
+        pytest.param(
+            {"type": TclAlertType.UNKNOWN, "type_raw": "Nouveau type de perturbation"},
+            "Nouveau type de perturbation",
+            id="unknown_type",
+        ),
+        pytest.param(
+            {
+                "type_severite": TclAlertSeverityType.UNKNOWN,
+                "type_severite_raw": "NEW_SEVERITY",
+            },
+            "NEW_SEVERITY",
+            id="unknown_severity_type",
+        ),
+    ],
+)
+async def test_unknown_alert_type_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    mock_line_config_entry: MockConfigEntry,
+    mock_tcl_client: AsyncMock,
+    alert_changes: dict[str, object],
+    raw_value: str,
+) -> None:
+    """Test an unknown alert type is logged once, not at every refresh."""
+    mock_tcl_client.get_tcl_alerts.return_value = [
+        replace(MOCK_TCL_ALERTS[0], ligne_cli="OTHER", **alert_changes)
+    ]
+    mock_line_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_line_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert caplog.text.count(f"'{raw_value}'") == 1
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_tcl_client.get_tcl_alerts.await_count == 2
+    assert caplog.text.count(f"'{raw_value}'") == 1
+
+
+@pytest.mark.parametrize("side_effect", [ValueError, KeyError])
+async def test_alerts_malformed_data_makes_entities_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    mock_line_config_entry: MockConfigEntry,
+    mock_tcl_client: AsyncMock,
+    side_effect: type[Exception],
+) -> None:
+    """Test malformed alerts data fails the update instead of crashing it."""
+    mock_line_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_line_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_tcl_client.get_tcl_alerts.side_effect = side_effect
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("calendar.line_c3_alerts")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert "Unexpected error fetching" not in caplog.text

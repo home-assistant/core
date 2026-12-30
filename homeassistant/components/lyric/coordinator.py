@@ -12,7 +12,10 @@ from aiolyric.exceptions import LyricAuthenticationException, LyricException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import OAuth2SessionLyric
@@ -57,14 +60,16 @@ class LyricDataUpdateCoordinator(DataUpdateCoordinator[Lyric]):
                 await self.oauth_session.async_ensure_token_valid()
             else:
                 await self.oauth_session.force_refresh_token()
-        except ClientResponseError as exception:
-            if exception.status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
-                raise ConfigEntryAuthFailed from exception
-            raise UpdateFailed(exception) from exception
+        except OAuth2TokenRequestReauthError as exception:
+            # DataUpdateCoordinator does not update the entities for the original error
+            raise ConfigEntryAuthFailed from exception
 
         try:
             async with asyncio.timeout(60):
                 await self.lyric.get_locations()
+                # Empty HTTP 200 clears locations in place without raising.
+                if not self.lyric.locations:
+                    raise UpdateFailed("No locations returned")
                 await asyncio.gather(
                     *(
                         self._get_thermostat_rooms(
@@ -73,6 +78,8 @@ class LyricDataUpdateCoordinator(DataUpdateCoordinator[Lyric]):
                         for location in self.lyric.locations
                         for device in location.devices
                         if device.device_class == "Thermostat"
+                        and location.location_id is not None
+                        and device.device_id is not None
                     )
                 )
 

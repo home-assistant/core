@@ -13,7 +13,6 @@ from homeassistant.components.lock import (
     LockEntityFeature,
     LockEntityStateAttribute,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -131,7 +130,7 @@ class AugustLock(AugustEntity, RestoreEntity, LockEntity):
             LockStatus.UNLOCKING,
             LockStatus.UNLATCHING,
         )
-        self._attr_extra_state_attributes = {ATTR_BATTERY_LEVEL: detail.battery_level}
+        self._attr_extra_state_attributes = {"battery_level": detail.battery_level}
         if keypad := detail.keypad:
             self._attr_extra_state_attributes["keypad_battery_level"] = (
                 keypad.battery_level

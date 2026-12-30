@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun import freeze_time
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, mock_restore_cache
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.collection_image import DOMAIN
+from homeassistant.components.collection_image.services import CollectionImageService
 from homeassistant.components.image import Image, async_get_image
 from homeassistant.components.media_source import MediaImage, PlayMedia, Unresolvable
 from homeassistant.const import (
@@ -19,8 +20,9 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 
 from .conftest import MediaSourceMocks, MediaSourceState
@@ -250,6 +252,84 @@ async def test_image_during_startup(
     assert state and state.state == TEST_TIME
 
     await _verify_path_image(hass, hass_client)
+
+
+async def test_restore_image(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Restore the selected occurrence of an image after startup."""
+    entry = config_entry_from_uri(
+        [MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_IMAGE_URI_2, MOCK_MEDIA_IMAGE_URI_1]
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_LAST,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    mock_media_source.resolve.reset_mock()
+    mock_media_source.image_browse.reset_mock()
+    hass.set_state(CoreState.starting)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    mock_media_source.resolve.assert_not_called()
+
+    with patch(
+        "homeassistant.components.collection_image.image.random.choice",
+        side_effect=lambda images: images[1],
+    ) as choice:
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    choice.assert_not_called()
+    mock_media_source.image_browse.assert_not_called()
+    mock_media_source.resolve.assert_awaited_once_with(
+        hass, MOCK_MEDIA_IMAGE_URI_1, DEFAULT_ENTITY_ID
+    )
+    await _verify_path_image(hass, hass_client)
+
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_PREVIOUS,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_2
+
+
+@pytest.mark.usefixtures("mock_media_source")
+async def test_restore_image_fallback(
+    hass: HomeAssistant, media_source_state: MediaSourceState
+) -> None:
+    """Pick another image if the saved image cannot be resolved."""
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                DEFAULT_ENTITY_ID,
+                TEST_TIME,
+                {"current_media_id": MOCK_MEDIA_IMAGE_URI_2},
+            )
+        ],
+    )
+    media_source_state.resolve_exceptions[MOCK_MEDIA_IMAGE_URI_2] = Unresolvable(
+        "Mock image failed to resolve"
+    )
+    entry = config_entry_from_uri([MOCK_MEDIA_IMAGE_URI_1, MOCK_MEDIA_IMAGE_URI_2])
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+    assert state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_1
 
 
 @pytest.mark.usefixtures("mock_media_source")

@@ -1,19 +1,23 @@
 """Test zone component."""
 
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant import setup
 from homeassistant.components import zone
 from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
 from homeassistant.components.person import PersonEntityStateAttribute
-from homeassistant.components.zone import DOMAIN, _zone_relation
+from homeassistant.components.zone import DOMAIN, ZoneService, _zone_relation
 from homeassistant.components.zone.const import ZoneEntityStateAttribute, ZoneRelation
-from homeassistant.components.zone.services import ZoneService
 from homeassistant.const import CONF_NAME, STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import Unauthorized
@@ -1195,3 +1199,37 @@ async def test_trackers_present_before_zone_setup(hass: HomeAssistant) -> None:
     assert state.attributes[ZoneEntityStateAttribute.DEVICE_TRACKERS] == [
         "device_tracker.tracker1"
     ]
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(zone, id="zone"),
+        pytest.param(zone.const, id="zone.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(ZoneEntityStateAttribute.PASSIVE, id="ATTR_PASSIVE"),
+        pytest.param(ZoneEntityStateAttribute.RADIUS, id="ATTR_RADIUS"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: ZoneEntityStateAttribute,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, zone, ZoneService.RELOAD, "SERVICE_", "2028.2.0"
+    )

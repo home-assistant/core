@@ -1810,7 +1810,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'battery_info',
-    'unique_id': 'uuid_battery_hidpp_battery_1',
+    'unique_id': 'uuid_battery_9b-9a-d4-1b',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
@@ -1871,7 +1871,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'battery_info_state',
-    'unique_id': 'uuid_battery_hidpp_battery_1_state',
+    'unique_id': 'uuid_battery_9b-9a-d4-1b_state',
     'unit_of_measurement': None,
   })
 # ---
