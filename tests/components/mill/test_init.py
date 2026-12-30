@@ -148,3 +148,24 @@ async def test_migrate_local_entry_cannot_connect(
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert entry.unique_id == LOCAL_IP_ADDRESS
     assert entry.minor_version == 1
+
+
+async def test_migrate_local_entry_mac_already_configured(
+    hass: HomeAssistant,
+    mock_mill_local_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the migration stops when another entry already has the MAC address."""
+    mock_config_entry.add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="192.0.2.10",
+        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: "192.0.2.10"},
+        minor_version=1,
+    )
+
+    await setup_integration(hass, entry)
+
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert entry.unique_id == "192.0.2.10"
+    assert entry.minor_version == 1
