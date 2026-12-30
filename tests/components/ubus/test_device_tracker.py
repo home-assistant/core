@@ -451,7 +451,9 @@ async def test_lan_and_wifi_entries_share_tracker(
         mock_config_entry, data={**MOCK_CONFIG, CONF_SCOPE: Scope.LAN}
     )
     mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
-    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _async_setup_entries(hass, mock_ap_entry)
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
@@ -480,7 +482,8 @@ async def test_lan_entry_loses_neighbor_table(
     hass.config_entries.async_update_entry(
         mock_config_entry, data={**MOCK_CONFIG, CONF_SCOPE: Scope.LAN}
     )
-    await _async_setup_entries(hass, mock_config_entry)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
