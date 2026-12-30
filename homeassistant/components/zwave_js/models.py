@@ -17,7 +17,7 @@ from zwave_js_server.model.value import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.const import Platform
 from homeassistant.helpers.entity import EntityDescription
 
 if TYPE_CHECKING:
@@ -112,22 +112,6 @@ class PlatformZwaveDiscoveryInfo:
     # primary value's entity should live on, or None for the main node device;
     # resolved by the node-ready handler from the device config and discovered values
     endpoint_device: Endpoint | EndpointGroup | None = None
-
-
-@dataclass
-class ZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
-    """Info discovered from (primary) ZWave Value to create entity."""
-
-    # helper data to use in platform setup
-    platform_data: Any = None
-    # data template to use in platform logic
-    platform_data_template: BaseDiscoverySchemaDataTemplate | None = None
-    # hint for the platform about this discovered entity
-    platform_hint: str | None = ""
-    # bool to specify whether entity should be enabled by default
-    entity_registry_enabled_default: bool = True
-    # the entity category for the discovered entity
-    entity_category: EntityCategory | None = None
 
 
 @dataclass

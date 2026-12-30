@@ -34,9 +34,6 @@ from homeassistant.components.zwave_js.binary_sensor import (
 from homeassistant.components.zwave_js.button import ZWaveNotificationIdleButton
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.discovery import (
-    FirmwareVersionRange,
-    ZWaveDiscoverySchema,
-    ZWaveValueDiscoverySchema,
     async_discover_single_value,
     check_value,
 )
@@ -44,6 +41,10 @@ from homeassistant.components.zwave_js.discovery_data_template import (
     DynamicCurrentTempClimateDataTemplate,
 )
 from homeassistant.components.zwave_js.helpers import get_device_id
+from homeassistant.components.zwave_js.models import (
+    FirmwareVersionRange,
+    ZWaveValueDiscoverySchema,
+)
 from homeassistant.components.zwave_js.sensor import NewZWaveNotificationSensor
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
@@ -349,11 +350,7 @@ async def test_schema_wins_over_generic_schema(
 async def test_firmware_version_range_exception(hass: HomeAssistant) -> None:
     """Test FirmwareVersionRange exception."""
     with pytest.raises(ValueError):
-        ZWaveDiscoverySchema(
-            "test",
-            ZWaveValueDiscoverySchema(command_class=1),
-            firmware_version_range=FirmwareVersionRange(),
-        )
+        FirmwareVersionRange()
 
 
 async def test_dynamic_climate_data_discovery_template_failure(

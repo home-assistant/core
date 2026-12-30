@@ -136,8 +136,10 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 await self._async_refresh_geocodes()
             alerts = await self.api.async_get_alerts()
         except (ServerError, UnexpectedError, WrongCountry) as err:
+            _LOGGER.debug("Could not update the MeteoAlarm warnings: %s", err)
             raise UpdateFailedUnreachable(
-                f"Error fetching MeteoAlarm data: {err}"
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
             ) from err
         if self.api.partial and self.api.province_matched:
             # The name is a whole area name or a code: from the next update,

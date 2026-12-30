@@ -46,6 +46,14 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "actuator_battery": {
+        "name": "Actuator battery"
+      },
+      "sensor_battery": {
+        "name": "Sensor battery"
+      }
+    },
     "button": {
       "clear_dhw_override": {
         "name": "[%key:component::evohome::entity::button::clear_zone_override::name%]"
