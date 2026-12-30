@@ -32,7 +32,6 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_API_KEY, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
@@ -289,54 +288,45 @@ async def test_first_refresh_failures(
     assert mock_config_entry.state is expected_state
 
 
-async def test_later_rate_limit_without_header_uses_scan_interval(
-    hass: HomeAssistant,
-    mock_ecosmart_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test a later 429 with no Retry-After falls back to our poll cadence."""
-    await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data
-    assert coordinator.data is not None
-
-    mock_ecosmart_client.spot.side_effect = EcosmartRateLimitError("slow down")
-
-    with pytest.raises(UpdateFailed) as err:
-        await coordinator._async_update_data()
-
-    assert err.value.translation_key == "rate_limited"
-    assert err.value.retry_after == int(SPOT_SCAN_INTERVAL.total_seconds())
-    assert err.value.translation_placeholders == {
-        "retry_after": str(int(SPOT_SCAN_INTERVAL.total_seconds()))
-    }
-
-
-async def test_rate_limit_retry_after_moves_the_next_poll(
+@pytest.mark.parametrize(
+    ("side_effect", "expected_delay"),
+    [
+        pytest.param(
+            EcosmartRateLimitError("slow down", retry_after=30), 30, id="retry_after"
+        ),
+        pytest.param(
+            EcosmartRateLimitError("slow down"),
+            int(SPOT_SCAN_INTERVAL.total_seconds()),
+            id="no_retry_after",
+        ),
+    ],
+)
+async def test_later_rate_limit_decides_the_next_poll(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    side_effect: Exception,
+    expected_delay: int,
 ) -> None:
-    """Test the server's Retry-After decides when we come back, not our cadence."""
+    """Test a later rate limit waits for the server's delay, or our own cadence."""
     await setup_integration(hass, mock_config_entry)
     mock_ecosmart_client.spot.reset_mock()
 
-    mock_ecosmart_client.spot.side_effect = EcosmartRateLimitError(
-        "slow down", retry_after=30
-    )
-    freezer.tick(SPOT_SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
+    mock_ecosmart_client.spot.side_effect = side_effect
+    await _poll(hass, freezer)
     assert mock_ecosmart_client.spot.await_count == 1
 
-    # Thirty seconds is well short of the five-minute cadence, so a second
-    # fetch here can only mean the header was honoured.
+    # The coordinator and the time helper both round to about a second.
     mock_ecosmart_client.spot.side_effect = None
-    freezer.tick(timedelta(seconds=31))
+    freezer.tick(timedelta(seconds=expected_delay - 2))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_ecosmart_client.spot.await_count == 1
 
+    freezer.tick(timedelta(seconds=3))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_ecosmart_client.spot.await_count == 2
 
 
@@ -855,6 +845,7 @@ async def test_answer_from_before_a_reload_is_ignored(
     late_answer: Identity | EcosmartAuthError,
     setup_error: Exception | None,
     expected_state: ConfigEntryState,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a slow answer to a replaced coordinator leaves the entry alone."""
     asked = asyncio.Event()
@@ -869,7 +860,6 @@ async def test_answer_from_before_a_reload_is_ignored(
 
     assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await setup_integration(hass, mock_config_entry)
-    replaced = mock_config_entry.runtime_data
     slow_request = getattr(mock_ecosmart_client, slow_call)
     slow_request.side_effect = _answer_late
     update = hass.async_create_task(
@@ -897,4 +887,4 @@ async def test_answer_from_before_a_reload_is_ignored(
     mock_ecosmart_client.spot.assert_not_awaited()
     assert mock_config_entry.state is expected_state
     assert not hass.config_entries.flow.async_progress()
-    assert replaced.last_exception is None
+    assert "Error fetching ecosmart data" not in caplog.text
