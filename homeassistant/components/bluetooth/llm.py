@@ -135,10 +135,10 @@ class ListDevicesTool(Tool):
         "from that scanner that Home Assistant used, so another scanner can "
         "have heard the device later. It is null when Home Assistant has "
         "not heard the device since it started. Set 'scanner' to list only "
-        f"the devices that Home Assistant uses that scanner for. Returns at most {_MAX_DEVICES} devices of "
-        "'total'. When there are more, 'next_offset' is set: pass it as "
-        "'offset' to get the next devices. Use bluetooth__get_device for "
-        "every scanner that hears one device."
+        "the devices that Home Assistant uses that scanner for. Returns at "
+        f"most {_MAX_DEVICES} devices of 'total'. When there are more, "
+        "'next_offset' is set: pass it as 'offset' to get the next devices. "
+        "Use bluetooth__get_device for every scanner that hears one device."
     )
     parameters = probatio.Schema(
         {
