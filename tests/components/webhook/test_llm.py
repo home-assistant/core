@@ -59,6 +59,9 @@ async def test_list_webhooks(hass: HomeAssistant, hass_admin_user: MockUser) -> 
         allowed_methods=["POST", "GET"],
     )
     webhook.async_register(hass, "mobile_app", "A tablet", "secret-id-3", AsyncMock())
+    webhook.async_register(
+        hass, "camera", "cam_secret-id-4", "cam_secret-id-4", AsyncMock()
+    )
 
     tool_result = await llm_api.async_call_tool(llm.ToolInput(LIST_WEBHOOKS_TOOL, {}))
 
@@ -70,6 +73,12 @@ async def test_list_webhooks(hass: HomeAssistant, hass_admin_user: MockUser) -> 
                     "name": "Open the gate",
                     "local_only": True,
                     "allowed_methods": ["GET", "POST"],
+                },
+                {
+                    "domain": "camera",
+                    "name": None,
+                    "local_only": False,
+                    "allowed_methods": ["POST", "PUT"],
                 },
                 {
                     "domain": "mobile_app",

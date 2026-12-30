@@ -31,7 +31,8 @@ class ListWebhooksTool(Tool):
         "webhook trigger. A webhook with local_only only accepts calls from "
         "the local network, and the others also accept calls from the "
         "internet when Home Assistant can be reached from there. The secret "
-        "IDs are not returned."
+        "IDs are not returned, and 'name' is null for a webhook that has its "
+        "secret ID in its name."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -43,22 +44,30 @@ class ListWebhooksTool(Tool):
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
         """Return the webhooks without their IDs."""
+        # Some integrations use the secret ID as the name
         webhooks = sorted(
-            hass.data.get(_HANDLERS, {}).values(),
-            key=lambda webhook: (webhook.domain, webhook.name),
+            (
+                (
+                    webhook.domain,
+                    None if webhook_id in webhook.name else webhook.name,
+                    webhook,
+                )
+                for webhook_id, webhook in hass.data.get(_HANDLERS, {}).items()
+            ),
+            key=lambda item: (item[0], item[1] or ""),
         )
         return ToolResult(
             data={
                 "webhooks": list[JsonValueType](
                     {
-                        "domain": webhook.domain,
-                        "name": webhook.name,
+                        "domain": domain,
+                        "name": name,
                         "local_only": webhook.local_only,
                         "allowed_methods": list[JsonValueType](
                             sorted(webhook.allowed_methods)
                         ),
                     }
-                    for webhook in webhooks
+                    for domain, name, webhook in webhooks
                 )
             }
         )
