@@ -40,15 +40,10 @@ from homeassistant.components.icloud.const import (
     DEFAULT_WITH_FAMILY,
     DOMAIN,
 )
-from homeassistant.config_entries import (
-    SOURCE_USER,
-    ConfigEntryState,
-    ConfigFlowResult,
-    UnknownEntry,
-)
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 
 from .const import (
     MOCK_CONFIG,
@@ -1481,7 +1476,7 @@ async def test_reauth_stops_the_keep_alive_when_deleted_during_device_read(
         )
         assert await asyncio.to_thread(removed.wait, 5)
         proceed.set()
-        with pytest.raises(UnknownEntry):
+        with pytest.raises(UnknownFlow):
             await configure_task
         await remove_task
 

@@ -30,10 +30,10 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
-    UnknownEntry,
 )
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.helpers.storage import Store
 
 from .account import (
@@ -435,7 +435,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         if self._removed and self.api is not None:
             # The entry was deleted while the service was still being built.
             stop_find_my_monitor(self.api)
-            raise UnknownEntry(self.context["entry_id"])
+            raise UnknownFlow
 
         if self._requires_2fa:
             self._use_existing_code_route()
