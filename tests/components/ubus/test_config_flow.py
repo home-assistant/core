@@ -203,6 +203,54 @@ async def test_user_flow_already_configured(
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.parametrize(
+    ("arp", "steps"),
+    [
+        pytest.param(CapabilityReason.OK, [{CONF_SCOPE: Scope.LAN}], id="scope"),
+        pytest.param(
+            CapabilityReason.NOT_INSTALLED,
+            [{CONF_SCOPE: Scope.LAN}, {}],
+            id="no_arp_scan",
+        ),
+    ],
+)
+async def test_user_flow_configured_by_other_flow(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_ubus_client: MagicMock,
+    arp: CapabilityReason,
+    steps: list[dict[str, Any]],
+) -> None:
+    """Test a flow aborts if another one added the host after the user step."""
+    mock_ubus_client.return_value.check_capabilities.return_value = capabilities(
+        arp=arp
+    )
+    flow_ids = []
+    for _ in range(2):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        flow_ids.append(result["flow_id"])
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=USER_INPUT
+        )
+        assert result["step_id"] == "scope"
+
+    results = []
+    for user_input in steps:
+        results = [
+            await hass.config_entries.flow.async_configure(
+                flow_id, user_input=user_input
+            )
+            for flow_id in flow_ids
+        ]
+
+    assert results[0]["type"] is FlowResultType.CREATE_ENTRY
+    assert results[1]["type"] is FlowResultType.ABORT
+    assert results[1]["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
 async def _async_start_scope_step(hass: HomeAssistant) -> ConfigFlowResult:
     """Submit the credentials and return the scope step."""
     result = await hass.config_entries.flow.async_init(

@@ -123,6 +123,8 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_create_entry(self) -> ConfigFlowResult:
+        # Another flow may have added the host since the user step.
+        self._async_abort_entries_match({CONF_HOST: self._data[CONF_HOST]})
         return self.async_create_entry(title=self._data[CONF_HOST], data=self._data)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
