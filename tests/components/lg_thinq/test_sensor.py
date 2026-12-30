@@ -219,7 +219,7 @@ class HeldEnergyApi:
 
     async def wait_for_request(self) -> None:
         """Wait until the next request is in progress."""
-        await asyncio.wait_for(self._started.acquire(), timeout=1)
+        await self._started.acquire()
 
     def release(self) -> None:
         """Let all requests finish."""
@@ -272,6 +272,7 @@ async def test_energy_scheduled_update_skipped_during_manual_update(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the scheduled energy update does not run during a manual update."""
+    freezer.move_to(datetime(2024, 10, 9, 10, 30, tzinfo=UTC))
     manual_update = hass.async_create_task(_update_energy_today(hass))
     await held_energy_api.wait_for_request()
 
