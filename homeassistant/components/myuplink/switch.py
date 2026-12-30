@@ -21,6 +21,9 @@ from .helpers import (
     transform_model_series,
 )
 
+# Send one command at a time to the API
+PARALLEL_UPDATES = 1
+
 CATEGORY_BASED_DESCRIPTIONS: dict[str, dict[str, SwitchEntityDescription]] = {
     F_SERIES: {
         "50004": SwitchEntityDescription(

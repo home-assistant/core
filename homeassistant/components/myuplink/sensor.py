@@ -37,6 +37,9 @@ from .helpers import (
     was_sensor_before_zero_limits,
 )
 
+# The coordinator fetches the data, so there is no limit on updates
+PARALLEL_UPDATES = 0
+
 DEVICE_POINT_UNIT_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
     "°C": SensorEntityDescription(
         key="celsius",

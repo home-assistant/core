@@ -651,6 +651,7 @@ class DPCode(StrEnum):
     CH4_SENSOR_STATE = "ch4_sensor_state"
     CH4_SENSOR_VALUE = "ch4_sensor_value"
     CHARGE_CUR_SET = "charge_cur_set"
+    CHARGE_DISCHARGE = "charge_discharge"
     CHARGE_ENERGY_ONCE = "charge_energy_once"
     CHARGE_STATE = "charge_state"
     CHILD_LOCK = "child_lock"  # Child lock
@@ -787,6 +788,7 @@ class DPCode(StrEnum):
     GAS_SENSOR_STATUS = "gas_sensor_status"
     GAS_SENSOR_VALUE = "gas_sensor_value"
     HEAT_INDEX = "heat_index"
+    HEATING_DOOR = "heating_door"
     HEIGHT = "height"
     HUMIDIFIER = "humidifier"  # Humidification
     HUMIDITY = "humidity"  # Humidity
@@ -798,6 +800,7 @@ class DPCode(StrEnum):
     HUMIDITY_OUTDOOR_3 = "humidity_outdoor_3"  # Outdoor humidity
     HUMIDITY_SET = "humidity_set"  # Humidity setting
     HUMIDITY_VALUE = "humidity_value"  # Humidity
+    HUMTEMP = "humtemp"
     INLET_TEMP = "inlet_temp"  # Inlet temperature
     INSTALLATION_HEIGHT = "installation_height"
     INVERTER_OUTPUT_POWER = "inverter_output_power"
@@ -843,6 +846,7 @@ class DPCode(StrEnum):
     OPPOSITE = "opposite"
     ORP_CURRENT = "orp_current"
     OUTLET_TEMP = "outlet_temp"  # Outlet temperature
+    OUTTEMP = "outtemp"
     OUTPUT_POWER_LIMIT = "output_power_limit"
     OXYGEN = "oxygen"  # Oxygen bar
     PAUSE = "pause"
@@ -1042,6 +1046,7 @@ class DPCode(StrEnum):
     TEMP_CORRECTION = "temp_correction"
     TEMP_CURRENT = "temp_current"  # Current temperature in °C
     TEMP_CURRENT_2 = "temp_current_2"
+    TEMP_CURRENT_BEER = "temp_current_beer"
     TEMP_CURRENT_EXTERNAL = (
         "temp_current_external"  # Current external temperature in Celsius
     )
@@ -1061,6 +1066,7 @@ class DPCode(StrEnum):
     TEMP_EFFLUENT = "temp_effluent"  # Current flow temperature
     TEMP_INDOOR = "temp_indoor"  # Indoor temperature in °C
     TEMP_SET = "temp_set"  # Set the temperature in °C
+    TEMP_SET_BEER = "temp_set_beer"
     TEMP_SET_F = "temp_set_f"  # Set the temperature in °F
     TEMP_SETTING_QUICK_C = "temp_setting_quick_c"
     TEMP_UNIT_CONVERT = "temp_unit_convert"  # Temperature unit switching

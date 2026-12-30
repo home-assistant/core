@@ -2,8 +2,9 @@
 
 import asyncio
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
+from pyhap.connection import HAPConnectionHandle
 from pyhap.const import (
     CATEGORY_AIR_CONDITIONER,
     CATEGORY_HEATER,
@@ -3353,10 +3354,23 @@ async def test_heatercooler_auto_fan_service_without_speeds(
     assert call_set_fan_mode[-1].data[ClimateServiceArgument.FAN_MODE] == "on"
 
 
+@pytest.mark.parametrize(
+    ("state", "requested", "expected"),
+    [
+        pytest.param(HVACMode.COOL, 0, 1, id="running"),
+        pytest.param(HVACMode.OFF, 1, 0, id="off"),
+        pytest.param(STATE_UNKNOWN, 1, 0, id="unknown"),
+        pytest.param(STATE_UNAVAILABLE, 1, 0, id="unavailable"),
+    ],
+)
 async def test_heatercooler_fan_active_resets_without_off_mode(
-    hass: HomeAssistant, hk_driver: HomeDriver
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    state: str,
+    requested: int,
+    expected: int,
 ) -> None:
-    """Test a fan off write resets to on when the fan has no off mode."""
+    """Test rejected fan writes reflect the climate state without changing the fan mode."""
     entity_id = "climate.test"
     base_attrs = {
         ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
@@ -3380,13 +3394,22 @@ async def test_heatercooler_fan_active_resets_without_off_mode(
     acc.run()
     await hass.async_block_till_done()
 
+    hass.states.async_set(entity_id, state, base_attrs)
+    await hass.async_block_till_done()
+
     call_set_fan_mode = async_mock_service(
         hass, CLIMATE_DOMAIN, ClimateService.SET_FAN_MODE
     )
-    acc.char_fan_active.client_update_value(0)
-    await hass.async_block_till_done()
+    with patch.object(acc, "publish") as publish:
+        acc.char_fan_active.client_update_value(
+            requested, HAPConnectionHandle(("127.0.0.1", 12345), 1)
+        )
+        await hass.async_block_till_done()
+
     assert len(call_set_fan_mode) == 0
-    assert acc.char_fan_active.value == 1
+    assert acc.char_fan_active.value == expected
+    # The correction must also reach the controller that sent the write.
+    publish.assert_any_call(expected, acc.char_fan_active, None, ANY)
 
 
 async def test_heatercooler_fan_active_toggles_with_off_mode(

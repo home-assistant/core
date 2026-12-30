@@ -2,9 +2,11 @@
 
 from collections.abc import Generator
 from copy import deepcopy
+from datetime import datetime
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from pynina import Warning
+from pynina import Region, Warning
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -102,7 +104,7 @@ def mock_config_entry_multiple_regions(hass: HomeAssistant) -> MockConfigEntry:
 
 
 @pytest.fixture
-def mock_nina_class(nina_region_codes: dict[str, str]) -> Generator[AsyncMock]:
+def mock_nina_class(nina_region_codes: list[Region]) -> Generator[AsyncMock]:
     """Fixture to mock the NINA class."""
     with (
         patch(
@@ -112,14 +114,29 @@ def mock_nina_class(nina_region_codes: dict[str, str]) -> Generator[AsyncMock]:
     ):
         nina = mock_nina.return_value
         nina.get_all_regional_codes.return_value = nina_region_codes
+        nina.update.return_value = {}
 
         yield nina
 
 
 @pytest.fixture
-def nina_region_codes() -> dict[str, str]:
+def nina_region_codes() -> list[Region]:
     """Provide region codes."""
-    return load_json_object_fixture("regions.json", DOMAIN)
+    raw_regions = load_json_object_fixture("regions.json", DOMAIN)
+
+    return [Region(code=code, name=name) for name, code in raw_regions.items()]
+
+
+def _build_warning(raw: dict[str, Any]) -> Warning:
+    """Build a Warning with parsed timestamps."""
+    parsed = {
+        **raw,
+        **{
+            key: datetime.fromisoformat(raw[key]) if raw[key] else None
+            for key in ("sent", "start", "expires")
+        },
+    }
+    return Warning(**parsed)
 
 
 @pytest.fixture
@@ -127,4 +144,4 @@ def nina_warnings() -> list[Warning]:
     """Provide sample warnings."""
     raw_data = load_json_array_fixture("warnings.json", DOMAIN)
 
-    return [Warning(**w) for w in raw_data]
+    return [_build_warning(raw) for raw in raw_data]

@@ -9,5 +9,5 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "quality_scale": "silver",
-  "requirements": ["xiaomi-weather==0.1.0"]
+  "requirements": ["xiaomi-weather==0.3.0"]
 }

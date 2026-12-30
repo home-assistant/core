@@ -4,11 +4,6 @@ from homeassistant.components.alarm_control_panel import AlarmControlPanelState
 
 DOMAIN = "risco"
 
-RISCO_EVENT = "risco_event"
-
-DATA_COORDINATOR = "risco"
-EVENTS_COORDINATOR = "risco_events"
-
 SCAN_INTERVAL = 30
 DEFAULT_CONCURRENCY = 4
 

@@ -10,6 +10,7 @@ from syrupy.assertion import SnapshotAssertion
 from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.thermostat import (
     THERMOSTAT_OPERATING_STATE_PROPERTY,
+    ThermostatMode,
 )
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand
@@ -2040,3 +2041,102 @@ async def test_heat_cool_mixed_unit_cooling_setpoint_clamps_to_own_minimum(
     assert len(client.async_send_command.call_args_list) == 2
     assert client.async_send_command.call_args_list[0][0][0]["value"] == 10
     assert client.async_send_command.call_args_list[1][0][0]["value"] == 60.2
+
+
+def _remove_values(node_state: NodeDataType, match: dict[str, Any]) -> None:
+    """Remove every value in the node state that matches."""
+    values = [
+        value_data
+        for value_data in node_state["values"]
+        if not match.items() <= value_data.items()
+    ]
+    assert len(values) < len(node_state["values"])
+    node_state["values"] = values
+
+
+@pytest.mark.usefixtures("integration")
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        {ClimateServiceArgument.TEMPERATURE: 75},
+        {
+            ClimateServiceArgument.TARGET_TEMP_LOW: 70,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 75,
+        },
+    ],
+)
+async def test_partial_setpoint_pair_single_target(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    service_data: dict[str, float],
+) -> None:
+    """Test a range mode with one of its setpoints uses a single target.
+
+    A range request sets the remaining setpoint from its own bound.
+    """
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    _remove_values(node_state, HEATING_SETPOINT)
+    _update_values(node_state, THERMOSTAT_MODE, ThermostatMode.AUTO)
+    await _add_node(hass, client, node_state)
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.state == HVACMode.HEAT_COOL
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 73
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY, **service_data},
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.set_value"
+    assert args["nodeId"] == 13
+    assert args["valueId"] == {
+        "commandClass": 67,
+        "endpoint": 1,
+        "property": "setpoint",
+        "propertyKey": 2,
+    }
+    assert args["value"] == 75
+
+
+@pytest.mark.usefixtures("integration")
+async def test_set_temperature_mode_setpoint_missing(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+) -> None:
+    """Test setting a temperature raises when the device lacks the mode's setpoint."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    _remove_values(node_state, HEATING_SETPOINT)
+    await _add_node(hass, client, node_state)
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+
+    client.async_send_command.reset_mock()
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
+                ClimateServiceArgument.TEMPERATURE: 75,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "setpoint_not_supported"
+    assert client.async_send_command.call_count == 0

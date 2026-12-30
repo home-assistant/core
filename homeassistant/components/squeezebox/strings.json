@@ -30,7 +30,7 @@
       "discovery_failed": {
         "description": "No LMS were discovered on the network.",
         "menu_options": {
-          "edit": "Enter configuration manually"
+          "edit": "[%key:component::squeezebox::config::step::user::menu_options::edit%]"
         },
         "title": "Discovery failed"
       },
@@ -76,7 +76,7 @@
           "username": "[%key:component::squeezebox::config::step::edit::data_description::username%]"
         },
         "description": "{desc}",
-        "title": "Edit additional connection information"
+        "title": "[%key:component::squeezebox::config::step::edit_discovered::title%]"
       },
       "reauth_confirm": {
         "data": {
@@ -210,9 +210,6 @@
     },
     "coordinator_no_data": {
       "message": "No data from status poll."
-    },
-    "generate_image_url_failed": {
-      "message": "Failed to generate image URL for track ID {track_id}."
     },
     "init_auth_failed": {
       "message": "Authentication failed with {host}."

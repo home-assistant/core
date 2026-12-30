@@ -21,6 +21,9 @@ from .helpers import (
     transform_model_series,
 )
 
+# Send one command at a time to the API
+PARALLEL_UPDATES = 1
+
 DEVICE_POINT_UNIT_DESCRIPTIONS: dict[str, NumberEntityDescription] = {
     "DM": NumberEntityDescription(
         key="degree_minutes",

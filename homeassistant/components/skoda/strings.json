@@ -46,11 +46,17 @@
       "auxiliary_heating": {
         "name": "Auxiliary heating"
       },
+      "battery_care_mode": {
+        "name": "Battery care mode"
+      },
       "bonnet": {
         "name": "Hood"
       },
       "charging_cable": {
         "name": "Charging cable"
+      },
+      "charging_cable_lock": {
+        "name": "Charging cable lock"
       },
       "doors": {
         "name": "Doors"
@@ -64,6 +70,12 @@
       "trunk": {
         "name": "Trunk"
       },
+      "window_heating_front": {
+        "name": "Front window heating"
+      },
+      "window_heating_rear": {
+        "name": "Rear window heating"
+      },
       "windows": {
         "name": "Windows"
       }
@@ -76,6 +88,11 @@
     "number": {
       "charge_limit": {
         "name": "Charge limit"
+      }
+    },
+    "select": {
+      "max_charging_current": {
+        "name": "Maximum charging current"
       }
     },
     "sensor": {
@@ -147,6 +164,9 @@
       },
       "charging": {
         "name": "Charging"
+      },
+      "reduced_charging_current": {
+        "name": "Reduced charging current"
       }
     }
   },

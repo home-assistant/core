@@ -57,7 +57,7 @@ from homeassistant.const import (
     EVENT_LOGGING_CHANGED,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -149,6 +149,7 @@ from .const import (
     ZWAVE_JS_VALUE_UPDATED_EVENT,
 )
 from .discovery import async_discover_node_values, async_discover_single_value
+from .entity import ZwaveDiscoveryInfo
 from .helpers import (
     async_disable_server_logging_if_needed,
     async_enable_server_logging_if_needed,
@@ -163,7 +164,7 @@ from .helpers import (
     get_unique_id,
     get_valueless_base_unique_id,
 )
-from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry, ZwaveJSData
+from .models import ZwaveJSConfigEntry, ZwaveJSData
 from .services import async_setup_services
 
 CONNECT_TIMEOUT = 10
@@ -509,15 +510,33 @@ class DriverEvents:
             )
 
         # run discovery on all other ready nodes
-        await asyncio.gather(
-            *(
-                self.controller_events.async_on_node_added(
-                    node, provisioning_entries_by_node_id.get(node.node_id)
+        node_tasks: list[asyncio.Task[None]] = []
+        nodes = [
+            node for node in controller.nodes.values() if node != controller.own_node
+        ]
+        try:
+            # Start one async_on_node_added call per event loop iteration
+            # so other work can run in between
+            for node in nodes:
+                # Nodes can be removed or replaced while the loop yields
+                if controller.nodes.get(node.node_id) is not node:
+                    continue
+                node_tasks.append(
+                    self.config_entry.async_create_task(
+                        self.hass,
+                        self.controller_events.async_on_node_added(
+                            node, provisioning_entries_by_node_id.get(node.node_id)
+                        ),
+                        f"{DOMAIN}_node_{node.node_id}_added",
+                    )
                 )
-                for node in controller.nodes.values()
-                if node != controller.own_node
-            )
-        )
+                await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            # The config entry waits for its tasks on unload and does not cancel them
+            for task in node_tasks:
+                task.cancel()
+            raise
+        await asyncio.gather(*node_tasks)
 
         # listen for driver ready event to reload the config entry
         self.config_entry.async_on_unload(
@@ -643,6 +662,18 @@ def _is_rediscovered(
     )
 
 
+def _is_same_schema(
+    disc_info: ZwaveDiscoveryInfo,
+    other_disc_info: ZwaveDiscoveryInfo,
+) -> bool:
+    """Return whether two discovery infos of a value come from the same schema."""
+    return (
+        disc_info.platform == other_disc_info.platform
+        and disc_info.entity_class is other_disc_info.entity_class
+        and disc_info.entity_description is other_disc_info.entity_description
+    )
+
+
 class ControllerEvents:
     """Represent controller events.
 
@@ -694,6 +725,29 @@ class ControllerEvents:
                 },
             )
         self.remove_device(child_device)
+
+    @callback
+    def remove_node_device(
+        self, device: dr.DeviceEntry, node_device_id: tuple[str, str]
+    ) -> None:
+        """Remove the device of a node that left the network.
+
+        The node identifier is removed from the device and its endpoint child devices
+        first, so the device registry doesn't restore them for a different node that
+        joins with the same node ID. The hardware identifier is taken from the device,
+        because the node may not know its hardware yet, for example a replacement node
+        that is removed before its interview completes. A device without a hardware
+        identifier keeps the node identifier, because a device must have an identifier.
+        """
+        device_id_ext: tuple[str, str] | None = None
+        if len(device.identifiers) == 2 and node_device_id in device.identifiers:
+            (device_id_ext,) = device.identifiers - {node_device_id}
+        for child_device in dr.async_entries_for_parent_device(self.dev_reg, device.id):
+            self.remove_child_device(child_device, node_device_id, device_id_ext)
+        if device_id_ext is not None:
+            self.dev_reg.async_update_device(device.id, new_identifiers={device_id_ext})
+        self.remove_device(device)
+        async_delete_issue(self.hass, DOMAIN, f"device_config_file_changed.{device.id}")
 
     async def async_on_node_added(
         self, node: ZwaveNode, provisioning_entry: ProvisioningEntry | None
@@ -819,7 +873,8 @@ class ControllerEvents:
 
         self.node_events.value_updates_disc_info.pop(node.node_id, None)
         self.node_events.endpoint_devices_by_node.pop(node.node_id, None)
-        self.remove_device(device)
+        self.node_events.async_remove_node_listeners(node.node_id)
+        self.remove_node_device(device, dev_id)
 
     @callback
     def async_on_identify(self, event: dict) -> None:
@@ -1026,14 +1081,31 @@ class NodeEvents:
         self.dev_reg = controller_events.dev_reg
         self.ent_reg = er.async_get(hass)
         self.hass = hass
-        self.value_updates_disc_info: dict[
-            int, dict[str, PlatformZwaveDiscoveryInfo]
-        ] = {}
+        self.value_updates_disc_info: dict[int, dict[str, ZwaveDiscoveryInfo]] = {}
         # per-node cache mapping primary value IDs to their endpoint child device,
         # keyed by node_id; used by the late-value path to resolve child-device placement
         self.endpoint_devices_by_node: dict[
             int, dict[str, Endpoint | EndpointGroup]
         ] = {}
+        # discovery infos of the added entities, keyed by primary value ID;
+        # maintained by the entities themselves
+        self._added_disc_infos: defaultdict[str, list[ZwaveDiscoveryInfo]] = (
+            defaultdict(list)
+        )
+        self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
+        self.config_entry.async_on_unload(self._async_remove_all_node_listeners)
+
+    @callback
+    def async_remove_node_listeners(self, node_id: int) -> None:
+        """Remove the listeners that NodeEvents added to a node."""
+        for unsub in self._node_listener_unsubs.pop(node_id, ()):
+            unsub()
+
+    @callback
+    def _async_remove_all_node_listeners(self) -> None:
+        """Remove the listeners that NodeEvents added to all nodes."""
+        for node_id in list(self._node_listener_unsubs):
+            self.async_remove_node_listeners(node_id)
 
     async def async_on_node_ready(self, node: ZwaveNode) -> None:
         """Handle node ready event."""
@@ -1049,7 +1121,7 @@ class NodeEvents:
         self.controller_events.discovered_value_ids.pop(device.id, None)
 
         # Store the discovery info so it can be reused when re-discovering entities
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo] = {}
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo] = {}
         self.value_updates_disc_info[node.node_id] = value_updates_disc_info
 
         # run discovery on all node values and create/update entities
@@ -1072,6 +1144,10 @@ class NodeEvents:
         real_disc_infos = [i for i in all_disc_infos if not i.discovery_suppressed]
         endpoint_device_by_value_id = endpoint_devices(node, real_disc_infos)
         self.endpoint_devices_by_node[node.node_id] = endpoint_device_by_value_id
+
+        # Remove the node listeners of an earlier ready event. This must run before
+        # pass 2 because pass 2 adds a listener.
+        self.async_remove_node_listeners(node.node_id)
 
         # Pass 2: set the resolved placement on each disc_info and dispatch.
         for disc_info in real_disc_infos:
@@ -1119,7 +1195,7 @@ class NodeEvents:
 
         # add listeners to handle new values that get added later
         for event in (EVENT_VALUE_ADDED, EVENT_VALUE_UPDATED, EVENT_METADATA_UPDATED):
-            self.config_entry.async_on_unload(
+            self._node_listener_unsubs[node.node_id].append(
                 node.on(
                     event,
                     lambda event: self.async_on_value_added(
@@ -1129,7 +1205,7 @@ class NodeEvents:
             )
 
         # add listener for stateless node value notification events
-        self.config_entry.async_on_unload(
+        self._node_listener_unsubs[node.node_id].append(
             node.on(
                 "value notification",
                 lambda event: self.async_on_value_notification(
@@ -1139,7 +1215,7 @@ class NodeEvents:
         )
 
         # add listener for stateless node notification events
-        self.config_entry.async_on_unload(
+        self._node_listener_unsubs[node.node_id].append(
             node.on("notification", self.async_on_notification)
         )
 
@@ -1195,8 +1271,8 @@ class NodeEvents:
     @callback
     def async_handle_discovery_info(
         self,
-        disc_info: PlatformZwaveDiscoveryInfo,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        disc_info: ZwaveDiscoveryInfo,
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
     ) -> None:
         """Handle discovery info and all dependent tasks."""
         if disc_info.discovery_suppressed:
@@ -1218,7 +1294,7 @@ class NodeEvents:
         if len(value_updates_disc_info) != 1:
             return
         # add listener for value updated events
-        self.config_entry.async_on_unload(
+        self._node_listener_unsubs[disc_info.node.node_id].append(
             disc_info.node.on(
                 EVENT_VALUE_UPDATED,
                 lambda event: self.async_on_value_updated_fire_event(
@@ -1230,7 +1306,7 @@ class NodeEvents:
     @callback
     def async_on_value_added(
         self,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
         value: Value,
     ) -> None:
         """Run discovery when a value is added, updated or its metadata is changed."""
@@ -1253,12 +1329,68 @@ class NodeEvents:
             return
 
         LOGGER.debug("Processing node %s added value %s", value.node, value)
+        self._async_discover_value(value, device, value_updates_disc_info)
+
+    @callback
+    def async_register_disc_info(self, disc_info: ZwaveDiscoveryInfo) -> CALLBACK_TYPE:
+        """Register the discovery info of an added entity.
+
+        Return a function that the entity calls when it is removed.
+        """
+        value_id = disc_info.primary_value.value_id
+        self._added_disc_infos[value_id].append(disc_info)
+
+        @callback
+        def unregister() -> None:
+            """Unregister the discovery info."""
+            self._added_disc_infos[value_id].remove(disc_info)
+            if not self._added_disc_infos[value_id]:
+                del self._added_disc_infos[value_id]
+
+        return unregister
+
+    @callback
+    def async_rediscover_value(self, value: Value) -> None:
+        """Run discovery again for a value after its metadata changed.
+
+        One value can have more than one entity, for example a notification sensor
+        and an idle button. When the metadata changes, only the sensor is removed,
+        but discovery finds the button again too. Skip the entities that still
+        exist, otherwise they would be added twice with the same unique ID.
+        """
+        device = self.dev_reg.async_get_device_by_identifier(
+            get_device_id(self.controller_events.driver_events.driver, value.node),
+            self.config_entry.entry_id,
+        )
+        if not value.node.ready or not device:
+            # The node ready event handler will perform discovery.
+            return
+
+        LOGGER.debug("Rediscovering node %s value %s", value.node, value)
+        self.controller_events.discovered_value_ids[device.id].discard(value.value_id)
+        self._async_discover_value(
+            value, device, self.value_updates_disc_info[value.node.node_id]
+        )
+
+    @callback
+    def _async_discover_value(
+        self,
+        value: Value,
+        device: dr.DeviceEntry,
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
+    ) -> None:
+        """Run discovery on a value and handle the new discovery infos."""
         cached_endpoint_devices = self.endpoint_devices_by_node.setdefault(
             value.node.node_id, {}
         )
         for disc_info in async_discover_single_value(
             value, device, self.controller_events.discovered_value_ids
         ):
+            if any(
+                _is_same_schema(disc_info, added_disc_info)
+                for added_disc_info in self._added_disc_infos.get(value.value_id, ())
+            ):
+                continue
             # A newly added value is not in the node-ready cache, so resolve its
             # placement from the node's endpoint structure and the cached placements.
             disc_info.endpoint_device = endpoint_device_for_late_value(
@@ -1389,7 +1521,7 @@ class NodeEvents:
     @callback
     def async_on_value_updated_fire_event(
         self,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
         value: Value,
     ) -> None:
         """Fire value updated event."""

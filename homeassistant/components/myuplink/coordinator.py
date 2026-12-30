@@ -1,11 +1,12 @@
 """Coordinator for myUplink."""
 
 import asyncio.timeouts
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 from typing import override
 
+from aiohttp import ClientError
 from myuplink import Device, DevicePoint, MyUplinkAPI, System
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,6 +16,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
+SMART_HOME_MODE_TIMEOUT = 10  # seconds
+
 
 @dataclass
 class CoordinatorData:
@@ -23,6 +26,7 @@ class CoordinatorData:
     systems: list[System]
     devices: dict[str, Device]
     points: dict[str, dict[str, DevicePoint]]
+    smart_home_modes: dict[str, str | None] = field(default_factory=dict)
 
 
 type MyUplinkConfigEntry = ConfigEntry[MyUplinkDataCoordinator]
@@ -48,6 +52,8 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
         # Platform of the entity that replaces a deprecated sensor, by unique ID,
         # as chosen when the entities were created
         self.deprecated_sensor_replacements: dict[str, Platform] = {}
+        # Systems whose smart home mode can't be read, to log only the changes.
+        self._smart_home_mode_failing: set[str] = set()
 
     @override
     async def _async_update_data(self) -> CoordinatorData:
@@ -74,8 +80,30 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
                 points[device_id] = point_info
 
-            return CoordinatorData(
-                systems=systems,
-                devices=devices,
-                points=points,
-            )
+        # Optional per system: a failed or slow read mustn't fail the update.
+        smart_home_modes: dict[str, str | None] = {}
+        for system in systems:
+            try:
+                async with asyncio.timeout(SMART_HOME_MODE_TIMEOUT):
+                    mode = await self.api.async_get_smart_home_mode(system.id)
+            except (ClientError, TimeoutError) as err:
+                if system.id not in self._smart_home_mode_failing:
+                    self._smart_home_mode_failing.add(system.id)
+                    _LOGGER.info(
+                        "Smart home mode unavailable for system %s: %r", system.id, err
+                    )
+                smart_home_modes[system.id] = None
+            else:
+                if system.id in self._smart_home_mode_failing:
+                    self._smart_home_mode_failing.discard(system.id)
+                    _LOGGER.info(
+                        "Smart home mode available again for system %s", system.id
+                    )
+                smart_home_modes[system.id] = mode.get("smartHomeMode")
+
+        return CoordinatorData(
+            systems=systems,
+            devices=devices,
+            points=points,
+            smart_home_modes=smart_home_modes,
+        )
