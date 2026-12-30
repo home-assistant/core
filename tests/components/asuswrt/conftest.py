@@ -65,7 +65,12 @@ MOCK_MEMORY_USAGE = {
     "mem_used": 655360,
 }
 MOCK_TEMPERATURES = {"2.4GHz": 40.2, "5.0GHz": 0, "CPU": 71.2}
-MOCK_TEMPERATURES_HTTP = {**MOCK_TEMPERATURES, "5.0GHz_2": 40.3, "6.0GHz": 40.4}
+MOCK_TEMPERATURES_HTTP = {
+    **MOCK_TEMPERATURES,
+    "5.0GHz_2": 40.3,
+    "6.0GHz": 40.4,
+    "6.0GHz_2": 40.5,
+}
 MOCK_UPTIME = {"last_boot": "2024-08-02T00:47:00+00:00", "uptime": 1625927}
 MOCK_BOOTTIME = {
     "sensor_last_boot": datetime.fromisoformat(MOCK_UPTIME["last_boot"]),
@@ -108,6 +113,7 @@ MOCK_DATA_TEMPERATURE = {
     ARTemperatureType.CPU: MOCK_TEMPERATURES_HTTP["CPU"],
     ARTemperatureType.RADIO_5G2: MOCK_TEMPERATURES_HTTP["5.0GHz_2"],
     ARTemperatureType.RADIO_6G1: MOCK_TEMPERATURES_HTTP["6.0GHz"],
+    ARTemperatureType.RADIO_6G2: MOCK_TEMPERATURES_HTTP["6.0GHz_2"],
 }
 MOCK_DATA_CLOCK = {
     ARClockField.BOOTTIME: MOCK_BOOTTIME["sensor_last_boot"],

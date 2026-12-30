@@ -345,10 +345,9 @@ async def test_abort_if_not_unique_id_setup(hass: HomeAssistant) -> None:
     assert result["reason"] == "no_unique_id"
 
 
-async def test_update_uniqueid_exist(
-    hass: HomeAssistant, connect_http, patch_setup_entry
-) -> None:
-    """Test we update entry if uniqueid is already configured."""
+@pytest.mark.usefixtures("connect_http")
+async def test_abort_if_already_configured(hass: HomeAssistant) -> None:
+    """Test we abort and keep the entry if the router is already configured."""
     existing_entry = MockConfigEntry(
         domain=DOMAIN,
         data={**CONFIG_DATA_HTTP, CONF_HOST: "10.10.10.10"},
@@ -369,12 +368,10 @@ async def test_update_uniqueid_exist(
     )
     await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == HOST
-    assert result["data"] == CONFIG_DATA_HTTP
-    assert result["result"].unique_id == ROUTER_MAC_ADDR
-    prev_entry = hass.config_entries.async_get_entry(existing_entry.entry_id)
-    assert not prev_entry
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [existing_entry]
+    assert existing_entry.data[CONF_HOST] == "10.10.10.10"
 
 
 async def test_abort_invalid_unique_id(hass: HomeAssistant, connect_legacy) -> None:

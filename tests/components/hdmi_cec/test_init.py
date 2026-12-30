@@ -28,8 +28,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
-from . import assert_key_press_release
-from .conftest import HDMINetworkCreator
+from . import MockHDMIDevice, assert_key_press_release
+from .conftest import CecEntityCreator, HDMINetworkCreator
 
 
 @pytest.fixture(name="mock_tcp_adapter")
@@ -263,6 +263,29 @@ async def test_service_select_device_entity(
     physical_address = mock_hdmi_network_instance.active_source.call_args.args[0]
     assert isinstance(physical_address, PhysicalAddress)
     assert str(physical_address) == "3.0.0.0"
+
+
+async def test_service_select_device_entity_without_physical_address(
+    hass: HomeAssistant,
+    create_hdmi_network: HDMINetworkCreator,
+    create_cec_entity: CecEntityCreator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the select device service call with an entity without an address."""
+    mock_hdmi_network_instance = await create_hdmi_network()
+    await create_cec_entity(
+        mock_hdmi_network_instance, MockHDMIDevice(logical_address=3)
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        HdmiCecService.SELECT_DEVICE,
+        {"device": "switch.hdmi_3"},
+        blocking=True,
+    )
+
+    mock_hdmi_network_instance.active_source.assert_not_called()
+    assert "Device switch.hdmi_3 has not physical address" in caplog.text
 
 
 async def test_service_select_device_physical_address(

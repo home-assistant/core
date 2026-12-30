@@ -164,6 +164,29 @@
           "manual": "[%key:common::state::manual%]"
         }
       }
+    },
+    "sensor": {
+      "signal_format": {
+        "name": "Audio format"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      }
+    }
+  },
+  "options": {
+    "abort": {
+      "entry_not_loaded": "The options can be changed once the device has been set up."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "displayed_sources": "Displayed sources"
+        },
+        "data_description": {
+          "displayed_sources": "Inputs selected here appear in the source list on this receiver's media players. Unselect an input to hide it."
+        }
+      }
     }
   }
 }

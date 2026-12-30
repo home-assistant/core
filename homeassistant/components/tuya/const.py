@@ -590,6 +590,8 @@ class DeviceCategory(StrEnum):
     """Hejhome whitelabel Fingerbot (undocumented)"""
     ZNRB = "znrb"
     """Pool HeatPump (undocumented)"""
+    ZBJ = "zbj"
+    """Ice maker (undocumented)"""
 
 
 class DPCode(StrEnum):
@@ -638,6 +640,7 @@ class DPCode(StrEnum):
     BRIGHT_VALUE_2 = "bright_value_2"
     BRIGHT_VALUE_3 = "bright_value_3"
     BRIGHT_VALUE_V2 = "bright_value_v2"
+    BRIGHTNESS = "brightness"
     BRIGHTNESS_MAX_1 = "brightness_max_1"
     BRIGHTNESS_MAX_2 = "brightness_max_2"
     BRIGHTNESS_MAX_3 = "brightness_max_3"
@@ -729,6 +732,9 @@ class DPCode(StrEnum):
     DROP_STATE = "drop_state"
     DUSTER_CLOTH = "duster_cloth"
     EC_CURRENT = "ec_current"
+    ECO = "eco"
+    ECO_COOL_TEMP = "eco_cool_temp"
+    ECO_HEAT_TEMP = "eco_heat_temp"
     ECO2 = "eco2"
     EDGE_BRUSH = "edge_brush"
     ELECTRICITY_LEFT = "electricity_left"
@@ -788,6 +794,7 @@ class DPCode(StrEnum):
     GAS_SENSOR_STATUS = "gas_sensor_status"
     GAS_SENSOR_VALUE = "gas_sensor_value"
     HEAT_INDEX = "heat_index"
+    HEATING_DOOR = "heating_door"
     HEIGHT = "height"
     HUMIDIFIER = "humidifier"  # Humidification
     HUMIDITY = "humidity"  # Humidity
@@ -799,6 +806,7 @@ class DPCode(StrEnum):
     HUMIDITY_OUTDOOR_3 = "humidity_outdoor_3"  # Outdoor humidity
     HUMIDITY_SET = "humidity_set"  # Humidity setting
     HUMIDITY_VALUE = "humidity_value"  # Humidity
+    HUMTEMP = "humtemp"
     INLET_TEMP = "inlet_temp"  # Inlet temperature
     INSTALLATION_HEIGHT = "installation_height"
     INVERTER_OUTPUT_POWER = "inverter_output_power"
@@ -822,6 +830,7 @@ class DPCode(StrEnum):
     LIQUID_LEVEL_PERCENT = "liquid_level_percent"
     LIQUID_STATE = "liquid_state"
     LOCK = "lock"  # Lock / Child lock
+    LOWER_TEMP = "lower_temp"
     MACH_OPERATE = "mach_operate"
     MANUAL_CLEAN = "manual_clean"
     MANUAL_FEED = "manual_feed"
@@ -844,6 +853,7 @@ class DPCode(StrEnum):
     OPPOSITE = "opposite"
     ORP_CURRENT = "orp_current"
     OUTLET_TEMP = "outlet_temp"  # Outlet temperature
+    OUTTEMP = "outtemp"
     OUTPUT_POWER_LIMIT = "output_power_limit"
     OXYGEN = "oxygen"  # Oxygen bar
     PAUSE = "pause"
@@ -1043,6 +1053,7 @@ class DPCode(StrEnum):
     TEMP_CORRECTION = "temp_correction"
     TEMP_CURRENT = "temp_current"  # Current temperature in °C
     TEMP_CURRENT_2 = "temp_current_2"
+    TEMP_CURRENT_BEER = "temp_current_beer"
     TEMP_CURRENT_EXTERNAL = (
         "temp_current_external"  # Current external temperature in Celsius
     )
@@ -1062,6 +1073,7 @@ class DPCode(StrEnum):
     TEMP_EFFLUENT = "temp_effluent"  # Current flow temperature
     TEMP_INDOOR = "temp_indoor"  # Indoor temperature in °C
     TEMP_SET = "temp_set"  # Set the temperature in °C
+    TEMP_SET_BEER = "temp_set_beer"
     TEMP_SET_F = "temp_set_f"  # Set the temperature in °F
     TEMP_SETTING_QUICK_C = "temp_setting_quick_c"
     TEMP_UNIT_CONVERT = "temp_unit_convert"  # Temperature unit switching

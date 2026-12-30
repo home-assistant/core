@@ -23,6 +23,7 @@ from .dataset_store import (
     async_get_dataset,
     async_get_preferred_dataset,
 )
+from .llm_api import async_register_llm_api
 from .websocket_api import async_setup as async_setup_ws_api
 
 __all__ = [
@@ -57,6 +58,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         )
     async_setup_ws_api(hass)
+    async_register_llm_api(hass)
     return True
 
 
