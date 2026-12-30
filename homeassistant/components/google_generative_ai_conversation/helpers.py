@@ -67,3 +67,19 @@ def _parse_audio_mime_type(mime_type: str) -> dict[str, int]:
                 bits_per_sample = int(param.upper().split("L", 1)[1])
 
     return {"bits_per_sample": bits_per_sample, "rate": rate}
+
+
+def streaming_wav_header(mime_type: str) -> bytes:
+    """Build a WAV header with unknown RIFF and data lengths for streaming."""
+    # Gemini streams 24 kHz mono PCM, sometimes with an explicit codec or channel count.
+    media_type, *params = mime_type.lower().split(";")
+    if media_type.strip() != "audio/l16" or any(
+        param.strip() not in {"codec=pcm", "rate=24000", "channels=1"}
+        for param in params
+    ):
+        raise HomeAssistantError(f"Unsupported audio MIME type: {mime_type}")
+
+    header = bytearray(convert_to_wav(b"", mime_type))
+    header[4:8] = b"\xff" * 4  # RIFF chunk size
+    header[40:44] = b"\xff" * 4  # data chunk size
+    return bytes(header)

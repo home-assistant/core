@@ -1,6 +1,7 @@
 """Tests for the Google Generative AI Conversation TTS entity."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import AsyncGenerator, Generator
 from http import HTTPStatus
 from io import BytesIO
 from pathlib import Path
@@ -72,25 +73,13 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
 @pytest.fixture
 def mock_genai_client() -> Generator[AsyncMock]:
     """Mock genai_client."""
+    response = _stream_chunk(b"raw-audio-bytes", "audio/L16;rate=24000")
     client = Mock()
     client.aio.models.get = AsyncMock()
-    client.aio.models.generate_content = AsyncMock(
-        return_value=types.GenerateContentResponse(
-            candidates=(
-                types.Candidate(
-                    content=types.Content(
-                        parts=(
-                            types.Part(
-                                inline_data=types.Blob(
-                                    data=b"raw-audio-bytes",
-                                    mime_type="audio/L16;rate=24000",
-                                )
-                            ),
-                        )
-                    )
-                ),
-            )
-        )
+    client.aio.models.generate_content = AsyncMock(return_value=response)
+
+    client.aio.models.generate_content_stream = AsyncMock(
+        side_effect=lambda **kwargs: _stream(response)
     )
     client.voices.list = Mock(return_value=VoiceListResponse(voices=[]))
     with patch(
@@ -165,13 +154,13 @@ def config_fixture() -> dict[str, Any]:
 async def test_tts_service_speak(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
+    mock_genai_client: AsyncMock,
     calls: list[ServiceCall],
     service_data: dict[str, Any],
 ) -> None:
     """Test tts service."""
 
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
-    tts_entity._genai_client.aio.models.generate_content.reset_mock()
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -193,7 +182,7 @@ async def test_tts_service_speak(
         TextToSpeechCommonOption.VOICE, "zephyr"
     )
 
-    tts_entity._genai_client.aio.models.generate_content.assert_called_once_with(
+    generate.assert_awaited_once_with(
         model=TEST_CHAT_MODEL,
         contents="There is a person at the front door.",
         config=types.GenerateContentConfig(
@@ -328,6 +317,7 @@ async def test_tts_voice_library_not_loaded_for_older_model(
 async def test_tts_service_speak_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
+    mock_genai_client: AsyncMock,
     calls: list[ServiceCall],
 ) -> None:
     """Test service call with HTTP response 500."""
@@ -337,9 +327,8 @@ async def test_tts_service_speak_error(
         TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
         TextToSpeechServiceArgument.OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
     }
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
-    tts_entity._genai_client.aio.models.generate_content.reset_mock()
-    tts_entity._genai_client.aio.models.generate_content.side_effect = API_ERROR_500
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
+    generate.side_effect = API_ERROR_500
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -362,7 +351,7 @@ async def test_tts_service_speak_error(
         TextToSpeechCommonOption.VOICE
     )
 
-    tts_entity._genai_client.aio.models.generate_content.assert_called_once_with(
+    generate.assert_awaited_once_with(
         model=TEST_CHAT_MODEL,
         contents="There is a person at the front door.",
         config=types.GenerateContentConfig(
@@ -512,6 +501,205 @@ async def test_tts_audio_formats(
         assert audio.readframes(4) == b"\x00\x00\x01\x00\xff\x7f\x00\x80"
 
 
+def _stream_chunk(data: bytes, mime_type: str) -> types.GenerateContentResponse:
+    """Build a response carrying an audio payload."""
+    return types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    parts=[types.Part.from_bytes(data=data, mime_type=mime_type)]
+                )
+            )
+        ]
+    )
+
+
+async def _stream(
+    *chunks: types.GenerateContentResponse,
+) -> AsyncGenerator[types.GenerateContentResponse]:
+    """Yield the responses for one synthesis request."""
+    for chunk in chunks:
+        yield chunk
+
+
+@pytest.mark.usefixtures("setup")
+async def test_tts_audio_stream(
+    hass: HomeAssistant, mock_genai_client: AsyncMock
+) -> None:
+    """Synthesize each sentence as it arrives instead of buffering the message."""
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
+    mime_type = "audio/l16; rate=24000; channels=1"
+    parts = [
+        types.Part(text="metadata"),
+        types.Part.from_bytes(data=b"\xff\x7f", mime_type=mime_type),
+        types.Part.from_bytes(data=b"\x00\x80", mime_type=mime_type),
+    ]
+    generate.side_effect = [
+        _stream(
+            _stream_chunk(b"\x00\x00", mime_type),
+            _stream_chunk(b"", "audio/wav"),
+            _stream_chunk(b"\x01\x00", mime_type),
+        ),
+        _stream(
+            types.GenerateContentResponse(
+                candidates=[types.Candidate(content=types.Content(parts=parts))]
+            )
+        ),
+    ]
+    rest_of_message = asyncio.Event()
+
+    async def _message() -> AsyncGenerator[str]:
+        yield "First sentence. "
+        yield "Second"
+        await rest_of_message.wait()
+        yield " sentence."
+
+    stream = tts.async_create_stream(
+        hass,
+        "tts.google_ai_tts",
+        options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+    )
+    stream.async_set_message_stream(_message())
+    chunks = stream.async_stream_result()
+
+    try:
+        # The first sentence is spoken while the message is still open.
+        async with asyncio.timeout(1):
+            header = await anext(chunks)
+            first_chunk = await anext(chunks)
+        assert first_chunk == b"\x00\x00"
+    finally:
+        rest_of_message.set()
+
+    audio = header + first_chunk + b"".join([chunk async for chunk in chunks])
+
+    assert [call.kwargs["contents"] for call in generate.call_args_list] == [
+        "First sentence.",
+        "Second sentence.",
+    ]
+    assert header[4:8] == b"\xff\xff\xff\xff"
+    assert header[40:44] == b"\xff\xff\xff\xff"
+    with wave.open(BytesIO(audio), "rb") as wav_reader:
+        assert wav_reader.getnchannels() == 1
+        assert wav_reader.getsampwidth() == 2
+        assert wav_reader.getframerate() == 24000
+        assert wav_reader.readframes(4) == b"\x00\x00\x01\x00\xff\x7f\x00\x80"
+
+
+@pytest.mark.usefixtures("setup")
+@pytest.mark.parametrize("missing", [0, 1], ids=["first", "last"])
+async def test_tts_audio_stream_missing_sentence(
+    hass: HomeAssistant, mock_genai_client: AsyncMock, missing: int
+) -> None:
+    """Stop at the first sentence without audio."""
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
+    replies = [_stream(_stream_chunk(b"\x00\x00", "audio/L16;rate=24000"))]
+    replies.insert(missing, _stream(types.GenerateContentResponse(candidates=[])))
+    generate.side_effect = replies
+
+    stream = tts.async_create_stream(
+        hass,
+        "tts.google_ai_tts",
+        options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+    )
+    stream.async_set_message("First sentence. Second sentence.")
+
+    with pytest.raises(
+        HomeAssistantError, match="No audio was returned for one sentence"
+    ):
+        _ = b"".join([chunk async for chunk in stream.async_stream_result()])
+    assert generate.await_count == missing + 1
+
+
+@pytest.mark.usefixtures("setup")
+async def test_tts_audio_stream_without_message(hass: HomeAssistant) -> None:
+    """Raise when the message has nothing to synthesize."""
+    stream = tts.async_create_stream(
+        hass,
+        "tts.google_ai_tts",
+        options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+    )
+    stream.async_set_message("")
+
+    with pytest.raises(
+        HomeAssistantError, match="No content returned from TTS generation"
+    ):
+        _ = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+
+@pytest.mark.usefixtures("setup")
+@pytest.mark.parametrize(
+    ("chunks", "expected_error"),
+    [
+        pytest.param(
+            [types.GenerateContentResponse(candidates=())],
+            "No audio was returned for one sentence",
+            id="no_candidates",
+        ),
+        pytest.param(
+            [_stream_chunk(b"", "audio/L16;rate=24000")],
+            "No audio was returned for one sentence",
+            id="empty_payload",
+        ),
+        pytest.param(
+            [_stream_chunk(b"RIFF", "audio/wav")],
+            "Unsupported audio MIME type: audio/wav",
+            id="wav_container",
+        ),
+        pytest.param(
+            [_stream_chunk(b"\x00\x00", "audio/mpeg")],
+            "Unsupported audio MIME type: audio/mpeg",
+            id="unsupported_format",
+        ),
+        pytest.param(
+            [_stream_chunk(b"\x00\x00", "audio/LPC")],
+            "Unsupported audio MIME type: audio/LPC",
+            id="compressed_audio",
+        ),
+        pytest.param(
+            [_stream_chunk(b"\x00\x00", "audio/L16; rate=24000; channels=2")],
+            "Unsupported audio MIME type: audio/L16; rate=24000; channels=2",
+            id="stereo",
+        ),
+        pytest.param(
+            [_stream_chunk(b"\x00\x00", "audio/L16;rate=0")],
+            "Unsupported audio MIME type: audio/L16;rate=0",
+            id="invalid_rate",
+        ),
+        pytest.param(
+            [
+                _stream_chunk(b"\x00\x00", "audio/L16;rate=24000"),
+                _stream_chunk(b"\x01\x00", "audio/L16;rate=48000"),
+            ],
+            (
+                "Audio format changed mid-stream: "
+                "audio/L16;rate=24000 -> audio/L16;rate=48000"
+            ),
+            id="format_changed",
+        ),
+    ],
+)
+async def test_tts_audio_stream_errors(
+    hass: HomeAssistant,
+    mock_genai_client: AsyncMock,
+    chunks: list[types.GenerateContentResponse],
+    expected_error: str,
+) -> None:
+    """Raise when the stream has no usable audio."""
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
+    generate.side_effect = [_stream(*chunks)]
+
+    stream = tts.async_create_stream(
+        hass,
+        "tts.google_ai_tts",
+        options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+    )
+    stream.async_set_message("Hello")
+
+    with pytest.raises(HomeAssistantError, match=expected_error):
+        _ = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
     ("model", "expected_options"),
@@ -643,12 +831,10 @@ async def test_tts_default_model(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     calls: list[ServiceCall],
-    mock_generate_content: AsyncMock,
+    mock_genai_transport: AsyncMock,
 ) -> None:
     """Test the recommended model is used when the subentry sets none."""
-    mock_generate_content.return_value = types.GenerateContentResponse.model_validate(
-        _audio_response("audio/L16;rate=24000")
-    )
+    mock_genai_transport.return_value = [_audio_response("audio/L16;rate=24000")]
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -669,10 +855,9 @@ async def test_tts_default_model(
         == HTTPStatus.OK
     )
 
-    mock_generate_content.assert_called_once()
-    assert (
-        mock_generate_content.call_args.kwargs["model"] == "models/gemini-3.8-flash-tts"
-    )
+    mock_genai_transport.assert_awaited_once()
+    request = mock_genai_transport.call_args.kwargs["http_request"]
+    assert "models/gemini-3.8-flash-tts:streamGenerateContent" in request.url
 
 
 async def test_tts_list_voices(
