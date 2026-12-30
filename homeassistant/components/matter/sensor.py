@@ -2697,7 +2697,6 @@ DISCOVERY_SCHEMAS = [
         featuremap_contains=clusters.CommodityTariff.Bitmaps.Feature.kAuxiliaryLoad,
         allow_none_value=True,
     ),
-    # CommodityTariff cluster sensors
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
         entity_description=MatterSensorEntityDescription(
