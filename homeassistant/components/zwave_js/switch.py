@@ -1,5 +1,6 @@
 """Representation of Z-Wave switches."""
 
+from dataclasses import dataclass
 from typing import Any, cast, override
 
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
@@ -36,7 +37,13 @@ from .const import (
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
-from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo, ZWaveNodeBaseEntity
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+    ZWaveNodeBaseEntity,
+)
 from .models import (
     ValueType,
     ZWaveDiscoverySchema,
@@ -45,6 +52,11 @@ from .models import (
 )
 
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveSwitchEntityDescription(SwitchEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave switch entity."""
 
 
 async def async_setup_entry(
@@ -134,7 +146,6 @@ class ZWaveIndicatorSwitch(ZWaveSwitch):
         """Initialize the switch."""
         super().__init__(config_entry, driver, info)
         self._target_value = self.info.primary_value
-        self._attr_name = self.generate_name(include_value_name=True)
 
 
 class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
@@ -151,9 +162,6 @@ class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
         self._state: bool | None = None
 
         self._update_state()
-
-        # Entity class attributes
-        self._attr_name = self.generate_name(include_value_name=True)
 
     @callback
     @override
@@ -198,22 +206,6 @@ class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
 
 class ZWaveConfigParameterSwitch(ZWaveSwitch):
     """Representation of a Z-Wave config parameter switch."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveConfigParameterSwitch entity."""
-        super().__init__(config_entry, driver, info)
-
-        property_key_name = self.info.primary_value.property_key_name
-        # Entity class attributes
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[property_key_name] if property_key_name else None,
-        )
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -337,10 +329,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             readable=True,
             writeable=True,
         ),
-        entity_description=SwitchEntityDescription(
+        entity_description=ZWaveSwitchEntityDescription(
             key="indicator",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveIndicatorSwitch,
     ),
@@ -352,8 +345,9 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={SIGNALING_STATE_PROPERTY},
             type={ValueType.NUMBER},
         ),
-        entity_description=SwitchEntityDescription(
+        entity_description=ZWaveSwitchEntityDescription(
             key="barrier_event_signaling_state",
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBarrierEventSignalingSwitch,
     ),
@@ -362,10 +356,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         platform=Platform.SWITCH,
         primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
         primary_value_filter=_is_boolean_config_parameter,
-        entity_description=SwitchEntityDescription(
+        entity_description=ZWaveSwitchEntityDescription(
             key="config_parameter",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.PROPERTY,
         ),
         entity_class=ZWaveConfigParameterSwitch,
     ),
