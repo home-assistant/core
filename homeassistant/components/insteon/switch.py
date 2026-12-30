@@ -3,6 +3,7 @@
 from typing import Any, override
 
 from pyinsteon import devices
+from pyinsteon.config import LED_OFF
 from pyinsteon.managers.scene_manager import async_load_scene_states
 from pyinsteon.managers.scene_state_manager import SCENE_ADDED, InsteonScene
 
@@ -16,8 +17,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN, SIGNAL_ADD_ENTITIES
-from .entity import InsteonEntity
-from .utils import async_add_insteon_devices, async_add_insteon_entities
+from .entity import InsteonEntity, InsteonPropertyEntity
+from .utils import (
+    async_add_insteon_devices,
+    async_add_insteon_entities,
+    async_add_insteon_property_entities,
+)
 
 
 async def async_setup_entry(
@@ -46,6 +51,7 @@ async def async_setup_entry(
         InsteonSwitchEntity,
         async_add_entities,
     )
+    async_add_insteon_property_entities(hass, InsteonLedSwitch, async_add_entities)
 
     scenes = await async_load_scene_states(hass.config.config_dir)
     async_add_entities(InsteonSceneEntity(scene) for scene in scenes)
@@ -83,6 +89,35 @@ class InsteonSwitchEntity(InsteonEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn switch off."""
         await self._insteon_device.async_off(group=self._insteon_device_group.group)
+
+
+class InsteonLedSwitch(InsteonPropertyEntity, SwitchEntity):
+    """A Class for the LED of an Insteon device.
+
+    The device has an LED off flag. The switch is on when the LED is lit.
+    """
+
+    property_name = LED_OFF
+    property_group = 0
+    _attr_translation_key = "led"
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return the boolean response if the LED is lit."""
+        if self._prop.value is None:
+            return None
+        return not self._prop.value
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the LED on."""
+        await self._async_write(False)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the LED off."""
+        await self._async_write(True)
 
 
 def _scene_unique_id(scene: InsteonScene) -> str:
