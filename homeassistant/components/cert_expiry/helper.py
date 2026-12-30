@@ -8,7 +8,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
-from homeassistant.util.ssl import get_default_context
+from homeassistant.util.ssl import client_context
 
 from .const import TIMEOUT
 from .errors import (
@@ -32,7 +32,7 @@ async def async_get_cert(
             asyncio.Protocol,
             host,
             port,
-            ssl=get_default_context(),
+            ssl=client_context(),
             happy_eyeballs_delay=0.25,
             server_hostname=host,
         )
@@ -65,7 +65,7 @@ async def get_cert_expiry_timestamp(
     except ssl.CertificateError as err:
         raise ValidationFailure(err.verify_message) from err
     except ssl.SSLError as err:
-        raise ValidationFailure(err.args[0]) from err
+        raise ValidationFailure(err.strerror or err.args[0]) from err
     except OSError as err:
         raise ConnectionFailed(
             f"Connection failed with server: {hostname}:{port}"

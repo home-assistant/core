@@ -47,7 +47,23 @@ async def test_async_setup_entry(hass: HomeAssistant) -> None:
     assert state.attributes.get("is_valid")
 
 
-async def test_async_setup_entry_bad_cert(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(ssl.SSLError("some error"), "some error", id="message-only"),
+        pytest.param(
+            ssl.SSLError(
+                1,
+                "[SSL: TLSV1_ALERT_NO_APPLICATION_PROTOCOL] tlsv1 alert no application protocol",
+            ),
+            "[SSL: TLSV1_ALERT_NO_APPLICATION_PROTOCOL] tlsv1 alert no application protocol",
+            id="alpn-error",
+        ),
+    ],
+)
+async def test_async_setup_entry_bad_cert(
+    hass: HomeAssistant, exception: ssl.SSLError, error: str
+) -> None:
     """Test async_setup_entry with a bad/expired cert."""
     assert hass.state is CoreState.running
 
@@ -59,7 +75,7 @@ async def test_async_setup_entry_bad_cert(hass: HomeAssistant) -> None:
 
     with patch(
         "homeassistant.components.cert_expiry.helper.async_get_cert",
-        side_effect=ssl.SSLError("some error"),
+        side_effect=exception,
     ):
         entry.add_to_hass(hass)
         assert await hass.config_entries.async_setup(entry.entry_id)
@@ -68,7 +84,7 @@ async def test_async_setup_entry_bad_cert(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.example_com_cert_expiry")
     assert state is not None
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes.get("error") == "some error"
+    assert state.attributes.get("error") == error
     assert not state.attributes.get("is_valid")
 
 
