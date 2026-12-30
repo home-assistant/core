@@ -925,11 +925,16 @@ async def test_known_container_with_inspect_error(
     # Both fixture endpoints share stack IDs, which logs duplicates at setup
     caplog.clear()
 
-    for side_effect, expected in (
-        (_http_error(500), dict.fromkeys(before, STATE_UNAVAILABLE)),
-        (None, before),
+    containers = mock_portainer_client.get_containers.return_value
+    for side_effect, container_state, expected in (
+        (_http_error(500), "paused", dict.fromkeys(before, STATE_UNAVAILABLE)),
+        (None, "running", before),
     ):
         mock_portainer_client.inspect_container.side_effect = side_effect
+        mock_portainer_client.get_containers.return_value = [
+            dataclasses.replace(container, state=container_state)
+            for container in containers
+        ]
         freezer.tick(DEFAULT_SCAN_INTERVAL)
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -938,7 +943,7 @@ async def test_known_container_with_inspect_error(
             assert (state := hass.states.get(entity_id))
             assert state.state == expected_state, entity_id
         assert (state := hass.states.get("sensor.practical_morse_state"))
-        assert state.state == "running"
+        assert state.state == container_state
     assert "does not generate unique IDs" not in caplog.text
 
 
