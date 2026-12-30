@@ -2,6 +2,7 @@
 
 import asyncio
 from asyncio import Task
+from contextlib import suppress
 import json
 import logging
 from typing import override
@@ -215,7 +216,9 @@ class SerialSensor(SensorEntity):
             finally:
                 if writer is not None:
                     writer.close()
-                    await writer.wait_closed()
+                    # Raises the error that closed the connection, if any
+                    with suppress(OSError, SerialException):
+                        await writer.wait_closed()
 
     async def _handle_error(self):
         """Handle error for serial connection."""
