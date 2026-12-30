@@ -269,10 +269,16 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
         self, entry: SamsungTVConfigEntry, data_updates: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Update the entry, reload it and finish the flow."""
-        result = self.async_update_and_abort(entry, data_updates=data_updates)
-        # The update listener ignores token updates and is not called when the
-        # data is unchanged. A reload cancels the one the listener may schedule.
-        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        data = {**entry.data, **data_updates}
+        # The update listener only reloads for changes other than a new token
+        listener_reloads = (
+            entry.update_listeners
+            and data != entry.data
+            and data.get(CONF_TOKEN) == entry.data.get(CONF_TOKEN)
+        )
+        result = self.async_update_and_abort(entry, data=data)
+        if not listener_reloads:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return result
 
     @override

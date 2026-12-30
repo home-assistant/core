@@ -1,5 +1,6 @@
 """Tests for the Samsung TV Integration."""
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -26,7 +27,14 @@ from homeassistant.components.samsungtv.const import (
     UPNP_SVC_RENDERING_CONTROL,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_MAC, CONF_MODEL, CONF_PIN, CONF_TOKEN
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_MAC,
+    CONF_MODEL,
+    CONF_PIN,
+    CONF_TOKEN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
@@ -202,6 +210,46 @@ async def test_reconfigure_loaded_entry(
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "reconfigure_successful"
         assert entry.data[CONF_HOST] == "10.20.43.21"
+        await _assert_single_reload(hass, freezer, mock_reload, entry)
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_reconfigure_loaded_entry_slow_unload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the entry is reloaded once when unloading outlasts the cooldown."""
+    entry = await setup_samsungtv_entry(hass, ENTRYDATA_WEBSOCKET)
+    assert entry.state is ConfigEntryState.LOADED
+
+    unload_event = asyncio.Event()
+
+    unload_platforms = hass.config_entries.async_unload_platforms_or_raise
+
+    async def _slow_unload_platforms(
+        entry: ConfigEntry, platforms: list[Platform]
+    ) -> None:
+        await unload_event.wait()
+        await unload_platforms(entry, platforms)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with (
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms_or_raise",
+            _slow_unload_platforms,
+        ),
+        patch.object(
+            hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+        ) as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "new-host"}
+        )
+        assert result["reason"] == "reconfigure_successful"
+
+        freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+        async_fire_time_changed(hass)
+        unload_event.set()
         await _assert_single_reload(hass, freezer, mock_reload, entry)
 
 
