@@ -176,6 +176,8 @@ class SignalNotificationService(BaseNotificationService):
 
         for url in urls:
             try:
+                # Moves to the URL download helper
+                # pylint: disable-next=home-assistant-allowlist-direct-check
                 if not hass.config.is_allowed_external_url(url):
                     _LOGGER.error("URL '%s' not in allow list", url)
                     continue
