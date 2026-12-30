@@ -14,7 +14,7 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.components.wmspro.const import DOMAIN
-from homeassistant.components.wmspro.light import SCAN_INTERVAL
+from homeassistant.components.wmspro.coordinator import SCAN_INTERVAL
 from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -80,7 +80,9 @@ async def test_light_update(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert len(mock_hub_status.mock_calls) == before_status + 2
+    assert len(mock_hub_status.mock_calls) == before_status + len(
+        mock_hub_configuration.destinations
+    )
 
 
 @pytest.mark.parametrize(

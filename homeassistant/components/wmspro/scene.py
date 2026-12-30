@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WebControlProConfigEntry
 from .const import ATTRIBUTION, DOMAIN, MANUFACTURER
+from .coordinator import WebControlProCoordinator
 
 
 async def async_setup_entry(
@@ -20,11 +21,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the WMS based scenes from a config entry."""
-    hub = config_entry.runtime_data
+    coordinator = config_entry.runtime_data
 
     async_add_entities(
-        WebControlProScene(hass, config_entry.entry_id, scene)
-        for scene in hub.scenes.values()
+        WebControlProScene(hass, coordinator, scene)
+        for scene in coordinator.hub.scenes.values()
     )
 
 
@@ -35,13 +36,17 @@ class WebControlProScene(Scene):
     _attr_has_entity_name = True
 
     def __init__(
-        self, hass: HomeAssistant, config_entry_id: str, scene: WMS_Scene
+        self,
+        hass: HomeAssistant,
+        coordinator: WebControlProCoordinator,
+        scene: WMS_Scene,
     ) -> None:
         """Initialize the entity with the configured scene."""
         super().__init__()
 
         # Scene information
         self._scene = scene
+        self._coordinator = coordinator
         self._attr_name = scene.name
         self._attr_unique_id = str(scene.id)
 
@@ -57,7 +62,9 @@ class WebControlProScene(Scene):
             serial_number=room_id_str,
             suggested_area=room_name,
             via_device_id=dr.async_get_device_id_by_identifier(
-                hass, (DOMAIN, config_entry_id), config_entry_id=config_entry_id
+                hass,
+                (DOMAIN, coordinator.config_entry.entry_id),
+                config_entry_id=coordinator.config_entry.entry_id,
             ),
             configuration_url=f"http://{scene.host}/control",
         )
@@ -66,3 +73,11 @@ class WebControlProScene(Scene):
     async def async_activate(self, **kwargs: Any) -> None:
         """Activate scene. Try to get entities into requested state."""
         await self._scene()
+        self._coordinator.async_schedule_destination_refresh(
+            (
+                dest
+                for dest in self._coordinator.hub.dests.values()
+                if dest.room == self._scene.room
+            ),
+            max_reads=1,
+        )

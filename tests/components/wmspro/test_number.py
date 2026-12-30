@@ -6,13 +6,15 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
+from wmspro.const import WMS_WebControl_pro_API_actionDescription as ACTION_DESC
+from wmspro.destination import Action
 
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.components.wmspro.number import SCAN_INTERVAL
+from homeassistant.components.wmspro.coordinator import SCAN_INTERVAL
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 
@@ -59,7 +61,9 @@ async def test_number_update(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert len(mock_hub_status.mock_calls) == before_status + 28
+    assert len(mock_hub_status.mock_calls) == before_status + len(
+        mock_hub_configuration.destinations
+    )
 
 
 @pytest.mark.parametrize(
@@ -224,3 +228,111 @@ async def test_number_update_handles_zero_value(
     )
     assert entity is not None
     assert float(entity.state) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("rotation", "entity_id", "expected_value"),
+    [
+        (-100, "number.zonwering_begane_grond_keuken_alle_minimum_rotation", -100),
+        (100, "number.zonwering_begane_grond_keuken_alle_maximum_rotation", 100),
+    ],
+)
+@pytest.mark.parametrize(
+    ("mock_hub_configuration", "mock_hub_status"),
+    [("config_prod_slat_rotate.json", "status_prod_slat_rotate.json")],
+    indirect=True,
+)
+async def test_number_range_learning_is_persisted(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hub_ping: AsyncMock,
+    mock_hub_configuration: AsyncMock,
+    mock_hub_status: AsyncMock,
+    rotation: int,
+    entity_id: str,
+    expected_value: int,
+) -> None:
+    """Test that observed rotation expands and persists the learned range."""
+    assert await setup_config_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    dest = coordinator.hub.dests[413716]
+    action = dest.action(ACTION_DESC.SlatRotate)
+    action["rotation"] = rotation
+
+    coordinator.async_update_listeners()
+    entity = hass.states.get(entity_id)
+    assert entity is not None
+    assert float(entity.state) == expected_value
+
+    await coordinator.async_refresh_destination(dest)
+    assert await unload_config_entry(hass, mock_config_entry)
+    assert await setup_config_entry(hass, mock_config_entry)
+
+    entity = hass.states.get(entity_id)
+    assert entity is not None
+    assert float(entity.state) == expected_value
+
+
+@pytest.mark.parametrize(
+    ("mock_hub_configuration", "mock_hub_status"),
+    [("config_prod_slat_rotate.json", "status_prod_slat_rotate.json")],
+    indirect=True,
+)
+async def test_number_range_learning_does_not_rewrite_unchanged_values(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hub_ping: AsyncMock,
+    mock_hub_configuration: AsyncMock,
+    mock_hub_status: AsyncMock,
+) -> None:
+    """Test that repeated notifications do not dirty unchanged range overrides."""
+    assert await setup_config_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    dest = coordinator.hub.dests[413716]
+    action = dest.action(ACTION_DESC.SlatRotate)
+    action["rotation"] = -100
+
+    with patch.object(
+        Action,
+        "__setitem__",
+        side_effect=Action.__setitem__,
+        autospec=True,
+    ) as action_setitem:
+        coordinator.async_update_listeners()
+        first_write_count = action_setitem.call_count
+        coordinator.async_update_listeners()
+
+    assert first_write_count == 1
+    assert action_setitem.call_count == first_write_count
+
+
+@pytest.mark.parametrize("rotation", [-75, 75])
+@pytest.mark.parametrize(
+    ("mock_hub_configuration", "mock_hub_status"),
+    [("config_prod_slat_rotate.json", "status_prod_slat_rotate.json")],
+    indirect=True,
+)
+async def test_number_range_learning_does_not_persist_fallback(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hub_ping: AsyncMock,
+    mock_hub_configuration: AsyncMock,
+    mock_hub_status: AsyncMock,
+    rotation: int,
+) -> None:
+    """Test that observations matching fallback bounds are not persisted."""
+    assert await setup_config_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    dest = coordinator.hub.dests[413716]
+    action = dest.action(ACTION_DESC.SlatRotate)
+    action["rotation"] = rotation
+
+    with patch.object(
+        Action,
+        "__setitem__",
+        side_effect=Action.__setitem__,
+        autospec=True,
+    ) as action_setitem:
+        coordinator.async_update_listeners()
+
+    action_setitem.assert_not_called()

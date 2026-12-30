@@ -7,21 +7,26 @@ from wmspro.destination import Destination
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTRIBUTION, DOMAIN, MANUFACTURER
+from .coordinator import WebControlProCoordinator
 
 
-class WebControlProGenericEntity(Entity):
+class WebControlProGenericEntity(CoordinatorEntity[WebControlProCoordinator]):
     """Foundation of all WMS based entities."""
 
     _attr_attribution = ATTRIBUTION
     _attr_has_entity_name = True
 
     def __init__(
-        self, hass: HomeAssistant, config_entry_id: str, dest: Destination
+        self,
+        hass: HomeAssistant,
+        coordinator: WebControlProCoordinator,
+        dest: Destination,
     ) -> None:
         """Initialize the entity with destination channel."""
+        super().__init__(coordinator)
         dest_id_str = str(dest.id)
         self._dest = dest
         self._attr_unique_id = dest_id_str
@@ -35,17 +40,15 @@ class WebControlProGenericEntity(Entity):
             serial_number=dest_id_str,
             suggested_area=dest.room.name,
             via_device_id=dr.async_get_device_id_by_identifier(
-                hass, (DOMAIN, config_entry_id), config_entry_id=config_entry_id
+                hass,
+                (DOMAIN, coordinator.config_entry.entry_id),
+                config_entry_id=coordinator.config_entry.entry_id,
             ),
             configuration_url=f"http://{dest.host}/control",
         )
-
-    async def async_update(self) -> None:
-        """Update the entity."""
-        await self._dest.refresh()
 
     @property
     @override
     def available(self) -> bool:
         """Return if entity is available."""
-        return self._dest.available
+        return super().available and self.coordinator.destination_available(self._dest)

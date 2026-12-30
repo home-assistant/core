@@ -14,7 +14,7 @@ from homeassistant.components.cover import (
     CoverServiceArgument,
 )
 from homeassistant.components.wmspro.const import DOMAIN
-from homeassistant.components.wmspro.cover import SCAN_INTERVAL
+from homeassistant.components.wmspro.coordinator import SCAN_INTERVAL
 from homeassistant.const import STATE_CLOSED, STATE_OPEN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -81,7 +81,9 @@ async def test_cover_update(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert len(mock_hub_status.mock_calls) == before_status + 1
+    assert len(mock_hub_status.mock_calls) == before_status + len(
+        mock_hub_configuration.destinations
+    )
 
 
 @pytest.mark.parametrize(
