@@ -1,6 +1,7 @@
 """Config flow to configure Xiaomi Miio."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 import logging
 from re import search
@@ -139,6 +140,7 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
         self.cloud_devices: dict[str, dict[str, Any]] = {}
         self._qr_session: ClientSession | None = None
         self._qr_code: QrCode | None = None
+        self._removed = False
         self._qr_task: asyncio.Task[Account] | None = None
 
     @staticmethod
@@ -166,7 +168,7 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
         """Dialog that informs the user that reauth is required."""
         if user_input is not None:
             # The subdevices of gateways need the account credentials themselves
-            if self._get_reauth_entry().data.get(CONF_FLOW_TYPE) == CONF_GATEWAY:
+            if self._get_reauth_entry().data[CONF_FLOW_TYPE] == CONF_GATEWAY:
                 return await self.async_step_cloud()
             return await self.async_step_login_method()
         return self.async_show_form(step_id="reauth_confirm")
@@ -207,7 +209,7 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                     {"title_placeholders": {"name": f"Gateway {self.host}"}}
                 )
 
-                return await self.async_step_login_method()
+                return await self.async_step_cloud()
 
         for device_model in MODELS_ALL_DEVICES:
             if name.startswith(device_model.replace(".", "-")):
@@ -241,34 +243,24 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
     @override
     def async_remove(self) -> None:
         """Stop waiting for the QR code login when the flow ends."""
+        self._removed = True
         self._stop_qr_login()
 
     @callback
     def _stop_qr_login(self) -> None:
-        """Release the QR code login."""
+        """Forget the QR code, as it works only once."""
         if self._qr_task is not None:
             self._qr_task.cancel()
             self._qr_task = None
-        if self._qr_session is not None:
-            self._qr_session.detach()
-            self._qr_session = None
         self._qr_code = None
 
-    async def _async_start_qr_login(self) -> None:
-        """Request a QR code and start waiting for its approval."""
-        self._stop_qr_login()
-        self._qr_session = async_create_clientsession(self.hass, auto_cleanup=False)
-        login = QrLogin(self._qr_session)
-        self._qr_code = await login.get_code()
-        self._qr_task = self.hass.async_create_background_task(
-            login.wait(), "xiaomi_miio QR code login"
-        )
+    async def _async_get_qr_devices(
+        self, session: ClientSession, account: Account
+    ) -> list[dict[str, Any]]:
+        """Return the devices of the account that can be set up with their token.
 
-    async def _async_get_qr_devices(self) -> list[dict[str, Any]]:
-        """Return the supported devices of the account that approved the QR code."""
-        assert self._qr_task is not None
-        assert self._qr_session is not None
-        account = await self._qr_task
+        Gateways are left out: they need the credentials for their subdevices.
+        """
         return [
             {
                 "name": device.name,
@@ -277,26 +269,37 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                 "mac": device.mac,
                 "token": device.token,
             }
-            for device in await get_devices(self._qr_session, account)
+            for device in await get_devices(session, account)
             if device.host
             and device.mac
             and device.token
             and not device.parent_id
-            and device.model.startswith(tuple(MODELS_ALL))
+            and device.model.startswith(tuple(MODELS_ALL_DEVICES))
         ]
+
+    def _is_known_device(self, device: dict[str, Any]) -> bool:
+        """Return if this is the device that was discovered or is reauthenticated."""
+        if self.mac is not None:
+            return format_mac(device["mac"]) == format_mac(self.mac)
+        return bool(device["localip"] == self.host)
 
     async def async_step_qr(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Log in with a QR code approved in the Xiaomi Home app."""
         errors: dict[str, str] = {}
-        if user_input is not None and self._qr_task is not None:
-            await asyncio.wait({self._qr_task}, timeout=QR_APPROVAL_TIMEOUT)
-            if not self._qr_task.done():
+        if user_input is not None and self._qr_task and self._qr_session:
+            task = self._qr_task
+            await asyncio.wait({task}, timeout=QR_APPROVAL_TIMEOUT)
+            if self._removed:
+                return self.async_abort(reason="unknown")
+            if not task.done():
                 errors["base"] = "qr_not_approved"
             else:
                 try:
-                    devices = await self._async_get_qr_devices()
+                    devices = await self._async_get_qr_devices(
+                        self._qr_session, task.result()
+                    )
                 except QrExpired:
                     errors["base"] = "qr_expired"
                 except CannotConnect:
@@ -307,27 +310,35 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                     _LOGGER.exception("Unexpected exception in QR code login")
                     return self.async_abort(reason="unknown")
                 else:
-                    if devices:
-                        self._stop_qr_login()
-                        return await self._async_pick_cloud_device(devices)
-                    errors["base"] = "cloud_no_devices"
-                # A code works only once
+                    if not devices:
+                        errors["base"] = "cloud_no_devices"
+                    elif self.host is not None:
+                        devices = [d for d in devices if self._is_known_device(d)]
+                        if not devices:
+                            errors["base"] = "qr_device_not_found"
                 self._stop_qr_login()
+                if not errors:
+                    return await self._async_set_up_qr_device(devices)
 
         if self._qr_code is None:
+            self._qr_session = async_create_clientsession(self.hass)
+            login = QrLogin(self._qr_session)
             try:
-                await self._async_start_qr_login()
+                code = await login.get_code()
             except XiaomiCloudError:
-                errors["base"] = "cannot_connect"
-
-        if self._qr_code is None:
-            return self.async_show_form(step_id="qr_unavailable", errors=errors)
+                return await self.async_step_qr_unavailable()
+            if self._removed:
+                return self.async_abort(reason="unknown")
+            self._qr_code = code
+            self._qr_task = self.hass.async_create_background_task(
+                login.wait(), "xiaomi_miio QR code login"
+            )
 
         return self.async_show_form(
             step_id="qr",
             data_schema=probatio.Schema(
                 {
-                    probatio.Optional("QR"): selector.QrCodeSelector(
+                    probatio.Optional("qr_code"): selector.QrCodeSelector(
                         config=selector.QrCodeSelectorConfig(
                             data=self._qr_code.content,
                             scale=5,
@@ -343,8 +354,29 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
     async def async_step_qr_unavailable(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Request a QR code again."""
-        return await self.async_step_qr()
+        """Tell that there is no QR code; submitting requests one again."""
+        if user_input is not None:
+            return await self.async_step_qr()
+        return self.async_show_form(
+            step_id="qr_unavailable", errors={"base": "cannot_connect"}
+        )
+
+    async def _async_set_up_qr_device(
+        self, devices: list[dict[str, Any]]
+    ) -> ConfigFlowResult:
+        """Set up the only device, or let the user select one."""
+        if len(devices) == 1:
+            self.extract_cloud_info(devices[0])
+            return await self.async_step_connect()
+
+        names = Counter((device["name"], device["model"]) for device in devices)
+        self.cloud_devices = {}
+        for device in devices:
+            list_name = f"{device['name']} - {device['model']}"
+            if names[device["name"], device["model"]] > 1:
+                list_name = f"{list_name} ({device['mac']})"
+            self.cloud_devices[list_name] = device
+        return await self.async_step_select()
 
     def extract_cloud_info(self, cloud_device_info: dict[str, Any]) -> None:
         """Extract the cloud info."""
@@ -417,11 +449,30 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                     description_placeholders=CLOUD_STEP_PLACEHOLDERS,
                 )
 
+            self.cloud_devices = {}
+            for device in devices_raw:
+                if not device.get("parent_id"):
+                    name = device["name"]
+                    model = device["model"]
+                    list_name = f"{name} - {model}"
+                    self.cloud_devices[list_name] = device
+
             self.cloud_username = cloud_username
             self.cloud_password = cloud_password
             self.cloud_country = cloud_country
 
-            return await self._async_pick_cloud_device(devices_raw)
+            if self.host is not None:
+                for device in self.cloud_devices.values():
+                    cloud_host = device.get("localip")
+                    if cloud_host == self.host:
+                        self.extract_cloud_info(device)
+                        return await self.async_step_connect()
+
+            if len(self.cloud_devices) == 1:
+                self.extract_cloud_info(list(self.cloud_devices.values())[0])
+                return await self.async_step_connect()
+
+            return await self.async_step_select()
 
         return self.async_show_form(
             step_id="cloud",
@@ -429,31 +480,6 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
             errors=errors,
             description_placeholders=CLOUD_STEP_PLACEHOLDERS,
         )
-
-    async def _async_pick_cloud_device(
-        self, devices_raw: list[dict[str, Any]]
-    ) -> ConfigFlowResult:
-        """Set up the known or only device, or let the user select one."""
-        self.cloud_devices = {}
-        for device in devices_raw:
-            if not device.get("parent_id"):
-                name = device["name"]
-                model = device["model"]
-                list_name = f"{name} - {model}"
-                self.cloud_devices[list_name] = device
-
-        if self.host is not None:
-            for device in self.cloud_devices.values():
-                cloud_host = device.get("localip")
-                if cloud_host == self.host:
-                    self.extract_cloud_info(device)
-                    return await self.async_step_connect()
-
-        if len(self.cloud_devices) == 1:
-            self.extract_cloud_info(list(self.cloud_devices.values())[0])
-            return await self.async_step_connect()
-
-        return await self.async_step_select()
 
     async def async_step_select(
         self, user_input: dict[str, Any] | None = None

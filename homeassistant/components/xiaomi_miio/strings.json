@@ -12,6 +12,7 @@
       "cloud_credentials_incomplete": "Credentials incomplete, please fill in username, password and server region",
       "cloud_login_error": "Could not log in to Xiaomi Home, check the credentials.",
       "cloud_no_devices": "No devices found in this Xiaomi Home account.",
+      "qr_device_not_found": "The device was not found in this account. Scan the new QR code with the Xiaomi Home account that the device belongs to.",
       "qr_expired": "The QR code expired. Scan the new one.",
       "qr_login_error": "Xiaomi did not complete the login. Scan the new QR code.",
       "qr_not_approved": "The login has not been approved yet. Scan the QR code and approve the login, then submit again.",
@@ -51,6 +52,9 @@
         "description": "You will need the 32 character API token, see {retrieving_token_url} for instructions. Please note that this API token is different from the key used by the Xiaomi Aqara integration."
       },
       "qr": {
+        "data": {
+          "qr_code": "QR code"
+        },
         "description": "Scan the QR code with the Xiaomi Home app and approve the login, or [log in on the Xiaomi website]({login_url}). Then submit this form.",
         "title": "Log in with a QR code"
       },
