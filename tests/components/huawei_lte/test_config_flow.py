@@ -691,7 +691,7 @@ async def test_reauth(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_PASSWORD] == FIXTURE_USER_INPUT[CONF_PASSWORD]
+    assert entry.data == {**FIXTURE_USER_INPUT, CONF_MAC: []}
 
 
 async def test_reauth_wrong_password(
@@ -711,7 +711,7 @@ async def test_reauth_wrong_password(
         text=f"<error><code>{LoginErrorEnum.PASSWORD_WRONG}</code><message/></error>",
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input
+        result["flow_id"], {**user_input, CONF_PASSWORD: "wrong-password"}
     )
 
     assert result["type"] is FlowResultType.FORM
