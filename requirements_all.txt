@@ -1516,7 +1516,7 @@ jellyfin-apiclient-python==1.21.0
 jsonpath-python==1.1.6
 
 # homeassistant.components.justnimbus
-justnimbus==0.7.4
+justnimbus==0.8.0
 
 # homeassistant.components.kaco_modbus
 kaco-modbus==2.0.0
