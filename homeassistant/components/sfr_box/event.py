@@ -62,42 +62,46 @@ class SFRBoxEvent(SFRCoordinatorEntity[VoipCallHistoryList], EventEntity):
     ) -> None:
         """Initialize the event entity."""
         super().__init__(coordinator, description, system_info)
-        self._previous_calls: set[str] = set()
+        self._previous_calls: set[str] | None = None
 
     @override
     async def async_added_to_hass(self) -> None:
         """Handle entity added to Home Assistant."""
         await super().async_added_to_hass()
         # Initialize with current calls to avoid firing events on first load
-        if (calls := self.coordinator.data.calls) is not None:
-            self._previous_calls = {self._call_id(call) for call in calls}
+        if self.coordinator.last_update_success:
+            self._previous_calls = self._get_call_ids()
 
     @override
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle coordinator update - fire events for new calls."""
+        # Triggers ignore changes from unavailable, so recover before triggering
+        super()._handle_coordinator_update()
 
-        if (current_calls := self.coordinator.data.calls) is None or not current_calls:
+        if self._previous_calls is None:
+            # The first load failed, these calls are not new
+            self._previous_calls = self._get_call_ids()
             return
 
-        current_call_ids = {self._call_id(call) for call in current_calls}
-
-        # Find new calls
-        new_call_ids = current_call_ids - self._previous_calls
-
-        # Fire events for each new call
-        for call in current_calls:
-            call_id = self._call_id(call)
-            if call_id in new_call_ids:
+        if calls := self.coordinator.data.calls:
+            new_calls = [
+                call
+                for call in calls
+                if self._call_id(call) not in self._previous_calls
+            ]
+            for call in sorted(new_calls, key=lambda call: call.date):
                 self._trigger_event(
                     self._get_event_type(call),
                     event_attributes=self._call_to_attributes(call),
                 )
+                # Write each event, otherwise only the last one is recorded
+                self.async_write_ha_state()
+            self._previous_calls = self._get_call_ids()
 
-        # Update previous calls for next update
-        self._previous_calls = current_call_ids
-        # Write state to update timestamp
-        self.async_write_ha_state()
+    def _get_call_ids(self) -> set[str]:
+        """Get the identifiers of the current calls."""
+        return {self._call_id(call) for call in self.coordinator.data.calls or []}
 
     @staticmethod
     def _call_id(call: VoipCallHistoryCall) -> str:

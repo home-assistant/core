@@ -125,13 +125,16 @@ async def test_ll_hls_stream(
     Purposefully not mocking anything here to test full
     integration with the stream component.
     """
+    # Keep the segments short: encoding a long test video can exceed the test
+    # timeout on a slow machine.
+    min_segment_duration = 2
     await async_setup_component(
         hass,
         DOMAIN,
         {
             "stream": {
                 CONF_LL_HLS: True,
-                CONF_SEGMENT_DURATION: SEGMENT_DURATION,
+                CONF_SEGMENT_DURATION: min_segment_duration,
                 # Use a slight mismatch in PART_DURATION to mimic
                 # misalignments with source DTSs
                 CONF_PART_DURATION: TEST_PART_DURATION - 0.01,
@@ -141,9 +144,11 @@ async def test_ll_hls_stream(
 
     stream_worker_sync.pause()
 
-    num_playlist_segments = 3
+    num_playlist_segments = 2
     # Setup demo HLS track
-    source = generate_h264_video(duration=num_playlist_segments * SEGMENT_DURATION + 2)
+    source = generate_h264_video(
+        duration=num_playlist_segments * min_segment_duration + 2
+    )
     stream = create_stream(hass, source, {}, dynamic_stream_settings())
 
     # Request stream

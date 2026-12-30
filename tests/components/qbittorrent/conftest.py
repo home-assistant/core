@@ -44,6 +44,7 @@ def mock_qbittorrent(sync_maindata: dict[str, Any]) -> Generator[AsyncMock]:
         "homeassistant.components.qbittorrent.helpers.Client", autospec=True
     ) as mock_client:
         client = mock_client.return_value
+        client.app_version.return_value = "v5.3.2"
         client.sync_maindata.return_value = sync_maindata
         yield client
 

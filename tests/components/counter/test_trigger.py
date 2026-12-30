@@ -1,23 +1,16 @@
 """Test counter triggers."""
 
-from typing import Any
-
 import pytest
 from pytest_homeassistant.components.common import (
     BasicTriggerStateDescription,
     TargetSupport,
-    TriggerStateDescription,
     arm_trigger,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
-    assert_trigger_options_supported,
-    assert_triggers_target_support,
     parametrize_target_entities,
     parametrize_trigger_states,
     set_or_remove_state,
     target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components.counter import (
     CONF_INITIAL,
@@ -29,70 +22,11 @@ from homeassistant.components.counter.trigger import TRIGGERS
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 
-BEHAVIOR_AWARE_TRIGGERS = [
-    *parametrize_trigger_states(
-        trigger="counter.maximum_reached",
-        target_states=[("2", {CONF_MAXIMUM: 2})],
-        other_states=[("1", {CONF_MAXIMUM: 2})],
-    ),
-    *parametrize_trigger_states(
-        trigger="counter.minimum_reached",
-        target_states=[("1", {CONF_MINIMUM: 1})],
-        other_states=[("2", {CONF_MINIMUM: 1})],
-    ),
-    *parametrize_trigger_states(
-        trigger="counter.reset",
-        target_states=[("2", {CONF_INITIAL: 2})],
-        other_states=[("3", {CONF_INITIAL: 2})],
-    ),
-]
-
 
 @pytest.fixture
 async def target_counters(hass: HomeAssistant) -> dict[str, list[str]]:
     """Create multiple counter entities associated with different targets."""
     return await target_entities(hass, DOMAIN)
-
-
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "decremented": TargetSupport.STANDARD,
-    "incremented": TargetSupport.STANDARD,
-    "maximum_reached": TargetSupport.STANDARD,
-    "minimum_reached": TargetSupport.STANDARD,
-    "reset": TargetSupport.STANDARD,
-}
-
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
-        ("counter.incremented", None, False, False),
-        ("counter.decremented", None, False, False),
-        ("counter.maximum_reached", {}, True, True),
-        ("counter.minimum_reached", {}, True, True),
-        ("counter.reset", {}, True, True),
-    ],
-)
-async def test_counter_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that counter triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
 
 
 @pytest.mark.parametrize(
@@ -179,91 +113,40 @@ async def test_counter_state_trigger(
         calls.clear()
 
 
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities(DOMAIN),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"), BEHAVIOR_AWARE_TRIGGERS
-)
-async def test_counter_state_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_counters: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any] | None,
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test counter trigger fires on any state change."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_counters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+class TestCounterTriggers(EntityTriggerTests):
+    """Test the counter triggers."""
 
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities(DOMAIN),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"), BEHAVIOR_AWARE_TRIGGERS
-)
-async def test_counter_state_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_counters: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test counter trigger fires on first state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_counters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities(DOMAIN),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"), BEHAVIOR_AWARE_TRIGGERS
-)
-async def test_counter_state_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_counters: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test counter trigger fires when all counters have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_counters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "decremented": TargetSupport.STANDARD,
+        "incremented": TargetSupport.STANDARD,
+        "maximum_reached": TargetSupport.STANDARD,
+        "minimum_reached": TargetSupport.STANDARD,
+        "reset": TargetSupport.STANDARD,
+    }
+    TRIGGER_OPTIONS = [
+        ("counter.incremented", {}, False, False),
+        ("counter.decremented", {}, False, False),
+        ("counter.maximum_reached", {}, True, True),
+        ("counter.minimum_reached", {}, True, True),
+        ("counter.reset", {}, True, True),
+    ]
+    TRIGGER_STATES = {
+        DOMAIN: [
+            *parametrize_trigger_states(
+                trigger="counter.maximum_reached",
+                target_states=[("2", {CONF_MAXIMUM: 2})],
+                other_states=[("1", {CONF_MAXIMUM: 2})],
+            ),
+            *parametrize_trigger_states(
+                trigger="counter.minimum_reached",
+                target_states=[("1", {CONF_MINIMUM: 1})],
+                other_states=[("2", {CONF_MINIMUM: 1})],
+            ),
+            *parametrize_trigger_states(
+                trigger="counter.reset",
+                target_states=[("2", {CONF_INITIAL: 2})],
+                other_states=[("3", {CONF_INITIAL: 2})],
+            ),
+        ],
+    }
