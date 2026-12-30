@@ -943,11 +943,8 @@ def _get_cached_action_parameters(
         @callback
         def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
-            if (
-                event.data["domain"] in parameters_cache
-                and event.data["service"] in parameters_cache[event.data["domain"]]
-            ):
-                parameters_cache[event.data["domain"]].pop(event.data["service"])
+            if actions := parameters_cache.get(event.data["domain"]):
+                actions.pop(event.data["service"], None)
 
         cancel = hass.bus.async_listen(EVENT_SERVICE_REMOVED, clear_cache)
 
