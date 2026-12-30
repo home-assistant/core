@@ -76,14 +76,14 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
     def supported_features(self) -> CoverEntityFeature:
         """Flag supported features."""
         supported_features = CoverEntityFeature(0)
-        if self.current_cover_position is not None:
+        if self.roller.type != 7:
             supported_features |= (
                 CoverEntityFeature.OPEN
                 | CoverEntityFeature.CLOSE
                 | CoverEntityFeature.STOP
                 | CoverEntityFeature.SET_POSITION
             )
-        if self.current_cover_tilt_position is not None:
+        if self.roller.type in (7, 10):
             supported_features |= (
                 CoverEntityFeature.OPEN_TILT
                 | CoverEntityFeature.CLOSE_TILT
@@ -95,8 +95,10 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
 
     @property
     @override
-    def is_closed(self) -> bool:
+    def is_closed(self) -> bool | None:
         """Return if the cover is closed."""
+        if self.roller.closed_percent is None:
+            return None
         return self.roller.closed_percent == 100
 
     @override
