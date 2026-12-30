@@ -24,7 +24,7 @@ PARALLEL_UPDATES = 0
 class SystemBridgeBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Class describing System Bridge binary sensor entities."""
 
-    value_fn: Callable
+    value_fn: Callable[[SystemBridgeData], bool | None]
 
 
 def camera_in_use(data: SystemBridgeData) -> bool | None:
@@ -46,19 +46,23 @@ BASE_BINARY_SENSOR_TYPES: tuple[SystemBridgeBinarySensorEntityDescription, ...] 
         device_class=BinarySensorDeviceClass.LOCK,
         # The lock device class is on when unlocked
         value_fn=lambda data: (
-            None if data.system.locked is None else not data.system.locked
+            None
+            if data.system is None or data.system.locked is None
+            else not data.system.locked
         ),
     ),
     SystemBridgeBinarySensorEntityDescription(
         key="pending_reboot",
         translation_key="pending_reboot",
-        value_fn=lambda data: data.system.pending_reboot,
+        value_fn=lambda data: data.system.pending_reboot if data.system else None,
     ),
     SystemBridgeBinarySensorEntityDescription(
         key="version_available",
         device_class=BinarySensorDeviceClass.UPDATE,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda data: data.system.version_newer_available,
+        value_fn=lambda data: (
+            data.system.version_newer_available if data.system else None
+        ),
     ),
 )
 
@@ -133,6 +137,6 @@ class SystemBridgeBinarySensor(SystemBridgeEntity, BinarySensorEntity):
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return the boolean state of the binary sensor."""
         return self.entity_description.value_fn(self.coordinator.data)

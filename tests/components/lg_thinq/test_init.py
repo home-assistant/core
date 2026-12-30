@@ -6,6 +6,7 @@ from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from thinqconnect import DeviceType, ThinQAPIErrorCodes, ThinQAPIException
+from thinqconnect.integration import NotConnectedDeviceError
 
 from homeassistant.components.lg_thinq.const import DEVICE_STATUS_MESSAGE, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -183,7 +184,7 @@ async def test_device_not_connected(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test disconnected device marks entities unavailable without logging error."""
-    mock_thinq_api.async_get_device_status.side_effect = ThinQAPIException(
+    mock_thinq_api.async_get_device_status.side_effect = NotConnectedDeviceError(
         code=ThinQAPIErrorCodes.NOT_CONNECTED_DEVICE,
         message="Not connected device",
         headers={},

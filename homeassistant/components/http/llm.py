@@ -1,6 +1,6 @@
 """LLM tools for the HTTP integration."""
 
-from typing import override
+from typing import cast, override
 
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .ban import IP_BANS_FILE, KEY_BAN_MANAGER
+from .config import async_get_and_load_store
 from .const import DOMAIN
 
 _MAX_BANS = 100
@@ -73,6 +74,61 @@ class ListIpBansTool(Tool):
         return ToolResult(data=result)
 
 
+class GetConfigTool(Tool):
+    """LLM Tool to read the configuration of the HTTP server."""
+
+    name = "http__get_config"
+    title = "Get HTTP configuration"
+    description = (
+        "Get the configuration of the web server of Home Assistant, to check how "
+        "Home Assistant can be reached and how it is protected. 'server' gives "
+        "the port that the running server listens on and whether it uses HTTPS "
+        "now: in recovery mode these can differ from the configuration. "
+        "'active_config_type' tells which configuration the server runs with: "
+        "'stable', 'pending', or 'default' when the server could not start "
+        "with the others, and 'default_legacy_port' is the default "
+        "configuration on port 8123. 'pending' is a changed configuration on "
+        "trial: unless the user confirms it, Home Assistant goes back to "
+        "'stable' at 'revert_at'. A pending configuration with an 'error' "
+        "failed and is not used. HTTPS needs ssl_certificate. With "
+        "ssl_peer_certificate, clients that connect directly with HTTPS must "
+        "show a certificate. With ssl_peer_certificate_remote too, clients that "
+        "connect through Home Assistant Link must also show one, even when the "
+        "server does not use HTTPS. With use_x_forwarded_for, Home Assistant "
+        "is behind a reverse proxy and takes the address of a client from the "
+        "proxies in trusted_proxies. login_attempts_threshold is the number of "
+        "failed logins after which an address is banned: addresses are never "
+        "banned for failed logins when it is below 1 or when ip_ban_enabled is "
+        "false. http__list_ip_bans lists the banned addresses. The user changes "
+        "this configuration in the settings of Home Assistant."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the HTTP configuration."""
+        store = await async_get_and_load_store(hass)
+        revert_at = store.revert_deadline
+        return ToolResult(
+            data={
+                "server": {
+                    "port": hass.http.server_port,
+                    "ssl": hass.http.context is not None,
+                },
+                "active_config_type": store.active_config_type,
+                "stable": cast(JsonObjectType, store.stable),
+                "pending": cast(JsonObjectType | None, store.pending),
+                "revert_at": revert_at.isoformat() if revert_at else None,
+                "default": cast(JsonObjectType, store.default),
+            }
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -81,4 +137,4 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[ListIpBansTool()])
+    return LLMTools(tools=[ListIpBansTool(), GetConfigTool()])

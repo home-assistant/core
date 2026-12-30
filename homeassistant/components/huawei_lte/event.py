@@ -1,5 +1,6 @@
 """Support for Huawei LTE events."""
 
+from collections import defaultdict
 from typing import Any, override
 
 from huawei_lte_api.enums.sms import TypeEnum
@@ -11,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import HuaweiLteConfigEntry, Router
 from .const import CONF_UNAUTHENTICATED_MODE, KEY_SMS_SMS_LIST, SMS_LIST_PAGE_SIZE
 from .entity import HuaweiLteBaseEntityWithDevice
+from .utils import is_multipart_sms, merge_sms_parts
 
 EVENT_TYPE_RECEIVED = "received"
 
@@ -41,6 +43,11 @@ def _identity(message: dict[str, Any]) -> tuple[str, str, str, str]:
     )
 
 
+def _sender_and_date(message: dict[str, Any]) -> tuple[str, str]:
+    """Return what the parts of a long message have in common."""
+    return (message.get("Phone") or "", message.get("Date") or "")
+
+
 class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
     """Huawei LTE SMS received event."""
 
@@ -53,6 +60,7 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         """Initialize."""
         super().__init__(router)
         self._previous_messages: list[dict[str, Any]] | None = None
+        self._pending_parts: list[dict[str, Any]] = []
 
     @property
     @override
@@ -93,6 +101,9 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
 
     def _process_messages(self, messages: list[dict[str, Any]]) -> None:
         """Compare the inbox to the previous poll and trigger events."""
+        # A refresh overlapping a slow inbox poll signals again with the same data
+        if messages is self._previous_messages:
+            return
         previous, self._previous_messages = self._previous_messages, messages
         if previous is None:
             return
@@ -102,17 +113,55 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         # Deleting from a full page pulls older messages into it
         if len(previous) >= SMS_LIST_PAGE_SIZE:
             oldest = min(message.get("Date") or "" for message in previous)
-            new = [message for message in new if (message.get("Date") or "") > oldest]
+            # Parts of a held message share its date, which may be the oldest
+            held = {_sender_and_date(part) for part in self._pending_parts}
+            new = [
+                message
+                for message in new
+                if (message.get("Date") or "") > oldest
+                or (is_multipart_sms(message) and _sender_and_date(message) in held)
+            ]
+
+        new = [
+            message
+            for message in new
+            if message.get("SmsType") not in DELIVERY_REPORT_TYPES
+        ]
+        parts = [message for message in new if is_multipart_sms(message)]
+        # Hold a long message until a poll brings no more parts of it
+        arriving = {_sender_and_date(part) for part in parts}
+        complete = [
+            part
+            for part in self._pending_parts
+            if _sender_and_date(part) not in arriving
+        ]
+        self._pending_parts = [
+            part for part in self._pending_parts if part not in complete
+        ] + parts
+        singles = [message for message in new if not is_multipart_sms(message)]
+
+        # Only offer the IDs of parts still in the inbox, as routers reuse them
+        present = {_identity(message) for message in messages}
+        groups: defaultdict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for part in complete:
+            groups[_sender_and_date(part)].append(part)
+        released = []
+        # One long message at a time, as the library drops parts sharing an index
+        for group in groups.values():
+            ids = {int(part["Index"]) for part in group if _identity(part) in present}
+            for message in merge_sms_parts(group):
+                message["PartIndexes"] = [i for i in message["PartIndexes"] if i in ids]
+                released.append(message)
 
         for message in sorted(
-            new, key=lambda x: (x.get("Date") or "", int(x["Index"]))
+            merge_sms_parts(singles) + released,
+            key=lambda x: (x.get("Date") or "", int(x["Index"])),
         ):
-            if message.get("SmsType") in DELIVERY_REPORT_TYPES:
-                continue
             self._trigger_event(
                 EVENT_TYPE_RECEIVED,
                 {
-                    "sms_id": int(message["Index"]),
+                    "sms_id": next(iter(message["PartIndexes"]), None),
+                    "sms_ids": message["PartIndexes"],
                     "phone": message.get("Phone"),
                     "content": message.get("Content"),
                     "date": message.get("Date"),

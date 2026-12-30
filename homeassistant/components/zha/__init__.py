@@ -147,9 +147,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             return
 
         for entry in hass.config_entries.async_entries(DOMAIN):
-            # The setup retry backs off up to 10 minutes. A running radio reconnects
+            # The setup retry backs off up to 10 minutes, and a setup that failed
+            # because of wrong firmware is never retried. A running radio reconnects
             # by itself
-            if entry.state is not ConfigEntryState.SETUP_RETRY:
+            if entry.state is not ConfigEntryState.SETUP_RETRY and not (
+                entry.state is ConfigEntryState.SETUP_ERROR
+                and ha_zha_data.wrong_firmware_installed
+            ):
                 continue
 
             device_path = entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
@@ -209,6 +213,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
 
     ha_zha_data: HAZHAData = get_zha_data(hass)
     ha_zha_data.config_entry = config_entry
+    ha_zha_data.wrong_firmware_installed = False
     zha_lib_data: ZHAData = create_zha_config(hass, ha_zha_data)
 
     zha_gateway = await Gateway.async_from_config(zha_lib_data)
@@ -268,6 +273,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
                 if await warn_on_wrong_silabs_firmware(
                     hass, device_path, config_entry.entry_id
                 ):
+                    ha_zha_data.wrong_firmware_installed = True
                     raise ConfigEntryError("Incorrect firmware installed") from exc
             except AlreadyRunningEZSP as ezsp_exc:
                 raise ConfigEntryNotReady from ezsp_exc

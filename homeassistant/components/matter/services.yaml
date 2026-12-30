@@ -155,6 +155,12 @@ get_lock_users:
       domain: lock
       integration: matter
 
+get_thermostat_schedules:
+  target:
+    entity:
+      domain: climate
+      integration: matter
+
 get_week_day_schedule:
   target:
     entity:
@@ -326,6 +332,38 @@ set_lock_user:
             - single
             - dual
             - tri
+
+set_thermostat_active_schedule:
+  target:
+    entity:
+      domain: climate
+      integration: matter
+  fields:
+    schedule_handle:
+      selector:
+        text:
+    schedule_name:
+      selector:
+        text:
+
+set_thermostat_setpoint_hold:
+  target:
+    entity:
+      domain: climate
+      integration: matter
+  fields:
+    enabled:
+      selector:
+        boolean:
+      required: true
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: 1
+          unit_of_measurement: min
+          mode: box
 
 set_week_day_schedule:
   target:

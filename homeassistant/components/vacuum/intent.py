@@ -30,6 +30,7 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
             required_domains={DOMAIN},
             platforms={DOMAIN},
             required_features=VacuumEntityFeature.START,
+            single_default_target=True,
         ),
     )
     intent.async_register(
@@ -42,6 +43,7 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
             required_domains={DOMAIN},
             platforms={DOMAIN},
             required_features=VacuumEntityFeature.RETURN_HOME,
+            single_default_target=True,
         ),
     )
     intent.async_register(hass, CleanAreaIntentHandler())

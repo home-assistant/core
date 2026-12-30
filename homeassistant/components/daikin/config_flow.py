@@ -155,16 +155,18 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             devices = await self.hass.async_add_executor_job(
                 lambda: Discovery().poll(ip=discovery_info.host)
             )
-        device = next(iter(devices), None)
-        if device is None:
+        # Only accept an unambiguous reply from the discovered host.
+        matches = [
+            device for device in devices if device.get("ip") == discovery_info.host
+        ]
+        if len(matches) != 1:
             _LOGGER.debug(
-                (
-                    "Could not find MAC-address for %s, make sure the required UDP"
-                    " ports are open (see integration documentation)"
-                ),
+                "Expected one discovery reply from %s, found %d",
                 discovery_info.host,
+                len(matches),
             )
             return self.async_abort(reason="cannot_connect")
+        device = matches[0]
         if is_unsupported(device):
             return self.async_abort(reason="unsupported_device")
         await self.async_set_unique_id(device[KEY_MAC])

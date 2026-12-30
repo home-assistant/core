@@ -46,6 +46,9 @@
       "auxiliary_heating": {
         "name": "Auxiliary heating"
       },
+      "battery_care_mode": {
+        "name": "Battery care mode"
+      },
       "bonnet": {
         "name": "Hood"
       },
@@ -67,6 +70,12 @@
       "trunk": {
         "name": "Trunk"
       },
+      "window_heating_front": {
+        "name": "Front window heating"
+      },
+      "window_heating_rear": {
+        "name": "Rear window heating"
+      },
       "windows": {
         "name": "Windows"
       }
@@ -87,6 +96,9 @@
       }
     },
     "sensor": {
+      "air_conditioning_captured_at": {
+        "name": "Last air conditioning report"
+      },
       "aux_heating_duration": {
         "name": "Auxiliary heating remaining duration"
       },
@@ -108,6 +120,9 @@
           "not_charging": "Not charging",
           "off": "[%key:common::state::off%]"
         }
+      },
+      "charging_captured_at": {
+        "name": "Last charging report"
       },
       "charging_power": {
         "name": "Charging power"
@@ -144,6 +159,9 @@
       },
       "remaining_time_to_full_battery": {
         "name": "Time to full charge"
+      },
+      "status_captured_at": {
+        "name": "Last vehicle status report"
       },
       "total_range": {
         "name": "Total range"

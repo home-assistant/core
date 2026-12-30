@@ -40,6 +40,7 @@ SEARCH_ACTIONS_TOOL = "homeassistant__search_actions"
 CALL_ACTION_TOOL = "homeassistant__call_action"
 GET_EXPOSED_ENTITIES_TOOL = "homeassistant__get_exposed_entities"
 EXPOSE_ENTITIES_TOOL = "homeassistant__expose_entities"
+SET_EXPOSE_NEW_ENTITIES_TOOL = "homeassistant__set_expose_new_entities"
 
 
 @pytest.fixture(autouse=True)
@@ -84,6 +85,7 @@ async def test_home_assistant_api_tools(hass: HomeAssistant) -> None:
         CALL_ACTION_TOOL,
         GET_EXPOSED_ENTITIES_TOOL,
         EXPOSE_ENTITIES_TOOL,
+        SET_EXPOSE_NEW_ENTITIES_TOOL,
     ]
     assert result.prompt is None
 
@@ -1015,7 +1017,10 @@ async def test_get_exposed_entities_brightness_percentage(hass: HomeAssistant) -
     assert "brightness_pct" not in exposed["fan.kitchen"]["attributes"]
 
 
-@pytest.mark.parametrize("tool_name", [GET_EXPOSED_ENTITIES_TOOL, EXPOSE_ENTITIES_TOOL])
+@pytest.mark.parametrize(
+    "tool_name",
+    [GET_EXPOSED_ENTITIES_TOOL, EXPOSE_ENTITIES_TOOL, SET_EXPOSE_NEW_ENTITIES_TOOL],
+)
 async def test_exposed_entities_tools_schema(
     hass: HomeAssistant, snapshot: SnapshotAssertion, tool_name: str
 ) -> None:
@@ -1127,6 +1132,39 @@ async def test_get_exposed_entities_tool(
         entity_id: entry.options
         for entity_id, entry in entity_registry.entities.items()
     } == options
+
+
+@pytest.mark.usefixtures("exposed_entities")
+async def test_set_expose_new_entities_tool(hass: HomeAssistant) -> None:
+    """Test the default exposure of the assistants is changed."""
+    exposed_entities = hass.data[ha_llm.DATA_EXPOSED_ENTITIES]
+    # Assist exposes new entities by default, the cloud assistants do not
+    tool_args = {"assistants": ["conversation", "cloud.alexa"], "expose_new": True}
+
+    result = await _async_call_tool(hass, SET_EXPOSE_NEW_ENTITIES_TOOL, tool_args)
+
+    assert result == llm.ToolResult(data={"changed_assistants": ["cloud.alexa"]})
+    assert exposed_entities.async_get_expose_new_entities("conversation") is True
+    assert exposed_entities.async_get_expose_new_entities("cloud.alexa") is True
+    assert (
+        exposed_entities.async_get_expose_new_entities("cloud.google_assistant")
+        is False
+    )
+    # An entity without its own setting follows the new default
+    assert exposed_entities.async_get_should_expose("cloud.alexa", ENTITY_ID) is True
+
+    result = await _async_call_tool(hass, SET_EXPOSE_NEW_ENTITIES_TOOL, tool_args)
+
+    assert result == llm.ToolResult(data={"changed_assistants": []})
+
+    result = await _async_call_tool(
+        hass,
+        SET_EXPOSE_NEW_ENTITIES_TOOL,
+        {"assistants": ["conversation"], "expose_new": False},
+    )
+
+    assert result == llm.ToolResult(data={"changed_assistants": ["conversation"]})
+    assert exposed_entities.async_get_expose_new_entities("conversation") is False
 
 
 @pytest.mark.usefixtures("exposed_entities")
@@ -1286,6 +1324,21 @@ async def test_exposed_entities_tools_unknown_entity(
             EXPOSE_ENTITIES_TOOL,
             {"entity_ids": [ENTITY_ID], "assistants": ["conversation"]},
             id="expose_no_should_expose",
+        ),
+        pytest.param(
+            SET_EXPOSE_NEW_ENTITIES_TOOL,
+            {"assistants": [], "expose_new": True},
+            id="expose_new_no_assistants",
+        ),
+        pytest.param(
+            SET_EXPOSE_NEW_ENTITIES_TOOL,
+            {"assistants": ["alexa"], "expose_new": True},
+            id="expose_new_unknown_assistant",
+        ),
+        pytest.param(
+            SET_EXPOSE_NEW_ENTITIES_TOOL,
+            {"assistants": ["conversation"]},
+            id="expose_new_no_value",
         ),
     ],
 )

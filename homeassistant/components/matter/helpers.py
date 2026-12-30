@@ -1,11 +1,13 @@
 """Provide integration helpers that are aware of the matter integration."""
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from chip.clusters import Objects as clusters
-from matter_server.client.models.device_types import OnOffPlugInUnit
+from matter_server.client.models.device_types import ElectricalSensor, OnOffPlugInUnit
 from matter_server.common.custom_clusters import EveCluster
 
 from homeassistant.config_entries import ConfigEntry
@@ -28,10 +30,22 @@ if TYPE_CHECKING:
 
 
 # Output device types whose named sibling endpoints split into child devices.
+# Siblings are either direct endpoints of the node device (e.g. the sockets of
+# a multi-socket plug) or composed parts sharing the same compose parent (e.g.
+# the phase sensors of a multi-phase electrical meter behind a Matter bridge).
 # Limited to the types we have multi-endpoint fixtures for.
 CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
+    ElectricalSensor,
     OnOffPlugInUnit,
 }
+
+# Types of CHILD_DEVICE_TYPES limited to composed-part sibling groups. An
+# Electrical Sensor used as an ordinary node-device sibling instead gets its
+# child device through Power Topology (see `get_child_device_owner`), so
+# grouping it there too would compete with that, e.g. the sockets and their own
+# measurement endpoints of a multi-socket power strip tagged with the same
+# numbers.
+COMPOSED_ONLY_CHILD_DEVICE_TYPES: set[type[DeviceType]] = {ElectricalSensor}
 
 # Vendor clusters whose entities stay on the node device, also on an endpoint that
 # splits into a child device. The Eve Energy dual outlet carries the Eve cluster
@@ -46,6 +60,13 @@ ELECTRICAL_MEASUREMENT_CLUSTER_IDS: set[int] = {
     clusters.ElectricalPowerMeasurement.id,
     clusters.ElectricalEnergyMeasurement.id,
 }
+
+
+# The result of `get_child_device_names` per node, until the adapter
+# invalidates it when the node changes, see `invalidate_child_device_names`.
+_CHILD_DEVICE_NAMES: WeakKeyDictionary[MatterNode, Mapping[int, ChildDeviceName]] = (
+    WeakKeyDictionary()
+)
 
 
 class MissingNode(HomeAssistantError):
@@ -183,7 +204,7 @@ def get_child_device_id(
 ) -> str:
     """Return HA device_id for the child device of the given MatterEndpoint.
 
-    Only meaningful for endpoints that map to the node device, see
+    Only meaningful for an endpoint that splits into its own child device, see
     `endpoint_requires_child_device`.
     """
     return f"{get_device_id(server_info, endpoint)}-{endpoint.endpoint_id}"
@@ -197,58 +218,119 @@ def get_child_device_identifier(
     return (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{get_child_device_id(server_info, endpoint)}")
 
 
-def _endpoint_maps_to_node_device(endpoint: MatterEndpoint) -> bool:
-    """Return if the endpoint's entities collapse onto the node (parent) device.
+def _parent_device_endpoint(endpoint: MatterEndpoint) -> MatterEndpoint:
+    """Return the endpoint of the HA device a child device of the endpoint hangs off.
 
-    False for the root endpoint, bridged endpoints (already separate HA devices)
-    and composed-part endpoints (collapsed onto their compose parent device). Only
-    these node-device endpoints can collide with, or be split off from, each other.
+    The bridged device of the endpoint's composition behind a bridge, otherwise
+    the node's root endpoint, as all other endpoints share the node device.
+    """
+    device_endpoint = get_device_endpoint(endpoint)
+    if device_endpoint.is_bridged_device:
+        return device_endpoint
+    return endpoint.node.endpoints[0]
+
+
+def _sibling_scope(endpoint: MatterEndpoint) -> MatterEndpoint | None:
+    """Return the endpoint whose HA device the endpoint's siblings must share.
+
+    The endpoint's compose parent, since the siblings of a composed part are
+    its parent's other composed parts (e.g. the phase sensors of a multi-phase
+    electrical meter), checked first since a composed part splits off even
+    when its node is a bridge. Otherwise None for an endpoint that can't be
+    part of a splittable sibling group: the root endpoint, and a bridged
+    endpoint, since it already has its own HA device. Otherwise the node's
+    root endpoint, since the siblings of an ordinary endpoint are the node's
+    other ordinary endpoints (e.g. the sockets of a multi-socket plug).
     """
     node = endpoint.node
-    return not (
-        node.is_bridge_device
-        or endpoint.endpoint_id == 0
-        or endpoint.is_bridged_device
-        or node.get_compose_parent(endpoint.endpoint_id) is not None
-    )
+    if (parent := node.get_compose_parent(endpoint.endpoint_id)) is not None:
+        return parent
+    if endpoint.endpoint_id == 0 or node.is_bridge_device or endpoint.is_bridged_device:
+        return None
+    return node.endpoints[0]
 
 
-def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
+def _splittable_types(endpoint: MatterEndpoint) -> set[type[DeviceType]]:
+    """Return the types of CHILD_DEVICE_TYPES the endpoint could split by.
+
+    Excludes COMPOSED_ONLY_CHILD_DEVICE_TYPES for an endpoint that isn't a
+    composed part of another endpoint, or whose Power Topology names another
+    endpoint, since it then goes with that endpoint's child device instead, see
+    `get_child_device_owner`.
+    """
+    types = CHILD_DEVICE_TYPES & endpoint.device_types
+    if endpoint.node.get_compose_parent(endpoint.endpoint_id) is None or (
+        _get_measured_endpoint(endpoint) is not None
+    ):
+        types -= COMPOSED_ONLY_CHILD_DEVICE_TYPES
+    return types
+
+
+def invalidate_child_device_names(node: MatterNode) -> None:
+    """Drop the cached child device names of the node, after it changed."""
+    _CHILD_DEVICE_NAMES.pop(node, None)
+
+
+def get_child_device_names(node: MatterNode) -> Mapping[int, ChildDeviceName]:
     """Return the child device name of every endpoint of the node that splits.
 
-    Endpoints that map to the node device and are linked by sharing a device type
-    of CHILD_DEVICE_TYPES form a sibling group, e.g. the sockets of a multi-socket
-    plug. A group splits into child devices only when one name source (semantic
-    tags or vendor labels) names every endpoint of the group with distinct names,
-    and those names don't collide with the names of another group of the node.
-    An endpoint that isn't in the result doesn't split.
+    Cached per node, as it is looked up for every endpoint and entity of the
+    node, until `invalidate_child_device_names` is called.
     """
-    groups: list[list[MatterEndpoint]] = []
+    if (names := _CHILD_DEVICE_NAMES.get(node)) is None:
+        names = _CHILD_DEVICE_NAMES[node] = _resolve_child_device_names(node)
+    return names
+
+
+def _resolve_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
+    """Resolve the child device name of every endpoint of the node that splits.
+
+    Endpoints that share a sibling scope (see `_sibling_scope`) and are linked by
+    sharing a device type of `_splittable_types` form a sibling group, e.g. the
+    sockets of a multi-socket plug, or the phase sensors of a multi-phase
+    electrical meter. A group splits into child devices only when one name
+    source (semantic tags or vendor labels) names every endpoint of the group
+    with distinct names, and those names don't collide with the names of
+    another group whose child devices hang off the same HA device (see
+    `_parent_device_endpoint`). On a collision, a group of the device's own
+    endpoints (e.g. the sockets of a multi-socket plug) wins over a group of
+    composed parts below one of them; otherwise neither group splits. An
+    endpoint that isn't in the result doesn't split.
+    """
+    groups: list[tuple[MatterEndpoint, list[MatterEndpoint]]] = []
     for endpoint in node.endpoints.values():
-        if not _endpoint_maps_to_node_device(endpoint):
+        if (scope := _sibling_scope(endpoint)) is None:
             continue
-        if not (splittable_types := CHILD_DEVICE_TYPES & endpoint.device_types):
+        if not (splittable_types := _splittable_types(endpoint)):
             continue
         linked = [
             group
-            for group in groups
-            if any(splittable_types & other.device_types for other in group)
+            for group_scope, group in groups
+            if group_scope == scope
+            and any(splittable_types & _splittable_types(other) for other in group)
         ]
-        groups = [group for group in groups if group not in linked]
-        groups.append([endpoint, *(other for group in linked for other in group)])
+        groups = [
+            (group_scope, group) for group_scope, group in groups if group not in linked
+        ]
+        groups.append(
+            (scope, [endpoint, *(other for group in linked for other in group)])
+        )
 
     group_names = [
-        names
-        for group in groups
+        (scope, names)
+        for scope, group in groups
         if len(group) > 1 and (names := resolve_group_names(group)) is not None
     ]
     child_device_names: dict[int, ChildDeviceName] = {}
-    for names in group_names:
+    for scope, names in group_names:
+        parent = _parent_device_endpoint(scope)
         keys = {name.comparison_key for name in names.values()}
         if any(
-            other is not names
-            and keys & {name.comparison_key for name in other.values()}
-            for other in group_names
+            other_names is not names
+            and _parent_device_endpoint(other_scope) == parent
+            and (other_scope == parent or scope != parent)
+            and keys & {name.comparison_key for name in other_names.values()}
+            for other_scope, other_names in group_names
         ):
             continue
         child_device_names.update(names)
@@ -263,10 +345,8 @@ def endpoint_requires_child_device(endpoint: MatterEndpoint) -> bool:
     device, apart from those of a vendor cluster or a Node Topology electrical
     measurement covering the node, see `get_entity_child_device_owner`.
     """
-    # Skip naming the whole node for endpoints that can never split.
-    if not _endpoint_maps_to_node_device(endpoint) or not (
-        CHILD_DEVICE_TYPES & endpoint.device_types
-    ):
+    # Skip resolving the whole group for endpoints that can never split.
+    if _sibling_scope(endpoint) is None or not _splittable_types(endpoint):
         return False
     return endpoint.endpoint_id in get_child_device_names(endpoint.node)
 
@@ -307,26 +387,49 @@ def get_power_topology_endpoint_id(endpoint: MatterEndpoint) -> int | None:
     return available_endpoints[0]
 
 
+def _get_measured_endpoint(endpoint: MatterEndpoint) -> MatterEndpoint | None:
+    """Return the other endpoint of the same HA device the endpoint's Power Topology names."""
+    if (
+        measured_id := get_power_topology_endpoint_id(endpoint)
+    ) is None or measured_id == endpoint.endpoint_id:
+        return None
+    if (measured := endpoint.node.endpoints.get(measured_id)) is None or (
+        _parent_device_endpoint(measured) != _parent_device_endpoint(endpoint)
+    ):
+        return None
+    return measured
+
+
 def get_child_device_owner(endpoint: MatterEndpoint) -> MatterEndpoint | None:
     """Return the endpoint whose child device holds the endpoint's entities.
 
-    An endpoint split into its own child device owns it, and the parts of a
-    composed device go with their compose parent. A measurement endpoint whose
-    Power Topology covers exactly one split endpoint (e.g. the power sensor of
-    one socket of a power strip) goes to that endpoint's child device.
-    Returns None when the entities stay on the node (or bridged) device.
+    An endpoint split into its own child device owns it; this covers both an
+    ordinary node-device sibling (e.g. one socket of a multi-socket plug) and a
+    composed part splitting off from its compose parent's other composed parts
+    (e.g. one phase sensor of a multi-phase electrical meter). A composed part
+    that doesn't split itself instead goes with the child device of the closest
+    part it is nested below that splits (e.g. a temperature sensor composed
+    under one socket of a multi-socket plug). A measurement endpoint whose
+    Power Topology covers exactly one split endpoint of the same HA device
+    (e.g. the power sensor of one socket of a power strip) goes to that
+    endpoint's child device. Returns None when the entities stay on the node
+    (bridged, or composed-parent) device.
     """
-    device_endpoint = get_device_endpoint(endpoint)
-    if endpoint_requires_child_device(device_endpoint):
-        return device_endpoint
-    if device_endpoint is not endpoint or not _endpoint_maps_to_node_device(endpoint):
+    if endpoint_requires_child_device(endpoint):
+        return endpoint
+    node = endpoint.node
+    seen = {endpoint.endpoint_id}
+    parent = node.get_closest_compose_parent(endpoint.endpoint_id)
+    while parent is not None and parent.endpoint_id not in seen:
+        if endpoint_requires_child_device(parent):
+            return parent
+        seen.add(parent.endpoint_id)
+        parent = node.get_closest_compose_parent(parent.endpoint_id)
+    if _sibling_scope(endpoint) is None:
         return None
     if (
-        (measured_id := get_power_topology_endpoint_id(endpoint)) is not None
-        and measured_id != endpoint.endpoint_id
-        and (measured := endpoint.node.endpoints.get(measured_id)) is not None
-        and endpoint_requires_child_device(measured)
-    ):
+        measured := _get_measured_endpoint(endpoint)
+    ) is not None and endpoint_requires_child_device(measured):
         return measured
     return None
 
