@@ -501,7 +501,7 @@ async def test_thermostat_time_sync_half_hour_dst(
 async def test_thermostat_time_sync_time_zone_change(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test the thermostat clock is set when the time zone changes."""
+    """Test a time zone change is picked up by the next scheduled sync."""
     await hass.config.async_set_time_zone("UTC")
     freezer.move_to("2026-10-21 12:10:00+00:00")
     device = get_device("Guest room")
@@ -515,10 +515,15 @@ async def test_thermostat_time_sync_time_zone_change(
 
     await hass.config.async_update(time_zone="Europe/Warsaw")
     await hass.async_block_till_done()
+    mock_setup.api.set_time.assert_awaited_once()
 
-    assert mock_setup.api.set_time.await_args_list[1] == call(
-        hour=14, minute=10, second=0, day=3
-    )
+    freezer.move_to("2026-10-21 12:30:05+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_setup.api.set_time.await_args_list[1:] == [
+        call(hour=14, minute=30, second=5, day=3)
+    ]
 
 
 async def test_thermostat_time_sync_disabled_by_default(

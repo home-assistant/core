@@ -39,8 +39,10 @@ async def test_diagnostics(
     }
     mock_setup = await device.setup_entry(hass, mock_api=mock_api)
 
-    # The clock is compared with the time it was read, not with the download.
+    # The clock is compared with the local time it was read at, so neither the
+    # time of the download nor a later time zone change matters.
     freezer.tick(timedelta(seconds=30))
+    await hass.config.async_set_time_zone("Europe/Warsaw")
     assert (
         await get_diagnostics_for_config_entry(hass, hass_client, mock_setup.entry)
         == snapshot
