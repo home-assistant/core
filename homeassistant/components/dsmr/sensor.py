@@ -2,9 +2,9 @@
 
 import asyncio
 from asyncio import CancelledError
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum
 from functools import partial
@@ -42,10 +42,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
-from homeassistant.helpers.entity_platform import (
-    AddConfigEntryEntitiesCallback,
-    async_get_platforms,
-)
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from . import DsmrConfigEntry
@@ -66,26 +63,10 @@ from .const import (
     RFXTRX_DSMR_PROTOCOL,
 )
 
+EVENT_FIRST_TELEGRAM = "dsmr_first_telegram_{}"
 EVENT_TELEGRAM = "dsmr_telegram_{}"
 
 UNIT_CONVERSION = {"m3": UnitOfVolume.CUBIC_METERS}
-
-
-def get_eso_profile(telegram: Telegram) -> str | None:
-    """Return the decoded ESO profile name from the 96.13.0 text message."""
-    if (profile_object := getattr(telegram, "TEXT_MESSAGE", None)) is None:
-        return None
-
-    value = profile_object.value
-    if not isinstance(value, str):
-        return None
-
-    try:
-        profile = bytes.fromhex(value).decode("ascii")
-    except ValueError:
-        return None
-
-    return profile or None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1478,47 +1459,16 @@ def is_supported_description(
     description: DSMRSensorEntityDescription,
     dsmr_version: str,
 ) -> bool:
-    """Check if this description is present and supported by the meter profile."""
-    if not hasattr(data, description.obis_reference):
-        return False
-
-    return (
+    """Check if this is a supported description for this telegram."""
+    return hasattr(data, description.obis_reference) and (
         description.dsmr_versions is None or dsmr_version in description.dsmr_versions
     )
 
 
-def get_entity_unique_id(
-    description: DSMRSensorEntityDescription,
-    entry: DsmrConfigEntry,
-    serial_id: str = "",
-    mbus_id: int = 0,
-) -> str:
-    """Return the unique ID without constructing an entity."""
-    device_serial = entry.data[CONF_SERIAL_ID]
-    if description.is_gas:
-        device_serial = serial_id or entry.data[CONF_SERIAL_ID_GAS]
-    elif description.is_water or description.is_heat:
-        device_serial = serial_id or device_serial
-    if device_serial is None:
-        device_serial = entry.entry_id
-
-    if mbus_id:
-        unique_id = device_serial if serial_id else f"{device_serial}_{mbus_id}"
-        if description.key.startswith("belgium_gas_"):
-            unique_id += f"_{description.key}"
-        return unique_id
-    return f"{device_serial}_{description.key}"
-
-
 def create_mbus_entities(
-    hass: HomeAssistant,
-    telegram: Telegram,
-    entry: DsmrConfigEntry,
-    dsmr_version: str,
-    active_entities: dict[str, DSMREntity],
-    migrated_mbus_device_ids: set[str],
-) -> Generator[tuple[str, DSMREntity]]:
-    """Find MBUS entities, constructing only newly discovered entities."""
+    hass: HomeAssistant, telegram: Telegram, entry: DsmrConfigEntry, dsmr_version: str
+) -> Generator[DSMREntity]:
+    """Create MBUS Entities."""
     mbus_devices: list[MbusDevice] = getattr(telegram, "MBUS_DEVICES", [])
     for device in mbus_devices:
         if (device_type := getattr(device, "MBUS_DEVICE_TYPE", None)) is None:
@@ -1531,31 +1481,20 @@ def create_mbus_entities(
 
         if identifier := getattr(device, "MBUS_EQUIPMENT_IDENTIFIER", None):
             serial_ = identifier.value
-            if serial_ not in migrated_mbus_device_ids:
-                rename_old_gas_to_mbus(hass, entry, serial_)
-                migrated_mbus_device_ids.add(serial_)
+            rename_old_gas_to_mbus(hass, entry, serial_)
         else:
             serial_ = ""
 
         for description in SENSORS_MBUS_DEVICE_TYPE.get(type_, ()):
             if not is_supported_description(device, description, dsmr_version):
                 continue
-            unique_id = get_entity_unique_id(
-                description, entry, serial_, device.channel_id
-            )
-            if (entity := active_entities.get(unique_id)) is not None:
-                yield unique_id, entity
-                continue
-            yield (
-                unique_id,
-                DSMREntity(
-                    description,
-                    entry,
-                    telegram,
-                    *device_class_and_uom(device, description),  # type: ignore[arg-type]
-                    serial_,
-                    device.channel_id,
-                ),
+            yield DSMREntity(
+                description,
+                entry,
+                telegram,
+                *device_class_and_uom(device, description),  # type: ignore[arg-type]
+                serial_,
+                device.channel_id,
             )
 
 
@@ -1575,196 +1514,6 @@ def get_dsmr_object(
     return getattr(telegram_or_device, obis_reference, None)
 
 
-@dataclass
-class ESOProfileState:
-    """Track the last observed ESO profile and provisional entities."""
-
-    last_profile: str | None = None
-    checked: bool = False
-    provisional_unique_ids: set[str] = field(default_factory=set)
-    migrated_mbus_device_ids: set[str] = field(default_factory=set)
-    entities_initialized: bool = False
-
-
-def create_desired_entities(
-    hass: HomeAssistant,
-    entry: DsmrConfigEntry,
-    telegram: Telegram,
-    dsmr_version: str,
-    active_entities: dict[str, DSMREntity],
-    migrated_mbus_device_ids: set[str],
-) -> dict[str, DSMREntity]:
-    """Find present entities, constructing only those not already active."""
-    desired_entities = dict(
-        create_mbus_entities(
-            hass,
-            telegram,
-            entry,
-            dsmr_version,
-            active_entities,
-            migrated_mbus_device_ids,
-        )
-    )
-
-    for description in SENSORS:
-        if not is_supported_description(telegram, description, dsmr_version) or (
-            (description.is_gas or description.is_heat)
-            and CONF_SERIAL_ID_GAS not in entry.data
-        ):
-            continue
-
-        unique_id = get_entity_unique_id(description, entry)
-        if (entity := active_entities.get(unique_id)) is None:
-            entity = (
-                DSMRBelgiumDemandHistory(description, entry, telegram)
-                if description.key == "belgium_maximum_demand_history"
-                else DSMREntity(
-                    description,
-                    entry,
-                    telegram,
-                    *device_class_and_uom(telegram, description),  # type: ignore[arg-type]
-                )
-            )
-        desired_entities[unique_id] = entity
-
-    return desired_entities
-
-
-async def async_remove_obsolete_entities(
-    hass: HomeAssistant,
-    entry: DsmrConfigEntry,
-    active_entities: dict[str, DSMREntity],
-    desired_entities: dict[str, DSMREntity],
-    *,
-    profile_changed: bool,
-    provisional_unique_ids: set[str],
-) -> None:
-    """Remove obsolete entities after a confirmed profile or provisional check."""
-    absent_unique_ids = active_entities.keys() - desired_entities.keys()
-    removed_unique_ids = (
-        absent_unique_ids
-        if profile_changed
-        else absent_unique_ids & provisional_unique_ids
-    )
-    provisional_unique_ids.difference_update(removed_unique_ids)
-    if not removed_unique_ids:
-        return
-
-    entity_registry = er.async_get(hass)
-    platforms = async_get_platforms(hass, DOMAIN)
-    for unique_id in removed_unique_ids:
-        entity_id = entity_registry.async_get_entity_id(
-            SENSOR_DOMAIN, DOMAIN, unique_id
-        )
-        if entity_id is not None:
-            for platform in platforms:
-                if platform.config_entry is entry and entity_id in platform.entities:
-                    await platform.async_remove_entity(entity_id)
-                    break
-        active_entities.pop(unique_id)
-
-
-def async_add_new_entities(
-    async_add_entities: AddConfigEntryEntitiesCallback,
-    active_entities: dict[str, DSMREntity],
-    desired_entities: dict[str, DSMREntity],
-) -> None:
-    """Add entities that are newly present in the current telegram/profile."""
-    new_entities = [
-        entity
-        for unique_id, entity in desired_entities.items()
-        if unique_id not in active_entities
-    ]
-    if new_entities:
-        async_add_entities(new_entities)
-    active_entities.update(
-        {
-            unique_id: entity
-            for unique_id, entity in desired_entities.items()
-            if unique_id not in active_entities
-        }
-    )
-
-
-async def async_reconcile_entities(
-    hass: HomeAssistant,
-    entry: DsmrConfigEntry,
-    async_add_entities: AddConfigEntryEntitiesCallback,
-    active_entities: dict[str, DSMREntity],
-    reconcile_lock: asyncio.Lock,
-    profile_state: ESOProfileState,
-    dsmr_version: str,
-) -> None:
-    """Reconcile the entity set with fields in the latest telegram."""
-    async with reconcile_lock:
-        telegram = entry.runtime_data.telegram
-        if not telegram:
-            return
-        if dsmr_version != "5ESOLT" and profile_state.entities_initialized:
-            return
-
-        eso_profile = get_eso_profile(telegram) if dsmr_version == "5ESOLT" else None
-        profile_changed = False
-        profile_confirmed = False
-        if dsmr_version == "5ESOLT":
-            if eso_profile is None:
-                if not profile_state.checked:
-                    LOGGER.warning(
-                        "ESO meter reported an unknown or missing profile; "
-                        "using fields present in the telegram"
-                    )
-            elif all(
-                hasattr(telegram, obis_reference)
-                for obis_reference in (
-                    "ELECTRICITY_IMPORTED_TOTAL",
-                    "ELECTRICITY_EXPORTED_TOTAL",
-                )
-            ):
-                # A profile transition is only trusted when the telegram also
-                # contains the mandatory cumulative energy registers.
-                profile_changed = eso_profile != profile_state.last_profile
-                if profile_state.last_profile is None:
-                    LOGGER.debug("Detected initial ESO meter profile: %s", eso_profile)
-                elif profile_changed:
-                    LOGGER.debug(
-                        "Detected ESO meter profile change: %s -> %s",
-                        profile_state.last_profile,
-                        eso_profile,
-                    )
-                profile_state.last_profile = eso_profile
-                profile_confirmed = True
-            profile_state.checked = True
-
-        desired_entities = create_desired_entities(
-            hass,
-            entry,
-            telegram,
-            dsmr_version,
-            active_entities,
-            profile_state.migrated_mbus_device_ids,
-        )
-        if dsmr_version == "5ESOLT":
-            if profile_confirmed:
-                await async_remove_obsolete_entities(
-                    hass,
-                    entry,
-                    active_entities,
-                    desired_entities,
-                    profile_changed=profile_changed,
-                    provisional_unique_ids=profile_state.provisional_unique_ids,
-                )
-                profile_state.provisional_unique_ids.clear()
-            else:
-                # Keep provisional entities until a complete telegram confirms
-                # the profile; partial telegrams may omit previously seen fields.
-                profile_state.provisional_unique_ids.update(
-                    desired_entities.keys() - active_entities.keys()
-                )
-        async_add_new_entities(async_add_entities, active_entities, desired_entities)
-        if dsmr_version != "5ESOLT":
-            profile_state.entities_initialized = True
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: DsmrConfigEntry,
@@ -1772,29 +1521,58 @@ async def async_setup_entry(
 ) -> None:
     """Set up the DSMR sensor."""
     dsmr_version = entry.data[CONF_DSMR_VERSION]
-    active_entities: dict[str, DSMREntity] = {}
-    reconcile_lock = asyncio.Lock()
-    profile_state = ESOProfileState()
+    initialized: bool = False
+    add_entities_handler: Callable[[], None] | None
+
+    @callback
+    def init_async_add_entities(telegram: Telegram) -> None:
+        """Add the sensor entities after the first telegram was received."""
+        nonlocal add_entities_handler
+        assert add_entities_handler is not None
+        add_entities_handler()
+        add_entities_handler = None
+
+        entities: list[DSMREntity] = []
+        entities.extend(create_mbus_entities(hass, telegram, entry, dsmr_version))
+
+        entities.extend(
+            [
+                (
+                    DSMRBelgiumDemandHistory(description, entry, telegram)
+                    if description.key == "belgium_maximum_demand_history"
+                    else DSMREntity(
+                        description,
+                        entry,
+                        telegram,
+                        *device_class_and_uom(telegram, description),  # type: ignore[arg-type]
+                    )
+                )
+                for description in SENSORS
+                if is_supported_description(telegram, description, dsmr_version)
+                and (
+                    (not description.is_gas and not description.is_heat)
+                    or CONF_SERIAL_ID_GAS in entry.data
+                )
+            ]
+        )
+        async_add_entities(entities)
+
+    add_entities_handler = async_dispatcher_connect(
+        hass, EVENT_FIRST_TELEGRAM.format(entry.entry_id), init_async_add_entities
+    )
 
     def update_entities_telegram(telegram: Telegram | None) -> None:
         """Update entities with latest telegram and trigger state update."""
+        nonlocal initialized
+        # Make all added entities aware of new telegram
         async_dispatcher_send(hass, EVENT_TELEGRAM.format(entry.entry_id), telegram)
+
         entry.runtime_data.telegram = telegram
-        if telegram and (
-            dsmr_version == "5ESOLT" or not profile_state.entities_initialized
-        ):
-            entry.async_create_task(
-                hass,
-                async_reconcile_entities(
-                    hass,
-                    entry,
-                    async_add_entities,
-                    active_entities,
-                    reconcile_lock,
-                    profile_state,
-                    dsmr_version,
-                ),
-                "dsmr_reconcile_entities",
+
+        if not initialized and telegram:
+            initialized = True
+            async_dispatcher_send(
+                hass, EVENT_FIRST_TELEGRAM.format(entry.entry_id), telegram
             )
 
     # Legacy network entries stored host and port separately; combine them into
@@ -1934,6 +1712,8 @@ async def async_setup_entry(
 
     @callback
     def _async_stop(_: Event) -> None:
+        if add_entities_handler is not None:
+            add_entities_handler()
         task.cancel()
 
     # Make sure task is cancelled on shutdown (or tests complete)
@@ -1993,9 +1773,15 @@ class DSMREntity(SensorEntity):
             name=device_name,
         )
         self._mbus_id = mbus_id
-        self._attr_unique_id = get_entity_unique_id(
-            entity_description, entry, serial_id, mbus_id
-        )
+        if mbus_id != 0:
+            if serial_id:
+                self._attr_unique_id = f"{device_serial}"
+            else:
+                self._attr_unique_id = f"{device_serial}_{mbus_id}"
+            if entity_description.key.startswith("belgium_gas_"):
+                self._attr_unique_id += f"_{entity_description.key}"
+        else:
+            self._attr_unique_id = f"{device_serial}_{entity_description.key}"
 
     @override
     async def async_added_to_hass(self) -> None:
