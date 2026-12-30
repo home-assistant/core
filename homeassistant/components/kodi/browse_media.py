@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import logging
 
 from jsonrpc_base.jsonrpc import ProtocolError
 
@@ -23,7 +22,6 @@ PLAYABLE_MEDIA_TYPES = [
 CONTAINER_TYPES_SPECIFIC_MEDIA_CLASS = {
     MediaType.ALBUM: MediaClass.ALBUM,
     MediaType.ARTIST: MediaClass.ARTIST,
-    MediaType.PLAYLIST: MediaClass.PLAYLIST,
     MediaType.SEASON: MediaClass.SEASON,
     MediaType.TVSHOW: MediaClass.TV_SHOW,
 }
@@ -33,20 +31,23 @@ CHILD_TYPE_MEDIA_CLASS = {
     MediaType.ALBUM: MediaClass.ALBUM,
     MediaType.ARTIST: MediaClass.ARTIST,
     MediaType.MOVIE: MediaClass.MOVIE,
-    MediaType.PLAYLIST: MediaClass.PLAYLIST,
     MediaType.TRACK: MediaClass.TRACK,
     MediaType.TVSHOW: MediaClass.TV_SHOW,
     MediaType.CHANNEL: MediaClass.CHANNEL,
     MediaType.EPISODE: MediaClass.EPISODE,
 }
 
-_LOGGER = logging.getLogger(__name__)
+# A season has its own ID format, and a channel is looked up in the channel list
+LIBRARY_ID_MEDIA_TYPES = [
+    MediaType.ALBUM,
+    MediaType.ARTIST,
+    MediaType.EPISODE,
+    MediaType.MOVIE,
+    MediaType.TRACK,
+    MediaType.TVSHOW,
+]
 
 KODI_INVALID_PARAMS = -32602
-
-
-class UnknownMediaType(BrowseError):
-    """Unknown media type."""
 
 
 async def build_item_response(media_library, payload, get_thumbnail_url=None):
@@ -85,7 +86,8 @@ async def build_item_response(media_library, payload, get_thumbnail_url=None):
 
     if search_type == "library_music":
         response.children_media_class = MediaClass.MUSIC
-    else:
+    # calculate_children_class fails on an empty list
+    elif children:
         response.calculate_children_class()
 
     return response
@@ -153,11 +155,7 @@ async def item_payload(item, get_thumbnail_url=None):
         can_expand = True
 
     if media_class is None:
-        try:
-            media_class = CHILD_TYPE_MEDIA_CLASS[media_content_type]
-        except KeyError as err:
-            _LOGGER.debug("Unknown media type received: %s", media_content_type)
-            raise UnknownMediaType from err
+        media_class = CHILD_TYPE_MEDIA_CLASS[media_content_type]
 
     if "art" in item:
         thumbnail = item["art"].get("poster", item.get("thumbnail"))
@@ -277,7 +275,7 @@ async def _get_season_info(media_library, search_id, properties):
     thumbnail = None
     title = None
     media = episodes.get("episodes")
-    if media:
+    if media is not None:
         # The episodes of a season can include specials Kodi sorts into it
         seasons = await media_library.get_seasons(
             tv_show_id=int(tv_show_id), properties=["season", *properties]
@@ -306,6 +304,13 @@ async def get_media_info(media_library, search_id, search_type):
     thumbnail = None
     title = None
     media = None
+
+    if (
+        search_id
+        and search_type in LIBRARY_ID_MEDIA_TYPES
+        and not search_id.isdecimal()
+    ):
+        return None, None, None
 
     properties = ["thumbnail", "art"]
     if search_type == MediaType.ALBUM:
