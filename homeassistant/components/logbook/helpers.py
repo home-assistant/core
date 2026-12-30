@@ -12,7 +12,6 @@ from homeassistant.const import (
     ATTR_DEVICE_ID,
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
-    ATTR_SERVICE_DATA,
     EVENT_CALL_SERVICE,
     EVENT_LOGBOOK_ENTRY,
     EVENT_STATE_CHANGED,
@@ -127,7 +126,7 @@ def extract_attr(
         # Early return to avoid unnecessary dict lookups for non-service events
         if event_type != EVENT_CALL_SERVICE:
             return []
-        if service_data := source.get(ATTR_SERVICE_DATA):
+        if service_data := source.get("service_data"):
             value = service_data.get(attr)
         if value is None:
             return []

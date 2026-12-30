@@ -3,11 +3,13 @@
 from collections.abc import Container, Iterator, Mapping
 from contextlib import suppress
 import heapq
+import logging
 from typing import TYPE_CHECKING, Any, Literal, override
 
 import probatio
 
 from homeassistant import config_entries, data_entry_flow
+from homeassistant.auth.models import TOKEN_TYPE_NORMAL
 from homeassistant.components.llm import LLMTools, flow as llm_flow
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS,
@@ -63,6 +65,7 @@ from homeassistant.loader import (
     async_get_integration,
     async_get_integration_descriptions,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .config_entries import async_set_config_entry_disabled_by
@@ -94,7 +97,10 @@ _STATUS_STATES: dict[str, set[ConfigEntryState]] = {
         ConfigEntryState.UNLOAD_IN_PROGRESS,
     },
 }
+_LOGGER = logging.getLogger(__name__)
+
 _NON_EMPTY_STRING = probatio.All(str, probatio.Strip, probatio.NonEmpty())
+_MAX_REFRESH_TOKENS = 100
 _DOMAIN_STRING = probatio.All(str, probatio.Strip, probatio.Lower, probatio.NonEmpty())
 _OAUTH_RUNTIME_ERRORS = ("No current request in context", "No header in request")
 type _FlowCategory = Literal["config", "options", "config_subentries"]
@@ -1388,6 +1394,257 @@ def _check_sensor_options(
         )
 
 
+class ListUsersTool(Tool):
+    """LLM Tool to list the users."""
+
+    name = "config__list_users"
+    title = "List users"
+    description = (
+        "List the users of Home Assistant, sorted by name, with the 'id' that "
+        "other tools need as user ID. 'username' is the login name of a user of "
+        "the Home Assistant auth provider. An inactive user cannot log in. A "
+        "local-only user can only log in from the local network. 'mfa_modules' "
+        "names the multi-factor authentication modules that the user has set up: "
+        "with an empty list, the user logs in without a second factor. A login "
+        "with the trusted networks auth provider never asks for the second "
+        "factor. Users that Home Assistant made for itself are not listed."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the users."""
+        users: list[JsonObjectType] = []
+        for user in await hass.auth.async_get_users():
+            if user.system_generated:
+                continue
+            info: JsonObjectType = {
+                "id": user.id,
+                "name": user.name,
+                "is_owner": user.is_owner,
+                "is_admin": user.is_admin,
+                "is_active": user.is_active,
+                "local_only": user.local_only,
+                "mfa_modules": list[JsonValueType](
+                    (await hass.auth.async_get_enabled_mfa(user)).values()
+                ),
+            }
+            for credentials in user.credentials:
+                if credentials.auth_provider_type == "homeassistant":
+                    info["username"] = credentials.data["username"]
+            users.append(info)
+        users.sort(key=lambda user: (str(user["name"]).casefold(), str(user["id"])))
+        return ToolResult(data={"users": list[JsonValueType](users)})
+
+
+class ListRefreshTokensTool(Tool):
+    """LLM Tool to list the sessions and long-lived access tokens of the users."""
+
+    name = "config__list_refresh_tokens"
+    title = "List sessions and tokens"
+    description = (
+        "List the login sessions and the long-lived access tokens of the users, "
+        "the last used first. Use this to check who has access, or to find "
+        "sessions and tokens that are no longer used. Type 'normal' is a login "
+        "session of a browser or an app, with the address of the app as "
+        "client_id. Type 'long_lived_access_token' is a token that the user made "
+        "for a script or a service, with its name as client_name. Home Assistant "
+        "keeps no login history: last_used_at and last_used_ip only show the "
+        "last use. For a login session that is the last time it got a new "
+        "access token, which happens about every 30 minutes while it is in "
+        "use. For a long-lived access token it is the last request with the "
+        "token. Making the token also sets last_used_at, so a value close to "
+        "created_at says that the token was not used since. A login session "
+        "is removed at expire_at unless it is used before then. An entry "
+        "without expire_at is not removed. A long-lived access token "
+        "normally has none, and the lifespan that the user gave the token is "
+        "not returned. Times are in UTC. "
+        f"Returns at most {_MAX_REFRESH_TOKENS} entries of 'total'. When "
+        "there are more, 'next_offset' is set: pass it as 'offset' to get the "
+        "next entries."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "user_id",
+                description=(
+                    "Only list the sessions and tokens of this user. "
+                    "config__list_users gives the user IDs."
+                ),
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "offset",
+                description=(
+                    "Number of entries to skip. Use the next_offset of the "
+                    "previous result."
+                ),
+                default=0,
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=0)),
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the sessions and tokens."""
+        args = self.parameters(tool_input.tool_args)
+        if (user_id := args.get("user_id")) is None:
+            users = [
+                user
+                for user in await hass.auth.async_get_users()
+                if not user.system_generated
+            ]
+        elif (user := await hass.auth.async_get_user(user_id)) is None:
+            raise HomeAssistantError(f"User '{user_id}' not found.")
+        else:
+            users = [user]
+
+        offset: int = args["offset"]
+        tokens = sorted(
+            (token for user in users for token in user.refresh_tokens.values()),
+            key=lambda token: (token.last_used_at or token.created_at, token.id),
+            reverse=True,
+        )
+        result: JsonObjectType = {
+            "tokens": list[JsonValueType](
+                {
+                    "id": token.id,
+                    "user_id": token.user.id,
+                    "user_name": token.user.name,
+                    "type": token.token_type,
+                    "client_name": token.client_name,
+                    "client_id": token.client_id,
+                    "auth_provider_type": token.credential.auth_provider_type
+                    if token.credential
+                    else None,
+                    "created_at": token.created_at.isoformat(),
+                    "last_used_at": token.last_used_at.isoformat()
+                    if token.last_used_at
+                    else None,
+                    "last_used_ip": token.last_used_ip,
+                    "expire_at": dt_util.utc_from_timestamp(token.expire_at).isoformat()
+                    if token.expire_at
+                    else None,
+                }
+                for token in tokens[offset : offset + _MAX_REFRESH_TOKENS]
+            ),
+            "total": len(tokens),
+        }
+        if (next_offset := offset + _MAX_REFRESH_TOKENS) < len(tokens):
+            result["next_offset"] = next_offset
+        return ToolResult(data=result)
+
+
+class DeleteRefreshTokensTool(Tool):
+    """LLM Tool to sign out sessions and delete long-lived access tokens."""
+
+    name = "config__delete_refresh_tokens"
+    title = "Sign out sessions and delete tokens"
+    description = (
+        "Sign out one login session or delete one long-lived access token with "
+        "token_id, or sign out all login sessions of a user with user_id. Give "
+        "exactly one of the two. config__list_refresh_tokens gives the token "
+        "IDs. The browser, app or script that uses the session or token loses "
+        "access at once: a user must log in again, and a deleted long-lived "
+        "access token cannot be restored. Only a request that is already "
+        "open, such as an event stream, goes on until it closes. With "
+        "user_id, the long-lived access "
+        "tokens of the user stay. This does not work for the user who talks to "
+        "you, because it could end this conversation, and not for the owner: "
+        "they manage their sessions and tokens on their profile page. "
+        "'cleanup_failed' lists removed sessions for which the cleanup gave an "
+        "error: a connection that is open can stay until it connects again. "
+        "Only call this when the user asks for it."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "token_id",
+                description="The ID of the session or token to remove.",
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "user_id",
+                description=(
+                    "Sign out all login sessions of this user. "
+                    "config__list_users gives the user IDs."
+                ),
+            ): _NON_EMPTY_STRING,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Remove sessions and tokens."""
+        args = self.parameters(tool_input.tool_args)
+        token_id: str | None = args.get("token_id")
+        user_id: str | None = args.get("user_id")
+        if (token_id is None) == (user_id is None):
+            raise HomeAssistantError("Give either token_id or user_id.")
+
+        if user_id is None:
+            if (token := hass.auth.async_get_refresh_token(args["token_id"])) is None:
+                raise HomeAssistantError(f"Session or token '{token_id}' not found.")
+            user = token.user
+            tokens = [token]
+        elif (found := await hass.auth.async_get_user(user_id)) is None:
+            raise HomeAssistantError(f"User '{user_id}' not found.")
+        else:
+            user = found
+            tokens = [
+                token
+                for token in user.refresh_tokens.values()
+                if token.token_type == TOKEN_TYPE_NORMAL
+            ]
+        if user.system_generated:
+            raise HomeAssistantError(
+                "Home Assistant made this user for itself. Its tokens cannot be "
+                "removed."
+            )
+        if user.is_owner:
+            raise HomeAssistantError(
+                "The sessions and tokens of the owner cannot be removed here. "
+                "The owner removes them on their profile page."
+            )
+        if llm_context.context and llm_context.context.user_id == user.id:
+            raise HomeAssistantError(
+                "The sessions and tokens of the user who talks to you cannot be "
+                "removed here. The user removes them on their profile page."
+            )
+
+        cleanup_failed: list[JsonValueType] = []
+        for token in tokens:
+            # The token is gone before the callbacks of the removal run. One of
+            # them can fail, the other sessions must still go.
+            try:
+                hass.auth.async_remove_refresh_token(token)
+            except Exception:
+                _LOGGER.exception("Error cleaning up refresh token %s", token.id)
+                cleanup_failed.append(token.id)
+        result: JsonObjectType = {
+            "user_id": user.id,
+            "removed": list[JsonValueType](token.id for token in tokens),
+        }
+        if cleanup_failed:
+            result["cleanup_failed"] = cleanup_failed
+        return ToolResult(data=result)
+
+
 class GetEntitySettingsTool(Tool):
     """LLM Tool to get the settings of an entity."""
 
@@ -2528,6 +2785,9 @@ def async_get_tools(
             ConfigureFlowTool(),
             GetCoreConfigTool(),
             UpdateCoreConfigTool(),
+            ListUsersTool(),
+            ListRefreshTokensTool(),
+            DeleteRefreshTokensTool(),
             GetEntitySettingsTool(),
             UpdateEntitySettingsTool(),
             RemoveEntityTool(),

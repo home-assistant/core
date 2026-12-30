@@ -334,12 +334,16 @@ SENSOR_DESCRIPTIONS = {
             "no_input_power",
             "switched_off_switch",
             "switched_off_register",
+            "switched_off_user",
             "remote_input",
             "protection_active",
             "load_output_disabled",
             "pay_as_you_go_out_of_credit",
             "bms",
             "engine_shutdown",
+            "engine_shutdown_and_remote_input",
+            "engine_shutdown_and_no_input_power",
+            "engine_shutdown_remote_input_and_no_input_power",
             "analysing_input_voltage",
         ],
     ),
@@ -560,6 +564,18 @@ class VictronBLESensorEntity(PassiveBluetoothProcessorEntity, SensorEntity):
     """Representation of Victron BLE sensor."""
 
     entity_description: VictronBLESensorEntityDescription
+
+    def __init__(
+        self,
+        processor: PassiveBluetoothDataProcessor[float | int | str | None, Any],
+        entity_key: PassiveBluetoothEntityKey,
+        _description: VictronBLESensorEntityDescription,
+        context: Any = None,
+    ) -> None:
+        """Create the sensor using the current entity description."""
+        super().__init__(
+            processor, entity_key, SENSOR_DESCRIPTIONS[entity_key.key], context
+        )
 
     @property
     @override

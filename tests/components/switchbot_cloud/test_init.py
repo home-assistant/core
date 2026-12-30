@@ -34,6 +34,7 @@ from homeassistant.const import (
     CONF_API_TOKEN,
     CONF_WEBHOOK_ID,
     EVENT_HOMEASSISTANT_START,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
@@ -382,6 +383,91 @@ async def test_polling_is_only_disabled_after_webhook_delivery(
 
     # After receiving a webhook, no fetch should happen
     mock_get_status.assert_not_called()
+
+
+async def test_motion_sensor_light_webhook_updates_state(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    mock_delete_webhook: AsyncMock,
+    mock_setup_webhook: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test Motion Sensor light follows brightness from WoPresence webhooks."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.return_value = {
+        "brightness": "bright",
+        "deviceId": "motion-sensor-1",
+        "moveDetected": False,
+    }
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    with patch(
+        "homeassistant.components.switchbot_cloud.PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
+    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "on"
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "brightness": "dim",
+                "detectionState": "DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456789,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(motion_entity_id).state == "on"
+    assert hass.states.get(light_entity_id).state == "off"
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "brightness": "bright",
+                "detectionState": "NOT_DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456790,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "on"
 
 
 async def test_setup_entry_skips_webhook_without_external_url(

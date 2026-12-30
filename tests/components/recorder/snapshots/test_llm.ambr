@@ -1,4 +1,44 @@
 # serializer version: 1
+# name: test_adjust_statistics_sum[empty_unit]
+  dict({
+    'adjustment': -1.0,
+    'adjustment_unit': '',
+    'start_time': '2026-01-01T05:00:00-08:00',
+    'statistic_id': 'sensor.empty_unit',
+  })
+# ---
+# name: test_adjust_statistics_sum[entity]
+  dict({
+    'adjustment': -1.0,
+    'adjustment_unit': 'kWh',
+    'start_time': '2026-01-01T05:00:00-08:00',
+    'statistic_id': 'sensor.energy',
+  })
+# ---
+# name: test_adjust_statistics_sum[external]
+  dict({
+    'adjustment': -1.0,
+    'adjustment_unit': 'kWh',
+    'start_time': '2026-01-01T05:00:00-08:00',
+    'statistic_id': 'test:energy',
+  })
+# ---
+# name: test_adjust_statistics_sum[no_unit]
+  dict({
+    'adjustment': -1.0,
+    'adjustment_unit': None,
+    'start_time': '2026-01-01T05:00:00-08:00',
+    'statistic_id': 'sensor.count',
+  })
+# ---
+# name: test_adjust_statistics_sum[other_unit]
+  dict({
+    'adjustment': 500.0,
+    'adjustment_unit': 'Wh',
+    'start_time': '2026-01-01T05:00:00-08:00',
+    'statistic_id': 'sensor.energy',
+  })
+# ---
 # name: test_get_database_usage[all]
   dict({
     'entities': dict({
@@ -387,6 +427,149 @@
 # ---
 # name: test_tool_exposure_and_schema
   dict({
+    'recorder__adjust_statistics_sum': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': "Correct a wrong value in the long-term statistics of a meter, for example a spike in the energy dashboard. Only statistics with has_sum can be adjusted. The adjustment is added to the change of the hour that holds start_time: to turn a wrong change of 500 into the correct 2, use the adjustment -498. The changes of the later hours stay the same. First find the wrong hour and its change with history__get_history and the period 'hour'. This cannot be undone, and each call adds the adjustment again. Tell the user the hour and the old and new value, and only call this after the user confirms.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'adjustment': dict({
+            'description': 'The value to add to the change. It can be negative.',
+            'type': 'number',
+          }),
+          'adjustment_unit': dict({
+            'description': "The unit of the adjustment: the 'unit' that history__get_history gives for the statistic, like 'kWh'. An empty string means no unit.",
+            'type': 'string',
+          }),
+          'start_time': dict({
+            'description': 'Start of the hour with the wrong change as an ISO 8601 datetime. Local time is used when no UTC offset is given.',
+            'type': 'string',
+          }),
+          'statistic_id': dict({
+            'description': "An entity ID, like 'sensor.energy', or the ID of a statistic without an entity, like 'opower:electricity'. history__search_statistics finds them.",
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'statistic_id',
+          'start_time',
+          'adjustment',
+          'adjustment_unit',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Adjust statistics sum',
+    }),
+    'recorder__change_statistics_unit': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': "Change the unit of the stored long-term statistics of one statistic ID. With convert true, the stored values are converted to the new unit, like Wh to kWh. This only works for the statistics of an entity, and for units that can be converted. With convert false, only the unit changes and the values stay the same. Use this when the values were stored with the wrong unit, or to fix a 'units_changed' issue of recorder__validate_statistics when the old values are correct in the new unit. This cannot be undone. Tell the user the old and the new unit, and only call this after the user confirms.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'convert': dict({
+            'description': 'Convert the stored values to the new unit.',
+            'type': 'boolean',
+          }),
+          'statistic_id': dict({
+            'description': "An entity ID, like 'sensor.energy', or the ID of a statistic without an entity, like 'opower:electricity'. history__search_statistics finds them.",
+            'type': 'string',
+          }),
+          'unit_class': dict({
+            'description': "Only without convert: the unit class of the new unit, which sets the units it can be converted to. Use state_unit_class of the 'units_changed' issue (default: picked from the unit).",
+            'enum': list([
+              'apparent_power',
+              'area',
+              'blood_glucose_concentration',
+              'carbon_monoxide',
+              'concentration',
+              'conductivity',
+              'data_rate',
+              'distance',
+              'duration',
+              'electric_current',
+              'energy',
+              'energy_distance',
+              'frequency',
+              'information',
+              'mass',
+              'nitrogen_dioxide',
+              'nitrogen_monoxide',
+              'ozone',
+              'power',
+              'pressure',
+              'radiation_concentration',
+              'reactive_energy',
+              'reactive_power',
+              'speed',
+              'sulphur_dioxide',
+              'temperature',
+              'temperature_delta',
+              'unitless',
+              'voltage',
+              'volume',
+              'volume_flow_rate',
+            ]),
+            'type': 'string',
+          }),
+          'unit_of_measurement': dict({
+            'description': 'The new unit. An empty string means no unit.',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'statistic_id',
+          'unit_of_measurement',
+          'convert',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Change statistics unit',
+    }),
+    'recorder__clear_statistics': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': 'Delete the long-term and short-term statistics of one or more statistic IDs. Without a time span, this deletes all statistics of each ID. With start_time and end_time, it only deletes the periods that overlap the time span, also the ones that overlap it in part. This does not delete the entity, which gets new statistics when it still has a state class. This cannot be undone. Tell the user what will be deleted, and only call this after the user confirms.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'end_time': dict({
+            'description': 'End of the time span to delete as an ISO 8601 datetime. Local time is used when no UTC offset is given. Needs start_time.',
+            'type': 'string',
+          }),
+          'start_time': dict({
+            'description': 'Start of the time span to delete as an ISO 8601 datetime. Local time is used when no UTC offset is given. Needs end_time.',
+            'type': 'string',
+          }),
+          'statistic_ids': dict({
+            'description': "Entity IDs, like 'sensor.energy', or the IDs of statistics without an entity, like 'opower:electricity'.",
+            'items': dict({
+              'type': 'string',
+            }),
+            'minItems': 1,
+            'type': 'array',
+          }),
+        }),
+        'required': list([
+          'statistic_ids',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Clear statistics',
+    }),
     'recorder__get_database_usage': dict({
       'annotations': dict({
         'destructive': False,
@@ -428,5 +611,66 @@
       }),
       'title': 'Get database usage',
     }),
+    'recorder__validate_statistics': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': "List the problems of the long-term statistics of sensors. Each issue has a statistic_id and a type. 'units_changed': the sensor now has the unit state_unit, which cannot be converted to metadata_unit, the unit of the stored statistics, so no new statistics are stored. Fix the unit of the sensor, or use recorder__change_statistics_unit. 'mean_type_changed': the sensor now needs another kind of mean, and the stored statistics do not fit it. 'state_class_removed': the sensor has no state class anymore, so no new statistics are stored. 'entity_not_recorded' and 'entity_no_longer_recorded': the recorder settings leave out the sensor. 'no_state': the statistics have no sensor anymore, for example after the sensor was removed. recorder__clear_statistics deletes statistics that are not needed anymore.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+      'title': 'Validate statistics',
+    }),
+  })
+# ---
+# name: test_validate_statistics[no_state]
+  dict({
+    'issues': list([
+      dict({
+        'statistic_id': 'sensor.count',
+        'type': 'no_state',
+      }),
+      dict({
+        'statistic_id': 'sensor.empty_unit',
+        'type': 'no_state',
+      }),
+      dict({
+        'statistic_id': 'sensor.energy',
+        'type': 'no_state',
+      }),
+      dict({
+        'statistic_id': 'sensor.temperature',
+        'type': 'no_state',
+      }),
+    ]),
+  })
+# ---
+# name: test_validate_statistics[units_changed]
+  dict({
+    'issues': list([
+      dict({
+        'statistic_id': 'sensor.count',
+        'type': 'no_state',
+      }),
+      dict({
+        'statistic_id': 'sensor.empty_unit',
+        'type': 'no_state',
+      }),
+      dict({
+        'metadata_unit': 'kWh',
+        'metadata_unit_class': 'energy',
+        'state_unit': 'cats',
+        'state_unit_class': None,
+        'statistic_id': 'sensor.energy',
+        'supported_unit': 'GJ, GWh, Gcal, J, MJ, MWh, Mcal, TWh, Wh, cal, kJ, kWh, kcal, mWh, thm',
+        'type': 'units_changed',
+      }),
+    ]),
   })
 # ---

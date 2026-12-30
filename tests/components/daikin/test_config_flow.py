@@ -21,6 +21,15 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 MAC = "AABBCCDDEEFF"
 HOST = "127.0.0.1"
+OTHER_MAC = "112233445566"
+OTHER_HOST = "127.0.0.2"
+UNSUPPORTED_DEVICE = {
+    "mac": MAC,
+    "type": "GPF",
+    "protocol": "DGC",
+    "ver": "2_6_3",
+    "ip": HOST,
+}
 ZEROCONF_INFO = ZeroconfServiceInfo(
     ip_address=ip_address(HOST),
     ip_addresses=[ip_address(HOST)],
@@ -75,7 +84,7 @@ def mock_daikin_discovery():
     """Mock pydaikin Discovery."""
     with patch("homeassistant.components.daikin.config_flow.Discovery") as Discovery:
         Discovery().poll.return_value = {
-            "127.0.01": {"mac": "AABBCCDDEEFF", "id": "test"}
+            "127.0.01": {"mac": "AABBCCDDEEFF", "id": "test", "ip": HOST}
         }.values()
         yield Discovery
 
@@ -84,14 +93,7 @@ def mock_daikin_discovery():
 def mock_daikin_discovery_unsupported() -> Generator[MagicMock]:
     """Mock pydaikin Discovery returning an unsupported device."""
     with patch("homeassistant.components.daikin.config_flow.Discovery") as Discovery:
-        Discovery().poll.return_value = {
-            "127.0.0.1": {
-                "mac": MAC,
-                "type": "GPF",
-                "protocol": "DGC",
-                "ver": "2_6_3",
-            }
-        }.values()
+        Discovery().poll.return_value = {"127.0.0.1": UNSUPPORTED_DEVICE}.values()
         yield Discovery
 
 
@@ -290,7 +292,7 @@ async def test_discovery_zeroconf_runs_in_executor(hass: HomeAssistant) -> None:
 
         def mock_poll(ip: str) -> list[dict[str, str]]:
             threads.append(threading.get_ident())
-            return [{"mac": MAC, "id": "test"}]
+            return [{"mac": MAC, "id": "test", "ip": ip}]
 
         discovery.poll.side_effect = mock_poll
         return discovery
@@ -324,7 +326,7 @@ async def test_discovery_zeroconf_polls_serialized(hass: HomeAssistant) -> None:
         time.sleep(0.1)
         with lock:
             active -= 1
-        return [{"mac": ip, "id": "test"}]
+        return [{"mac": ip, "id": "test", "ip": ip}]
 
     with patch("homeassistant.components.daikin.config_flow.Discovery") as discovery:
         discovery.return_value.poll.side_effect = mock_poll
@@ -342,6 +344,113 @@ async def test_discovery_zeroconf_polls_serialized(hass: HomeAssistant) -> None:
     assert [result["type"] for result in results] == [FlowResultType.FORM] * 2
     assert discovery.return_value.poll.call_count == 2
     assert max_active == 1
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        pytest.param(
+            [
+                {"mac": "000000000001", "ip": "127.0.0.3"},
+                {"mac": MAC, "ip": HOST},
+                {"mac": OTHER_MAC, "ip": OTHER_HOST},
+            ],
+            id="several_replies",
+        ),
+        pytest.param(
+            [{"mac": OTHER_MAC, "ip": OTHER_HOST}, {"mac": MAC, "ip": HOST}],
+            id="unrelated_reply_first",
+        ),
+        pytest.param(
+            [{"mac": OTHER_MAC}, {"mac": MAC, "ip": HOST}],
+            id="reply_without_sender_first",
+        ),
+        pytest.param(
+            [
+                UNSUPPORTED_DEVICE | {"mac": OTHER_MAC, "ip": OTHER_HOST},
+                {"mac": MAC, "ip": HOST},
+            ],
+            id="unrelated_unsupported_reply_first",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_daikin")
+async def test_discovery_zeroconf_takes_reply_of_host(
+    hass: HomeAssistant,
+    mock_daikin_discovery: MagicMock,
+    devices: list[dict[str, str]],
+) -> None:
+    """Test only the reply sent by the discovered host identifies the device."""
+    mock_daikin_discovery.return_value.poll.return_value = devices
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    flow = hass.config_entries.flow.async_get(result["flow_id"])
+    assert flow["context"]["unique_id"] == MAC
+    mock_daikin_discovery.return_value.poll.assert_called_once_with(ip=HOST)
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        pytest.param([{"mac": OTHER_MAC, "ip": OTHER_HOST}], id="reply_of_other_host"),
+        pytest.param([{"mac": MAC}], id="reply_without_sender"),
+        pytest.param(
+            [{"mac": MAC, "ip": HOST}, {"mac": OTHER_MAC, "ip": HOST}],
+            id="ambiguous_replies",
+        ),
+    ],
+)
+async def test_discovery_zeroconf_no_reply_of_host(
+    hass: HomeAssistant,
+    mock_daikin: MagicMock,
+    mock_daikin_discovery: MagicMock,
+    devices: list[dict[str, str]],
+) -> None:
+    """Test zeroconf aborts without exactly one reply sent by the discovered host."""
+    mock_daikin_discovery.return_value.poll.return_value = devices
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+    mock_daikin_discovery.return_value.poll.assert_called_once_with(ip=HOST)
+    mock_daikin.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        pytest.param(
+            [{"mac": OTHER_MAC, "ip": OTHER_HOST}, UNSUPPORTED_DEVICE],
+            id="unrelated_reply_first",
+        ),
+        pytest.param(
+            [UNSUPPORTED_DEVICE, {"mac": OTHER_MAC, "ip": OTHER_HOST}],
+            id="unrelated_reply_last",
+        ),
+    ],
+)
+async def test_discovery_zeroconf_unsupported_device_with_other_reply(
+    hass: HomeAssistant,
+    mock_daikin_discovery: MagicMock,
+    devices: list[dict[str, str]],
+) -> None:
+    """Test a supported device answering as well does not hide an unsupported one."""
+    mock_daikin_discovery.return_value.poll.return_value = devices
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unsupported_device"
 
 
 async def test_discovery_zeroconf_unsupported_device(
