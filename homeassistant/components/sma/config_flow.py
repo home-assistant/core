@@ -1,5 +1,6 @@
 """Config flow for the sma integration."""
 
+import asyncio
 from collections.abc import Mapping
 import dataclasses
 import logging
@@ -40,6 +41,8 @@ from . import SMAConfigEntry
 from .const import CONF_GROUP, DOMAIN, GROUPS
 
 _LOGGER = logging.getLogger(__name__)
+
+HOST_RECHECK_DELAY = 120
 
 # Example hostnames: sma3015638141, sma3015598606-2856
 HOSTNAME_SERIAL = re.compile(r"^sma-?(\d+)(?:-|$)", re.IGNORECASE)
@@ -297,12 +300,15 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_moved_to(self, entry: SMAConfigEntry, host: str) -> bool:
         """Return if the device no longer answers on its host but does on host."""
-        # Inverters briefly take a temporary DHCP lease while rebooting
-        return (
-            entry.data[CONF_HOST] != host
-            and not await self._async_answers_on(entry, entry.data[CONF_HOST])
-            and await self._async_answers_on(entry, host)
-        )
+        if entry.data[CONF_HOST] == host or await self._async_answers_on(
+            entry, entry.data[CONF_HOST]
+        ):
+            return False
+        # A rebooting inverter is silent on its host and takes a temporary DHCP lease
+        await asyncio.sleep(HOST_RECHECK_DELAY)
+        return not await self._async_answers_on(
+            entry, entry.data[CONF_HOST]
+        ) and await self._async_answers_on(entry, host)
 
     async def _async_answers_on(self, entry: SMAConfigEntry, host: str) -> bool:
         """Return if the device of the entry answers on host."""

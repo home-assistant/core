@@ -1,5 +1,7 @@
 """Test the sma config flow."""
 
+import asyncio
+from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from pysma import SmaAuthenticationException, SmaConnectionException, SmaReadException
@@ -208,23 +210,38 @@ DHCP_DISCOVERY_NEW_HOST = DhcpServiceInfo(
 )
 
 
+@pytest.fixture
+def no_host_recheck_delay() -> Generator[None]:
+    """Skip the wait before the configured host is checked again."""
+    with patch("homeassistant.components.sma.config_flow.HOST_RECHECK_DELAY", 0):
+        yield
+
+
 @pytest.mark.parametrize(
     ("new_session", "device_info"),
     [
         pytest.param(
-            [SmaConnectionException, True], [MOCK_DEVICE], id="cannot_connect"
+            [SmaConnectionException, SmaConnectionException, True],
+            [MOCK_DEVICE],
+            id="cannot_connect",
         ),
         pytest.param(
-            [SmaAuthenticationException, True], [MOCK_DEVICE], id="invalid_auth"
+            [SmaAuthenticationException, SmaAuthenticationException, True],
+            [MOCK_DEVICE],
+            id="invalid_auth",
         ),
         pytest.param(
-            [True, True],
-            [DeviceInfo(manufacturer="SMA", serial=987654321), MOCK_DEVICE],
+            [True, True, True],
+            [
+                DeviceInfo(manufacturer="SMA", serial=987654321),
+                DeviceInfo(manufacturer="SMA", serial=987654321),
+                MOCK_DEVICE,
+            ],
             id="other_serial",
         ),
     ],
 )
-@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.usefixtures("mock_setup_entry", "no_host_recheck_delay")
 async def test_dhcp_updates_host(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -247,6 +264,7 @@ async def test_dhcp_updates_host(
     assert mock_sma_client.close_session.await_count == len(device_info)
 
 
+@pytest.mark.usefixtures("no_host_recheck_delay")
 async def test_dhcp_updates_host_before_failed_poll(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -254,7 +272,11 @@ async def test_dhcp_updates_host_before_failed_poll(
 ) -> None:
     """Test DHCP discovery updates the host while the last poll still succeeded."""
     await setup_integration(hass, mock_config_entry)
-    mock_sma_client.new_session.side_effect = [SmaConnectionException, True]
+    mock_sma_client.new_session.side_effect = [
+        SmaConnectionException,
+        SmaConnectionException,
+        True,
+    ]
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
@@ -282,6 +304,57 @@ async def test_dhcp_keeps_host_while_connected(
     assert mock_config_entry.data[CONF_HOST] == "1.1.1.1"
     assert mock_config_entry.data[CONF_MAC] == "00:15:bb:00:ab:cd"
     mock_sma_client.new_session.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("no_host_recheck_delay")
+async def test_dhcp_keeps_host_after_reboot(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_sma_client: MagicMock,
+) -> None:
+    """Test DHCP discovery keeps the host when it answers again after the wait."""
+    await setup_integration(hass, mock_config_entry)
+    mock_sma_client.new_session.side_effect = [SmaConnectionException, True]
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "1.1.1.1"
+    assert mock_sma_client.new_session.await_count == 2
+
+
+async def test_dhcp_discovery_during_recheck_delay(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_sma_client: MagicMock,
+) -> None:
+    """Test a second DHCP discovery does not start another check during the wait."""
+    await setup_integration(hass, mock_config_entry)
+    mock_sma_client.new_session.side_effect = SmaConnectionException
+    waiting_flow = hass.async_create_background_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
+        ),
+        "waiting DHCP flow",
+    )
+    await hass.async_block_till_done()
+    mock_sma_client.new_session.assert_awaited_once()
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
+    mock_sma_client.new_session.assert_awaited_once()
+    assert mock_config_entry.data[CONF_HOST] == "1.1.1.1"
+
+    hass.config_entries.flow.async_shutdown()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting_flow
 
 
 async def test_dhcp_ignored_entry(
@@ -313,7 +386,7 @@ async def test_dhcp_ignored_entry(
         ),
     ],
 )
-@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.usefixtures("mock_setup_entry", "no_host_recheck_delay")
 async def test_dhcp_keeps_host_unverified(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -323,7 +396,11 @@ async def test_dhcp_keeps_host_unverified(
 ) -> None:
     """Test DHCP discovery keeps the host when the new host is not the device."""
     mock_config_entry.add_to_hass(hass)
-    mock_sma_client.new_session.side_effect = [SmaConnectionException, new_session]
+    mock_sma_client.new_session.side_effect = [
+        SmaConnectionException,
+        SmaConnectionException,
+        new_session,
+    ]
     mock_sma_client.device_info.return_value = device_info
 
     result = await hass.config_entries.flow.async_init(
