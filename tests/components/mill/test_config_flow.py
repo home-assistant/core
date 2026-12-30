@@ -168,15 +168,39 @@ async def test_cloud_already_configured(
 
 
 @pytest.mark.parametrize(
-    ("entry_ip_address", "entry_unique_id", "entry_minor_version", "connect_calls"),
+    (
+        "user_ip_address",
+        "entry_ip_address",
+        "entry_unique_id",
+        "entry_minor_version",
+        "connect_calls",
+    ),
     [
-        pytest.param("192.0.2.10", LOCAL_MAC_ADDRESS, 2, 1, id="same_mac"),
-        pytest.param(LOCAL_IP_ADDRESS, LOCAL_IP_ADDRESS, 1, 0, id="unmigrated_same_ip"),
+        pytest.param(
+            LOCAL_IP_ADDRESS, "192.0.2.10", LOCAL_MAC_ADDRESS, 2, 1, id="same_mac"
+        ),
+        pytest.param(
+            LOCAL_IP_ADDRESS,
+            LOCAL_IP_ADDRESS,
+            LOCAL_IP_ADDRESS,
+            1,
+            0,
+            id="unmigrated_same_ip",
+        ),
+        pytest.param(
+            f"http://{LOCAL_IP_ADDRESS}/",
+            LOCAL_IP_ADDRESS,
+            LOCAL_IP_ADDRESS,
+            1,
+            0,
+            id="unmigrated_same_ip_as_url",
+        ),
     ],
 )
 async def test_local_already_configured(
     hass: HomeAssistant,
     mock_mill_local_client: MagicMock,
+    user_ip_address: str,
     entry_ip_address: str,
     entry_unique_id: str,
     entry_minor_version: int,
@@ -199,12 +223,36 @@ async def test_local_already_configured(
         result["flow_id"], {CONNECTION_TYPE: LOCAL}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_IP_ADDRESS: LOCAL_IP_ADDRESS}
+        result["flow_id"], {CONF_IP_ADDRESS: user_ip_address}
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert mock_mill_local_client.connect.call_count == connect_calls
+
+
+@pytest.mark.usefixtures("mock_mill_local_client")
+async def test_local_stale_ip_address(hass: HomeAssistant) -> None:
+    """Test a heater can be added at the old IP address of another heater."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="11:22:33:44:55:66",
+        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: LOCAL_IP_ADDRESS},
+        minor_version=2,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: LOCAL}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_IP_ADDRESS: LOCAL_IP_ADDRESS}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == LOCAL_MAC_ADDRESS
 
 
 async def test_zeroconf_flow(
@@ -285,3 +333,22 @@ async def test_zeroconf_cannot_connect(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
+
+
+async def test_zeroconf_stale_ip_address(
+    hass: HomeAssistant, mock_mill_local_client: MagicMock
+) -> None:
+    """Test discovery at the old IP address of another heater offers the heater."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="11:22:33:44:55:66",
+        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: LOCAL_IP_ADDRESS},
+        minor_version=2,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"

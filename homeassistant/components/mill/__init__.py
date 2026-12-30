@@ -9,9 +9,8 @@ from mill_local import Mill as MillLocal
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, async_noop
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL
@@ -84,16 +83,31 @@ async def async_migrate_entry(hass: HomeAssistant, entry: MillConfigEntry) -> No
         unique_id = entry.unique_id
         if entry.data.get(CONNECTION_TYPE) == LOCAL:
             # Local entries used the IP address as unique ID. The MAC address
-            # stays the same when the IP address changes.
-            mill_data_connection = MillLocal(
-                entry.data[CONF_IP_ADDRESS],
-                websession=async_get_clientsession(hass),
+            # stays the same when the IP address changes. Prefer the MAC address
+            # in the device registry, because the IP address can belong to
+            # another heater now.
+            mac_address = next(
+                (
+                    value
+                    for device in dr.async_entries_for_config_entry(
+                        dr.async_get(hass), entry.entry_id
+                    )
+                    for connection_type, value in device.connections
+                    if connection_type == dr.CONNECTION_NETWORK_MAC
+                ),
+                None,
             )
-            try:
-                status = await mill_data_connection.connect()
-            except (ClientError, TimeoutError) as error:
-                raise ConfigEntryNotReady from error
-            unique_id = format_mac(status["mac_address"])
+            if mac_address is None:
+                mill_data_connection = MillLocal(
+                    entry.data[CONF_IP_ADDRESS],
+                    websession=async_get_clientsession(hass),
+                )
+                try:
+                    status = await mill_data_connection.connect()
+                except (ClientError, TimeoutError) as error:
+                    raise ConfigEntryNotReady from error
+                mac_address = status["mac_address"]
+            unique_id = dr.format_mac(mac_address)
             # Core removes one of two entries with the same unique ID at startup.
             if hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, unique_id):
                 raise ConfigEntryError(
