@@ -620,9 +620,6 @@
       "additional_steps": {
         "name": "Additional steps"
       },
-      "air_threshold": {
-        "name": "Air threshold"
-      },
       "alarm_duration": {
         "name": "Alarm duration"
       },
@@ -1100,9 +1097,6 @@
       "presence_sensor_detect_distance_level": {
         "name": "Presence sensor detect distance level"
       },
-      "presence_sensor_sensitivity": {
-        "name": "Presence sensor sensitivity"
-      },
       "proportional_gain": {
         "name": "Proportional gain (Kp)"
       },
@@ -1219,9 +1213,6 @@
       },
       "sustain_time": {
         "name": "Sustain time"
-      },
-      "target_distance": {
-        "name": "Target distance"
       },
       "temperature_control_accuracy": {
         "name": "Temperature control accuracy"
@@ -1521,9 +1512,6 @@
       },
       "motion_sensitivity": {
         "name": "Motion sensitivity"
-      },
-      "motion_state": {
-        "name": "Motion state"
       },
       "motor_direction": {
         "name": "Motor direction"
