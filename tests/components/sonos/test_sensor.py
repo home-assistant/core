@@ -1,17 +1,17 @@
-"""Tests for the Sonos battery sensor platform."""
+"""Tests for the Sonos sensor platform."""
 
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
 from typing import Any
-from unittest.mock import PropertyMock, patch
+from unittest.mock import PropertyMock
 
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
+from soco.data_structures import SearchResult
 from soco.exceptions import NotSupportedException
 
 from homeassistant.components.sensor import SCAN_INTERVAL
 from homeassistant.components.sonos import DOMAIN
-from homeassistant.components.sonos.binary_sensor import ATTR_BATTERY_POWER_SOURCE
 from homeassistant.components.sonos.sensor import (
     HA_POWER_SOURCE_BATTERY,
     HA_POWER_SOURCE_CHARGING_BASE,
@@ -19,13 +19,7 @@ from homeassistant.components.sonos.sensor import (
     SensorDeviceClass,
 )
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
-from homeassistant.const import (
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, translation
 from homeassistant.util import dt as dt_util
@@ -44,7 +38,6 @@ async def test_entity_registry_unsupported(
 
     assert "media_player.zone_a_zone_a" in entity_registry.entities
     assert "sensor.zone_a_zone_a_battery" not in entity_registry.entities
-    assert "binary_sensor.zone_a_zone_a_charging" not in entity_registry.entities
 
 
 async def test_entity_registry_supported(
@@ -55,7 +48,6 @@ async def test_entity_registry_supported(
 
     assert "media_player.zone_a" in entity_registry.entities
     assert "sensor.zone_a_battery" in entity_registry.entities
-    assert "binary_sensor.zone_a_charging" in entity_registry.entities
     assert "sensor.zone_a_power_source" in entity_registry.entities
 
 
@@ -68,13 +60,6 @@ async def test_battery_attributes(
     battery_state = hass.states.get(battery.entity_id)
     assert battery_state.state == "100"
     assert battery_state.attributes.get("unit_of_measurement") == "%"
-
-    power = entity_registry.entities["binary_sensor.zone_a_charging"]
-    power_state = hass.states.get(power.entity_id)
-    assert power_state.state == STATE_ON
-    assert (
-        power_state.attributes.get(ATTR_BATTERY_POWER_SOURCE) == "SONOS_CHARGING_RING"
-    )
 
     power_source = entity_registry.entities["sensor.zone_a_power_source"]
     power_source_state = hass.states.get(power_source.entity_id)
@@ -159,7 +144,6 @@ async def test_battery_on_s1(
     sub_callback = subscription.callback
 
     assert "sensor.zone_a_zone_a_battery" not in entity_registry.entities
-    assert "binary_sensor.zone_a_zone_a_charging" not in entity_registry.entities
 
     # Update the speaker with a callback event
     sub_callback(device_properties_event)
@@ -168,11 +152,6 @@ async def test_battery_on_s1(
     battery = entity_registry.entities["sensor.zone_a_zone_a_battery"]
     battery_state = hass.states.get(battery.entity_id)
     assert battery_state.state == "100"
-
-    power = entity_registry.entities["binary_sensor.zone_a_zone_a_charging"]
-    power_state = hass.states.get(power.entity_id)
-    assert power_state.state == STATE_OFF
-    assert power_state.attributes.get(ATTR_BATTERY_POWER_SOURCE) == "BATTERY"
 
 
 async def test_device_payload_without_battery(
@@ -269,34 +248,11 @@ async def test_audio_input_sensor(
     assert audio_input_state.state == "No input"
 
 
-async def test_microphone_binary_sensor(
-    hass: HomeAssistant,
-    async_autosetup_sonos,
-    soco,
-    device_properties_event,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test microphone binary sensor."""
-    assert "binary_sensor.zone_a_microphone" in entity_registry.entities
-
-    mic_binary_sensor = entity_registry.entities["binary_sensor.zone_a_microphone"]
-    mic_binary_sensor_state = hass.states.get(mic_binary_sensor.entity_id)
-    assert mic_binary_sensor_state.state == STATE_OFF
-
-    # Update the speaker with a callback event
-    subscription = soco.deviceProperties.subscribe.return_value
-    subscription.callback(device_properties_event)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    mic_binary_sensor_state = hass.states.get(mic_binary_sensor.entity_id)
-    assert mic_binary_sensor_state.state == STATE_ON
-
-
+@pytest.mark.usefixtures("async_autosetup_sonos")
 async def test_favorites_sensor(
     hass: HomeAssistant,
-    async_autosetup_sonos,
-    soco,
-    fire_zgs_event,
+    soco: MockSoCo,
+    fire_zgs_event: Callable[[], Coroutine[Any, Any, None]],
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test Sonos favorites sensor."""
@@ -324,12 +280,24 @@ async def test_favorites_sensor(
     # Trigger subscription callback for speaker discovery
     await fire_zgs_event()
 
-    favorites_updated_event = SonosMockEvent(
-        soco, service, {"favorites_update_id": "2", "container_update_i_ds": "FV:2,2"}
+    assert (
+        hass.states.get(favorites.entity_id).attributes["items"]["FV:2/4"]
+        == "66 - Watercolors"
     )
-    with patch(
-        "homeassistant.components.sonos.favorites.SonosFavorites.update_cache",
-        return_value=True,
-    ):
-        subscription.callback(event=favorites_updated_event)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    soco.music_library.get_sonos_favorites.return_value = SearchResult(
+        [], "favorites", 0, 0, 2
+    )
+    subscription.callback(
+        SonosMockEvent(
+            soco,
+            service,
+            {
+                "favorites_update_id": "RINCON_test,14",
+                "container_update_i_ds": "FV:2,2,SQ:,34",
+            },
+        )
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(favorites.entity_id)
+    assert state.state == "1"
+    assert state.attributes["items"] == {"SQ:0": "sample playlist"}
