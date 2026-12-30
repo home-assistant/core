@@ -201,6 +201,16 @@ PLATFORMS_BY_TYPE = {
         Platform.BINARY_SENSOR,
         Platform.BUTTON,
     ],
+    SupportedModels.ART_FRAME_2.value: [
+        Platform.SENSOR,
+        Platform.BINARY_SENSOR,
+        Platform.BUTTON,
+    ],
+    SupportedModels.E_INK_PHOTO_MAGNET.value: [
+        Platform.SENSOR,
+        Platform.BINARY_SENSOR,
+        Platform.BUTTON,
+    ],
     SupportedModels.KEYPAD.value: [Platform.SENSOR, Platform.BINARY_SENSOR],
     SupportedModels.KEYPAD_VISION.value: [
         Platform.SENSOR,
@@ -223,6 +233,11 @@ PLATFORMS_BY_TYPE = {
         Platform.SENSOR,
     ],
     SupportedModels.LOCK_PRO_WIFI.value: [
+        Platform.BINARY_SENSOR,
+        Platform.LOCK,
+        Platform.SENSOR,
+    ],
+    SupportedModels.LOCK_NANO.value: [
         Platform.BINARY_SENSOR,
         Platform.LOCK,
         Platform.SENSOR,
@@ -298,6 +313,8 @@ CLASS_BY_DEVICE = {
         switchbot.SwitchbotSmartThermostatRadiator
     ),
     SupportedModels.ART_FRAME.value: switchbot.SwitchbotArtFrame,
+    SupportedModels.ART_FRAME_2.value: switchbot.SwitchbotArtFrame2,
+    SupportedModels.E_INK_PHOTO_MAGNET.value: switchbot.SwitchbotEInkPhotoMagnet,
     SupportedModels.KEYPAD_VISION.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.KEYPAD_VISION_PRO.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.METER_PRO.value: switchbot.SwitchbotMeterPro,
@@ -305,6 +322,7 @@ CLASS_BY_DEVICE = {
     SupportedModels.LOCK_VISION_PRO.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_VISION.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_PRO_WIFI.value: switchbot.SwitchbotLock,
+    SupportedModels.LOCK_NANO.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_ULTRA_MAX.value: switchbot.SwitchbotLockUltra,
     SupportedModels.CANDLE_WARMER_LAMP.value: switchbot.SwitchbotCandleWarmerLamp,
     SupportedModels.RGBIC_NEON_ROPE_LIGHT.value: switchbot.SwitchbotRgbicNeonLight,

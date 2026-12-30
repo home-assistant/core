@@ -57,6 +57,7 @@ class SupportedModels(StrEnum):
     HUB4 = "hub4"
     LOCK_LITE = "lock_lite"
     LOCK_ULTRA = "lock_ultra"
+    LOCK_NANO = "lock_nano"
     LOCK_ULTRA_MAX = "lock_ultra_max"
     AIR_PURIFIER_JP = "air_purifier_jp"
     AIR_PURIFIER_US = "air_purifier_us"
@@ -79,6 +80,8 @@ class SupportedModels(StrEnum):
     SMART_THERMOSTAT_RADIATOR = "smart_thermostat_radiator"
     S20_VACUUM = "s20_vacuum"
     ART_FRAME = "art_frame"
+    ART_FRAME_2 = "art_frame_luma"
+    E_INK_PHOTO_MAGNET = "ai_memory_frame"
     KEYPAD = "keypad"
     KEYPAD_VISION = "keypad_vision"
     KEYPAD_VISION_PRO = "keypad_vision_pro"
@@ -121,6 +124,7 @@ CONNECTABLE_SUPPORTED_MODEL_TYPES = {
     SwitchbotModel.K10_PRO_COMBO_VACUUM: SupportedModels.K10_PRO_COMBO_VACUUM,
     SwitchbotModel.LOCK_LITE: SupportedModels.LOCK_LITE,
     SwitchbotModel.LOCK_ULTRA: SupportedModels.LOCK_ULTRA,
+    SwitchbotModel.LOCK_NANO: SupportedModels.LOCK_NANO,
     SwitchbotModel.LOCK_ULTRA_MAX: SupportedModels.LOCK_ULTRA_MAX,
     SwitchbotModel.AIR_PURIFIER_JP: SupportedModels.AIR_PURIFIER_JP,
     SwitchbotModel.AIR_PURIFIER_US: SupportedModels.AIR_PURIFIER_US,
@@ -142,6 +146,8 @@ CONNECTABLE_SUPPORTED_MODEL_TYPES = {
     SwitchbotModel.CLIMATE_PANEL: SupportedModels.CLIMATE_PANEL,
     SwitchbotModel.SMART_THERMOSTAT_RADIATOR: SupportedModels.SMART_THERMOSTAT_RADIATOR,
     SwitchbotModel.ART_FRAME: SupportedModels.ART_FRAME,
+    SwitchbotModel.ART_FRAME_2: SupportedModels.ART_FRAME_2,
+    SwitchbotModel.E_INK_PHOTO_MAGNET: SupportedModels.E_INK_PHOTO_MAGNET,
     SwitchbotModel.KEYPAD_VISION: SupportedModels.KEYPAD_VISION,
     SwitchbotModel.KEYPAD_VISION_PRO: SupportedModels.KEYPAD_VISION_PRO,
     SwitchbotModel.METER_PRO_CO2: SupportedModels.METER_PRO_CO2,
@@ -189,6 +195,7 @@ ENCRYPTED_MODELS = {
     SwitchbotModel.LOCK_PRO,
     SwitchbotModel.LOCK_LITE,
     SwitchbotModel.LOCK_ULTRA,
+    SwitchbotModel.LOCK_NANO,
     SwitchbotModel.LOCK_ULTRA_MAX,
     SwitchbotModel.AIR_PURIFIER_JP,
     SwitchbotModel.AIR_PURIFIER_US,
@@ -208,6 +215,8 @@ ENCRYPTED_MODELS = {
     SwitchbotModel.GARAGE_DOOR_OPENER,
     SwitchbotModel.SMART_THERMOSTAT_RADIATOR,
     SwitchbotModel.ART_FRAME,
+    SwitchbotModel.ART_FRAME_2,
+    SwitchbotModel.E_INK_PHOTO_MAGNET,
     SwitchbotModel.KEYPAD_VISION,
     SwitchbotModel.KEYPAD_VISION_PRO,
     SwitchbotModel.LOCK_VISION_PRO,
@@ -228,6 +237,7 @@ ENCRYPTED_SWITCHBOT_MODEL_TO_CLASS: dict[
     SwitchbotModel.RELAY_SWITCH_1: switchbot.SwitchbotRelaySwitch,
     SwitchbotModel.LOCK_LITE: switchbot.SwitchbotLock,
     SwitchbotModel.LOCK_ULTRA: switchbot.SwitchbotLock,
+    SwitchbotModel.LOCK_NANO: switchbot.SwitchbotLock,
     SwitchbotModel.LOCK_ULTRA_MAX: switchbot.SwitchbotLock,
     SwitchbotModel.AIR_PURIFIER_JP: switchbot.SwitchbotAirPurifier,
     SwitchbotModel.AIR_PURIFIER_US: switchbot.SwitchbotAirPurifier,
@@ -249,6 +259,8 @@ ENCRYPTED_SWITCHBOT_MODEL_TO_CLASS: dict[
         switchbot.SwitchbotSmartThermostatRadiator
     ),
     SwitchbotModel.ART_FRAME: switchbot.SwitchbotArtFrame,
+    SwitchbotModel.ART_FRAME_2: switchbot.SwitchbotArtFrame2,
+    SwitchbotModel.E_INK_PHOTO_MAGNET: switchbot.SwitchbotEInkPhotoMagnet,
     SwitchbotModel.KEYPAD_VISION: switchbot.SwitchbotKeypadVision,
     SwitchbotModel.KEYPAD_VISION_PRO: switchbot.SwitchbotKeypadVision,
     SwitchbotModel.LOCK_VISION_PRO: switchbot.SwitchbotLock,
