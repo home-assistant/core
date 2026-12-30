@@ -106,6 +106,7 @@ async def test_container_core_update(
     assert not hass.config_entries.async_entries("version")
 
 
+@patch("homeassistant.components.homeassistant.update.HA_VERSION", "2026.12.0")
 async def test_skip_and_new_version(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -117,9 +118,8 @@ async def test_skip_and_new_version(
         url,
         json={"channel": "stable", "homeassistant": {"default": "2027.1.0"}},
     )
-    with patch("homeassistant.components.homeassistant.update.HA_VERSION", "2026.12.0"):
-        await async_load_platform(hass, "update", "homeassistant", {}, {})
-        await hass.async_block_till_done()
+    await async_load_platform(hass, "update", "homeassistant", {}, {})
+    await hass.async_block_till_done()
 
     assert hass.states.is_state(CORE_UPDATE_ENTITY_ID, "on")
     await hass.services.async_call(
