@@ -604,6 +604,53 @@ async def test_ssdp(
     assert result["result"].unique_id == expected_unique_id
 
 
+async def test_ssdp_login_error(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
+) -> None:
+    """Test the discovery flow recovers after a failed login."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY,
+        f"{url}api/device/basic_information",
+        text="<response><devicename>Mock device</devicename></response>",
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_SSDP),
+        data=_ssdp_service_info({ATTR_UPNP_SERIAL: FIXTURE_UNIQUE_ID}),
+    )
+
+    login_requests_mock.request(
+        ANY,
+        f"{url}api/user/login",
+        text=f"<error><code>{LoginErrorEnum.PASSWORD_WRONG}</code><message/></error>",
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input=FIXTURE_USER_INPUT,
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {CONF_PASSWORD: "incorrect_password"}
+
+    login_requests_mock.request(
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
+    )
+    with (
+        patch("homeassistant.components.huawei_lte.async_setup"),
+        patch("homeassistant.components.huawei_lte.async_setup_entry"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input=FIXTURE_USER_INPUT,
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == FIXTURE_UNIQUE_ID
+
+
 async def test_ssdp_unsupported_device(
     hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
 ) -> None:
