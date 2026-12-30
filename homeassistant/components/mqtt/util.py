@@ -351,7 +351,7 @@ def valid_subscribe_topic_template(value: Any) -> template.Template:
     tpl = cv.template(value)
 
     if tpl.is_static:
-        valid_subscribe_topic(value)
+        valid_subscribe_topic(tpl.template)
 
     return tpl
 

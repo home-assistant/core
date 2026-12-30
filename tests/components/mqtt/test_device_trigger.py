@@ -926,6 +926,11 @@ async def test_duplicate_trigger_update_does_not_register_device(
             "Error 'Shared subscriptions ($share/) are not supported. at 'topic''",
             id="shared_subscription",
         ),
+        pytest.param(
+            {"topic": " $share/group/button1"},
+            "Error 'Shared subscriptions ($share/) are not supported. at 'topic''",
+            id="shared_subscription_leading_space",
+        ),
     ],
 )
 async def test_invalid_trigger_update_keeps_current_payload(
