@@ -6,13 +6,14 @@ import logging
 from rf_protocols import ModulationType, RadioFrequencyCommand
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket_api
+from .config_flow_helpers import RadioFrequencyConsumerConfigFlow
 from .const import DATA_COMPONENT, DOMAIN
 from .entity import (
     RadioFrequencyDeviceClass,
@@ -25,6 +26,8 @@ from .entity import (
 from .helpers import (
     RadioFrequencyReceiverConsumerEntity,
     RadioFrequencyTransmitterConsumerEntity,
+    async_get_receivers,
+    async_get_transmitters,
     async_send_command,
     async_subscribe_receiver,
 )
@@ -34,6 +37,7 @@ __all__ = [
     "DOMAIN",
     "ModulationType",
     "RadioFrequencyCommand",
+    "RadioFrequencyConsumerConfigFlow",
     "RadioFrequencyDeviceClass",
     "RadioFrequencyReceivedSignal",
     "RadioFrequencyReceiverConsumerEntity",
@@ -81,87 +85,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
-
-
-@callback
-def async_get_transmitters(
-    hass: HomeAssistant,
-    frequency: int,
-    modulation: ModulationType,
-) -> list[str]:
-    """Get entity IDs of all RF transmitters supporting the given frequency.
-
-    Transmitters are filtered by both their supported frequency ranges and
-    their supported modulation types. An empty list means no compatible
-    transmitters.
-
-    Raises:
-        HomeAssistantError: If the component is not loaded or if no
-            transmitters exist.
-    """
-    component = hass.data.get(DATA_COMPONENT)
-    if component is None:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="component_not_loaded",
-        )
-
-    entities = [
-        entity
-        for entity in component.entities
-        if isinstance(entity, RadioFrequencyTransmitterEntity)
-    ]
-    if not entities:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="no_transmitters",
-        )
-
-    return [
-        entity.entity_id
-        for entity in entities
-        if entity.supports_modulation(modulation)
-        and entity.supports_frequency(frequency)
-    ]
-
-
-@callback
-def async_get_receivers(
-    hass: HomeAssistant,
-    frequency: int,
-    modulation: ModulationType,
-) -> list[str]:
-    """Get entity IDs of all RF receivers supporting the given frequency.
-
-    Receivers are filtered by both their supported frequency ranges and
-    their supported modulation types. An empty list means no compatible
-    receivers.
-
-    Raises:
-        HomeAssistantError: If the component is not loaded or if no
-            receivers exist.
-    """
-    component = hass.data.get(DATA_COMPONENT)
-    if component is None:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="component_not_loaded",
-        )
-
-    entities = [
-        entity
-        for entity in component.entities
-        if isinstance(entity, RadioFrequencyReceiverEntity)
-    ]
-    if not entities:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="no_receivers",
-        )
-
-    return [
-        entity.entity_id
-        for entity in entities
-        if entity.supports_modulation(modulation)
-        and entity.supports_frequency(frequency)
-    ]

@@ -77,7 +77,9 @@ class StationOpenBinarySensorEntity(TankerkoenigCoordinatorEntity, BinarySensorE
     def is_on(self) -> bool | None:
         """Return true if the station is open."""
         data: PriceInfo = self.coordinator.data[self._station_id]
-        return data is not None and data.status == Status.OPEN
+        if data.status is Status.NO_PRICES:
+            return None
+        return data.status is Status.OPEN
 
     async def async_get_opening_times(self) -> ServiceResponse:
         """Return the opening times of the station and their temporary changes."""

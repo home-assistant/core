@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
@@ -25,17 +26,24 @@ from homeassistant.components.unifi.const import (
     CONF_TRACK_DEVICES,
     DOMAIN,
 )
-from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
+from homeassistant.components.unifi.coordinator import (
+    IDLE_POLL_INTERVAL,
+    WEBSOCKET_FALLBACK_INTERVAL,
+)
+from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
+    CONTENT_TYPE_JSON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityCategory,
     Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_registry import RegistryEntryDisabler
 from homeassistant.util import dt as dt_util
@@ -994,7 +1002,7 @@ async def test_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_off",
+        "turn_on",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1006,7 +1014,7 @@ async def test_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_on",
+        "turn_off",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1096,11 +1104,11 @@ async def test_block_switches(
 
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "off"
+    assert blocked.state == "on"
 
     unblocked = hass.states.get("switch.block_client_2_blocked")
     assert unblocked is not None
-    assert unblocked.state == "on"
+    assert unblocked.state == "off"
 
     mock_websocket_message(
         message=MessageKey.EVENT, data=EVENT_BLOCKED_CLIENT_UNBLOCKED
@@ -1110,7 +1118,7 @@ async def test_block_switches(
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 2
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "on"
+    assert blocked.state == "off"
 
     mock_websocket_message(message=MessageKey.EVENT, data=EVENT_BLOCKED_CLIENT_BLOCKED)
     await hass.async_block_till_done()
@@ -1118,7 +1126,7 @@ async def test_block_switches(
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 2
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "off"
+    assert blocked.state == "on"
 
     aioclient_mock.clear_requests()
     aioclient_mock.post(
@@ -1128,7 +1136,7 @@ async def test_block_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_off",
+        "turn_on",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1140,7 +1148,7 @@ async def test_block_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_on",
+        "turn_off",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1177,6 +1185,74 @@ async def test_dpi_switches(
 
     assert hass.states.get("switch.unifi_network_block_media_streaming") is None
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 0
+
+
+@pytest.mark.parametrize("dpi_app_payload", [DPI_APPS])
+@pytest.mark.parametrize("dpi_group_payload", [DPI_GROUPS])
+async def test_dpi_app_polling_follows_group_entity(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep app data fresh while a DPI group switch uses it."""
+    hub = config_entry_setup.runtime_data
+    coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.dpi_apps)
+    assert coordinator.update_interval == WEBSOCKET_FALLBACK_INTERVAL
+
+    entity_id = "switch.unifi_network_block_media_streaming"
+    entity_registry.async_update_entity(
+        entity_id, disabled_by=RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert coordinator.update_interval == IDLE_POLL_INTERVAL
+
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1)
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hub = config_entry_setup.runtime_data
+    coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.dpi_apps)
+    assert hass.states.get(entity_id).state == STATE_ON
+    assert coordinator.update_interval == WEBSOCKET_FALLBACK_INTERVAL
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]])
+@pytest.mark.parametrize("dpi_app_payload", [DPI_APPS])
+@pytest.mark.parametrize("dpi_group_payload", [DPI_GROUPS])
+@pytest.mark.parametrize(
+    ("handler_name", "entity_id"),
+    [
+        pytest.param("wlans", "switch.ssid_1_enabled", id="wlan"),
+        pytest.param(
+            "dpi_groups", "switch.unifi_network_block_media_streaming", id="dpi_group"
+        ),
+        pytest.param(
+            "dpi_apps", "switch.unifi_network_block_media_streaming", id="dpi_app"
+        ),
+    ],
+)
+async def test_failed_fallback_keeps_switch_available(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    handler_name: str,
+    entity_id: str,
+) -> None:
+    """A transient fallback failure does not invalidate websocket-fed switches."""
+    api = config_entry_setup.runtime_data.api
+    with (
+        patch.object(getattr(api, handler_name), "update", side_effect=TimeoutError),
+        patch.object(api.system_information, "update") as probe,
+    ):
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + WEBSOCKET_FALLBACK_INTERVAL + timedelta(seconds=1)
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+    probe.assert_called_once()
+    assert hass.states.get(entity_id).state == STATE_ON
+    assert "Error fetching UniFi" not in caplog.text
 
 
 @pytest.mark.parametrize("dpi_app_payload", [DPI_APPS])
@@ -1348,6 +1424,204 @@ async def test_traffic_routes(
 
     assert aioclient_mock.call_count == call_count + 2
     assert aioclient_mock.mock_calls[call_count][2] == expected_enable_call
+
+
+NETWORK_CHILDREN = {
+    "_id": "65dc3620486f464c9f07a092",
+    "enabled": True,
+    "internet_access_enabled": True,
+    "ip_subnet": "192.168.5.1/24",
+    "name": "Children",
+    "purpose": "corporate",
+    "site_id": "5a32aa4ee4b0412345678910",
+    "vlan": 5,
+    "vlan_enabled": True,
+}
+NETWORK_WAN = {
+    "_id": "65dc3620486f464c9f07a093",
+    "enabled": True,
+    "internet_access_enabled": True,
+    "name": "Internet 1",
+    "purpose": "wan",
+    "site_id": "5a32aa4ee4b0412345678910",
+    "wan_networkgroup": "WAN",
+}
+NETWORK_VPN = {
+    "_id": "65dc3620486f464c9f07a094",
+    "enabled": True,
+    "name": "VPN server",
+    "purpose": "remote-user-vpn",
+    "site_id": "5a32aa4ee4b0412345678910",
+}
+
+
+@pytest.mark.parametrize("network_payload", [[NETWORK_CHILDREN]])
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_network_internet_access_switch_disabled_by_default(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_websocket_message: WebsocketMessageMock,
+    network_payload: list[dict[str, Any]],
+) -> None:
+    """The switch is created disabled and removed with its network."""
+    entity_id = "switch.unifi_network_children_internet_access"
+    assert hass.states.get(entity_id) is None
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    # Deleting the network removes the registry entry of the disabled switch
+    mock_websocket_message(
+        message=MessageKey.NETWORK_CONF_DELETED, data=network_payload[0]
+    )
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(entity_id) is None
+
+    # Adding the network again creates the switch again
+    mock_websocket_message(
+        message=MessageKey.NETWORK_CONF_ADDED, data=network_payload[0]
+    )
+    await hass.async_block_till_done()
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+def _add_network_internet_access_switch(
+    entity_registry: er.EntityRegistry, config_entry: MockConfigEntry, network_id: str
+) -> str:
+    """Register the saved switch of a network and return its entity ID."""
+    return entity_registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        f"network_internet_access-{network_id}",
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    ).entity_id
+
+
+@pytest.mark.parametrize(
+    ("network_payload", "children_listed"),
+    [
+        pytest.param([NETWORK_CHILDREN], True, id="other_network_listed"),
+        pytest.param([], False, id="no_network_listed"),
+    ],
+)
+async def test_network_internet_access_switch_of_deleted_network_pruned(
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+    config_entry_factory: ConfigEntryFactoryType,
+    children_listed: bool,
+) -> None:
+    """Remove the saved switch of a network deleted while not loaded."""
+    children, deleted = (
+        _add_network_internet_access_switch(entity_registry, config_entry, network_id)
+        for network_id in (NETWORK_CHILDREN["_id"], "65dc3620486f464c9f07a095")
+    )
+
+    await config_entry_factory()
+
+    assert (entity_registry.async_get(children) is not None) is children_listed
+    assert entity_registry.async_get(deleted) is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        # The coordinator does not count a rejected first fetch as a failed update
+        pytest.param(HTTPStatus.FORBIDDEN, id="rejected"),
+        pytest.param(HTTPStatus.BAD_GATEWAY, id="unreachable"),
+    ],
+)
+async def test_network_internet_access_switch_kept_after_failed_fetch(
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+    config_entry_factory: ConfigEntryFactoryType,
+    status: HTTPStatus,
+) -> None:
+    """Keep the saved switches when the networks could not be fetched."""
+    entity_id = _add_network_internet_access_switch(
+        entity_registry, config_entry, NETWORK_CHILDREN["_id"]
+    )
+    # The first mock registered for a URL answers it
+    networks_url = (
+        f"https://{config_entry.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry.data[CONF_SITE_ID]}/rest/networkconf"
+    )
+    aioclient_mock.get(networks_url, status=status)
+
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert any(str(call[1]) == networks_url for call in aioclient_mock.mock_calls)
+    assert entity_registry.async_get(entity_id) is not None
+
+
+@pytest.mark.parametrize(
+    "network_payload", [[NETWORK_CHILDREN, NETWORK_WAN, NETWORK_VPN]]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_network_internet_access_switches(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_message: WebsocketMessageMock,
+    network_payload: list[dict[str, Any]],
+) -> None:
+    """Test control of the internet access of UniFi networks."""
+    # WAN networks and networks without internet access control get no switch
+    assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 1
+
+    entity_id = "switch.unifi_network_children_internet_access"
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    # Update state object
+    network = deepcopy(network_payload[0])
+    network["internet_access_enabled"] = False
+    mock_websocket_message(message=MessageKey.NETWORK_CONF_UPDATED, data=network)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+    # Allow internet access, the full network object is sent
+    aioclient_mock.clear_requests()
+    network["internet_access_enabled"] = True
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}"
+        f"/rest/networkconf/{network['_id']}",
+        json={"meta": {"rc": "ok"}, "data": [network]},
+        headers={"content-type": CONTENT_TYPE_JSON},
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert aioclient_mock.mock_calls[0][2] == network
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    # Block internet access, the state follows the controller's response
+    aioclient_mock.clear_requests()
+    blocked_network = {**network, "internet_access_enabled": False}
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}"
+        f"/rest/networkconf/{network['_id']}",
+        json={"meta": {"rc": "ok"}, "data": [blocked_network]},
+        headers={"content-type": CONTENT_TYPE_JSON},
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        "turn_off",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert aioclient_mock.mock_calls[0][2] == blocked_network
+    assert hass.states.get(entity_id).state == STATE_OFF
 
 
 @pytest.mark.parametrize(("firewall_policy_payload"), [([FIREWALL_POLICY])])
@@ -1882,8 +2156,8 @@ async def test_hub_state_change(
     hass: HomeAssistant, mock_websocket_state: WebsocketStateManager
 ) -> None:
     """Verify entities state reflect on hub connection becoming unavailable."""
+    unblocked_entity_id = "switch.block_client_2_blocked"
     entity_ids = (
-        "switch.block_client_2_blocked",
         "switch.mock_name_port_1_poe",
         "switch.mock_name_port_1",
         "switch.plug_outlet_1",
@@ -1895,16 +2169,18 @@ async def test_hub_state_change(
     )
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_ON
+    assert hass.states.get(unblocked_entity_id).state == STATE_OFF
 
     # Controller disconnects
     await mock_websocket_state.disconnect()
-    for entity_id in entity_ids:
+    for entity_id in (*entity_ids, unblocked_entity_id):
         assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
     # Controller reconnects
     await mock_websocket_state.reconnect()
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_ON
+    assert hass.states.get(unblocked_entity_id).state == STATE_OFF
 
 
 @pytest.mark.parametrize("device_payload", [[DEVICE_1]])
@@ -2062,3 +2338,272 @@ async def test_switch_turn_off_request_failed(
         )
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "action_request_failed"
+
+
+WEEKLY_SCHEDULE = {
+    "mode": "EVERY_WEEK",
+    "repeat_on_days": ["wed", "mon"],
+    "time_all_day": False,
+    "time_range_start": "15:00",
+    "time_range_end": "17:00",
+}
+WEEKLY_POLICY = {**FIREWALL_POLICY, "schedule": WEEKLY_SCHEDULE}
+SCHEDULE_ENTITY = "switch.unifi_network_allow_internal_to_iot_schedule_"
+DAY_ENTITIES = {
+    "mon": SCHEDULE_ENTITY + "monday",
+    "tue": SCHEDULE_ENTITY + "tuesday",
+    "wed": SCHEDULE_ENTITY + "wednesday",
+    "thu": SCHEDULE_ENTITY + "thursday",
+    "fri": SCHEDULE_ENTITY + "friday",
+    "sat": SCHEDULE_ENTITY + "saturday",
+    "sun": SCHEDULE_ENTITY + "sunday",
+}
+
+
+def _policy_put_url(config_entry: MockConfigEntry) -> str:
+    return (
+        f"https://{config_entry.data[CONF_HOST]}:1234"
+        f"/v2/api/site/{config_entry.data[CONF_SITE_ID]}"
+        f"/firewall-policies/{FIREWALL_POLICY['_id']}"
+    )
+
+
+@pytest.mark.parametrize("firewall_policy_payload", [[WEEKLY_POLICY]])
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_schedule_switches_disabled_by_default(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """The schedule switches are created disabled."""
+    for entity_id in (SCHEDULE_ENTITY + "all_day", *DAY_ENTITIES.values()):
+        assert hass.states.get(entity_id) is None
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert entry.entity_category is EntityCategory.CONFIG
+
+
+@pytest.mark.parametrize(
+    ("firewall_policy_payload", "on_days", "all_day"),
+    [
+        ([WEEKLY_POLICY], {"mon", "wed"}, STATE_OFF),
+        (
+            [
+                {
+                    **FIREWALL_POLICY,
+                    "schedule": {**WEEKLY_SCHEDULE, "repeat_on_days": []},
+                }
+            ],
+            set(),
+            STATE_OFF,
+        ),
+        (
+            [
+                {
+                    **FIREWALL_POLICY,
+                    "schedule": {
+                        "mode": "CUSTOM",
+                        "date_start": "2026-01-05",
+                        "date_end": "2026-01-30",
+                        "repeat_on_days": ["sun", "MON"],
+                        "time_all_day": True,
+                    },
+                }
+            ],
+            {"sun"},
+            STATE_ON,
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_schedule_day_switches(
+    hass: HomeAssistant, on_days: set[str], all_day: str
+) -> None:
+    """The switches show the schedule's days and all-day setting."""
+    for day, entity_id in DAY_ENTITIES.items():
+        expected = STATE_ON if day in on_days else STATE_OFF
+        assert hass.states.get(entity_id).state == expected, day
+    assert hass.states.get(SCHEDULE_ENTITY + "all_day").state == all_day
+
+
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
+@pytest.mark.parametrize("firewall_policy_payload", [[FIREWALL_POLICY]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_schedule_switches_unused_mode(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, service: str
+) -> None:
+    """In a mode without days the switches are unknown and can't be set."""
+    for entity_id in (SCHEDULE_ENTITY + "all_day", DAY_ENTITIES["mon"]):
+        assert hass.states.get(entity_id).state == STATE_UNKNOWN
+        call_count = aioclient_mock.call_count
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                service,
+                {TargetKey.ENTITY_ID: entity_id},
+                blocking=True,
+            )
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "schedule_setting_unused_in_mode"
+        assert aioclient_mock.call_count == call_count
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "service", "expected_schedule"),
+    [
+        (
+            DAY_ENTITIES["fri"],
+            SwitchService.TURN_ON,
+            {**WEEKLY_SCHEDULE, "repeat_on_days": ["mon", "wed", "fri"]},
+        ),
+        (
+            DAY_ENTITIES["mon"],
+            SwitchService.TURN_OFF,
+            {**WEEKLY_SCHEDULE, "repeat_on_days": ["wed"]},
+        ),
+        (
+            SCHEDULE_ENTITY + "all_day",
+            SwitchService.TURN_ON,
+            {
+                "mode": "EVERY_WEEK",
+                "repeat_on_days": ["mon", "wed"],
+                "time_all_day": True,
+            },
+        ),
+    ],
+)
+@pytest.mark.parametrize("firewall_policy_payload", [[WEEKLY_POLICY]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_schedule_switch_writes(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    entity_id: str,
+    service: str,
+    expected_schedule: dict[str, Any],
+) -> None:
+    """Switching a day or all day sends the whole schedule, days Monday first."""
+    expected = {**FIREWALL_POLICY, "schedule": expected_schedule}
+    aioclient_mock.put(
+        _policy_put_url(config_entry_setup),
+        json=expected,
+        headers={"content-type": CONTENT_TYPE_JSON},
+    )
+    call_count = aioclient_mock.call_count
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    assert aioclient_mock.mock_calls[call_count][0] == "put"
+    assert aioclient_mock.mock_calls[call_count][2] == expected
+
+
+@pytest.mark.parametrize(
+    "firewall_policy_payload",
+    [[{**FIREWALL_POLICY, "schedule": {**WEEKLY_SCHEDULE, "repeat_on_days": ["mon"]}}]],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_schedule_needs_a_day(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The last selected day can't be turned off."""
+    call_count = aioclient_mock.call_count
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: DAY_ENTITIES["mon"]},
+            blocking=True,
+        )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "schedule_needs_a_day"
+    assert aioclient_mock.call_count == call_count
+    assert hass.states.get(DAY_ENTITIES["mon"]).state == STATE_ON
+
+
+@pytest.mark.parametrize("firewall_policy_payload", [[WEEKLY_POLICY]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_schedule_switches_entity_data(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Validate the schedule switches' registry entries and states."""
+    with patch("homeassistant.components.unifi.PLATFORMS", [Platform.SWITCH]):
+        config_entry = await config_entry_factory()
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "service"),
+    [
+        (DAY_ENTITIES["mon"], SwitchService.TURN_ON),
+        (DAY_ENTITIES["fri"], SwitchService.TURN_OFF),
+        (SCHEDULE_ENTITY + "all_day", SwitchService.TURN_OFF),
+    ],
+)
+@pytest.mark.parametrize("firewall_policy_payload", [[WEEKLY_POLICY]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_schedule_switch_no_change_sends_nothing(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_id: str,
+    service: str,
+) -> None:
+    """Switching to the state a setting already has doesn't write the policy."""
+    call_count = aioclient_mock.call_count
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    assert "put" not in [call[0] for call in aioclient_mock.mock_calls[call_count:]]
+
+
+@pytest.mark.parametrize(
+    "firewall_policy_payload",
+    [[{**FIREWALL_POLICY, "schedule": {**WEEKLY_SCHEDULE, "repeat_on_days": []}}]],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_schedule_day_off_when_none_selected(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Turning off a day that is already off is not an error."""
+    call_count = aioclient_mock.call_count
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: DAY_ENTITIES["sat"]},
+        blocking=True,
+    )
+    assert "put" not in [call[0] for call in aioclient_mock.mock_calls[call_count:]]
+
+
+@pytest.mark.parametrize("firewall_policy_payload", [[WEEKLY_POLICY]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_schedule_switch_request_failed(
+    hass: HomeAssistant, config_entry_setup: MockConfigEntry
+) -> None:
+    """A rejected request raises and leaves the state unchanged."""
+    with (
+        patch.object(
+            config_entry_setup.runtime_data.api,
+            "request",
+            side_effect=aiounifi.AiounifiException,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: DAY_ENTITIES["fri"]},
+            blocking=True,
+        )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "action_request_failed"
+    assert hass.states.get(DAY_ENTITIES["fri"]).state == STATE_OFF

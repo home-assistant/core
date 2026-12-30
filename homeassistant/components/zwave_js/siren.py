@@ -1,26 +1,38 @@
 """Support for Z-Wave controls using the siren platform."""
 
+from dataclasses import dataclass
 from typing import Any, override
 
 from zwave_js_server.const.command_class.sound_switch import ToneID
 from zwave_js_server.model.driver import Driver
 
 from homeassistant.components.siren import (
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
     DOMAIN as SIREN_DOMAIN,
     SirenEntity,
+    SirenEntityDescription,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
-from .entity import ZWaveBaseEntity
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .const import DOMAIN, SIREN_TONE_SCHEMA
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+)
+from .models import ZWaveDiscoverySchema, ZwaveJSConfigEntry
 
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveSirenEntityDescription(SirenEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave siren entity."""
 
 
 async def async_setup_entry(
@@ -36,8 +48,9 @@ async def async_setup_entry(
         """Add Z-Wave siren entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        entities.append(ZwaveSirenEntity(config_entry, driver, info))
+        entities: list[ZWaveBaseEntity] = [
+            info.entity_class(config_entry, driver, info)
+        ]
         async_add_entities(entities)
 
     config_entry.async_on_unload(
@@ -53,7 +66,10 @@ class ZwaveSirenEntity(ZWaveBaseEntity, SirenEntity):
     """Representation of a Z-Wave siren entity."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveSirenEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -70,8 +86,6 @@ class ZwaveSirenEntity(ZWaveBaseEntity, SirenEntity):
         if self._attr_available_tones:
             self._attr_supported_features |= SirenEntityFeature.TONES
 
-        self._attr_name = self.generate_name(include_value_name=True)
-
     @property
     @override
     def is_on(self) -> bool | None:
@@ -83,9 +97,9 @@ class ZwaveSirenEntity(ZWaveBaseEntity, SirenEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        tone_id: int | None = kwargs.get(ATTR_TONE)
+        tone_id: int | None = kwargs.get(SirenServiceArgument.TONE)
         options = {}
-        if (volume := kwargs.get(ATTR_VOLUME_LEVEL)) is not None:
+        if (volume := kwargs.get(SirenServiceArgument.VOLUME_LEVEL)) is not None:
             options["volume"] = round(volume * 100)
         # Play the default tone if a tone isn't provided
         if tone_id is None:
@@ -100,3 +114,15 @@ class ZwaveSirenEntity(ZWaveBaseEntity, SirenEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
         await self._async_set_value(self.info.primary_value, ToneID.OFF)
+
+
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
+    ZWaveDiscoverySchema(
+        platform=Platform.SIREN,
+        primary_value=SIREN_TONE_SCHEMA,
+        entity_description=ZWaveSirenEntityDescription(
+            key="siren", name_source=ZWaveNameSource.VALUE_LABEL
+        ),
+        entity_class=ZwaveSirenEntity,
+    ),
+]

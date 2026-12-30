@@ -1,7 +1,12 @@
 """Tests for the Rituals Perfume Genie binary sensor platform."""
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, EntityCategory
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    EntityCategory,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -26,7 +31,8 @@ async def test_binary_sensors(
     assert state
     assert state.state == STATE_ON
     assert (
-        state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.BATTERY_CHARGING
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.BATTERY_CHARGING
     )
 
     entry = entity_registry.async_get("binary_sensor.genie_charging")

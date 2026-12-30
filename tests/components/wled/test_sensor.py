@@ -18,11 +18,10 @@ from wled import Wifi
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.wled.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     UnitOfTemperature,
 )
@@ -306,8 +305,8 @@ async def test_usermod_sensors(
 
     assert (sensor := hass.states.get(entity_id))
     assert sensor.state == state
-    assert sensor.attributes[ATTR_UNIT_OF_MEASUREMENT] == unit
-    assert sensor.attributes[ATTR_DEVICE_CLASS] == device_class
+    assert sensor.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == unit
+    assert sensor.attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

@@ -5,15 +5,15 @@ from pywemo.exceptions import ActionException
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -47,13 +47,20 @@ async def test_available_after_update(
     pywemo_device.on.side_effect = ActionException
     pywemo_device.get_state.return_value = 1
     await entity_test_helpers.test_avaliable_after_update(
-        hass, pywemo_registry, pywemo_device, wemo_entity, LIGHT_DOMAIN
+        hass,
+        pywemo_registry,
+        pywemo_device,
+        wemo_entity,
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
     )
 
 
 async def test_turn_off_state(hass: HomeAssistant, wemo_entity) -> None:
     """Test that the device state is updated after turning off."""
-    await entity_test_helpers.test_turn_off_state(hass, wemo_entity, LIGHT_DOMAIN)
+    await entity_test_helpers.test_turn_off_state(
+        hass, wemo_entity, LIGHT_DOMAIN, LightService.TURN_OFF
+    )
 
 
 async def test_turn_on_brightness(
@@ -85,7 +92,7 @@ async def test_turn_on_brightness(
     pywemo_device.set_brightness.assert_called_once_with(80)
     states = hass.states.get(wemo_entity.entity_id)
     assert states.state == STATE_ON
-    assert states.attributes[ATTR_BRIGHTNESS] == 204
+    assert states.attributes[LightEntityStateAttribute.BRIGHTNESS] == 204
 
 
 async def test_light_registry_state_callback(
@@ -115,8 +122,8 @@ async def test_light_update_entity(
     pywemo_device.get_state.return_value = 1
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_ON
@@ -125,8 +132,8 @@ async def test_light_update_entity(
     pywemo_device.get_state.return_value = 0
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF

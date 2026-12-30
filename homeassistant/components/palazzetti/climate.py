@@ -7,10 +7,11 @@ from pypalazzetti.exceptions import CommunicationError, ValidationError
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -56,7 +57,7 @@ class PalazzettiClimateEntity(PalazzettiEntity, ClimateEntity):
         self._attr_min_temp = client.target_temperature_min
         self._attr_max_temp = client.target_temperature_max
         self._attr_fan_modes = list(
-            map(str, range(client.fan_speed_min, client.fan_speed_max + 1))
+            map(str, range(client.min_fan_speed(), client.max_fan_speed() + 1))
         )
         if client.has_fan_high:
             self._attr_fan_modes.append(FAN_HIGH)
@@ -98,7 +99,7 @@ class PalazzettiClimateEntity(PalazzettiEntity, ClimateEntity):
     @override
     def native_current_temperature(self) -> float | None:
         """Return current temperature."""
-        return self.coordinator.client.room_temperature
+        return self.coordinator.client.current_temperature
 
     @property
     @override
@@ -109,7 +110,7 @@ class PalazzettiClimateEntity(PalazzettiEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new temperature."""
-        temperature = int(kwargs[ATTR_TEMPERATURE])
+        temperature = int(kwargs[ClimateServiceArgument.TEMPERATURE])
         try:
             await self.coordinator.client.set_target_temperature(temperature)
         except CommunicationError as err:

@@ -9,8 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -99,7 +99,9 @@ async def test_set_humidity_above_controller_maximum(
     mock_huum_client.status.return_value.maximum_target_humidity = 10
     await setup_number_platform(hass, mock_config_entry)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MAX] == 10
+    assert (
+        hass.states.get(ENTITY_ID).attributes[NumberEntityCapabilityAttribute.MAX] == 10
+    )
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
@@ -150,7 +152,9 @@ async def test_humidity_maximum_without_controller_value(
     mock_huum_client.get_max_humidity.return_value = 0
     await setup_number_platform(hass, mock_config_entry)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MAX] == 0
+    assert (
+        hass.states.get(ENTITY_ID).attributes[NumberEntityCapabilityAttribute.MAX] == 0
+    )
     mock_huum_client.get_max_humidity.assert_called_with(95)
 
     with pytest.raises(ServiceValidationError):
@@ -177,7 +181,9 @@ async def test_humidity_maximum_without_target_temperature(
     mock_huum_client.status.return_value.maximum_target_humidity = None
     await setup_number_platform(hass, mock_config_entry)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MAX] == 40
+    assert (
+        hass.states.get(ENTITY_ID).attributes[NumberEntityCapabilityAttribute.MAX] == 40
+    )
     mock_huum_client.get_max_humidity.assert_not_called()
 
 

@@ -23,6 +23,7 @@ from zha.application.const import (
 )
 from zha.application.gateway import Gateway
 from zha.application.helpers import async_is_bindable_target, get_matched_clusters
+from zha.application.platforms import ZclPlatformEntity
 from zha.exceptions import ZHAException
 from zha.zigbee.device import BaseDevice, ZigbeeDevice
 from zha.zigbee.group import GroupMemberReference
@@ -280,7 +281,10 @@ async def websocket_get_groupable_devices(
                         ),
                     }
                     for entity_ref in entity_refs
-                    if entity_ref.entity_data.entity.endpoint.id == ep_id
+                    if isinstance(
+                        entity := entity_ref.entity_data.entity, ZclPlatformEntity
+                    )
+                    and entity.endpoint.id == ep_id
                 ],
                 "device": device.zha_device_info,
             }
@@ -541,7 +545,13 @@ async def websocket_update_topology(
 ) -> None:
     """Update the ZHA network topology."""
     zha_gateway = get_zha_gateway(hass)
-    hass.async_create_task(zha_gateway.application_controller.topology.scan())
+    try:
+        await zha_gateway.application_controller.topology.scan()
+    except asyncio.CancelledError:
+        # A newer refresh cancels this scan, but this request still needs a result
+        if (task := asyncio.current_task()) and task.cancelling():
+            raise
+    connection.send_result(msg[ID])
 
 
 @websocket_api.require_admin

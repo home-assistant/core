@@ -14,15 +14,19 @@ from .helpers.deprecation import (
 )
 from .util.event_type import EventType
 from .util.hass_dict import HassKey
-from .util.signal_type import SignalType
 
 if TYPE_CHECKING:
-    from .core import EventStateChangedData, EventStateReportedData
+    from .core import (
+        EventCallServiceData,
+        EventServiceEventData,
+        EventStateChangedData,
+        EventStateReportedData,
+    )
     from .helpers.typing import NoEventData
 
 APPLICATION_NAME: Final = "HomeAssistant"
-MAJOR_VERSION: Final = 2026
-MINOR_VERSION: Final = 12
+MAJOR_VERSION: Final = 2027
+MINOR_VERSION: Final = 1
 PATCH_VERSION: Final = "0.dev0"
 __short_version__: Final = f"{MAJOR_VERSION}.{MINOR_VERSION}"
 __version__: Final = f"{__short_version__}.{PATCH_VERSION}"
@@ -183,6 +187,8 @@ CONF_MONITORED_VARIABLES: Final = "monitored_variables"
 CONF_NAME: Final = "name"
 CONF_NOTE: Final = "note"
 CONF_OFFSET: Final = "offset"
+CONF_ON_COMPLETE: Final = "on_complete"
+CONF_ON_TIMEOUT: Final = "on_timeout"
 CONF_OPTIMISTIC: Final = "optimistic"
 CONF_OPTIONS: Final = "options"
 CONF_PACKAGES: Final = "packages"
@@ -268,7 +274,7 @@ CONF_XY: Final = "xy"
 CONF_ZONE: Final = "zone"
 
 # #### EVENTS ####
-EVENT_CALL_SERVICE: Final = "call_service"
+EVENT_CALL_SERVICE: EventType[EventCallServiceData] = EventType("call_service")
 EVENT_COMPONENT_LOADED: Final = "component_loaded"
 EVENT_CORE_CONFIG_UPDATE: Final = "core_config_updated"
 EVENT_HOMEASSISTANT_CLOSE: EventType[NoEventData] = EventType("homeassistant_close")
@@ -281,8 +287,10 @@ EVENT_HOMEASSISTANT_FINAL_WRITE: EventType[NoEventData] = EventType(
 EVENT_LABS_UPDATED: Final = "labs_updated"
 EVENT_LOGBOOK_ENTRY: Final = "logbook_entry"
 EVENT_LOGGING_CHANGED: Final = "logging_changed"
-EVENT_SERVICE_REGISTERED: Final = "service_registered"
-EVENT_SERVICE_REMOVED: Final = "service_removed"
+EVENT_SERVICE_REGISTERED: EventType[EventServiceEventData] = EventType(
+    "service_registered"
+)
+EVENT_SERVICE_REMOVED: EventType[EventServiceEventData] = EventType("service_removed")
 EVENT_STATE_CHANGED: EventType[EventStateChangedData] = EventType("state_changed")
 EVENT_STATE_REPORTED: EventType[EventStateReportedData] = EventType("state_reported")
 EVENT_THEMES_UPDATED: Final = "themes_updated"
@@ -705,6 +713,7 @@ class UnitOfVolumeFlowRate(StrEnum):
     CUBIC_METERS_PER_HOUR = "m³/h"
     CUBIC_METERS_PER_MINUTE = "m³/min"
     CUBIC_METERS_PER_SECOND = "m³/s"
+    CUBIC_FEET_PER_HOUR = "ft³/h"
     CUBIC_FEET_PER_MINUTE = "ft³/min"
     LITERS_PER_HOUR = "L/h"
     LITERS_PER_MINUTE = "L/min"
@@ -1012,6 +1021,7 @@ HTTP_BASIC_AUTHENTICATION: Final = "basic"
 HTTP_BEARER_AUTHENTICATION: Final = "bearer_token"
 HTTP_DIGEST_AUTHENTICATION: Final = "digest"
 
+HTTP_HEADER_HA_DEVICE_ID: Final = "Home-Assistant-Device-Id"
 HTTP_HEADER_X_REQUESTED_WITH: Final = "X-Requested-With"
 
 CONTENT_TYPE_JSON: Final = "application/json"
@@ -1067,10 +1077,6 @@ CAST_APP_ID_HOMEASSISTANT_LOVELACE: Final = "A078F6B0"
 
 # User used by Supervisor
 HASSIO_USER_NAME = "Supervisor"
-
-SIGNAL_BOOTSTRAP_INTEGRATIONS: SignalType[dict[str, float]] = SignalType(
-    "bootstrap_integrations"
-)
 
 
 # hass.data keys for logging information.

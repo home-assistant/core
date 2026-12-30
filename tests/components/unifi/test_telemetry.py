@@ -787,7 +787,7 @@ async def test_user_disabled_telemetry_sensor(
 
 @pytest.mark.parametrize(("field", "telemetry", "sensors", "values"), TELEMETRY_CASES)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_device_update_failure(
+async def test_device_update_failure_keeps_telemetry(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     config_entry_setup: MockConfigEntry,
@@ -797,7 +797,7 @@ async def test_device_update_failure(
     sensors: tuple[str, ...],
     values: tuple[str, ...],
 ) -> None:
-    """Keep telemetry sensors unavailable during failed device refreshes."""
+    """Keep telemetry sensors available during failed device refreshes."""
     entries = {
         f"sensor.device_{sensor}": entity_registry.async_get(f"sensor.device_{sensor}")
         for sensor in sensors
@@ -812,14 +812,13 @@ async def test_device_update_failure(
         f"https://{DEFAULT_HOST}:{DEFAULT_PORT}/api/s/{DEFAULT_SITE}/stat/device",
         status=503,
     )
-    # Device coordinators use WebSocket updates and have no polling timer.
     # pylint: disable-next=home-assistant-tests-coordinator-async-refresh
     await coordinator.async_refresh()
     await hass.async_block_till_done()
-    assert coordinator.last_update_success is False
-    for entity_id, entry in entries.items():
-        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-        assert entity_registry.async_get(entity_id) == entry
+    assert coordinator.last_update_success is True
+    for entity_id, value in zip(entries, values, strict=True):
+        assert hass.states.get(entity_id).state == value
+        assert entity_registry.async_get(entity_id) == entries[entity_id]
 
     aioclient_mock.clear_requests()
     mock_requests()

@@ -21,12 +21,8 @@ from pytest_homeassistant.components.common import (
     target_entities,
 )
 
-from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-)
-from homeassistant.components.media_player.condition import CONDITIONS
+from homeassistant.components.media_player import MediaPlayerEntityStateAttribute
+from homeassistant.components.media_player.condition import CONDITIONS, CONF_SOURCE
 from homeassistant.components.media_player.const import MediaPlayerState
 from homeassistant.const import CONF_OPTIONS, CONF_TARGET, TargetKey
 from homeassistant.core import HomeAssistant
@@ -39,29 +35,47 @@ _IS_VOLUME_THRESHOLD = {"threshold": {"type": "above", "value": {"number": 50}}}
 
 # is_muted=True states (mute attr True OR volume_level == 0)
 _IS_MUTED_STATES = [
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: True}),
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_LEVEL: 0}),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0, ATTR_MEDIA_VOLUME_MUTED: True},
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True},
+    ),
+    (MediaPlayerState.PLAYING, {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0}),
+    (
+        MediaPlayerState.PLAYING,
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True,
+        },
     ),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0, ATTR_MEDIA_VOLUME_MUTED: False},
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+        },
     ),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 1, ATTR_MEDIA_VOLUME_MUTED: True},
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 1,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True,
+        },
     ),
 ]
 
 # is_muted=False states (mute attr False/missing AND volume_level != 0)
 _IS_NOT_MUTED_STATES = [
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: False}),
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_LEVEL: 1}),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 1, ATTR_MEDIA_VOLUME_MUTED: False},
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False},
+    ),
+    (MediaPlayerState.PLAYING, {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 1}),
+    (
+        MediaPlayerState.PLAYING,
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 1,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+        },
     ),
 ]
 
@@ -124,7 +138,7 @@ _CONDITION_TARGET_SUPPORT: dict[str, TargetSupport] = {
         ("media_player.is_not_playing", {}, True, True),
         ("media_player.is_paused", {}, True, True),
         ("media_player.is_playing", {}, True, True),
-        ("media_player.is_current_source", {ATTR_INPUT_SOURCE: ["HDMI 1"]}, True, True),
+        ("media_player.is_current_source", {CONF_SOURCE: ["HDMI 1"]}, True, True),
         ("media_player.is_unmuted", {}, True, True),
         ("media_player.is_volume", _IS_VOLUME_THRESHOLD, True, True),
     ],
@@ -200,13 +214,22 @@ def test_condition_target_support() -> None:
         ),
         *parametrize_condition_states_any(
             condition="media_player.is_current_source",
-            condition_options={ATTR_INPUT_SOURCE: ["HDMI 1", "HDMI 2"]},
+            condition_options={CONF_SOURCE: ["HDMI 1", "HDMI 2"]},
             target_states=[
-                (MediaPlayerState.PLAYING, {ATTR_INPUT_SOURCE: "HDMI 1"}),
-                (MediaPlayerState.PLAYING, {ATTR_INPUT_SOURCE: "HDMI 2"}),
+                (
+                    MediaPlayerState.PLAYING,
+                    {MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 1"},
+                ),
+                (
+                    MediaPlayerState.PLAYING,
+                    {MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 2"},
+                ),
             ],
             other_states=[
-                (MediaPlayerState.PLAYING, {ATTR_INPUT_SOURCE: "TV"}),
+                (
+                    MediaPlayerState.PLAYING,
+                    {MediaPlayerEntityStateAttribute.INPUT_SOURCE: "TV"},
+                ),
             ],
             extra_excluded_states=[
                 # States without a source attribute — filtered by _should_include
@@ -220,7 +243,7 @@ def test_condition_target_support() -> None:
         *parametrize_numerical_attribute_condition_above_below_any(
             "media_player.is_volume",
             MediaPlayerState.PLAYING,
-            ATTR_MEDIA_VOLUME_LEVEL,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             attribute_required=True,
             attribute_value_scale=_VOLUME_VALUE_SCALE,
         ),
@@ -298,13 +321,22 @@ async def test_media_player_state_condition_behavior_any(
         ),
         *parametrize_condition_states_all(
             condition="media_player.is_current_source",
-            condition_options={ATTR_INPUT_SOURCE: ["HDMI 1", "HDMI 2"]},
+            condition_options={CONF_SOURCE: ["HDMI 1", "HDMI 2"]},
             target_states=[
-                (MediaPlayerState.PLAYING, {ATTR_INPUT_SOURCE: "HDMI 1"}),
-                (MediaPlayerState.PLAYING, {ATTR_INPUT_SOURCE: "HDMI 2"}),
+                (
+                    MediaPlayerState.PLAYING,
+                    {MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 1"},
+                ),
+                (
+                    MediaPlayerState.PLAYING,
+                    {MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 2"},
+                ),
             ],
             other_states=[
-                (MediaPlayerState.PLAYING, {ATTR_INPUT_SOURCE: "TV"}),
+                (
+                    MediaPlayerState.PLAYING,
+                    {MediaPlayerEntityStateAttribute.INPUT_SOURCE: "TV"},
+                ),
             ],
             extra_excluded_states=[
                 # States without a source attribute — filtered by _should_include
@@ -318,7 +350,7 @@ async def test_media_player_state_condition_behavior_any(
         *parametrize_numerical_attribute_condition_above_below_all(
             "media_player.is_volume",
             MediaPlayerState.PLAYING,
-            ATTR_MEDIA_VOLUME_LEVEL,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             attribute_required=True,
             attribute_value_scale=_VOLUME_VALUE_SCALE,
         ),
@@ -353,19 +385,19 @@ async def test_media_player_state_condition_behavior_all(
         # Valid configurations
         (
             "media_player.is_current_source",
-            {ATTR_INPUT_SOURCE: ["HDMI 1", "HDMI 2"]},
+            {CONF_SOURCE: ["HDMI 1", "HDMI 2"]},
             does_not_raise(),
         ),
         (
             "media_player.is_current_source",
-            {ATTR_INPUT_SOURCE: "HDMI 1"},
+            {CONF_SOURCE: "HDMI 1"},
             does_not_raise(),
         ),
         # Invalid configurations
         (
             "media_player.is_current_source",
             # Empty source list
-            {ATTR_INPUT_SOURCE: []},
+            {CONF_SOURCE: []},
             pytest.raises(probatio.Invalid),
         ),
         (

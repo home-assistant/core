@@ -1,36 +1,35 @@
 """The tests for Valve."""
 
 from collections.abc import Generator
+from types import ModuleType
 
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
     MockPlatform,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import valve
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
-    ATTR_IS_CLOSED,
     DOMAIN,
     ValveDeviceClass,
     ValveEntity,
     ValveEntityDescription,
     ValveEntityFeature,
+    ValveEntityStateAttribute,
+    ValveService,
+    ValveServiceArgument,
     ValveState,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_SET_VALVE_POSITION,
-    SERVICE_TOGGLE,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -236,8 +235,8 @@ async def test_services(
     assert is_open(hass, ent2, 50)
 
     # call basic toggle services
-    await call_service(hass, SERVICE_TOGGLE, ent1)
-    await call_service(hass, SERVICE_TOGGLE, ent2)
+    await call_service(hass, ValveService.TOGGLE, ent1)
+    await call_service(hass, ValveService.TOGGLE, ent2)
     await hass.async_block_till_done()
 
     # entities without stop should be closed and with stop should be closing
@@ -247,8 +246,8 @@ async def test_services(
     assert is_closed(hass, ent2, 0)
 
     # call basic toggle services and set different valve position states
-    await call_service(hass, SERVICE_TOGGLE, ent1)
-    await call_service(hass, SERVICE_TOGGLE, ent2)
+    await call_service(hass, ValveService.TOGGLE, ent1)
+    await call_service(hass, ValveService.TOGGLE, ent2)
     await hass.async_block_till_done()
 
     # entities should be in correct state depending on
@@ -259,8 +258,8 @@ async def test_services(
     assert is_open(hass, ent2, 100)
 
     # call basic toggle services
-    await call_service(hass, SERVICE_TOGGLE, ent1)
-    await call_service(hass, SERVICE_TOGGLE, ent2)
+    await call_service(hass, ValveService.TOGGLE, ent1)
+    await call_service(hass, ValveService.TOGGLE, ent2)
     await hass.async_block_till_done()
 
     # entities should be in correct state depending on
@@ -272,7 +271,7 @@ async def test_services(
     ent2.finish_movement()
     assert is_closed(hass, ent2, 0)
 
-    await call_service(hass, SERVICE_SET_VALVE_POSITION, ent2, 50)
+    await call_service(hass, ValveService.SET_POSITION, ent2, 50)
     await hass.async_block_till_done()
     assert is_opening(hass, ent2, 0, True)
     ent2.finish_movement()
@@ -336,38 +335,38 @@ async def test_is_closed_state_attribute(hass: HomeAssistant) -> None:
     binary_valve = MockBinaryValveEntity()
     binary_valve.hass = hass
 
-    assert binary_valve.state_attributes[ATTR_IS_CLOSED] is None
+    assert binary_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is None
 
     binary_valve._attr_is_closed = True
-    assert binary_valve.state_attributes[ATTR_IS_CLOSED] is True
+    assert binary_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is True
 
     binary_valve._attr_is_closed = False
-    assert binary_valve.state_attributes[ATTR_IS_CLOSED] is False
+    assert binary_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is False
 
     pos_valve = MockValveEntity()
     pos_valve.hass = hass
 
-    assert pos_valve.state_attributes[ATTR_IS_CLOSED] is None
+    assert pos_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is None
 
     # is_closed property is ignored for position reporting valves,
     # so it should remain None even if set to True
     pos_valve._attr_is_closed = True
-    assert pos_valve.state_attributes[ATTR_IS_CLOSED] is None
+    assert pos_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is None
 
     # if current position is 0, the valve is closed
     pos_valve._attr_current_valve_position = 0
-    assert pos_valve.state_attributes[ATTR_IS_CLOSED] is True
+    assert pos_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is True
 
     # if current position is greater than 0, the valve is not closed
     pos_valve._attr_current_valve_position = 1
-    assert pos_valve.state_attributes[ATTR_IS_CLOSED] is False
+    assert pos_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is False
     pos_valve._attr_current_valve_position = 50
-    assert pos_valve.state_attributes[ATTR_IS_CLOSED] is False
+    assert pos_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is False
 
     # if current position is None, the valve close state attribute
     # is unknown and no fallback to the is_closed property is done
     pos_valve._attr_current_valve_position = None
-    assert pos_valve.state_attributes[ATTR_IS_CLOSED] is None
+    assert pos_valve.state_attributes[ValveEntityStateAttribute.IS_CLOSED] is None
 
 
 async def test_supported_features(hass: HomeAssistant) -> None:
@@ -382,7 +381,7 @@ def call_service(
     hass: HomeAssistant, service: str, ent: ValveEntity, position: int | None = None
 ):
     """Call any service on entity."""
-    params = {ATTR_ENTITY_ID: ent.entity_id}
+    params = {TargetKey.ENTITY_ID: ent.entity_id}
     if position is not None:
         params["position"] = position
     return hass.services.async_call(DOMAIN, service, params, blocking=True)
@@ -403,8 +402,13 @@ def _check_state(
     """Check if the state of a valve is as expected."""
     state = hass.states.get(ent.entity_id)
     correct_state = state.state == expected_state
-    correct_is_closed = state.attributes.get(ATTR_IS_CLOSED) == expected_is_closed
-    correct_position = state.attributes.get(ATTR_CURRENT_POSITION) == expected_position
+    correct_is_closed = (
+        state.attributes.get(ValveEntityStateAttribute.IS_CLOSED) == expected_is_closed
+    )
+    correct_position = (
+        state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION)
+        == expected_position
+    )
     return all([correct_state, correct_is_closed, correct_position])
 
 
@@ -458,4 +462,82 @@ def is_closing(
         expected_state=ValveState.CLOSING,
         expected_position=position,
         expected_is_closed=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "replacement"),
+    [
+        pytest.param(
+            valve,
+            ValveEntityStateAttribute.CURRENT_POSITION,
+            id="ATTR_CURRENT_POSITION",
+        ),
+        pytest.param(valve, ValveEntityStateAttribute.IS_CLOSED, id="ATTR_IS_CLOSED"),
+        pytest.param(valve, ValveServiceArgument.POSITION, id="ATTR_POSITION"),
+        pytest.param(
+            valve.const, ValveServiceArgument.POSITION, id="const-ATTR_POSITION"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: ValveEntityStateAttribute | ValveServiceArgument,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "SERVICE_CLOSE_VALVE",
+            "ValveService.CLOSE",
+            ValveService.CLOSE,
+            id="SERVICE_CLOSE_VALVE",
+        ),
+        pytest.param(
+            "SERVICE_OPEN_VALVE",
+            "ValveService.OPEN",
+            ValveService.OPEN,
+            id="SERVICE_OPEN_VALVE",
+        ),
+        pytest.param(
+            "SERVICE_SET_VALVE_POSITION",
+            "ValveService.SET_POSITION",
+            ValveService.SET_POSITION,
+            id="SERVICE_SET_VALVE_POSITION",
+        ),
+        pytest.param(
+            "SERVICE_STOP_VALVE",
+            "ValveService.STOP",
+            ValveService.STOP,
+            id="SERVICE_STOP_VALVE",
+        ),
+        pytest.param(
+            "SERVICE_TOGGLE",
+            "ValveService.TOGGLE",
+            ValveService.TOGGLE,
+            id="SERVICE_TOGGLE",
+        ),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: ValveService,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        valve,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
     )

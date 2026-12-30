@@ -64,9 +64,9 @@ httplib2>=0.19.0
 # gRPC is an implicit dependency that we want to make explicit so we manage
 # upgrades intentionally. It is a large package to build from source and we
 # want to ensure we have wheels built.
-grpcio==1.83.1
-grpcio-status==1.83.1
-grpcio-reflection==1.83.1
+grpcio==1.85.4
+grpcio-status==1.85.4
+grpcio-reflection==1.85.4
 
 # boto3 and botocore are shared requirements of multiple integrations,
 # with botocore also being a transitive dependency of aiobotocore, which
@@ -115,7 +115,7 @@ multidict>=6.0.2
 Brotli>=1.2.1
 
 # ensure pydantic version does not float since it might have breaking changes
-pydantic==2.14.3
+pydantic==2.14.4
 
 # Required for Python 3.14.0 compatibility (#119223).
 mashumaro>=3.17.0
@@ -130,7 +130,7 @@ iso4217!=1.10.20220401
 
 # protobuf must be in package constraints for the wheel
 # builder to build binary wheels
-protobuf==7.36.0
+protobuf==7.36.2
 
 # faust-cchardet: Ensure we have a version we can build wheels
 # 2.1.18 is the first version that works with our wheel builder
@@ -205,7 +205,7 @@ num2words==0.5.14
 # pymodbus does not follow SemVer, and it keeps getting
 # downgraded or upgraded by custom components
 # This ensures all use the same version
-pymodbus==3.13.1
+pymodbus==3.17.0
 
 # Pin pytest-rerunfailures to prevent accidental breaks
 pytest-rerunfailures==16.0.1
@@ -247,6 +247,11 @@ pypasser<1.0.0
 # srptools 2.0.0 made the private key a keyword-only argument, which pyatv passes positionally
 # https://github.com/home-assistant/core/issues/189315
 srptools<2
+
+# jsonpickle 5.0.0 removed the backend argument from encode()/decode(),
+# which jaraco.net (used by jaraco.abode==6.4.0) still passes
+# https://github.com/home-assistant/core/issues/200226
+jsonpickle<5.0.0
 
 # Pin dependencies with '.pth' files to exact versions, only update manually!
 # https://github.com/Azure/azure-kusto-python/ -> '.pth' files removed with >=5.0.5

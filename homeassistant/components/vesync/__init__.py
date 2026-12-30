@@ -1,24 +1,37 @@
 """VeSync integration."""
 
+from datetime import datetime, timedelta
 import logging
 
 from pyvesync import VeSync
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
+    VeSyncAPIStatusCodeError,
+    VeSyncError,
     VeSyncLoginError,
+    VeSyncRateLimitError,
     VeSyncServerError,
+    VeSyncTokenError,
 )
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
-from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
+from .common import device_id
+from .const import DOMAIN, UPDATE_INTERVAL_DEVICES
+from .coordinator import (
+    VesyncConfigEntry,
+    VeSyncDataCoordinator,
+    async_add_new_devices,
+    async_reload_if_list_emptied,
+)
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -64,11 +77,18 @@ async def async_setup_entry(
     )
     try:
         await manager.login()
+        await manager.update()
+        await manager.check_firmware()
     except VeSyncLoginError as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         ) from err
-    except VeSyncServerError as err:
+    except (
+        VeSyncAPIStatusCodeError,
+        VeSyncRateLimitError,
+        VeSyncServerError,
+        VeSyncTokenError,
+    ) as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="server_error"
         ) from err
@@ -76,9 +96,6 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="api_response_error"
         ) from err
-
-    await manager.update()
-    await manager.check_firmware()
 
     config_entry.runtime_data = VeSyncDataCoordinator(hass, config_entry, manager)
 
@@ -91,6 +108,35 @@ async def async_setup_entry(
         )
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+
+    async def _async_check_devices() -> None:
+        """Add devices that are new in the VeSync account and remove gone ones."""
+        try:
+            await async_add_new_devices(hass, config_entry, remove_stale=True)
+        except VeSyncLoginError:
+            if config_entry.state is ConfigEntryState.LOADED:
+                config_entry.async_start_reauth(hass)
+        except VeSyncError as err:
+            _LOGGER.debug("Error fetching the VeSync device list: %s", err)
+
+    @callback
+    def _async_schedule_device_check(_now: datetime) -> None:
+        """Check the device list, unless polling is disabled for the entry."""
+        if config_entry.pref_disable_polling:
+            return
+        # A background task of the entry is cancelled when the entry unloads
+        config_entry.async_create_background_task(
+            hass, _async_check_devices(), "vesync device list"
+        )
+
+    # Its own timer: the coordinator only polls while entities listen to it
+    config_entry.async_on_unload(
+        async_track_time_interval(
+            hass,
+            _async_schedule_device_check,
+            timedelta(seconds=UPDATE_INTERVAL_DEVICES),
+        )
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VesyncConfigEntry) -> None:
@@ -137,15 +183,16 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: VesyncConfigEntry, device_entry: AnyDeviceEntry
 ) -> bool:
     """Remove a config entry from a device."""
-    manager = config_entry.runtime_data.manager
-    await manager.get_devices()
-    for dev in manager.devices:
-        if isinstance(dev.sub_device_no, int):
-            device_id = f"{dev.cid}{dev.sub_device_no!s}"
-        else:
-            device_id = dev.cid
-        identifier = next(iter(device_entry.identifiers), None)
-        if identifier and device_id == identifier[1]:
+    coordinator = config_entry.runtime_data
+    manager = coordinator.manager
+    async with coordinator.device_list_lock:
+        known_devices = list(manager.devices)
+        await manager.get_devices()
+        if async_reload_if_list_emptied(hass, coordinator, known_devices):
+            # Without a device list it's unclear whether the device is gone
             return False
-
-    return True
+    known_ids = {device_id(dev) for dev in manager.devices}
+    return not any(
+        domain == DOMAIN and identifier in known_ids
+        for domain, identifier in device_entry.identifiers
+    )

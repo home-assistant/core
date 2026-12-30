@@ -14,7 +14,8 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 
 from homeassistant.components import frontend
-from homeassistant.components.lovelace import DOMAIN, const, dashboard
+from homeassistant.components.lovelace import DOMAIN, dashboard
+from homeassistant.const import EVENT_LOVELACE_UPDATED
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -92,7 +93,7 @@ async def test_lovelace_from_storage_migration(
     assert dashboard.CONFIG_STORAGE_KEY.format("lovelace") in hass_storage
 
     # Store new config
-    events = async_capture_events(hass, const.EVENT_LOVELACE_UPDATED)
+    events = async_capture_events(hass, EVENT_LOVELACE_UPDATED)
 
     await client.send_json(
         {
@@ -353,7 +354,7 @@ async def test_lovelace_from_yaml(
     assert not response["success"]
 
     # Patch data
-    events = async_capture_events(hass, const.EVENT_LOVELACE_UPDATED)
+    events = async_capture_events(hass, EVENT_LOVELACE_UPDATED)
 
     with patch(
         "homeassistant.components.lovelace.dashboard.load_yaml_dict",
@@ -495,7 +496,7 @@ async def test_dashboard_from_yaml(
     assert not response["success"]
 
     # Patch data
-    events = async_capture_events(hass, const.EVENT_LOVELACE_UPDATED)
+    events = async_capture_events(hass, EVENT_LOVELACE_UPDATED)
 
     with patch(
         "homeassistant.components.lovelace.dashboard.load_yaml_dict",
@@ -621,7 +622,7 @@ async def test_storage_dashboards(
     assert response["error"]["code"] == "config_not_found"
 
     # Store new config
-    events = async_capture_events(hass, const.EVENT_LOVELACE_UPDATED)
+    events = async_capture_events(hass, EVENT_LOVELACE_UPDATED)
 
     await client.send_json(
         {

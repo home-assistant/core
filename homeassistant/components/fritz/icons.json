@@ -14,6 +14,9 @@
       }
     },
     "sensor": {
+      "connection_type": {
+        "default": "mdi:wan"
+      },
       "external_ip": {
         "default": "mdi:earth"
       },
@@ -76,17 +79,11 @@
     }
   },
   "services": {
-    "cleanup": {
-      "service": "mdi:broom"
-    },
     "dial": {
       "service": "mdi:phone-dial"
     },
-    "reboot": {
-      "service": "mdi:refresh"
-    },
-    "reconnect": {
-      "service": "mdi:connection"
+    "get_mesh_info": {
+      "service": "mdi:lan"
     },
     "set_guest_wifi_password": {
       "service": "mdi:form-textbox-password"

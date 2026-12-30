@@ -2,7 +2,7 @@
 
 import asyncio
 from binascii import unhexlify
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Generator
 from copy import deepcopy
 import logging
 from typing import TYPE_CHECKING, Any
@@ -26,6 +26,7 @@ from zha.application.const import (
     ATTR_TYPE,
     CLUSTER_TYPE_IN,
 )
+from zha.application.platforms.sensor import RSSISensor
 from zha.zigbee.device import (
     ClusterBindEvent,
     ClusterConfigureReportingEvent,
@@ -53,6 +54,9 @@ from homeassistant.components.websocket_api import (
     ERR_NOT_SUPPORTED,
     TYPE_RESULT,
 )
+
+# pylint: disable-next=home-assistant-component-root-import
+from homeassistant.components.websocket_api.const import SIGNAL_WEBSOCKET_DISCONNECTED
 from homeassistant.components.zha import DOMAIN
 from homeassistant.components.zha.const import (
     ATTR_DURATION,
@@ -79,9 +83,14 @@ from homeassistant.components.zha.websocket_api import (
     TYPE,
     async_load_api,
 )
-from homeassistant.const import ATTR_AREA_ID, ATTR_NAME, Platform
-from homeassistant.core import Context, HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.const import ATTR_NAME, Platform
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .conftest import FIXTURE_GRP_ID, FIXTURE_GRP_NAME
 from .data import BASE_CUSTOM_CONFIGURATION, CONFIG_WITH_ALARM_OPTIONS
@@ -285,6 +294,7 @@ async def test_list_devices(zha_client) -> None:
 
 async def test_device_info_area(
     hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
     setup_zha: Callable[..., Coroutine[None]],
     zigpy_device_mock: Callable[..., ZigbeeDevice],
@@ -316,11 +326,12 @@ async def test_device_info_area(
 
     zha_device_proxy: ZHADeviceProxy = gateway_proxy.get_device_proxy(zigpy_device.ieee)
 
-    assert zha_device_proxy.zha_device_info[ATTR_AREA_ID] is None
+    assert zha_device_proxy.zha_device_info["area_id"] is None
 
-    device_registry.async_update_device(zha_device_proxy.device_id, area_id="12345A")
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(zha_device_proxy.device_id, area_id=area.id)
 
-    assert zha_device_proxy.zha_device_info[ATTR_AREA_ID] == "12345A"
+    assert zha_device_proxy.zha_device_info["area_id"] == area.id
 
 
 async def test_get_zha_config(zha_client) -> None:
@@ -516,6 +527,48 @@ async def test_list_groupable_devices(
 
     device_endpoints = msg["result"]
     assert len(device_endpoints) == 0
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_list_groupable_devices_device_bound_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zha_client: MockHAClientWebSocket,
+) -> None:
+    """Test entities without an endpoint are left out of the groupable devices."""
+    entity_refs = get_zha_gateway_proxy(hass).ha_entity_refs[
+        EUI64.convert(IEEE_GROUPABLE_DEVICE)
+    ]
+    device_bound = {
+        entity_ref.ha_entity_id
+        for entity_ref in entity_refs
+        if isinstance(entity_ref.entity_data.entity, RSSISensor)
+    }
+    assert len(device_bound) == 2  # RSSI and LQI
+    original_names = {
+        entity_ref.ha_entity_id: entity_registry.async_get(
+            entity_ref.ha_entity_id
+        ).original_name
+        for entity_ref in entity_refs
+    }
+
+    await zha_client.send_json({ID: 10, TYPE: "zha/devices/groupable"})
+    msg = await zha_client.receive_json()
+
+    assert msg["success"]
+    [endpoint] = [
+        endpoint
+        for endpoint in msg["result"]
+        if endpoint["device"][ATTR_IEEE] == IEEE_GROUPABLE_DEVICE
+    ]
+    assert endpoint["endpoint_id"] == 1
+    assert sorted(entity["original_name"] or "" for entity in endpoint["entities"]) == (
+        sorted(
+            original_name or ""
+            for entity_id, original_name in original_names.items()
+            if entity_id not in device_bound
+        )
+    )
 
 
 async def _async_add_green_power_device(
@@ -1408,9 +1461,8 @@ async def test_restore_network_backup_failure(
 
 
 @pytest.mark.parametrize("new_channel", ["auto", 15])
-async def test_websocket_change_channel(
-    new_channel: int | str, app_controller: ControllerApplication, zha_client
-) -> None:
+@pytest.mark.usefixtures("app_controller")
+async def test_websocket_change_channel(new_channel: int | str, zha_client) -> None:
     """Test websocket API to migrate the network to a new channel."""
 
     with patch(
@@ -1433,14 +1485,121 @@ async def test_websocket_change_channel(
     change_channel_mock.assert_has_calls([call(ANY, new_channel)])
 
 
+class HeldScan:
+    """Topology scan that runs until it is released."""
+
+    def __init__(self) -> None:
+        """Initialize the scan."""
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.finished = asyncio.Event()
+
+    async def scan(self, devices: None) -> None:
+        """Run the scan until it is released."""
+        self.started.set()
+        await self.release.wait()
+        self.finished.set()
+
+
+@pytest.fixture
+def held_scan(
+    hass: HomeAssistant, zha_client: MockHAClientWebSocket
+) -> Generator[HeldScan]:
+    """Hold topology scans open until they are released."""
+    held_scan = HeldScan()
+    topology = get_zha_gateway(hass).application_controller.topology
+    with patch.object(topology, "_scan", side_effect=held_scan.scan):
+        yield held_scan
+
+
+async def test_websocket_update_topology(
+    zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test the topology update returns a result once the scan is done."""
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    # Other commands are answered while the scan runs
+    await zha_client.send_json({ID: 7, TYPE: "ping"})
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 7
+    assert msg["type"] == "pong"
+
+    held_scan.release.set()
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 6
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
+
+async def test_websocket_update_topology_overlapping(
+    zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test a refresh whose scan a newer refresh cancels still gets a result."""
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    await zha_client.send_json({ID: 7, TYPE: f"{DOMAIN}/topology/update"})
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 6
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+    assert not held_scan.finished.is_set()
+
+    held_scan.release.set()
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 7
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
+
+async def test_websocket_update_topology_disconnect(
+    hass: HomeAssistant, zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test the scan continues after the client disconnects."""
+    disconnected = asyncio.Event()
+
+    @callback
+    def set_disconnected() -> None:
+        disconnected.set()
+
+    async_dispatcher_connect(hass, SIGNAL_WEBSOCKET_DISCONNECTED, set_disconnected)
+
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    await zha_client.close()
+    await disconnected.wait()
+
+    held_scan.release.set()
+    await held_scan.finished.wait()
+
+
+async def test_websocket_update_topology_request_cancelled(
+    zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test cancelling the request itself is not mistaken for a newer refresh."""
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    request_task = next(
+        task
+        for task in asyncio.all_tasks()
+        if task.get_name() == "websocket_api.async:websocket_update_topology"
+    )
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
+
+
 @pytest.mark.parametrize(
     "operation",
     [("bind", zdo_types.ZDOCmd.Bind_req), ("unbind", zdo_types.ZDOCmd.Unbind_req)],
 )
+@pytest.mark.usefixtures("app_controller")
 async def test_websocket_bind_unbind_devices(
     operation: tuple[str, zdo_types.ZDOCmd],
     hass: HomeAssistant,
-    app_controller: ControllerApplication,
     zha_client,
 ) -> None:
     """Test websocket API for binding and unbinding devices to devices."""
@@ -1533,11 +1692,11 @@ async def test_websocket_bind_unbind_devices_invalid_device(
         ("unbind", "async_unbind_from_group"),
     ],
 )
+@pytest.mark.usefixtures("app_controller")
 async def test_websocket_bind_unbind_group(
     command_type: str,
     method: str,
     hass: HomeAssistant,
-    app_controller: ControllerApplication,
     zha_client,
 ) -> None:
     """Test websocket API for binding and unbinding devices to groups."""

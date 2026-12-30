@@ -1,5 +1,6 @@
 """Tests for the llm helpers."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -138,6 +139,90 @@ async def test_multiple_apis(hass: HomeAssistant, llm_context: llm.LLMContext) -
     assert await llm.async_get_api(hass, "test-2", llm_context)
 
 
+async def test_get_api_with_api_objects(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test getting an API from a list of ids and API objects."""
+    llm.async_register_api(hass, MyAPI(hass=hass, id="test-1", name="Test 1"))
+    unregistered_api = MyAPI(hass=hass, id="test-2", name="Test 2")
+
+    instance = await llm.async_get_api(hass, [unregistered_api], llm_context)
+    assert instance.api is unregistered_api
+
+    instance = await llm.async_get_api(hass, ["test-1", unregistered_api], llm_context)
+    assert isinstance(instance.api, llm.MergedAPI)
+    assert instance.api.id == "test-1|test-2"
+    assert instance.api.llm_apis[1] is unregistered_api
+
+    with pytest.raises(HomeAssistantError, match="API test-3 not found"):
+        await llm.async_get_api(hass, ["test-3", unregistered_api], llm_context)
+
+
+async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> None:
+    """Test an API made from a prompt and tools."""
+
+    class MyTool(llm.Tool):
+        name = "test_domain__test_tool"
+        description = "Test tool"
+        parameters = probatio.Schema({})
+        integration = "test_domain"
+
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: llm.ToolInput,
+            llm_context: llm.LLMContext,
+        ) -> llm.ToolResult:
+            return llm.ToolResult(data={"called": True})
+
+    tool = MyTool()
+    api = llm.StaticAPI(
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
+    )
+    instance = await llm.async_get_api(hass, [api], llm_context)
+
+    assert instance.api is api
+    assert instance.api_prompt == "Test prompt"
+    assert instance.tools == [tool]
+    result = await instance.async_call_tool(
+        llm.ToolInput(tool_name="test_domain__test_tool", tool_args={})
+    )
+    assert result.data == {"called": True}
+
+
+@pytest.mark.parametrize("name", ["test_tool", "test-api__test_tool"])
+def test_static_api_rejects_unprefixed_tool_name(
+    hass: HomeAssistant, name: str
+) -> None:
+    """A tool name has to start with the domain of its integration."""
+    tool = llm.Tool()
+    tool.name = name
+    tool.integration = "test_domain"
+
+    with pytest.raises(ValueError, match="has to start with 'test_domain__'"):
+        llm.StaticAPI(
+            hass=hass,
+            id="test-api",
+            name="Test",
+            api_prompt="Test prompt",
+            tools=[tool],
+        )
+
+
+async def test_static_api_tool_without_integration(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """A tool that no integration provides keeps its name."""
+    tool = llm.Tool()
+    tool.name = "test_tool"
+    api = llm.StaticAPI(
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
+    )
+    instance = await llm.async_get_api(hass, [api], llm_context)
+
+    assert instance.tools == [tool]
+
+
 async def test_get_api_requires_admin(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
@@ -190,6 +275,15 @@ async def test_get_api_requires_admin(
 
     with pytest.raises(Unauthorized):
         await llm.async_get_api(hass, ["user-api", "admin-api"], read_only_context)
+
+    # An API object that is not registered also enforces the check
+    admin_api = MyAPI(
+        hass=hass, id="unregistered-admin-api", name="Admin", requires_admin=True
+    )
+    assert await llm.async_get_api(hass, ["user-api", admin_api], admin_context)
+
+    with pytest.raises(Unauthorized):
+        await llm.async_get_api(hass, ["user-api", admin_api], read_only_context)
 
 
 async def test_call_tool_no_existing(
@@ -500,6 +594,127 @@ async def test_intent_tool_omits_blank_arguments(
         "other": None,
         "count": 0,
         "enabled": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("tool_args", "unknown"),
+    [
+        ({"entity_id": "light.kitchen", "brightness": 20}, "entity_id"),
+        (
+            {"name": "Kitchen", "entityId": "light.kitchen", "other": 1},
+            "entityId, other",
+        ),
+        # The tool fills this slot from the context of the call.
+        ({"name": "Kitchen", "preferred_area_id": "kitchen"}, "preferred_area_id"),
+    ],
+)
+async def test_intent_tool_rejects_unknown_arguments(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    tool_args: dict[str, object],
+    unknown: str,
+) -> None:
+    """Test an intent tool refuses an argument that the intent does not have."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Any("name", "area"): intent.non_empty_string,
+            probatio.Optional("brightness"): probatio.Coerce(int),
+            probatio.Optional("preferred_area_id"): cv.string,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with (
+        patch("homeassistant.helpers.intent.async_handle") as mock_intent_handle,
+        pytest.raises(
+            probatio.Invalid,
+            match=(
+                f"^Unknown arguments: {unknown}\\."
+                " Valid arguments: area, brightness, name$"
+            ),
+        ),
+    ):
+        await tool.async_call(hass, llm.ToolInput(tool.name, tool_args), llm_context)
+
+    mock_intent_handle.assert_not_called()
+
+
+async def test_intent_tool_accepts_marker_wrapped_alternatives(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool accepts each name of a required set of alternatives."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Required(probatio.Any("hours", "minutes")): cv.positive_int,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with patch(
+        "homeassistant.helpers.intent.async_handle",
+        return_value=intent.IntentResponse("*"),
+    ) as mock_intent_handle:
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"minutes": 5}), llm_context
+        )
+
+    assert mock_intent_handle.await_args.kwargs["slots"] == {"minutes": {"value": 5}}
+
+    with pytest.raises(
+        probatio.Invalid,
+        match=r"^Unknown arguments: days\. Valid arguments: hours, minutes$",
+    ):
+        await tool.async_call(hass, llm.ToolInput(tool.name, {"days": 1}), llm_context)
+
+
+async def test_intent_tool_refuses_argument_removed_from_parameters(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool refuses an argument that its parameters no longer have."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Optional("name"): cv.string,
+            probatio.Optional("hidden"): cv.string,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+    tool.parameters = probatio.Schema({probatio.Optional("name"): cv.string})
+
+    with pytest.raises(
+        probatio.Invalid, match=r"^Unknown arguments: hidden\. Valid arguments: name$"
+    ):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"hidden": "value"}), llm_context
+        )
+
+
+async def test_intent_tool_without_slot_schema_passes_arguments(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool passes all arguments to an intent without a slot schema."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with patch(
+        "homeassistant.helpers.intent.async_handle",
+        return_value=intent.IntentResponse("*"),
+    ) as mock_intent_handle:
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"anything": "value"}), llm_context
+        )
+
+    assert mock_intent_handle.await_args.kwargs["slots"] == {
+        "anything": {"value": "value"}
     }
 
 
@@ -1066,6 +1281,10 @@ Static Context: An overview of the areas and the devices in this smart home:
         "    3.  Use the tool's response to answer"
         " the user accurately, stating the actual value"
         " or state it returned.\n"
+        "    4.  You MUST call the live context tool again for every new"
+        " question about current state. This includes repeated questions"
+        " and questions about devices already listed in an earlier result."
+        " The data from previous turns could be outdated.\n"
         "For general knowledge questions not about the"
         " home: Answer truthfully from internal"
         " knowledge.\n"
@@ -1880,3 +2099,75 @@ async def test_deprecated_async_render_no_api_prompt(
         "The deprecated function async_render_no_api_prompt was called. It will be "
         "removed in HA Core 2027.2. Use an empty string instead"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("pairs", "expected"),
+    [
+        pytest.param([], {}, id="empty"),
+        pytest.param(
+            [("hue", "01aa1234"), ("zha", "01bb5678")],
+            {"01aa1234": "hue:1234", "01bb5678": "zha:5678"},
+            id="unique_suffixes",
+        ),
+        pytest.param(
+            [("hue", "01aa1234"), ("hue", "01bb1234")],
+            {"01aa1234": "hue:a1234", "01bb1234": "hue:b1234"},
+            id="shared_suffix_expands",
+        ),
+        pytest.param(
+            [("hue", "01aa1234"), ("zha", "01bb1234")],
+            {"01aa1234": "hue:1234", "01bb1234": "zha:1234"},
+            id="shared_suffix_other_prefix",
+        ),
+        pytest.param(
+            [("hue", "01aa1234"), ("hue", "01aa1234"), ("hue", "01bb5678")],
+            {"01aa1234": "hue:1234", "01bb5678": "hue:5678"},
+            id="duplicate_id",
+        ),
+    ],
+)
+def test_format_short_ids(
+    pairs: list[tuple[str, str]], expected: dict[str, str]
+) -> None:
+    """Test full IDs get the shortest suffix that is unique for their prefix."""
+    assert llm.format_short_ids(pairs) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(
+            "2026-12-29T10:00:00+01:00",
+            datetime(2026, 12, 29, 9, tzinfo=UTC),
+            id="offset",
+        ),
+        # The time zone of the tests is US/Pacific
+        pytest.param(
+            "2026-12-29T10:00:00",
+            datetime(2026, 12, 29, 18, tzinfo=UTC),
+            id="local_time",
+        ),
+    ],
+)
+async def test_parse_datetime_as_utc(
+    hass: HomeAssistant, value: str, expected: datetime
+) -> None:
+    """Test a tool argument is parsed as a datetime in UTC."""
+    result = llm.parse_datetime_as_utc(value)
+
+    assert result == expected
+    # Equal aware datetimes can still have different offsets
+    assert result.tzinfo is UTC
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("2026-12-29T25:00:00", id="invalid_time"),
+        pytest.param("yesterday", id="not_a_datetime"),
+    ],
+)
+async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) -> None:
+    """Test an invalid tool argument is not parsed."""
+    assert llm.parse_datetime_as_utc(value) is None

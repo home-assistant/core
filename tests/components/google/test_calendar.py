@@ -12,8 +12,12 @@ from freezegun.api import FrozenDateTimeFactory
 from gcal_sync.auth import API_BASE_URL
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
+from yarl import URL
 
 from homeassistant.components.google.const import CONF_CALENDAR_ACCESS, DOMAIN
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
@@ -962,6 +966,42 @@ async def test_websocket_create_all_day(
         "end": {"date": "1997-07-15"},
         "recurrence": ["RRULE:FREQ=YEARLY"],
     }
+
+
+@pytest.mark.usefixtures("test_api_calendar")
+async def test_websocket_create_recurring_until(
+    component_setup: ComponentSetup,
+    mock_insert_event: Callable[..., None],
+    mock_events_list: ApiResult,
+    aioclient_mock: AiohttpClientMocker,
+    ws_client: ClientFixture,
+) -> None:
+    """Test the end of a recurring event is sent in UTC, as required by the API."""
+    mock_events_list({})
+    assert await component_setup()
+
+    aioclient_mock.clear_requests()
+    mock_insert_event(
+        calendar_id=CALENDAR_ID,
+    )
+
+    client = await ws_client()
+    await client.cmd_result(
+        "create",
+        {
+            "entity_id": TEST_ENTITY,
+            "event": {
+                "summary": "Bastille Day Party",
+                "dtstart": "1997-07-14T11:00:00",
+                "dtend": "1997-07-14T12:00:00",
+                "rrule": "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T110000",
+            },
+        },
+    )
+    assert len(aioclient_mock.mock_calls) == 1
+    assert aioclient_mock.mock_calls[0][2]["recurrence"] == [
+        "RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T170000Z"
+    ]
 
 
 async def test_websocket_delete(
@@ -1992,3 +2032,46 @@ async def test_multiple_calendars_persist_in_shared_store(
     assert list(store_data["event_sync"][second_calendar_id]["items"]) == [
         "cal-2-event"
     ]
+
+
+async def test_calendar_list_pagination(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    test_api_calendar: dict[str, Any],
+    mock_events_list: Callable[..., None],
+    component_setup: ComponentSetup,
+) -> None:
+    """Test calendars on every page of the calendar list are added."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{API_BASE_URL}/users/me/calendarList?pageToken=page-2",
+        json={
+            "items": [
+                {
+                    **test_api_calendar,
+                    "id": "second-page@group.calendar.google.com",
+                    "summary": "Second Page Calendar",
+                    "primary": False,
+                }
+            ],
+            "nextSyncToken": "sync-token",
+        },
+    )
+    first_page_requests: list[URL] = []
+
+    async def first_page(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        first_page_requests.append(url)
+        if len(first_page_requests) > 1:
+            raise ClientError
+        return AiohttpClientMockResponse(
+            method, url, json={"items": [test_api_calendar], "nextPageToken": "page-2"}
+        )
+
+    aioclient_mock.get(f"{API_BASE_URL}/users/me/calendarList", side_effect=first_page)
+    mock_events_list({"items": []})
+    mock_events_list({"items": []}, calendar_id="second-page@group.calendar.google.com")
+
+    assert await component_setup()
+
+    assert hass.states.is_state("calendar.second_page_calendar", STATE_OFF)
+    assert hass.states.is_state(TEST_ENTITY, STATE_OFF)
