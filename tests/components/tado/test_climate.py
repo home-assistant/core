@@ -24,6 +24,7 @@ from homeassistant.components.climate import (
 from homeassistant.components.tado import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 AIRCON_WITH_SWING = "climate.air_conditioning_with_swing_air_conditioning_with_swing"
@@ -73,6 +74,48 @@ async def test_heater_set_temperature(
 
     mock_set_state.assert_called_once()
     snapshot.assert_match(mock_set_state.call_args)
+
+
+@pytest.mark.parametrize("mode", ["DRY", "FAN"])
+@pytest.mark.usefixtures("init_integration")
+async def test_aircon_set_temperature_not_supported(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, mode: str
+) -> None:
+    """Test setting a temperature fails in a mode that does not support it."""
+    zone_states = await async_load_json_object_fixture(hass, "zone_states.json", DOMAIN)
+    zone_state = await async_load_json_object_fixture(
+        hass, "smartac3.with_swing.json", DOMAIN
+    )
+    zone_state["setting"]["mode"] = mode
+    zone_state["overlay"] = {"termination": {"type": "MANUAL"}}
+    zone_states["zoneStates"]["5"] = zone_state
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+
+    with patch(
+        "PyTado.interface.api.my_tado.Tado.get_zone_states", return_value=zone_states
+    ):
+        freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    with (
+        patch(
+            "homeassistant.components.tado.PyTado.interface.api.Tado.set_zone_overlay"
+        ) as mock_set_state,
+        pytest.raises(ServiceValidationError) as exc_info,
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: AIRCON_WITH_SWING,
+                ClimateServiceArgument.TEMPERATURE: 22.0,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "temperature_not_supported"
+    mock_set_state.assert_not_called()
 
 
 @pytest.mark.usefixtures("init_integration")
