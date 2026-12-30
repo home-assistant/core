@@ -47,7 +47,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'on',
   })
 # ---
 # name: test_setup_platform[sys_006][binary_sensor.main_room_actuator_battery_2-entry]
@@ -251,7 +251,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'off',
   })
 # ---
 # name: test_setup_platform[sys_006][binary_sensor.main_room_sensor_battery_2-entry]
@@ -608,7 +608,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'off',
   })
 # ---
 # name: test_setup_platform[sys_006][binary_sensor.my_home_dhw_sensor_connection-entry]

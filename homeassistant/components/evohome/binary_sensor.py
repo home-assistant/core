@@ -22,6 +22,8 @@ from .helpers import unique_zone_id
 
 PARALLEL_UPDATES = 0
 
+LOST_PARENT_FAULTS: Final = frozenset({FaultType.GWY_X_CL, FaultType.TCS_X_CL})
+
 
 @dataclass(frozen=True, kw_only=True)
 class EvoBinarySensorDescription(BinarySensorEntityDescription):
@@ -29,9 +31,7 @@ class EvoBinarySensorDescription(BinarySensorEntityDescription):
 
     fault_type: FaultType
     # the state is unknown while there is any of these
-    parent_faults: frozenset[FaultType] = frozenset(
-        {FaultType.GWY_X_CL, FaultType.TCS_X_CL}
-    )
+    parent_faults: frozenset[FaultType] = frozenset()
 
 
 # there is no known low battery fault for a controller
@@ -41,7 +41,6 @@ CONTROLLER_SENSORS: Final = (
         translation_key="gateway_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.GWY_X_CL,
-        parent_faults=frozenset(),
     ),
     EvoBinarySensorDescription(
         key="controller_connection",
@@ -55,12 +54,14 @@ CONTROLLER_SENSORS: Final = (
         translation_key="boiler_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.SYS_B_CL,
+        parent_faults=LOST_PARENT_FAULTS,
     ),
     EvoBinarySensorDescription(
         key="ch_valve_connection",
         translation_key="ch_valve_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.SYS_C_CL,
+        parent_faults=LOST_PARENT_FAULTS,
     ),
 )
 ZONE_SENSORS: Final = (
@@ -81,12 +82,14 @@ ZONE_SENSORS: Final = (
         translation_key="actuator_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.ZON_A_CL,
+        parent_faults=LOST_PARENT_FAULTS,
     ),
     EvoBinarySensorDescription(
         key="sensor_connection",
         translation_key="sensor_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.ZON_S_CL,
+        parent_faults=LOST_PARENT_FAULTS,
     ),
 )
 DHW_SENSORS: Final = (
@@ -101,12 +104,14 @@ DHW_SENSORS: Final = (
         translation_key="actuator_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.DHW_A_CL,
+        parent_faults=LOST_PARENT_FAULTS,
     ),
     EvoBinarySensorDescription(
         key="sensor_connection",
         translation_key="sensor_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.DHW_S_CL,
+        parent_faults=LOST_PARENT_FAULTS,
     ),
 )
 

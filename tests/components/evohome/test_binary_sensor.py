@@ -193,13 +193,24 @@ async def test_binary_sensors_follow_faults(
         pytest.param(
             {
                 "controller": "TempControlSystemCommunicationLost",
-                "zone": "TempZoneActuatorLowBattery",
+                "zone": "TempZoneActuatorCommunicationLost",
             },
             {
                 "3432522_gateway_connection": STATE_ON,
                 "3432522_controller_connection": STATE_OFF,
             },
-            id="controller_and_zone",
+            id="controller_and_zone_connection",
+        ),
+        pytest.param(
+            {
+                "gateway": "GatewayCommunicationLost",
+                "zone": "TempZoneActuatorLowBattery",
+            },
+            {
+                "3432522_gateway_connection": STATE_OFF,
+                "3432576_actuator_battery": STATE_ON,
+            },
+            id="gateway_and_zone_battery",
         ),
     ],
 )
@@ -211,11 +222,14 @@ async def test_children_of_lost_parent(
     faults: dict[str, str],
     expected: dict[str, str],
 ) -> None:
-    """Test every sensor below a lost gateway/controller is unknown."""
+    """Test connections below a lost gateway/controller are unknown, but not batteries."""
 
     poll = partial(_poll_with_faults, hass, entity_registry, freezer, install)
 
     normal = await poll({})
     assert STATE_UNKNOWN not in normal.values()
-    assert await poll(faults) == dict.fromkeys(normal, STATE_UNKNOWN) | expected
+    connections = [k for k in normal if k.endswith("_connection")]
+    assert await poll(faults) == (
+        normal | dict.fromkeys(connections, STATE_UNKNOWN) | expected
+    )
     assert await poll({}) == normal
