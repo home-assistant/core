@@ -24,7 +24,7 @@ from .base import MarketplaceManager, async_get_marketplace
 from .const import DOMAIN, SIGNAL_REPOSITORY_INSTALLED
 from .critical import async_acknowledge_critical_repository
 from .enums import RepositoryCategory
-from .exceptions import MarketplaceError
+from .exceptions import MarketplaceError, RepositoryBusyError, RepositoryExistsError
 from .repositories.base import Repository
 from .utils import regex
 from .utils.storage import async_load_from_storage
@@ -77,6 +77,65 @@ def _repository_summary(
         "stars": repository.data.stargazers_count,
         "downloads": repository.data.downloads,
     }
+
+
+async def _async_add_repository(
+    marketplace: MarketplaceManager, full_name: str, category: str | None
+) -> Repository:
+    """Add a custom repository, and find its category when none is given.
+
+    Raise RepositoryExistsError when GitHub knows the repository by another name.
+    """
+    full_name = marketplace.common.renamed_repositories.get(full_name, full_name)
+    if marketplace.repositories.get_by_full_name(full_name):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="repository_exists",
+            translation_placeholders={"repository": full_name},
+        )
+
+    if category is None:
+        categories = await marketplace.async_detect_categories(full_name)
+        if not categories:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="category_not_found",
+                translation_placeholders={"repository": full_name},
+            )
+        if len(categories) > 1:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="category_ambiguous",
+                translation_placeholders={
+                    "repository": full_name,
+                    "categories": ", ".join(categories),
+                },
+            )
+        category = categories[0]
+    elif category not in marketplace.common.categories:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_category",
+            translation_placeholders={"category": category},
+        )
+
+    # A repository that failed before can be tried again
+    marketplace.common.skip.discard(full_name)
+    if errors := await marketplace.async_register_repository(
+        repository_full_name=full_name, category=RepositoryCategory(category)
+    ):
+        raise errors[0]
+
+    if (repository := marketplace.repositories.get_by_full_name(full_name)) is not None:
+        return repository
+    # The registration skips a renamed and an archived repository without an error
+    if full_name in marketplace.common.renamed_repositories:
+        raise RepositoryExistsError
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="repository_archived",
+        translation_placeholders={"repository": full_name},
+    )
 
 
 def _matches(repository: Repository, search: str) -> bool:
@@ -513,6 +572,10 @@ class UninstallRepositoryTool(Tool):
         args = self.parameters(tool_input.tool_args)
         repository = _get_repository(marketplace, args["repository_id"])
 
+        # A refresh would change what the running install works with
+        if repository.installing:
+            raise RepositoryBusyError(repository.data.full_name)
+
         if not repository.data.installed:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -569,10 +632,11 @@ class AddCustomRepositoryTool(Tool):
         "result has the 'id' for marketplace__install_repository. Without a "
         "category the Marketplace finds it from the content of the "
         "repository, and the call fails with the possible categories when "
-        "there is more than one. 'repository' is null when the repository was "
-        "not added because it is archived on GitHub. The Marketplace needs a "
-        "connected GitHub account for this, and the user of this conversation "
-        "must have accepted its warning on its settings page."
+        "there is more than one. A repository that GitHub knows by another "
+        "name is added with that name, and an archived repository is refused. "
+        "The Marketplace needs a connected GitHub account for this, and the "
+        "user of this conversation must have accepted its warning on its "
+        "settings page."
     )
     parameters = probatio.Schema(
         {
@@ -609,53 +673,19 @@ class AddCustomRepositoryTool(Tool):
                 translation_key="invalid_repository",
                 translation_placeholders={"repository": args["repository"]},
             )
-        full_name = marketplace.common.renamed_repositories.get(full_name, full_name)
-        if marketplace.repositories.get_by_full_name(full_name):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="repository_exists",
-                translation_placeholders={"repository": full_name},
+        try:
+            repository = await _async_add_repository(
+                marketplace, full_name, args.get("category")
             )
-
-        if (category := args.get("category")) is None:
-            categories = await marketplace.async_detect_categories(full_name)
-            if not categories:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="category_not_found",
-                    translation_placeholders={"repository": full_name},
-                )
-            if len(categories) > 1:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="category_ambiguous",
-                    translation_placeholders={
-                        "repository": full_name,
-                        "categories": ", ".join(categories),
-                    },
-                )
-            category = categories[0]
-        elif category not in marketplace.common.categories:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_category",
-                translation_placeholders={"category": category},
+        except RepositoryExistsError:
+            # GitHub knows the repository by another name
+            repository = await _async_add_repository(
+                marketplace,
+                marketplace.common.renamed_repositories[full_name],
+                args.get("category"),
             )
-
-        # A repository that failed before can be tried again
-        marketplace.common.skip.discard(full_name)
-        if errors := await marketplace.async_register_repository(
-            repository_full_name=full_name, category=category
-        ):
-            raise errors[0]
-
-        repository = marketplace.repositories.get_by_full_name(full_name)
         return ToolResult(
-            data={
-                "repository": _repository_summary(marketplace, repository)
-                if repository
-                else None
-            }
+            data={"repository": _repository_summary(marketplace, repository)}
         )
 
 
