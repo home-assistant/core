@@ -116,7 +116,6 @@ class DuplicateInstallFixFlow(RepairsFlow):
     def __init__(self, domain: str) -> None:
         """Initialize the fix flow."""
         self.domain = domain
-        self.kept = ""
 
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
@@ -150,7 +149,7 @@ class DuplicateInstallFixFlow(RepairsFlow):
         placeholders = {"domain": self.domain, "error": ""}
         if user_input is not None:
             try:
-                kept = await async_resolve_duplicate_install(
+                await async_resolve_duplicate_install(
                     marketplace, self.domain, user_input[CONF_REPOSITORY]
                 )
             except GitHubRateLimitError:
@@ -161,11 +160,7 @@ class DuplicateInstallFixFlow(RepairsFlow):
                 errors["base"] = "install_failed"
                 placeholders["error"] = str(exception)
             else:
-                self.kept = kept.data.full_name
-                # Solved now, also when the restart step is closed
-                ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
-                if kept.pending_restart:
-                    return await self.async_step_restart()
+                # The install asked for the restart that loads the files
                 return self.async_create_entry(title="", data={})
 
         return self.async_show_form(
@@ -189,21 +184,6 @@ class DuplicateInstallFixFlow(RepairsFlow):
                 }
             ),
             errors=errors,
-            description_placeholders=placeholders,
-        )
-
-    async def async_step_restart(
-        self, user_input: dict[str, str] | None = None
-    ) -> RepairsFlowResult:
-        """Restart, the code of the domain that is loaded is from before."""
-        placeholders = {"domain": self.domain, "repository": self.kept}
-        if user_input is not None:
-            await self.hass.services.async_call("homeassistant", "restart")
-            return self.async_create_entry(title="", data={})
-
-        return self.async_show_form(
-            step_id="restart",
-            data_schema=probatio.Schema({}),
             description_placeholders=placeholders,
         )
 

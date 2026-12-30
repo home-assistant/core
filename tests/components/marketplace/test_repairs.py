@@ -7,11 +7,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_load_json_object_fixture,
-    async_mock_service,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
     start_repair_fix_flow,
@@ -434,7 +430,6 @@ def _install_twice(marketplace: MarketplaceManager) -> tuple[Any, Any]:
 
 
 async def test_duplicate_installs_create_an_issue(
-    hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     marketplace: MarketplaceManager,
 ) -> None:
@@ -474,7 +469,6 @@ async def test_duplicate_install_fix_flow(
     are those of the kept repository.
     """
     assert await async_setup_component(hass, "repairs", {})
-    restarts = async_mock_service(hass, "homeassistant", "restart")
     repository, fork = _install_twice(marketplace)
     domain = repository.data.domain
     issue_id = f"duplicate_install_{domain}"
@@ -499,11 +493,7 @@ async def test_duplicate_install_fix_flow(
             client, data["flow_id"], {"repository": REPOSITORY_INTEGRATION_ID}
         )
 
-    assert data["step_id"] == "restart"
-    assert data["description_placeholders"] == {
-        "domain": domain,
-        "repository": REPOSITORY_INTEGRATION,
-    }
+    assert data["type"] == "create_entry"
     assert await hass.async_add_executor_job(os.path.isfile, manifest)
     assert repository.data.installed is True
     assert repository.data.installed_version is not None
@@ -511,13 +501,9 @@ async def test_duplicate_install_fix_flow(
     assert fork.data.installed_version is None
     assert fork.pending_restart is False
     assert hass.config_entries.async_get_entry(entry.entry_id) is entry
-    assert not restarts
-    # Solved, the issue is gone also when the dialog is closed here
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
-
-    data = await process_repair_fix_flow(client, data["flow_id"])
-    assert data["type"] == "create_entry"
-    assert len(restarts) == 1
+    # The restart is left to the user, the system state asks for it
+    assert repository.pending_restart is True
+    assert system_state.async_get(hass).home_assistant_restart_required
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
@@ -677,7 +663,7 @@ async def test_duplicate_install_fix_flow_when_a_step_after_the_files_fails(
     """Test an install that failed after writing its files counts as done.
 
     The files of the kept repository are in place, it is not installed a
-    second time and the flow asks for the restart that loads them.
+    second time and the restart that loads them is asked for.
     """
     assert await async_setup_component(hass, "repairs", {})
     repository, fork = _install_twice(marketplace)
@@ -699,8 +685,8 @@ async def test_duplicate_install_fix_flow_when_a_step_after_the_files_fails(
         )
 
     install.assert_awaited_once_with(ref="2.0.0")
-    assert data["step_id"] == "restart"
-    # The restart stays asked for when the dialog is closed here
+    assert data["type"] == "create_entry"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
     assert fork.pending_restart is True
     assert system_state.async_get(hass).home_assistant_restart_required
     assert fork.data.installed is True
