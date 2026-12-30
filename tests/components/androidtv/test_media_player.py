@@ -43,6 +43,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
@@ -819,6 +820,66 @@ async def test_upload(hass: HomeAssistant) -> None:
                 blocking=True,
             )
             patch_push.assert_called_with(local_path, device_path)
+
+
+@pytest.mark.parametrize(
+    ("service", "method"),
+    [
+        (AndroidTVService.DOWNLOAD, "adb_pull"),
+        (AndroidTVService.UPLOAD, "adb_push"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("error", "connected", "translation_key"),
+    [
+        (AdbShellTimeoutException("timed out"), True, "command_failed"),
+        (FileNotFoundError("no such file"), True, "command_failed"),
+        (LockNotAcquiredException, True, "connection_in_use"),
+        (None, False, "not_connected"),
+    ],
+)
+async def test_transfer_error(
+    hass: HomeAssistant,
+    service: AndroidTVService,
+    method: str,
+    error: Exception | type[Exception] | None,
+    connected: bool,
+    translation_key: str,
+) -> None:
+    """Test a failed file transfer raises an error."""
+    patch_key, entity_id, config_entry = _setup(CONFIG_ANDROID_DEFAULT)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patchers.patch_connect(True)[patch_key],
+        patchers.patch_shell(SHELL_RESPONSE_OFF)[patch_key],
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        if not connected:
+            await config_entry.runtime_data.aftv.adb_close()
+
+        with (
+            patch(
+                f"androidtv.basetv.basetv_async.BaseTVAsync.{method}",
+                side_effect=error,
+            ),
+            patch.object(hass.config, "is_allowed_path", return_value=True),
+            pytest.raises(HomeAssistantError) as exc_info,
+        ):
+            await hass.services.async_call(
+                DOMAIN,
+                service,
+                {
+                    TargetKey.ENTITY_ID: entity_id,
+                    AndroidTVServiceArgument.DEVICE_PATH: "device/path",
+                    AndroidTVServiceArgument.LOCAL_PATH: "local/path",
+                },
+                blocking=True,
+            )
+
+    assert exc_info.value.translation_key == translation_key
 
 
 async def test_androidtv_volume_set(hass: HomeAssistant) -> None:

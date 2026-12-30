@@ -291,7 +291,7 @@ class ADBDevice(AndroidTVEntity, MediaPlayerEntity):
             )
             _LOGGER.debug("%s", msg)
 
-    @adb_decorator()
+    @adb_decorator(raise_on_error=True)
     async def service_download(self, device_path: str, local_path: str) -> None:
         """Download a file from your Android / Fire TV device."""
         if not self.hass.config.is_allowed_path(local_path):
@@ -300,7 +300,7 @@ class ADBDevice(AndroidTVEntity, MediaPlayerEntity):
 
         await self.aftv.adb_pull(local_path, device_path)
 
-    @adb_decorator()
+    @adb_decorator(raise_on_error=True)
     async def service_upload(self, device_path: str, local_path: str) -> None:
         """Upload a file to an Android / Fire TV device."""
         if not self.hass.config.is_allowed_path(local_path):
