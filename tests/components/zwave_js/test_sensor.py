@@ -4772,6 +4772,77 @@ async def test_energy_production_sensor_rediscovered_on_known_scale(
     assert "ERROR" not in caplog.text
 
 
+async def test_energy_production_sensor_rediscovered_after_reinterview(
+    hass: HomeAssistant,
+    energy_production: Node,
+    energy_production_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a sensor comes back when the scale was unknown during a re-interview."""
+    entity_id = "sensor.node_2_energy_production_power"
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 1, "unknown")
+    )
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 5, 1.23)
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    energy_production.receive_event(
+        Event(
+            "interview started",
+            {
+                "source": "node",
+                "event": "interview started",
+                "nodeId": energy_production.node_id,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    new_state = copy.deepcopy(energy_production_state)
+    # The ready event model requires string name and location.
+    new_state["name"] = ""
+    new_state["location"] = ""
+    power_value = new_state["values"][3]
+    assert power_value["metadata"]["label"] == "Power"
+    power_value["value"] = 5
+    power_value["metadata"]["ccSpecific"]["scale"] = 1
+    power_value["metadata"]["unit"] = "unknown"
+    energy_production.receive_event(
+        Event(
+            "ready",
+            {
+                "source": "node",
+                "event": "ready",
+                "nodeId": energy_production.node_id,
+                "nodeState": new_state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 0, "W")
+    )
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 7.5, 5)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "7.5"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+
+
 @pytest.fixture(name="energy_production_hours")
 def energy_production_hours_fixture(
     client: MagicMock, energy_production_state: dict[str, Any]

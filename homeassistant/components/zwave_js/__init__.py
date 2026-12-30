@@ -874,6 +874,7 @@ class ControllerEvents:
 
         self.node_events.value_updates_disc_info.pop(node.node_id, None)
         self.node_events.endpoint_devices_by_node.pop(node.node_id, None)
+        self.node_events.values_to_rediscover.pop(node.node_id, None)
         self.node_events.async_remove_node_listeners(node.node_id)
         self.remove_node_device(device, dev_id)
 
@@ -1095,17 +1096,13 @@ class NodeEvents:
         )
         # primary value IDs, keyed by node_id, that lost their entities and match
         # no schema now, for example because of an unknown scale
-        self._values_to_rediscover: defaultdict[int, set[str]] = defaultdict(set)
+        self.values_to_rediscover: defaultdict[int, set[str]] = defaultdict(set)
         self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
         self.config_entry.async_on_unload(self._async_remove_all_node_listeners)
 
     @callback
     def async_remove_node_listeners(self, node_id: int) -> None:
-        """Remove the listeners that NodeEvents added to a node.
-
-        Also forget the values that the listeners would rediscover.
-        """
-        self._values_to_rediscover.pop(node_id, None)
+        """Remove the listeners that NodeEvents added to a node."""
         for unsub in self._node_listener_unsubs.pop(node_id, ()):
             unsub()
 
@@ -1143,6 +1140,10 @@ class NodeEvents:
             async_discover_node_values(
                 node, device, self.controller_events.discovered_value_ids
             )
+        )
+        # Values that still match no schema after a reinterview stay in the set.
+        self.values_to_rediscover[node.node_id].difference_update(
+            disc_info.primary_value.value_id for disc_info in all_disc_infos
         )
         # An entity registry entry created by an earlier release for a value that is now
         # suppressed is intentionally not removed here; it is left to become unavailable
@@ -1352,7 +1353,7 @@ class NodeEvents:
         Wait for a value update, as the entities do when the scale changes, so a new
         entity doesn't report the old value in the new scale.
         """
-        if value.value_id in self._values_to_rediscover.get(value.node.node_id, ()):
+        if value.value_id in self.values_to_rediscover.get(value.node.node_id, ()):
             self.async_rediscover_value(value)
 
     @callback
@@ -1392,7 +1393,7 @@ class NodeEvents:
 
         LOGGER.debug("Rediscovering node %s value %s", value.node, value)
         self.controller_events.discovered_value_ids[device.id].discard(value.value_id)
-        values_to_rediscover = self._values_to_rediscover[value.node.node_id]
+        values_to_rediscover = self.values_to_rediscover[value.node.node_id]
         if self._async_discover_value(
             value, device, self.value_updates_disc_info[value.node.node_id]
         ):
