@@ -187,7 +187,10 @@ async def async_remove_config_entry_device(
             devices.pop(address)
     else:
         insteon_address = Address(address)
-        if devices.modem and insteon_address == devices.modem.address:
+        modem = devices.modem
+        # The links can only be removed through a connected modem, and the
+        # modem itself can't be removed.
+        if modem is None or not modem.connected or insteon_address == modem.address:
             return False
         remove_device_override(hass, insteon_address)
         await devices.async_remove_device(
