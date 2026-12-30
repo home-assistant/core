@@ -7,6 +7,7 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.llm import LLMTools
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -52,9 +53,13 @@ from .helpers import (
 def _get_gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:
     """Return the gateway of the Zigbee network."""
     try:
-        return get_zha_gateway_proxy(hass)
+        gateway_proxy = get_zha_gateway_proxy(hass)
     except ValueError as err:
         raise HomeAssistantError("The Zigbee network is not loaded.") from err
+    # The gateway stays in place after a failed setup
+    if gateway_proxy.config_entry.state is not ConfigEntryState.LOADED:
+        raise HomeAssistantError("The Zigbee network is not loaded.")
+    return gateway_proxy
 
 
 _RECONFIGURE_TIMEOUT = 60

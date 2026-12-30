@@ -22,6 +22,7 @@ import zigpy.zdo.types as zdo_types
 
 from homeassistant.components.zha.const import DOMAIN
 from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -500,6 +501,27 @@ async def test_reconfigure_coordinator(
         )
 
     assert not reinterview.mock_calls
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        (GET_NETWORK_TOOL, {}),
+        (LIST_DEVICES_TOOL, {}),
+        (GET_DEVICE_TOOL, {"ieee": IEEE_PLUG}),
+        (RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}),
+    ],
+)
+async def test_setup_failed(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str, args: dict[str, str]
+) -> None:
+    """Test the tools when the gateway is left from a failed setup."""
+    config_entry = get_zha_gateway_proxy(hass).config_entry
+    config_entry.mock_state(hass, ConfigEntryState.SETUP_ERROR)
+
+    with pytest.raises(HomeAssistantError, match="not loaded"):
+        await _async_call_tool(hass, hass_admin_user, tool, args)
 
 
 @pytest.mark.parametrize(
