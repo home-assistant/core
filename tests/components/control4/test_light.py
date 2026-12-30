@@ -101,6 +101,8 @@ async def test_light_created_when_other_light_type_missing(
     ("parent_name", "shared", "device_name", "friendly_name"),
     [
         ("Extend Light", False, "Kitchen Light", "Kitchen Light"),
+        ("Kitchen Light", False, "Kitchen Light", "Kitchen Light"),
+        ("Kitchen", False, "Kitchen Light", "Kitchen Light"),
         ("Kitchen Panel", False, "Kitchen Panel", "Kitchen Panel Kitchen Light"),
         ("Extend Light", True, "Extend Light", "Extend Light Kitchen Light"),
     ],
@@ -121,7 +123,12 @@ async def test_light_device_name(
     items.extend(
         [
             LIGHT_ITEMS[0],
-            {**LIGHT_ITEMS[1], "name": parent_name, "model": "Extend Light"},
+            {
+                **LIGHT_ITEMS[1],
+                "name": parent_name,
+                "model": "Extend Light",
+                "roomName": "Kitchen",
+            },
         ]
     )
     if shared:

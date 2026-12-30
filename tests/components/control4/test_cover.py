@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.control4.const import DOMAIN
 from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
@@ -23,11 +24,15 @@ from homeassistant.components.cover import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 
 from . import mock_director_variables, setup_integration
 
-ENTITY_ID = "cover.test_controller_living_room_shade"
+ENTITY_ID = "cover.living_room_shade"
 
 
 def _make_cover_data(
@@ -90,6 +95,43 @@ async def init_integration(
     """Set up the Control4 integration for testing."""
     await setup_integration(hass, mock_config_entry)
     return mock_config_entry
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_cover_update_variables")
+@pytest.mark.parametrize("area_name", ["Living Room", "Living Room Upstairs"])
+async def test_cover_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    area_name: str,
+) -> None:
+    """Suggest only existing matching areas and respect user assignments on reload."""
+    area = area_registry.async_create(area_name)
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, "234")
+    assert entity_id is not None
+    assert (entity := entity_registry.async_get(entity_id))
+    assert entity.device_id is not None
+    assert (device := device_registry.async_get(entity.device_id))
+    assert device.name == "Living Room Shade"
+    assert device.area_id == (area.id if area_name == "Living Room" else None)
+    assert list(area_registry.async_list_areas()) == [area]
+
+    other = area_registry.async_create("Office")
+    device_registry.async_update_device(
+        device.id, area_id=other.id, name_by_user="West Shade"
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (updated := device_registry.async_get(device.id))
+    assert updated.area_id == other.id
+    assert updated.name_by_user == "West Shade"
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.device_id == device.id
 
 
 @pytest.mark.usefixtures(

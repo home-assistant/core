@@ -16,14 +16,13 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import Control4ConfigEntry, get_items_of_category
+from . import Control4ConfigEntry
 from .const import (
     CONTROL4_CATEGORY_COMFORT,
     CONTROL4_COOL_SETPOINT_C,
     CONTROL4_COOL_SETPOINT_F,
     CONTROL4_CURRENT_TEMPERATURE_C,
     CONTROL4_CURRENT_TEMPERATURE_F,
-    CONTROL4_ENTITY_TYPE,
     CONTROL4_FAN_MODE,
     CONTROL4_FAN_MODES_LIST,
     CONTROL4_HEAT_SETPOINT_C,
@@ -33,7 +32,7 @@ from .const import (
     CONTROL4_HVAC_STATE,
     CONTROL4_SCALE,
 )
-from .entity import Control4Entity
+from .entity import Control4Entity, iter_proxies
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,55 +67,17 @@ async def async_setup_entry(
 
     coordinator = runtime_data.climate_coordinator
 
-    items_of_category = await get_items_of_category(
-        hass, entry, CONTROL4_CATEGORY_COMFORT
-    )
     entity_list = []
-    for item in items_of_category:
-        try:
-            if item["type"] == CONTROL4_ENTITY_TYPE:
-                item_name = item["name"]
-                item_id = item["id"]
-                item_parent_id = item["parentId"]
-                item_manufacturer = None
-                item_device_name = None
-                item_model = None
-
-                for parent_item in runtime_data.director_all_items:
-                    if parent_item["id"] == item_parent_id:
-                        item_manufacturer = parent_item.get("manufacturer")
-                        item_device_name = parent_item.get("roomName")
-                        item_model = parent_item.get("model")
-            else:
-                continue
-        except KeyError:
-            _LOGGER.exception(
-                "Unknown device properties received from Control4: %s",
-                item,
-            )
-            continue
-
-        # Skip if we don't have data for this thermostat
-        if item_id not in coordinator.data:
+    for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY_COMFORT):
+        if proxy.idx not in coordinator.data:
             _LOGGER.warning(
                 "Couldn't get climate state data for %s (ID: %s), skipping setup",
-                item_name,
-                item_id,
+                proxy.name or proxy.device_name,
+                proxy.idx,
             )
             continue
 
-        entity_list.append(
-            Control4Climate(
-                runtime_data,
-                coordinator,
-                item_name,
-                item_id,
-                item_device_name,
-                item_manufacturer,
-                item_model,
-                item_parent_id,
-            )
-        )
+        entity_list.append(Control4Climate(runtime_data, coordinator, proxy))
 
     async_add_entities(entity_list)
 
