@@ -155,11 +155,10 @@ class Trigger:
     ) -> Callable[[], None]:
         """Add MQTT trigger."""
         instance = TriggerInstance(action, trigger_info, self)
-        self.trigger_instances.append(instance)
-
         if self.topic is not None:
             # If we know about the trigger, subscribe to MQTT topic
             await instance.async_attach_trigger()
+        self.trigger_instances.append(instance)
 
         @callback
         def async_remove() -> None:
