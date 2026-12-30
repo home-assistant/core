@@ -2288,7 +2288,8 @@ async def test_list_refresh_tokens(
 
     assert res.error is False
     assert [refresh_tokens[token["id"]] for token in res.data["tokens"]] == expected
-    assert "truncated" not in res.data
+    assert res.data["total"] == len(expected)
+    assert "next_offset" not in res.data
     session = res.data["tokens"][0]
     assert session == {
         "id": session["id"],
@@ -2318,17 +2319,47 @@ async def test_list_refresh_tokens(
     }
 
 
-@pytest.mark.usefixtures("refresh_tokens")
-async def test_list_refresh_tokens_truncated(
-    hass: HomeAssistant, llm_context: llm.LLMContext
+async def test_list_refresh_tokens_paging(
+    hass: HomeAssistant, llm_context: llm.LLMContext, refresh_tokens: dict[str, str]
 ) -> None:
-    """Test only the last used sessions and tokens are listed."""
+    """Test the sessions and tokens are returned in pages."""
     tool = ListRefreshTokensTool()
-    with patch("homeassistant.components.config.llm._MAX_REFRESH_TOKENS", 1):
-        res = await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
+    with patch("homeassistant.components.config.llm._MAX_REFRESH_TOKENS", 2):
+        all_tokens = await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"offset": 0}), llm_context
+        )
+    total = len(refresh_tokens)
+    assert total > 2
 
-    assert [token["type"] for token in res.data["tokens"]] == ["normal"]
-    assert res.data["truncated"] is True
+    pages = []
+    offset: int | None = 0
+    with patch("homeassistant.components.config.llm._MAX_REFRESH_TOKENS", 2):
+        for _ in range(total // 2 + total % 2):
+            res = await tool.async_call(
+                hass, llm.ToolInput(tool.name, {"offset": offset}), llm_context
+            )
+            assert res.data["total"] == total
+            pages.append([token["id"] for token in res.data["tokens"]])
+            offset = res.data.get("next_offset")
+
+    assert offset is None
+    assert all_tokens.data["next_offset"] == 2
+    assert [len(page) for page in pages[:-1]] == [2] * (len(pages) - 1)
+    assert sorted(token for page in pages for token in page) == sorted(refresh_tokens)
+    assert pages[0] == [token["id"] for token in all_tokens.data["tokens"]]
+
+
+@pytest.mark.parametrize("offset", [-1, "second"])
+async def test_list_refresh_tokens_invalid_offset(
+    hass: HomeAssistant, llm_context: llm.LLMContext, offset: int | str
+) -> None:
+    """Test an offset that is not a number from zero."""
+    tool = ListRefreshTokensTool()
+
+    with pytest.raises(probatio.Invalid):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"offset": offset}), llm_context
+        )
 
 
 async def test_list_refresh_tokens_unknown_user(

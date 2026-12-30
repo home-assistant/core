@@ -1450,11 +1450,17 @@ class ListRefreshTokensTool(Tool):
         "session of a browser or an app, with the address of the app as "
         "client_id. Type 'long_lived_access_token' is a token that the user made "
         "for a script or a service, with its name as client_name. Home Assistant "
-        "keeps no login history: last_used_at and last_used_ip only show the "
-        "last use, and are null for a session or token that was never used. A "
-        "session without expire_at does not expire. Times are in UTC. Returns "
-        f"at most {_MAX_REFRESH_TOKENS} entries: 'truncated' is set when there "
-        "are more."
+        "keeps no login history: last_used_at and last_used_ip show the last "
+        "time that an access token was issued, not each request. For a login "
+        "session that is about its last activity. For a long-lived access "
+        "token it is the time the token was made, so it does not tell whether "
+        "the token is used. A login session is removed at expire_at when it "
+        "is not used again, and it is kept when it has no expire_at. A "
+        "long-lived access token never has expire_at: the lifespan that the "
+        "user gave it is not returned. Times are in UTC. "
+        f"Returns at most {_MAX_REFRESH_TOKENS} entries of 'total'. When "
+        "there are more, 'next_offset' is set: pass it as 'offset' to get the "
+        "next entries."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -1469,6 +1475,14 @@ class ListRefreshTokensTool(Tool):
                     "config__list_users gives the user IDs."
                 ),
             ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "offset",
+                description=(
+                    "Number of entries to skip. Use the next_offset of the "
+                    "previous result."
+                ),
+                default=0,
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=0)),
         }
     )
 
@@ -1489,6 +1503,7 @@ class ListRefreshTokensTool(Tool):
         else:
             users = [user]
 
+        offset: int = args["offset"]
         tokens = sorted(
             (token for user in users for token in user.refresh_tokens.values()),
             key=lambda token: (token.last_used_at or token.created_at, token.id),
@@ -1515,11 +1530,12 @@ class ListRefreshTokensTool(Tool):
                     if token.expire_at
                     else None,
                 }
-                for token in tokens[:_MAX_REFRESH_TOKENS]
-            )
+                for token in tokens[offset : offset + _MAX_REFRESH_TOKENS]
+            ),
+            "total": len(tokens),
         }
-        if len(tokens) > _MAX_REFRESH_TOKENS:
-            result["truncated"] = True
+        if (next_offset := offset + _MAX_REFRESH_TOKENS) < len(tokens):
+            result["next_offset"] = next_offset
         return ToolResult(data=result)
 
 
