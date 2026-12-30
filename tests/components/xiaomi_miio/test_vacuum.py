@@ -682,6 +682,31 @@ async def test_xiaomi_vacuum_fanspeeds(
     mock_mirobo_fanspeeds.set_fan_speed.assert_not_called()
 
 
+async def test_reconnect_uses_new_message_ids(
+    hass: HomeAssistant, mock_mirobo_is_on: MagicMock
+) -> None:
+    """Test a new connection does not start with already used message IDs."""
+    with (
+        patch(
+            "homeassistant.components.xiaomi_miio.RoborockVacuum",
+            return_value=mock_mirobo_is_on,
+        ) as mock_vacuum,
+        patch(
+            "homeassistant.components.xiaomi_miio.device.random",
+            mock.Mock(randrange=mock.Mock(side_effect=[100, 2000])),
+        ),
+    ):
+        await setup_component(hass, "test_vacuum")
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert [call.kwargs["start_id"] for call in mock_vacuum.call_args_list] == [
+        100,
+        2000,
+    ]
+
+
 async def setup_component(hass: HomeAssistant, entity_name: str) -> str:
     """Set up vacuum component."""
     entity_id = f"{VACUUM_DOMAIN}.{entity_name}"

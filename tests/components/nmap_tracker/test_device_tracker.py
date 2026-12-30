@@ -13,6 +13,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.nmap_tracker.const import (
     CONF_HOME_INTERVAL,
+    CONF_HOSTS_EXCLUDE,
     CONF_MAC_EXCLUDE,
     DOMAIN,
     TRACKER_SCAN_INTERVAL,
@@ -242,6 +243,24 @@ async def test_restoring_client_name_without_device(
     assert device is not None
     assert device.name == "Old name"
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66")}
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_blank_exclude_does_not_break_scan(
+    hass: HomeAssistant,
+    mock_port_scanner: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a stored empty exclude string is ignored while scanning."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, CONF_HOSTS_EXCLUDE: [""]},
+    )
+
+    await _async_setup_at_startup(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+    assert "--exclude" not in mock_port_scanner.scan.call_args.kwargs["arguments"]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

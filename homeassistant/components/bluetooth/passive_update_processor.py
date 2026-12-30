@@ -259,7 +259,7 @@ def async_register_coordinator_for_restore(
 async def async_setup(hass: HomeAssistant) -> None:
     """Set up the passive update processor coordinators."""
     storage: Store[dict[str, dict[str, RestoredPassiveBluetoothDataUpdate]]] = Store(
-        hass, STORAGE_VERSION, STORAGE_KEY
+        hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
     )
     coordinators: set[PassiveBluetoothProcessorCoordinator[Any]] = set()
     all_restore_data: dict[str, dict[str, RestoredPassiveBluetoothDataUpdate]] = (

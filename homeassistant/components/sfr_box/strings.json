@@ -152,7 +152,7 @@
           "adsl_ppp": "ADSL (PPP)",
           "adsl_routed": "ADSL (Routed)",
           "ftth_routed": "FTTH (Routed)",
-          "grps_ppp": "GPRS (PPP)"
+          "gprs_ppp": "GPRS (PPP)"
         }
       }
     }

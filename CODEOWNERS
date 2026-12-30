@@ -2193,8 +2193,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/versasense/ @imstevenxyz
 /homeassistant/components/version/ @ludeeus
 /tests/components/version/ @ludeeus
-/homeassistant/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
-/tests/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
+/homeassistant/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven @KindOfNerdy
+/tests/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven @KindOfNerdy
 /homeassistant/components/vibration/ @home-assistant/core
 /tests/components/vibration/ @home-assistant/core
 /homeassistant/components/vicare/ @CFenner @lackas
@@ -2350,6 +2350,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/youtube/ @joostlek
 /tests/components/youtube/ @joostlek
 /homeassistant/components/zabbix/ @kruton
+/tests/components/zabbix/ @kruton
 /homeassistant/components/zamg/ @killer0071234
 /tests/components/zamg/ @killer0071234
 /homeassistant/components/zendure/ @shinecodes-lala

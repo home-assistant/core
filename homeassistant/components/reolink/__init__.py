@@ -392,7 +392,7 @@ async def async_remove_entry(
     hass: HomeAssistant, config_entry: ReolinkConfigEntry
 ) -> None:
     """Handle removal of an entry."""
-    store = get_store(hass, config_entry.entry_id)
+    store = get_store(hass, config_entry)
     await store.async_remove()
 
 

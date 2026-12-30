@@ -43,6 +43,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.intent import IntentResponseType
 from homeassistant.helpers.network import get_url
 from homeassistant.helpers.singleton import singleton
 from homeassistant.util.hass_dict import HassKey
@@ -467,7 +468,11 @@ class EsphomeAssistSatellite(
                 "speech": intent_output["response"]["speech"]
                 .get("plain", {})
                 .get("speech", ""),
+                "response_type": intent_output["response"]["response_type"],
             }
+            if data_to_send["response_type"] == IntentResponseType.ERROR.value:
+                # failed_to_handle and unknown can follow a partly completed action
+                data_to_send["error_code"] = intent_output["response"]["data"]["code"]
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_TTS_START:
             assert event.data is not None
             data_to_send = {"text": event.data["tts_input"]}
@@ -564,6 +569,7 @@ class EsphomeAssistSatellite(
                     rate=format_to_use.sample_rate or None,
                     channels=format_to_use.num_channels or None,
                     width=format_to_use.sample_bytes or None,
+                    bitrate=format_to_use.bitrate or None,
                 )
 
                 if not is_media_tts:
@@ -849,6 +855,11 @@ class EsphomeAssistSatellite(
         if supported_format.sample_bytes > 0:
             self._attr_tts_options[TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES] = (
                 supported_format.sample_bytes
+            )
+
+        if supported_format.bitrate > 0:
+            self._attr_tts_options[TextToSpeechCommonOption.PREFERRED_BITRATE] = (
+                supported_format.bitrate
             )
 
     async def _stream_tts_audio(
