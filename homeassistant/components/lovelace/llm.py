@@ -4,6 +4,7 @@ from typing import Any, override
 
 import probatio
 
+from homeassistant.components.frontend import DATA_PANELS_CONFIG
 from homeassistant.components.llm import LLMTools
 from homeassistant.const import CONF_ICON, CONF_ID, CONF_TYPE, CONF_URL
 from homeassistant.core import HomeAssistant, callback
@@ -40,12 +41,19 @@ def _get_dashboard(hass: HomeAssistant, url_path: str) -> LovelaceConfig:
     raise HomeAssistantError(f"Dashboard '{url_path}' not found.")
 
 
-def _dashboard_summary(dashboard: LovelaceConfig) -> JsonObjectType:
+def _dashboard_summary(
+    hass: HomeAssistant, dashboard: LovelaceConfig
+) -> JsonObjectType:
     """Return what the list shows of a dashboard."""
-    config = dashboard.config or {}
+    url_path = dashboard.url_path or DOMAIN
+    # The sidebar shows the panel settings of the user over those of the dashboard
+    config = {
+        **(dashboard.config or {}),
+        **hass.data.get(DATA_PANELS_CONFIG, {}).get(url_path, {}),
+    }
     return {
         "id": config.get(CONF_ID),
-        "url_path": dashboard.url_path or DOMAIN,
+        "url_path": url_path,
         "title": config.get(CONF_TITLE),
         "icon": config.get(CONF_ICON),
         "show_in_sidebar": config.get(CONF_SHOW_IN_SIDEBAR, True),
@@ -108,7 +116,7 @@ class ListDashboardsTool(Tool):
         return ToolResult(
             data={
                 "dashboards": list[JsonValueType](
-                    _dashboard_summary(dashboard)
+                    _dashboard_summary(hass, dashboard)
                     for dashboard in sorted(
                         listed, key=lambda dashboard: dashboard.url_path or DOMAIN
                     )

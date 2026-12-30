@@ -9,6 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockUser
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.frontend import DATA_PANELS_CONFIG
 from homeassistant.components.lovelace import DOMAIN, dashboard
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -193,6 +194,50 @@ async def test_list_dashboards(
     result = await _async_call_tool(hass, hass_admin_user, LIST_DASHBOARDS_TOOL)
 
     assert result == snapshot
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+async def test_list_dashboards_panel_settings(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the panel settings of the user go over those of the dashboard."""
+    await _async_setup(hass, {})
+    hass.data[DATA_PANELS_CONFIG] = {
+        "home-panel": {"title": "My home", "require_admin": True},
+        "lovelace": {"icon": "mdi:view-dashboard", "show_in_sidebar": False},
+    }
+
+    result = await _async_call_tool(hass, hass_admin_user, LIST_DASHBOARDS_TOOL)
+
+    assert result["dashboards"] == [
+        {
+            "id": "empty_panel",
+            "url_path": "empty-panel",
+            "title": "Empty",
+            "icon": None,
+            "show_in_sidebar": True,
+            "require_admin": False,
+            "mode": "storage",
+        },
+        {
+            "id": "home_panel",
+            "url_path": "home-panel",
+            "title": "My home",
+            "icon": "mdi:home",
+            "show_in_sidebar": True,
+            "require_admin": True,
+            "mode": "storage",
+        },
+        {
+            "id": None,
+            "url_path": "lovelace",
+            "title": None,
+            "icon": "mdi:view-dashboard",
+            "show_in_sidebar": False,
+            "require_admin": False,
+            "mode": "storage",
+        },
+    ]
 
 
 async def test_list_dashboards_migrated_default(
