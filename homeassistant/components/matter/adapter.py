@@ -393,6 +393,13 @@ class MatterAdapter:
             ):
                 if entity_entry.unique_id.startswith(unique_id_prefixes):
                     entity_registry.async_remove(entity_entry.entity_id)
+            for child_device in dr.async_entries_for_parent_device(
+                device_registry, device.id
+            ):
+                if (get_device_id_from_identifiers(child_device) or "").startswith(
+                    unique_id_prefixes
+                ):
+                    device_registry.async_remove_device(child_device.id)
             remaining_identifiers = device.identifiers - gone_identifiers
             # Endpoints that report the same serial number share a device, e.g. a
             # device exposed by two bridges.

@@ -2240,6 +2240,62 @@ async def test_shared_bridged_device_gone_from_one_bridge_while_unloaded(
     } == entity_ids
 
 
+async def test_shared_child_devices_gone_from_one_bridge_while_unloaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+) -> None:
+    """Test only the child devices of the bridge that stops exposing a meter go."""
+    node = create_node_from_fixture("shelly_pro_3em")
+    other_node = create_node_from_fixture("shelly_pro_3em")
+    other_node.node_data.node_id = 9999
+    matter_client.get_nodes.return_value = [node, other_node]
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "ws://localhost:5580/ws"}
+    )
+    config_entry.add_to_hass(hass)
+    entry_id = config_entry.entry_id
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, node, 463), entry_id
+    )
+    assert device is not None
+    other_prefix = (
+        f"{get_device_id(matter_client.server_info, other_node.endpoints[463])}-"
+    )
+    other_child_ids = {
+        child.id
+        for child in dr.async_entries_for_parent_device(device_registry, device.id)
+        if any(
+            value.startswith(f"{ID_TYPE_DEVICE_ID}_{other_prefix}")
+            for _, value in child.identifiers
+        )
+    }
+    child_ids = {
+        child.id
+        for child in dr.async_entries_for_parent_device(device_registry, device.id)
+    } - other_child_ids
+    assert len(child_ids) == len(other_child_ids) == 4
+
+    assert await hass.config_entries.async_unload(entry_id)
+    other_node._remove_endpoint(463)
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    assert {
+        child.id
+        for child in dr.async_entries_for_parent_device(device_registry, device.id)
+    } == child_ids
+    assert not [
+        entry
+        for entry in er.async_entries_for_config_entry(entity_registry, entry_id)
+        if entry.unique_id.startswith(other_prefix)
+    ]
+
+
 async def test_bridged_device_endpoint_changed_while_unloaded(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
