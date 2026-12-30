@@ -10,7 +10,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync import VeSync
 from pyvesync.base_devices.outlet_base import VeSyncOutlet
 from pyvesync.base_devices.purifier_base import VeSyncPurifier
-from pyvesync.const import DeviceStatus, ProductTypes, TemperatureUnits
+from pyvesync.const import DeviceStatus, ProductTypes
 from pyvesync.utils.errors import ResponseInfo
 from syrupy.assertion import SnapshotAssertion
 
@@ -27,7 +27,6 @@ from homeassistant.components.vesync.const import (
     OUTLET_NIGHT_LIGHT_LEVEL_AUTO,
     PURIFIER_NIGHT_LIGHT_LEVEL_ON,
 )
-from homeassistant.components.vesync.fryer import FryerCookSettings
 from homeassistant.components.vesync.select import (
     HA_TO_VS_HUMIDIFIER_NIGHT_LIGHT_LEVEL_MAP,
     _set_purifier_auto_preference,
@@ -486,11 +485,7 @@ async def test_fryer_cook_mode(
     assert hass.states.get(entity_id).state == "dry"
     coordinator = config_entry.runtime_data
     fryer = coordinator.manager.devices.air_fryers[0]
-    assert coordinator.fryer_cook_settings(fryer, 2) == FryerCookSettings(
-        cook_mode="dry",
-        temperature=55,
-        temp_unit=TemperatureUnits.CELSIUS,
-        cook_time=21600,
-    )
+    recipe = coordinator.fryer_recipe(fryer, 2)
+    assert (recipe.target_temp, recipe.temp_unit, recipe.cook_time) == (55, "c", 21600)
     # The other basket keeps its settings
-    assert coordinator.fryer_cook_settings(fryer, 1).cook_mode == "airfry"
+    assert coordinator.fryer_recipe(fryer, 1) == fryer.get_mode_recipe("airfry")
