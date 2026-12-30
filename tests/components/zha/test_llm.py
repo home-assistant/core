@@ -516,6 +516,66 @@ async def test_reconfigure_device_timeout(
 
 
 @pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_unload_after_timeout(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test an unload stops a reconfiguration that is still running."""
+    gateway_proxy = get_zha_gateway_proxy(hass)
+    cancelled = False
+
+    async def reinterview(_: EUI64) -> None:
+        nonlocal cancelled
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    with (
+        patch.object(
+            gateway_proxy.gateway, "async_reinterview_device", side_effect=reinterview
+        ),
+        patch("homeassistant.components.zha.llm._RECONFIGURE_TIMEOUT", 0),
+    ):
+        result = await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+        )
+        assert result["completed"] is False
+
+        await hass.config_entries.async_unload(gateway_proxy.config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cancelled
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_unload_while_waiting(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test an unload while the tool waits for the device."""
+    gateway_proxy = get_zha_gateway_proxy(hass)
+    started = asyncio.Event()
+
+    async def reinterview(_: EUI64) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    with patch.object(
+        gateway_proxy.gateway, "async_reinterview_device", side_effect=reinterview
+    ):
+        call = hass.async_create_task(
+            _async_call_tool(
+                hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+            )
+        )
+        await started.wait()
+        await hass.config_entries.async_unload(gateway_proxy.config_entry.entry_id)
+
+        with pytest.raises(HomeAssistantError, match="was unloaded"):
+            await call
+
+
+@pytest.mark.usefixtures("zha_devices")
 async def test_reconfigure_device_error(
     hass: HomeAssistant, hass_admin_user: MockUser
 ) -> None:

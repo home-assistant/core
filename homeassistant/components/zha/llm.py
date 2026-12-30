@@ -337,7 +337,8 @@ class ReconfigureDeviceTool(Tool):
         device = _get_device_proxy(hass, self.parameters(tool_input.tool_args)).device
         if device.is_active_coordinator:
             raise HomeAssistantError("The coordinator cannot be reconfigured.")
-        gateway = _get_gateway_proxy(hass).gateway
+        gateway_proxy = _get_gateway_proxy(hass)
+        gateway = gateway_proxy.gateway
         zigpy_device = device.device
 
         bindings: list[JsonValueType] = []
@@ -380,12 +381,16 @@ class ReconfigureDeviceTool(Tool):
             hass, SIGNAL_DEVICE_RECONFIGURE_EVENT, handle_event
         )
         # The task is not cancelled at the timeout, so the device is not left
-        # half configured.
-        task = hass.async_create_background_task(
-            reconfigure(), f"zha reconfigure {device.ieee}"
+        # half configured. An unload of the config entry cancels it.
+        task = gateway_proxy.config_entry.async_create_background_task(
+            hass, reconfigure(), f"zha reconfigure {device.ieee}"
         )
         task.add_done_callback(lambda _: unsubscribe())
         done, _ = await asyncio.wait([task], timeout=_RECONFIGURE_TIMEOUT)
+        if task.cancelled():
+            raise HomeAssistantError(
+                "The Zigbee network was unloaded during the reconfiguration."
+            )
         if done and (err := task.exception()):
             raise HomeAssistantError(
                 f"Zigbee device '{device.ieee}' could not be reconfigured: {err}"
