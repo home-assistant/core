@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from itertools import product
 from typing import Any, override
 
@@ -24,7 +25,6 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     PERCENTAGE,
     Platform,
@@ -40,6 +40,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from . import WithingsConfigEntry
 from .const import (
@@ -60,6 +61,9 @@ from .coordinator import (
     WithingsWorkoutDataUpdateCoordinator,
 )
 from .entity import WithingsDeviceEntity, WithingsEntity
+
+# Devices whose sensors are provided by any of the config entries
+DATA_PROVIDED_DEVICES: HassKey[set[str]] = HassKey(f"{DOMAIN}_provided_devices")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -997,6 +1001,7 @@ async def async_setup_entry(
     device_coordinator = withings_data.device_coordinator
 
     current_devices: set[str] = set()
+    provided_devices = hass.data.setdefault(DATA_PROVIDED_DEVICES, set())
 
     def _async_device_listener() -> None:
         """Add device entities."""
@@ -1008,19 +1013,9 @@ async def async_setup_entry(
             for device_id in new_devices:
                 # The same sub-device can be reported by several config entries, each
                 # owning its own device registry entry. Its sensors share a unique id
-                # across config entries, so only create them if no other loaded config
-                # entry already provides them.
-                if any(
-                    (
-                        config_entry := hass.config_entries.async_get_entry(
-                            device.config_entry_id
-                        )
-                    )
-                    and config_entry.state is ConfigEntryState.LOADED
-                    for device in device_registry.async_get_devices(
-                        identifiers={(DOMAIN, device_id)}
-                    )
-                ):
+                # across config entries, so only create them if no other config entry
+                # already provides them.
+                if device_id in provided_devices:
                     continue
                 withings_device = device_coordinator.data[device_id]
                 if device_entities := [
@@ -1028,6 +1023,11 @@ async def async_setup_entry(
                     for description in DEVICE_SENSORS
                     if description.exists_fn(withings_device)
                 ]:
+                    provided_devices.add(device_id)
+                    for entity in device_entities:
+                        entity.async_on_remove(
+                            partial(provided_devices.discard, device_id)
+                        )
                     async_add_entities(device_entities)
                 else:
                     # Register devices without sensors, so they still show up
@@ -1054,7 +1054,7 @@ async def async_setup_entry(
                     device_registry.async_remove_device(device.id)
                 current_devices.remove(device_id)
 
-    device_coordinator.async_add_listener(_async_device_listener)
+    entry.async_on_unload(device_coordinator.async_add_listener(_async_device_listener))
 
     _async_device_listener()
 

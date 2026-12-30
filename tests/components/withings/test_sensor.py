@@ -1,11 +1,13 @@
 """Tests for the Withings component."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 from aiohttp import ClientError
 from aiowithings import (
+    Device,
     DeviceModel,
     DeviceType,
     Goals,
@@ -25,6 +27,10 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.sensor import (
     SensorEntityCapabilityAttribute,
     SensorStateClass,
@@ -32,13 +38,16 @@ from homeassistant.components.sensor import (
 from homeassistant.components.withings import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from . import (
     call_webhook,
@@ -794,6 +803,189 @@ async def test_device_two_config_entries(
     await hass.config_entries.async_setup(polling_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    assert "Platform withings does not generate unique IDs" not in caplog.text
+
+
+SHARED_DEVICE_BATTERY = "sensor.body_battery"
+
+
+async def _setup_shared_device(
+    hass: HomeAssistant,
+    provider: MockConfigEntry,
+    other: MockConfigEntry,
+) -> None:
+    """Set up config entries that both have a device registry entry for the scale."""
+    await setup_integration(hass, other, False)
+    await hass.config_entries.async_unload(other.entry_id)
+    await setup_integration(hass, provider, False)
+    await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+@pytest.mark.usefixtures("withings")
+async def test_shared_device_sensors_after_reload(
+    hass: HomeAssistant,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test reloading the config entry that provides the sensors of a shared device."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+@pytest.mark.usefixtures("withings")
+async def test_shared_device_sensors_after_config_entry_removal(
+    hass: HomeAssistant,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the other config entry takes over the sensors of a shared device."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    await hass.config_entries.async_remove(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY) is None
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+async def test_shared_device_sensors_after_device_returns(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the sensors of a shared device are added again when it returns."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    devices = withings.get_devices.return_value
+    withings.get_devices.return_value = []
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY) is None
+
+    withings.get_devices.return_value = devices
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+@pytest.mark.usefixtures("withings")
+async def test_shared_device_config_entries_set_up_together(
+    hass: HomeAssistant,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test config entries sharing a device that are set up at the same time."""
+    second_polling_config_entry.add_to_hass(hass)
+    await setup_integration(hass, polling_config_entry, False)
+    await hass.async_block_till_done()
+
+    assert second_polling_config_entry.state is ConfigEntryState.LOADED
+    assert "Platform withings does not generate unique IDs" not in caplog.text
+
+    await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+async def test_shared_device_unload_during_refresh(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a manual update that finishes after an unload doesn't add new sensors."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    devices = withings.get_devices.return_value
+    refresh_started = asyncio.Event()
+    finish_refresh = asyncio.Event()
+
+    async def get_devices() -> list[Device]:
+        refresh_started.set()
+        await finish_refresh.wait()
+        return [*devices, replace(devices[0], device_id="new_device")]
+
+    withings.get_devices.side_effect = get_devices
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {ATTR_ENTITY_ID: SHARED_DEVICE_BATTERY},
+    )
+    await refresh_started.wait()
+    await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    finish_refresh.set()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.body_battery_2") is None
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+    assert hass.states.get("sensor.body_battery_2").state == "high"
+
+
+@pytest.mark.parametrize(
+    "failing_platform",
+    [
+        pytest.param("calendar", id="sensors_removed"),
+        pytest.param("sensor", id="sensors_still_active"),
+    ],
+)
+@pytest.mark.usefixtures("withings")
+async def test_shared_device_failed_unload(
+    hass: HomeAssistant,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    failing_platform: str,
+) -> None:
+    """Test a shared device keeps a single working sensor if an unload fails."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    with patch(
+        f"homeassistant.components.{failing_platform}.async_unload_entry",
+        side_effect=HomeAssistantError,
+    ):
+        await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert polling_config_entry.state is ConfigEntryState.FAILED_UNLOAD
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
     assert "Platform withings does not generate unique IDs" not in caplog.text
 
 
