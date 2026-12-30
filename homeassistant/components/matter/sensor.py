@@ -864,10 +864,11 @@ class MatterCommodityTariffPeriodSensor(MatterSensor):
         if day_entry in (None, NullValue) or tariff_periods in (None, NullValue):
             return
         for period in tariff_periods:
-            if day_entry.dayEntryID in period.dayEntryIDs:
-                self._attr_native_value = (
-                    None if period.label is NullValue else period.label
-                )
+            if (
+                period.label not in (None, NullValue)
+                and day_entry.dayEntryID in period.dayEntryIDs
+            ):
+                self._attr_native_value = period.label
                 return
 
 

@@ -2674,28 +2674,47 @@ async def test_commodity_tariff_sensors(
 
 @pytest.mark.parametrize("node_fixture", ["lixee_zlinky_tic"])
 @pytest.mark.parametrize(
-    ("attribute_id", "value"),
+    ("attribute_id", "value", "expected_state"),
     [
-        pytest.param(9, None, id="null_day_entry"),
-        pytest.param(9, {"0": 99, "1": 0, "2": 60}, id="day_entry_without_period"),
-        pytest.param(14, None, id="null_tariff_periods"),
-        pytest.param(14, [{"0": None, "1": [8], "2": [2]}], id="null_label"),
+        pytest.param(9, None, STATE_UNKNOWN, id="null_day_entry"),
+        pytest.param(
+            9,
+            {"0": 99, "1": 0, "2": 60},
+            STATE_UNKNOWN,
+            id="day_entry_without_period",
+        ),
+        pytest.param(14, None, STATE_UNKNOWN, id="null_tariff_periods"),
+        pytest.param(
+            14, [{"0": None, "1": [8], "2": [2]}], STATE_UNKNOWN, id="null_label"
+        ),
+        pytest.param(
+            14,
+            [
+                {"0": None, "1": [8], "2": [1]},
+                {"0": "Heures Super Creuses", "1": [8], "2": [2]},
+            ],
+            "Heures Super Creuses",
+            id="null_label_then_label",
+        ),
     ],
 )
-async def test_commodity_tariff_period_unknown(
+async def test_commodity_tariff_period_label(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
     attribute_id: int,
     value: dict[str, int] | list[dict[str, Any]] | None,
+    expected_state: str,
 ) -> None:
-    """Test the tariff period is unknown when no label can be resolved."""
+    """Test the tariff period label is resolved when either attribute changes."""
     assert hass.states.get(CURRENT_TARIFF_PERIOD).state == "Heures Pleines"
 
     set_node_attribute(matter_node, 2, 1792, attribute_id, value)
-    await trigger_subscription_callback(hass, matter_client)
+    await trigger_subscription_callback(
+        hass, matter_client, attribute_path=f"2/1792/{attribute_id}"
+    )
 
-    assert hass.states.get(CURRENT_TARIFF_PERIOD).state == STATE_UNKNOWN
+    assert hass.states.get(CURRENT_TARIFF_PERIOD).state == expected_state
 
 
 @pytest.mark.parametrize("node_fixture", ["lixee_zlinky_tic"])
