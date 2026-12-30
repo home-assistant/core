@@ -29,6 +29,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import PRECISION_TENTHS, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -305,13 +306,26 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         self._hvac_presets = all_presets
 
     @property
-    def _current_mode_setpoint_enums(self) -> list[ThermostatSetpointType]:
-        """Return the list of enums that are relevant to the current thermostat mode."""
+    def _current_mode_mapped_setpoint_enums(self) -> list[ThermostatSetpointType]:
+        """Return the setpoint enums the current thermostat mode maps to."""
         if self._current_mode is None or self._current_mode.value is None:
             # Thermostat(valve) with no support for setting a mode
             # is considered heating-only
             return [ThermostatSetpointType.HEATING]
         return THERMOSTAT_MODE_SETPOINT_MAP.get(int(self._current_mode.value), [])
+
+    @property
+    def _current_mode_setpoint_enums(self) -> list[ThermostatSetpointType]:
+        """Return the setpoint enums of the current mode that the device has.
+
+        A mode that maps to two setpoints but only has one of them on the device
+        gets a single target temperature for that setpoint.
+        """
+        return [
+            setpoint_enum
+            for setpoint_enum in self._current_mode_mapped_setpoint_enums
+            if self._setpoint_values[setpoint_enum] is not None
+        ]
 
     @property
     @override
@@ -563,11 +577,25 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
-        if len(self._current_mode_setpoint_enums) == 1:
-            setpoint: ZwaveValue = self._setpoint_value_or_raise(
-                self._current_mode_setpoint_enums[0]
+        setpoint_enums = self._current_mode_setpoint_enums
+        mapped_setpoint_enums = self._current_mode_mapped_setpoint_enums
+        if not setpoint_enums and mapped_setpoint_enums:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="setpoint_not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
             )
+        if len(setpoint_enums) == 1:
+            setpoint: ZwaveValue = self._setpoint_value_or_raise(setpoint_enums[0])
             target_temp: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+            if target_temp is None and len(mapped_setpoint_enums) == 2:
+                # A range mode with one of its two setpoints on the device takes
+                # the bound that belongs to that setpoint
+                target_temp = kwargs.get(
+                    ClimateServiceArgument.TARGET_TEMP_LOW
+                    if setpoint_enums[0] == mapped_setpoint_enums[0]
+                    else ClimateServiceArgument.TARGET_TEMP_HIGH
+                )
             if target_temp is not None:
                 await self._async_set_value(
                     setpoint, self._round_setpoint(setpoint, target_temp)
