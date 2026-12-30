@@ -1,5 +1,6 @@
 """Test Control4 Media Player."""
 
+from typing import Any
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -15,6 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerState,
 )
 from homeassistant.const import Platform
@@ -284,3 +286,36 @@ async def test_media_player_turn_off(
 
     mock_c4_room.set_room_off.assert_awaited_once()
     mock_c4_room.set_video_and_audio_source.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("current_volume", "expected_volume_level"),
+    [
+        pytest.param("", None, id="empty_string"),
+        pytest.param("False", None, id="non_numeric_string"),
+        pytest.param(None, None, id="none"),
+        pytest.param(True, None, id="bool"),
+        pytest.param("50", 0.5, id="numeric_string"),
+    ],
+)
+@pytest.mark.usefixtures(
+    "mock_c4_account", "mock_c4_director", "mock_room_off_update_variables"
+)
+async def test_media_player_non_numeric_volume(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_room_off_variables: dict[int, dict[str, Any]],
+    current_volume: Any,
+    expected_volume_level: float | None,
+) -> None:
+    """Test room media player handles non-numeric CURRENT_VOLUME values."""
+    mock_room_off_variables[1]["POWER_STATE"] = True
+    mock_room_off_variables[1]["CURRENT_VOLUME"] = current_volume
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("media_player.living_room")
+    assert state is not None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL)
+        == expected_volume_level
+    )

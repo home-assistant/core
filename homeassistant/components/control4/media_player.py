@@ -361,9 +361,15 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
 
     @property
     @override
-    def volume_level(self) -> float:
+    def volume_level(self) -> float | None:
         """Get the volume level."""
-        return self.coordinator.data[self._idx][CONTROL4_VOLUME_STATE] / 100
+        volume = self.coordinator.data[self._idx].get(CONTROL4_VOLUME_STATE)
+        if isinstance(volume, bool) or volume is None:
+            return None
+        try:
+            return float(volume) / 100
+        except TypeError, ValueError:
+            return None
 
     @property
     @override
