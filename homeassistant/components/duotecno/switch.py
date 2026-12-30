@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.enum import try_parse_enum
 
-from . import DuotecnoConfigEntry, id_prefix
+from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
 
 
@@ -20,7 +20,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Velbus switch based on config_entry."""
     async_add_entities(
-        DuotecnoSwitch(channel, id_prefix(entry))
+        DuotecnoSwitch(channel, entry.entry_id)
         for channel in entry.runtime_data.get_units("SwitchUnit")
     )
 
@@ -30,9 +30,9 @@ class DuotecnoSwitch(DuotecnoEntity, SwitchEntity):
 
     _unit: SwitchUnit
 
-    def __init__(self, unit: BaseUnit, prefix: str) -> None:
+    def __init__(self, unit: BaseUnit, entry_id: str) -> None:
         """Initialize the switch."""
-        super().__init__(unit, prefix)
+        super().__init__(unit, entry_id)
         self._attr_device_class = try_parse_enum(SwitchDeviceClass, unit.device_class)
 
     @property

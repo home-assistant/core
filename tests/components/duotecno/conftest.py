@@ -59,7 +59,11 @@ def mock_controller(gateway_id: str | None) -> Generator[dict[str, AsyncMock]]:
 def mock_config_entry() -> MockConfigEntry:
     """Return a config entry keyed on the gateway's hardware address."""
     return MockConfigEntry(
-        domain=DOMAIN, title="1.1.1.1", unique_id=GATEWAY_ID, data=USER_INPUT
+        domain=DOMAIN,
+        title="1.1.1.1",
+        unique_id=GATEWAY_ID,
+        data=USER_INPUT,
+        minor_version=2,
     )
 
 

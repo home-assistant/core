@@ -8,7 +8,7 @@ from homeassistant.components.light import ColorMode, LightEntity, LightServiceA
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import DuotecnoConfigEntry, id_prefix
+from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
 
 
@@ -19,7 +19,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Duotecno light based on config_entry."""
     async_add_entities(
-        DuotecnoLight(channel, id_prefix(entry))
+        DuotecnoLight(channel, entry.entry_id)
         for channel in entry.runtime_data.get_units("DimUnit")
     )
 

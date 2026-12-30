@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
-from . import DuotecnoConfigEntry, id_prefix
+from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
 
 # What the thermostat is doing right now (SensUnit state).
@@ -35,7 +35,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Duotecno climate based on config_entry."""
     async_add_entities(
-        DuotecnoClimate(channel, id_prefix(entry))
+        DuotecnoClimate(channel, entry.entry_id)
         for channel in entry.runtime_data.get_units(["SensUnit"])
     )
 

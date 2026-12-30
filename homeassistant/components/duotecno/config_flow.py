@@ -28,6 +28,7 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for duotecno."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     @override
     async def async_step_user(

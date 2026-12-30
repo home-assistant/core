@@ -27,19 +27,19 @@ class DuotecnoEntity(Entity):
 
     _attr_should_poll = False
 
-    def __init__(self, unit: BaseUnit, id_prefix: str) -> None:
+    def __init__(self, unit: BaseUnit, entry_id: str) -> None:
         """Initialize a Duotecno entity."""
         self._unit = unit
         self._attr_name = display_name(unit.get_name())
         self._attr_device_info = DeviceInfo(
             identifiers={
-                (DOMAIN, f"{id_prefix}-{unit.get_node_address()}"),
+                (DOMAIN, f"{entry_id}-{unit.get_node_address()}"),
             },
             manufacturer="Duotecno",
             name=display_name(unit.get_node_name()),
         )
         self._attr_unique_id = (
-            f"{id_prefix}-{unit.get_node_address()}-{unit.get_number()}"
+            f"{entry_id}-{unit.get_node_address()}-{unit.get_number()}"
         )
 
     @override
