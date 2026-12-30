@@ -106,7 +106,13 @@ async def test_amp_number_entities(
 @pytest.mark.usefixtures("async_autosetup_sonos")
 @pytest.mark.parametrize(
     ("value", "channels"),
-    [(-100, (100, 0)), (0, (100, 100)), (39, (61, 100)), (100, (0, 100))],
+    [
+        (-100, (100, 0)),
+        (-25, (100, 75)),
+        (0, (100, 100)),
+        (25, (75, 100)),
+        (100, (0, 100)),
+    ],
 )
 async def test_set_balance(
     hass: HomeAssistant, soco: MockSoCo, value: int, channels: tuple[int, int]

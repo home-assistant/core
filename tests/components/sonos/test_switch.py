@@ -834,6 +834,7 @@ async def test_disable_crossfade(
     group_speakers(coordinator, member)
     await hass.async_block_till_done(wait_background_tasks=True)
     member.group.coordinator = coordinator
+    coordinator.cross_fade = member.cross_fade = True
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
@@ -841,6 +842,7 @@ async def test_disable_crossfade(
         blocking=True,
     )
     assert coordinator.cross_fade is False
+    assert member.cross_fade is True
 
 
 @pytest.mark.usefixtures("async_autosetup_sonos")
@@ -849,6 +851,9 @@ async def test_unchanged_alarm_version(
 ) -> None:
     """Ignore a clock update if the alarm version has already been loaded."""
     service = soco.alarmClock
+    alarm_event.variables["alarm_list_version"] = service.ListAlarms.return_value[
+        "CurrentAlarmListVersion"
+    ]
     service.ListAlarms.reset_mock()
     service.subscribe.return_value.callback(alarm_event)
     await hass.async_block_till_done(wait_background_tasks=True)

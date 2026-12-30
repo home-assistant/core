@@ -378,8 +378,10 @@ async def test_restore_changed_group(
     change = ungroup_speakers if originally_grouped else group_speakers
     change(living_room, bedroom)
     await hass.async_block_till_done(wait_background_tasks=True)
-    bedroom.join.side_effect = lambda _: hass.loop.call_soon_threadsafe(
-        group_speakers, living_room, bedroom
+    members = hass.states.get("media_player.living_room").attributes["group_members"]
+    assert ("media_player.bedroom" in members) is not originally_grouped
+    bedroom.join.side_effect = lambda target: hass.loop.call_soon_threadsafe(
+        group_speakers, target, bedroom
     )
     bedroom.unjoin.side_effect = lambda **kwargs: hass.loop.call_soon_threadsafe(
         ungroup_speakers, living_room, bedroom

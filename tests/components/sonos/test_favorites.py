@@ -55,7 +55,7 @@ async def test_missing_favorite_metadata(
         pytest.param(
             {
                 "favorites_update_id": "RINCON_test,15",
-                "container_update_i_ds": "FV:2,1,SQ:,34",
+                "container_update_i_ds": "FV:2,2,SQ:,34",
             },
             id="already-polled",
         ),
@@ -75,6 +75,7 @@ async def test_ignore_favorites_update(
     service = soco.contentDirectory
     callback = service.subscribe.return_value.callback
     fetch = soco.music_library.get_sonos_favorites
+    fetch.return_value = SearchResult([], "favorites", 0, 0, 2)
     fetch.reset_mock()
     callback(
         SonosMockEvent(
@@ -88,6 +89,10 @@ async def test_ignore_favorites_update(
     )
     await hass.async_block_till_done(wait_background_tasks=True)
     fetch.assert_called_once()
+    assert (
+        "66 - Watercolors"
+        not in hass.states.get("media_player.zone_a").attributes["source_list"]
+    )
     callback(SonosMockEvent(soco, service, changes))
     await hass.async_block_till_done(wait_background_tasks=True)
     fetch.assert_called_once()

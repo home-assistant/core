@@ -50,7 +50,13 @@ async def test_no_battery(
     """A speaker without a battery has no charging sensor."""
     soco.get_battery_info.side_effect = NotSupportedException
     await async_setup_sonos()
-    assert "binary_sensor.zone_a_zone_a_charging" not in entity_registry.entities
+    assert "media_player.zone_a_zone_a" in entity_registry.entities
+    assert (
+        entity_registry.async_get_entity_id(
+            "binary_sensor", "sonos", f"{soco.uid}-power"
+        )
+        is None
+    )
 
 
 async def test_s1_charging(
@@ -120,6 +126,7 @@ async def test_power_source_lookup_failure(
     callback = service.subscribe.return_value.callback
     callback(device_properties_event)
     await hass.async_block_till_done(wait_background_tasks=True)
+    soco.get_battery_info.reset_mock()
     soco.get_battery_info.side_effect = OSError("Offline")
     callback(
         SonosMockEvent(
@@ -129,6 +136,7 @@ async def test_power_source_lookup_failure(
         )
     )
     await hass.async_block_till_done(wait_background_tasks=True)
+    soco.get_battery_info.assert_called_once_with()
     state = hass.states.get("binary_sensor.zone_a_charging")
     assert state.state == STATE_OFF
     assert state.attributes[ATTR_BATTERY_POWER_SOURCE] == "BATTERY"

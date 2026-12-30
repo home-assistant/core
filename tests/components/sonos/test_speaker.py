@@ -224,20 +224,15 @@ async def test_async_offline_without_subscription_lock(
 
 
 @pytest.mark.usefixtures("async_autosetup_sonos")
-async def test_renewal_failure(
-    hass: HomeAssistant, soco: MockSoCo, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_renewal_failure(hass: HomeAssistant, soco: MockSoCo) -> None:
     """Concurrent renewal failures take the speaker offline only once."""
+    subscription = soco.renderingControl.subscribe.return_value
+    subscription.unsubscribe = AsyncMock()
     for service in (soco.renderingControl, soco.avTransport):
         service.subscribe.return_value.auto_renew_fail(TimeoutError())
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
-    assert (
-        caplog.messages.count(
-            "Subscription renewal failed for Zone A: Request timed out"
-        )
-        == 1
-    )
+    subscription.unsubscribe.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("async_autosetup_sonos")
@@ -300,10 +295,12 @@ async def test_unreachable_after_inactivity(
     """Mark a silent speaker unavailable after the active probe fails."""
     soco.deviceProperties.subscribe.return_value.callback(device_properties_event)
     await hass.async_block_till_done(wait_background_tasks=True)
+    soco.renderingControl.GetVolume.reset_mock()
     soco.renderingControl.GetVolume.side_effect = OSError("Offline")
     freezer.tick(AVAILABILITY_TIMEOUT + 1)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
+    soco.renderingControl.GetVolume.assert_called_once()
     assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
 
 

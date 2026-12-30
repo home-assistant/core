@@ -893,12 +893,10 @@ async def test_browse_album_from_category(
     assert response["success"]
     assert response["result"]["title"] == "Abbey Road"
     assert [item["title"] for item in response["result"]["children"]] == [
-        track.title for track in tracks
+        "Something",
+        "Come Together",
     ]
-    assert browse.call_args_list[0].args == (
-        "albums",
-        "A:ALBUMARTIST/Beatles/Abbey Road",
-    )
+    assert all(item["can_play"] for item in response["result"]["children"])
 
 
 @pytest.mark.usefixtures("async_autosetup_sonos")
