@@ -1,0 +1,78 @@
+{
+  "endpoint": "https://apigw.tuyaeu.com",
+  "mqtt_connected": true,
+  "disabled_by": null,
+  "disabled_polling": false,
+  "name": "VH03W",
+  "category": "wsdcg",
+  "product_id": "8hr6xqfsbpxnf8yi",
+  "product_name": "VH03W",
+  "online": true,
+  "sub": false,
+  "time_zone": "+02:00",
+  "active_time": "2026-09-04T14:12:41+00:00",
+  "create_time": "2026-09-04T14:12:41+00:00",
+  "update_time": "2026-09-04T14:12:41+00:00",
+  "function": {},
+  "local_strategy": {
+    "1": {
+      "value_convert": "default",
+      "status_code": "va_temperature",
+      "config_item": {
+        "statusFormat": "{\"va_temperature\":\"$\"}",
+        "valueDesc": "{\"unit\":\"℃\",\"min\":-200,\"max\":600,\"scale\":1,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "8hr6xqfsbpxnf8yi"
+      }
+    },
+    "3": {
+      "value_convert": "default",
+      "status_code": "battery_state",
+      "config_item": {
+        "statusFormat": "{\"battery_state\":\"$\"}",
+        "valueDesc": "{\"range\":[\"low\",\"middle\",\"high\"]}",
+        "valueType": "Enum",
+        "enumMappingMap": {},
+        "pid": "8hr6xqfsbpxnf8yi"
+      }
+    },
+    "14": {
+      "value_convert": "default",
+      "status_code": "temp_alarm",
+      "config_item": {
+        "statusFormat": "{\"temp_alarm\":\"$\"}",
+        "valueDesc": "{\"range\":[\"loweralarm\",\"upperalarm\",\"cancel\"]}",
+        "valueType": "Enum",
+        "enumMappingMap": {},
+        "pid": "8hr6xqfsbpxnf8yi"
+      }
+    }
+  },
+  "status_range": {
+    "va_temperature": {
+      "type": "Integer",
+      "value": "{\"unit\":\"℃\",\"min\":-200,\"max\":600,\"scale\":1,\"step\":1}",
+      "report_type": null
+    },
+    "battery_state": {
+      "type": "Enum",
+      "value": "{\"range\":[\"low\",\"middle\",\"high\"]}",
+      "report_type": null
+    },
+    "temp_alarm": {
+      "type": "Enum",
+      "value": "{\"range\":[\"loweralarm\",\"upperalarm\",\"cancel\"]}",
+      "report_type": null
+    }
+  },
+  "status": {
+    "va_temperature": 260,
+    "battery_state": "high",
+    "temp_alarm": "cancel"
+  },
+  "set_up": true,
+  "support_local": true,
+  "quirk": null,
+  "warnings": null
+}
