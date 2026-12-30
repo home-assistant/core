@@ -1,7 +1,7 @@
 # serializer version: 1
 # name: test_get_device[lower_case][near]
   dict({
-    'address': '44:44:33:11:23:12',
+    'address': '44:44:33:11:23:AB',
     'advertising_interval': None,
     'connectable': True,
     'manufacturer': 'Ruuvi Innovations Ltd.',
@@ -32,7 +32,7 @@
 # ---
 # name: test_get_device[upper_case][near]
   dict({
-    'address': '44:44:33:11:23:12',
+    'address': '44:44:33:11:23:AB',
     'advertising_interval': None,
     'connectable': True,
     'manufacturer': 'Ruuvi Innovations Ltd.',
@@ -63,7 +63,7 @@
 # ---
 # name: test_list_devices_fields
   dict({
-    'address': '44:44:33:11:23:12',
+    'address': '44:44:33:11:23:AB',
     'connectable': True,
     'manufacturer': 'Ruuvi Innovations Ltd.',
     'manufacturer_ids': list([

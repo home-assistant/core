@@ -21,6 +21,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import DOMAIN
+from homeassistant.components.bluetooth.manager import HomeAssistantBluetoothManager
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
@@ -31,7 +32,7 @@ LIST_SCANNERS_TOOL = "bluetooth__list_scanners"
 LIST_DEVICES_TOOL = "bluetooth__list_devices"
 GET_DEVICE_TOOL = "bluetooth__get_device"
 
-ADDRESS_NEAR = "44:44:33:11:23:12"
+ADDRESS_NEAR = "44:44:33:11:23:AB"
 ADDRESS_FAR = "44:44:33:11:23:45"
 PROXY_SOURCE_ADDRESS = "AA:BB:CC:DD:EE:99"
 
@@ -246,6 +247,26 @@ async def test_list_devices_paging(
 
     assert [device["address"] for device in result.pop("devices")] == addresses
     assert result == {"total": 2, **next_offset}
+
+
+@pytest.mark.usefixtures("scanners")
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        pytest.param(LIST_DEVICES_TOOL, {}, id="list"),
+        pytest.param(GET_DEVICE_TOOL, {"address": ADDRESS_NEAR}, id="get"),
+    ],
+)
+async def test_last_seen_restored(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str, args: dict[str, Any]
+) -> None:
+    """Test a device that was not heard since the start has no last seen time."""
+    with patch.object(
+        HomeAssistantBluetoothManager, "async_advertisement_restored", return_value=True
+    ):
+        result = await _async_call_tool(hass, hass_admin_user, tool, args)
+
+    assert result.get("devices", [result])[0]["last_seen"] is None
 
 
 @pytest.mark.usefixtures("scanners")

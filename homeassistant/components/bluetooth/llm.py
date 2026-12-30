@@ -23,6 +23,7 @@ from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .api import _get_manager
 from .const import DOMAIN
+from .manager import HomeAssistantBluetoothManager
 
 _MAX_DEVICES = 50
 
@@ -32,7 +33,7 @@ _READ_ONLY = ToolAnnotations(
 
 
 def _device_summary(
-    service_info: BluetoothServiceInfoBleak, time_diff: float
+    manager: HomeAssistantBluetoothManager, service_info: BluetoothServiceInfoBleak
 ) -> JsonObjectType:
     """Return what the list shows of a device."""
     return {
@@ -41,8 +42,11 @@ def _device_summary(
         "rssi": service_info.rssi,
         "scanner": service_info.source,
         "connectable": service_info.connectable,
-        "last_seen": dt_util.utc_from_timestamp(
-            service_info.time + time_diff
+        # A restored advertisement has the start time, not the time it was heard
+        "last_seen": None
+        if manager.async_advertisement_restored(service_info)
+        else dt_util.utc_from_timestamp(
+            service_info.time + time.time() - time.monotonic()
         ).isoformat(timespec="seconds"),
         "manufacturer": service_info.manufacturer,
         "manufacturer_ids": list[JsonValueType](service_info.manufacturer_data),
@@ -123,15 +127,17 @@ class ListDevicesTool(Tool):
         "List the Bluetooth devices that the scanners of Home Assistant "
         "hear, with the strongest signal first. This includes devices that "
         "no integration uses, such as devices of neighbors. Use this to "
-        "check whether a device is in range. 'rssi' is the signal strength "
-        "in dBm at the scanner that hears the device best, where a value "
-        "closer to 0 is stronger, and 'scanner' is the source address of "
-        "that scanner. 'last_seen' is the time of the last advertisement in "
-        "UTC. Set 'scanner' to list only the devices that one scanner hears "
-        f"best. Returns at most {_MAX_DEVICES} devices of 'total'. When "
-        "there are more, 'next_offset' is set: pass it as 'offset' to get "
-        "the next devices. Use bluetooth__get_device for every scanner that "
-        "hears one device."
+        "check whether a device is in range. 'scanner' is the source address "
+        "of the scanner that Home Assistant uses for the device, which is "
+        "not always the one that hears it best, and 'rssi' is the signal "
+        "strength in dBm at that scanner, where a value closer to 0 is "
+        "stronger. 'last_seen' is the time of the last advertisement in "
+        "UTC, or null when Home Assistant has not heard the device since it "
+        "started. Set 'scanner' to list only the devices that Home Assistant "
+        f"uses that scanner for. Returns at most {_MAX_DEVICES} devices of "
+        "'total'. When there are more, 'next_offset' is set: pass it as "
+        "'offset' to get the next devices. Use bluetooth__get_device for "
+        "every scanner that hears one device."
     )
     parameters = probatio.Schema(
         {
@@ -156,20 +162,18 @@ class ListDevicesTool(Tool):
         args = self.parameters(tool_input.tool_args)
         scanner = args.get("scanner")
         offset: int = args["offset"]
+        manager = _get_manager(hass)
         service_infos = sorted(
             (
                 service_info
-                for service_info in _get_manager(hass).async_discovered_service_info(
-                    False
-                )
+                for service_info in manager.async_discovered_service_info(False)
                 if scanner is None or service_info.source == scanner
             ),
             key=lambda service_info: (-service_info.rssi, service_info.address),
         )
-        time_diff = time.time() - time.monotonic()
         result: JsonObjectType = {
             "devices": list[JsonValueType](
-                _device_summary(service_info, time_diff)
+                _device_summary(manager, service_info)
                 for service_info in service_infos[offset : offset + _MAX_DEVICES]
             ),
             "total": len(service_infos),
@@ -230,7 +234,7 @@ class GetDeviceTool(Tool):
         ]
         return ToolResult(
             data={
-                **_device_summary(service_info, time.time() - time.monotonic()),
+                **_device_summary(manager, service_info),
                 "advertising_interval": manager.async_get_learned_advertising_interval(
                     address
                 ),
