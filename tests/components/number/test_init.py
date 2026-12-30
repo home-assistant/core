@@ -874,6 +874,17 @@ async def test_custom_unit_change(
             id="no_floating_point_noise",
         ),
         pytest.param(
+            NumberDeviceClass.ENERGY,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            UnitOfEnergy.MEGA_JOULE,
+            0.0,
+            22.0,
+            0.1,
+            0.1,
+            0.36,
+            id="no_floating_point_noise_in_decimals",
+        ),
+        pytest.param(
             NumberDeviceClass.ENERGY_DISTANCE,
             UnitOfEnergyDistance.WATT_HOUR_PER_KM,
             UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM,
@@ -1054,8 +1065,8 @@ async def test_custom_unit_step(
             1000,
             22000,
             1000,
-            0.001,
-            0.022,
+            0.0,
+            1.0,
             id="step_0.001",
         ),
         pytest.param(
@@ -1065,20 +1076,9 @@ async def test_custom_unit_step(
             300,
             2200,
             100,
-            0.3,
-            2.2,
+            0.0,
+            3.0,
             id="step_0.1",
-        ),
-        pytest.param(
-            NumberDeviceClass.POWER,
-            UnitOfPower.WATT,
-            UnitOfPower.KILO_WATT,
-            4100,
-            5000,
-            100,
-            4.1,
-            5.0,
-            id="step_0.1_noise_in_min",
         ),
         pytest.param(
             NumberDeviceClass.DURATION,
@@ -1087,9 +1087,20 @@ async def test_custom_unit_step(
             1,
             90,
             1,
-            0.016,
-            1.5,
+            0.0,
+            2.0,
             id="step_1/60",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.DAYS,
+            UnitOfTime.WEEKS,
+            1,
+            360,
+            1,
+            0.0,
+            52.0,
+            id="step_1/7",
         ),
         pytest.param(
             NumberDeviceClass.VOLUME,
@@ -1110,7 +1121,7 @@ async def test_custom_unit_step(
             300,
             1,
             0.0,
-            984.3,
+            985.0,
             id="step_3.28",
         ),
         pytest.param(
@@ -1182,6 +1193,100 @@ async def test_custom_unit_step_up(
         entity0._values["native_value"] = native_value
         entity0.async_write_ha_state()
         state = hass.states.get(entity0.entity_id)
+
+    # The limits are rounded outward, and can be set
+    for value, native_value in (
+        (custom_max_value, native_max_value),
+        (custom_min_value, native_min_value),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                NumberServiceArgument.VALUE: value,
+                TargetKey.ENTITY_ID: entity0.entity_id,
+            },
+            blocking=True,
+        )
+        assert entity0.native_value == native_value
+
+
+@pytest.mark.parametrize(
+    ("device_class", "native_unit", "custom_unit", "custom_value", "native_value"),
+    [
+        pytest.param(
+            NumberDeviceClass.DATA_SIZE,
+            UnitOfInformation.BYTES,
+            UnitOfInformation.GIBIBYTES,
+            (10**13 + 1) / 2**30,
+            10**13 + 1,
+            id="whole_number",
+        ),
+        pytest.param(
+            NumberDeviceClass.DATA_SIZE,
+            UnitOfInformation.BYTES,
+            UnitOfInformation.GIGABYTES,
+            (10**13 - 1) / 10**9,
+            10**13 - 1,
+            id="whole_number_with_floating_point_noise",
+        ),
+        pytest.param(
+            NumberDeviceClass.DATA_SIZE,
+            UnitOfInformation.MEBIBYTES,
+            UnitOfInformation.GIBIBYTES,
+            12345678.900001 / 2**10,
+            12345678.900001,
+            id="fraction",
+        ),
+        pytest.param(
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            UnitOfTemperature.KELVIN,
+            306.2,
+            306.2 - 273.15,
+            id="temperature",
+        ),
+    ],
+)
+async def test_set_value_custom_unit_digits(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_class: NumberDeviceClass,
+    native_unit: str,
+    custom_unit: str,
+    custom_value: float,
+    native_value: float,
+) -> None:
+    """Test only the noise of a multiplication is removed from the native value."""
+    entry = entity_registry.async_get_or_create(DOMAIN, "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, DOMAIN, {"unit_of_measurement": custom_unit}
+    )
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_min_value=0,
+        native_max_value=10**14,
+        native_step=1,
+        native_value=0,
+        native_unit_of_measurement=native_unit,
+        device_class=device_class,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {CONF_PLATFORM: "test"}})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            NumberServiceArgument.VALUE: custom_value,
+            TargetKey.ENTITY_ID: entity0.entity_id,
+        },
+        blocking=True,
+    )
+    assert entity0.native_value == native_value
 
 
 async def test_translated_unit(

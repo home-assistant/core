@@ -42,22 +42,35 @@ class NumberEntityDescription(EntityDescription, frozen_or_thawed=True):
     unit_of_measurement: None = None  # Type override, use native_unit_of_measurement
 
 
-def _drop_noise(value: float) -> float:
-    """Drop floating point noise, like in 2.2 * 100 = 220.00000000000003."""
-    rounded = float(f"{value:.12g}")
-    return rounded if isclose(rounded, value, rel_tol=1e-13) else value
-
-
 def ceil_decimal(value: float, precision: float = 0) -> float:
-    """Return the ceiling of f with d decimals."""
+    """Return the ceiling of f with d decimals.
+
+    This is a simple implementation which ignores floating point inexactness.
+    """
     factor = 10**precision
-    return ceil(_drop_noise(value * factor)) / factor
+    return ceil(value * factor) / factor
 
 
 def floor_decimal(value: float, precision: float = 0) -> float:
-    """Return the floor of f with d decimals."""
+    """Return the floor of f with d decimals.
+
+    This is a simple implementation which ignores floating point inexactness.
+    """
     factor = 10**precision
-    return floor(_drop_noise(value * factor)) / factor
+    return floor(value * factor) / factor
+
+
+def _drop_noise(value: float) -> float:
+    """Drop floating point noise, like in 2.2 * 100 = 220.00000000000003.
+
+    Returns the nearest whole number, or else the number with 12 digits, if only
+    noise separates the value from it.
+    """
+    for rounded in (float(f"{value:.0f}"), float(f"{value:.12g}")):
+        # A unit conversion is off by less than 1e-15
+        if isclose(rounded, value, rel_tol=2e-15):
+            return rounded
+    return value
 
 
 CACHED_PROPERTIES_WITH_ATTR_ = {
@@ -385,8 +398,12 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
             value_s = str(value)
             prec = len(value_s) - value_s.index(".") - 1 if "." in value_s else 0
-            native_step = self.native_step or 0
-            if native_step > 0 and (ratio := self._get_state_ratio(device_class)):
+            # Min and max stay coarse, so a max of 360 days can be set as 52 weeks
+            if (
+                method is round
+                and (native_step := self.native_step or 0) > 0
+                and (ratio := self._get_state_ratio(device_class))
+            ):
                 # Round to a quarter of a step or less, so no step is rounded away
                 prec = max(prec, ceil(log10(4 / (native_step * ratio))))
 
@@ -440,12 +457,14 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 assert native_unit_of_measurement
                 assert unit_of_measurement
 
-            return _drop_noise(
-                UNIT_CONVERTERS[device_class].converter_factory(
-                    unit_of_measurement,
-                    native_unit_of_measurement,
-                )(value)
-            )
+            native_value: float = UNIT_CONVERTERS[device_class].converter_factory(
+                unit_of_measurement,
+                native_unit_of_measurement,
+            )(value)
+            # Other conversions, like between °C and °F, are left as they are
+            if self._get_state_ratio(device_class):
+                return _drop_noise(native_value)
+            return native_value
 
         return value
 
