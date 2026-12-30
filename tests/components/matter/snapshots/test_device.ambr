@@ -653,6 +653,71 @@
     }),
   })
 # ---
+# name: test_multi_endpoint_device_topology[shelly_pro_3em]
+  dict({
+    '00000000000004D2-000000000000005A-463': dict({
+      'children': dict({
+        '00000000000004D2-000000000000005A-463-464': dict({
+          'entities': dict({
+            'sensor.shellypro3em_aabbccddeeff_total_active_current': 'Active current',
+            'sensor.shellypro3em_aabbccddeeff_total_energy': 'Energy',
+            'sensor.shellypro3em_aabbccddeeff_total_energy_exported': 'Energy exported',
+            'sensor.shellypro3em_aabbccddeeff_total_frequency': 'Frequency',
+            'sensor.shellypro3em_aabbccddeeff_total_power': 'Power',
+            'sensor.shellypro3em_aabbccddeeff_total_voltage': 'Voltage',
+          }),
+          'name': 'Total',
+        }),
+        '00000000000004D2-000000000000005A-463-484': dict({
+          'entities': dict({
+            'sensor.shellypro3em_aabbccddeeff_phase_1_active_current': 'Active current',
+            'sensor.shellypro3em_aabbccddeeff_phase_1_energy': 'Energy',
+            'sensor.shellypro3em_aabbccddeeff_phase_1_energy_exported': 'Energy exported',
+            'sensor.shellypro3em_aabbccddeeff_phase_1_frequency': 'Frequency',
+            'sensor.shellypro3em_aabbccddeeff_phase_1_power': 'Power',
+            'sensor.shellypro3em_aabbccddeeff_phase_1_voltage': 'Voltage',
+          }),
+          'name': 'Phase 1',
+        }),
+        '00000000000004D2-000000000000005A-463-485': dict({
+          'entities': dict({
+            'sensor.shellypro3em_aabbccddeeff_phase_2_active_current': 'Active current',
+            'sensor.shellypro3em_aabbccddeeff_phase_2_energy': 'Energy',
+            'sensor.shellypro3em_aabbccddeeff_phase_2_energy_exported': 'Energy exported',
+            'sensor.shellypro3em_aabbccddeeff_phase_2_frequency': 'Frequency',
+            'sensor.shellypro3em_aabbccddeeff_phase_2_power': 'Power',
+            'sensor.shellypro3em_aabbccddeeff_phase_2_voltage': 'Voltage',
+          }),
+          'name': 'Phase 2',
+        }),
+        '00000000000004D2-000000000000005A-463-486': dict({
+          'entities': dict({
+            'sensor.shellypro3em_aabbccddeeff_phase_3_active_current': 'Active current',
+            'sensor.shellypro3em_aabbccddeeff_phase_3_energy': 'Energy',
+            'sensor.shellypro3em_aabbccddeeff_phase_3_energy_exported': 'Energy exported',
+            'sensor.shellypro3em_aabbccddeeff_phase_3_frequency': 'Frequency',
+            'sensor.shellypro3em_aabbccddeeff_phase_3_power': 'Power',
+            'sensor.shellypro3em_aabbccddeeff_phase_3_voltage': 'Voltage',
+          }),
+          'name': 'Phase 3',
+        }),
+      }),
+      'entities': dict({
+        'sensor.shellypro3em_aabbccddeeff_temperature': 'Temperature',
+      }),
+      'name': 'shellypro3em-AABBCCDDEEFF',
+      'via_device': '00000000000004D2-000000000000005A-MatterNodeDevice',
+    }),
+    '00000000000004D2-000000000000005A-MatterNodeDevice': dict({
+      'children': dict({
+      }),
+      'entities': dict({
+      }),
+      'name': 'Matterbridge',
+      'via_device': None,
+    }),
+  })
+# ---
 # name: test_multi_endpoint_device_topology[silabs_refrigerator]
   dict({
     '00000000000004D2-000000000000003A-MatterNodeDevice': dict({
