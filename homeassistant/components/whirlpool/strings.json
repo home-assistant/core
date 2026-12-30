@@ -298,6 +298,9 @@
     },
     "request_failed": {
       "message": "Request failed"
+    },
+    "sixth_sense_temperature": {
+      "message": "6th Sense sets the temperature automatically. Select Heat or Cool to set a target temperature."
     }
   },
   "issues": {
