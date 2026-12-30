@@ -1399,9 +1399,29 @@ END:VCALENDAR
 @pytest.mark.parametrize("ics_content", [METHOD_PUBLISH_ATTENDEE_ICS])
 @pytest.mark.usefixtures("setup_integration")
 async def test_method_publish_with_attendee(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
     get_events: GetEventsFn,
 ) -> None:
-    """Test previously imported METHOD:PUBLISH calendars with ATTENDEE still load."""
+    """Test METHOD:PUBLISH calendars with ATTENDEE can load, save, and reload."""
     events = await get_events("2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z")
-
     assert [event["summary"] for event in events] == ["Team Sync"]
+
+    await hass.services.async_call(
+        "calendar",
+        "create_event",
+        {
+            "start_date_time": "2026-10-02T12:00:00Z",
+            "end_date_time": "2026-10-02T13:00:00Z",
+            "summary": "Follow-up",
+        },
+        target={"entity_id": TEST_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    events = await get_events("2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z")
+    assert [event["summary"] for event in events] == ["Team Sync", "Follow-up"]
