@@ -1035,6 +1035,62 @@ async def test_storage_dashboard_change_url_path_invalid(
     assert "created-url-path" in hass.data[frontend.DATA_PANELS]
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param({"type": "lovelace/dashboards/create", "title": "New"}, id="new"),
+        pytest.param(
+            {
+                "type": "lovelace/dashboards/update",
+                "dashboard_id": "created_url_path",
+            },
+            id="rename",
+        ),
+    ],
+)
+async def test_storage_dashboard_url_path_reserved_by_yaml(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+    command: dict[str, Any],
+) -> None:
+    """Test the url path of a YAML dashboard without a panel can't be claimed."""
+    _store_dashboard(hass_storage)
+    frontend.async_register_built_in_panel(
+        hass, "iframe", frontend_url_path="yaml-url-path"
+    )
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "dashboards": {
+                    "yaml-url-path": {
+                        "mode": "yaml",
+                        "filename": "bla.yaml",
+                        "title": "YAML",
+                    }
+                }
+            }
+        },
+    )
+    # The other panel blocked the YAML dashboard's panel, so now neither exists.
+    frontend.async_remove_panel(hass, "yaml-url-path")
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "url_path": "yaml-url-path", **command})
+    response = await client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["translation_key"] == "url_already_exists"
+    await client.send_json({"id": 2, "type": "lovelace/dashboards/list"})
+    response = await client.receive_json()
+    assert {item["url_path"]: item["mode"] for item in response["result"]} == {
+        "yaml-url-path": "yaml",
+        "created-url-path": "storage",
+    }
+
+
 async def test_storage_dashboard_change_url_path_single_word(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:

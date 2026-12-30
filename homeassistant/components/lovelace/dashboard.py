@@ -291,9 +291,11 @@ class DashboardsCollection(collection.DictStorageCollection):
         if not allow_single_word and "-" not in url_path:
             raise probatio.Invalid("Url path needs to contain a hyphen (-)")
 
-        # Items are stored before their panel is registered, so check both.
-        if async_panel_exists(self.hass, url_path) or any(
-            item[CONF_URL_PATH] == url_path for item in self.data.values()
+        # Items and YAML dashboards can lack a registered panel, so check them all.
+        if (
+            async_panel_exists(self.hass, url_path)
+            or url_path in self.hass.data[LOVELACE_DATA].yaml_dashboards
+            or any(item[CONF_URL_PATH] == url_path for item in self.data.values())
         ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
