@@ -366,18 +366,32 @@ class PortainerCoordinator(
                     sanitize_container_name(container.names[0])
                     for container in containers
                 ]
-                container_inspects = dict(
-                    zip(
-                        container_names,
-                        await asyncio.gather(
-                            *(
-                                self._inspect_container(endpoint.id, container)
-                                for container in containers
-                            )
-                        ),
-                        strict=False,
-                    )
-                )
+                # Forget failures of containers that no longer exist
+                container_ids = {container.id for container in containers}
+                self._uninspectable_containers = {
+                    key
+                    for key in self._uninspectable_containers
+                    if key[0] != endpoint.id or key[1] in container_ids
+                }
+                container_inspects: dict[str, DockerInspect] = {}
+                for container_name, inspect in zip(
+                    container_names,
+                    await asyncio.gather(
+                        *(
+                            self._inspect_container(endpoint.id, container)
+                            for container in containers
+                        )
+                    ),
+                    strict=False,
+                ):
+                    if inspect is not None:
+                        container_inspects[container_name] = inspect
+                    elif prev_endpoint and (
+                        prev_container := prev_endpoint.containers.get(container_name)
+                    ):
+                        container_inspects[container_name] = (
+                            prev_container.container_inspect
+                        )
                 local_images = dict(
                     zip(
                         container_inspects,
@@ -402,11 +416,6 @@ class PortainerCoordinator(
                         else None
                     )
 
-                    container_inspect = container_inspects[container_name]
-                    local_image = local_images[container_name]
-
-                    image_status = await self._get_image_status(endpoint.id, container)
-
                     # Check if container belongs to a stack via docker compose label
                     stack_name: str | None = (
                         container.labels.get("com.docker.compose.project")
@@ -417,10 +426,18 @@ class PortainerCoordinator(
                     if stack_name and (stack_data := stack_map.get(stack_name)):
                         stack_data.container_count += 1
 
+                    # Added as a new container once it can be inspected
+                    if (
+                        container_inspect := container_inspects.get(container_name)
+                    ) is None:
+                        continue
+
+                    image_status = await self._get_image_status(endpoint.id, container)
+
                     container_map[container_name] = PortainerContainerData(
                         container=container,
                         container_inspect=container_inspect,
-                        local_image=local_image,
+                        local_image=local_images[container_name],
                         stats=None,
                         stats_pre=prev_container.stats if prev_container else None,
                         image_status=image_status,
@@ -440,6 +457,7 @@ class PortainerCoordinator(
                     for container in containers
                     if container.state
                     in (DockerContainerState.RUNNING, DockerContainerState.PAUSED)
+                    and sanitize_container_name(container.names[0]) in container_map
                 ]
                 if active_containers:
                     container_stats = dict(
@@ -683,8 +701,8 @@ class PortainerCoordinator(
 
     async def _inspect_container(
         self, endpoint_id: int, container: DockerContainer
-    ) -> DockerInspect:
-        """Inspect a container, without failing the endpoint if Docker can't.
+    ) -> DockerInspect | None:
+        """Inspect a container, returning None if Docker can't.
 
         Docker answers with a server error for a container with a missing layer,
         and with not found for one removed since the containers were listed.
@@ -701,7 +719,7 @@ class PortainerCoordinator(
                     endpoint_id,
                     err,
                 )
-            return DockerInspect(id=container.id, image=container.image_id)
+            return None
         self._uninspectable_containers.discard(key)
         return inspect
 

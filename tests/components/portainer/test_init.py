@@ -38,7 +38,6 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -869,19 +868,47 @@ async def test_container_inspect_error_keeps_other_containers(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert "Unable to inspect container" not in caplog.text
-    # The state comes from the container list, the restart count from the inspect
-    assert (state := hass.states.get("sensor.practical_morse_state"))
+    # Only counted in its stack until it can be inspected
+    assert hass.states.get("sensor.practical_morse_state") is None
+    assert (state := hass.states.get("sensor.focused_einstein_state"))
     assert state.state == "running"
-    assert (state := hass.states.get("sensor.practical_morse_restart_count"))
-    assert state.state == STATE_UNKNOWN
-    assert (state := hass.states.get("sensor.focused_einstein_restart_count"))
-    assert state.state == str(inspect.restart_count)
 
     mock_portainer_client.inspect_container.side_effect = None
     freezer.tick(DEFAULT_SCAN_INTERVAL)
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert (state := hass.states.get("sensor.practical_morse_restart_count"))
-    assert state.state == str(inspect.restart_count)
+    # Including the entities that need the inspect data to be added
+    for entity_id in (
+        "sensor.practical_morse_state",
+        "sensor.practical_morse_health",
+        "sensor.practical_morse_restart_count",
+        "binary_sensor.practical_morse_out_of_memory",
+    ):
+        assert (state := hass.states.get(entity_id)), entity_id
+        assert state.state != STATE_UNAVAILABLE
+    assert "does not generate unique IDs" not in caplog.text
+
+
+async def test_container_inspect_error_keeps_known_container(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a known container keeps its last details when an inspect fails."""
+    await setup_integration(hass, mock_config_entry)
+    assert (before := hass.states.get("sensor.practical_morse_restart_count"))
+    # Both fixture endpoints share stack IDs, which logs duplicates at setup
+    caplog.clear()
+
+    for side_effect in (PortainerConnectionError("500"), None):
+        mock_portainer_client.inspect_container.side_effect = side_effect
+        freezer.tick(DEFAULT_SCAN_INTERVAL)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert (state := hass.states.get("sensor.practical_morse_restart_count"))
+        assert state.state == before.state
     assert "does not generate unique IDs" not in caplog.text
