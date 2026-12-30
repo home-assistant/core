@@ -2197,12 +2197,13 @@ async def test_local_powerwall_3_sensors_skip_expansion_slot(
     mock_powerwall_status: AsyncMock,
     mock_powerwall_components: AsyncMock,
 ) -> None:
-    """Test an expansion never reads another Powerwall 3's PCH row at its slot."""
+    """Test an expansion and a follower never read another Powerwall 3's PCH row."""
+    follower_din = "1707000-30-L--TG10000000004E"
     status = deepcopy(POWERWALL_STATUS)
     status["control"]["batteryBlocks"].append(
-        {"din": "1707000-30-L--TG10000000004E", "disableReasons": []}
+        {"din": follower_din, "disableReasons": []}
     )
-    # A leader, an expansion at slot 1 and a follower, with one PCH row per Powerwall 3.
+    # A leader, an expansion at slot 1 and a follower, with an extra PCH row at slot 1.
     components = deepcopy(POWERWALL_COMPONENTS)
     components["components"]["pch"].append(deepcopy(components["components"]["pch"][0]))
     mock_powerwall_status.side_effect = None
@@ -2215,9 +2216,11 @@ async def test_local_powerwall_3_sensors_skip_expansion_slot(
     assert entity_registry.async_get_entity_id(
         Platform.SENSOR, DOMAIN, f"{SITE_ID}-TG10000000002C-energy_remaining"
     )
-    assert not entity_registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{SITE_ID}-TG10000000002C-battery_power"
-    )
+    # The leader only reports its own PCH, so a follower has no readings.
+    for unit_id in ("TG10000000002C", follower_din):
+        assert not entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{SITE_ID}-{unit_id}-battery_power"
+        )
 
 
 LOCAL_CONFIG_KEYS = ("country", "distributor", "grid_code")
