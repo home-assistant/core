@@ -2248,7 +2248,7 @@ async def test_shared_child_devices_gone_from_one_bridge_while_unloaded(
 ) -> None:
     """Test only the child devices of the bridge that stops exposing a meter go."""
     node = create_node_from_fixture("shelly_pro_3em")
-    other_node = create_node_from_fixture("shelly_pro_3em")
+    other_node = create_node_from_fixture("shelly_pro_3em", {"0/40/15": "other"})
     other_node.node_data.node_id = 9999
     matter_client.get_nodes.return_value = [node, other_node]
     config_entry = MockConfigEntry(
