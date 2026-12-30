@@ -12,11 +12,12 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.control4.const import DOMAIN
 from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from . import mock_director_variables, setup_integration
@@ -53,6 +54,29 @@ async def test_sensor_entities(
 ) -> None:
     """Test the sensors of a thermostat."""
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "platforms",
+    [
+        pytest.param([Platform.CLIMATE], id="climate"),
+        pytest.param([Platform.SENSOR], id="sensor"),
+        pytest.param([Platform.CLIMATE, Platform.SENSOR], id="both"),
+    ],
+)
+async def test_shared_device(
+    device_registry: dr.DeviceRegistry, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test climate and sensor entities describe their shared device alike."""
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "456"), mock_config_entry.entry_id
+    )
+    assert device
+    assert (device.name, device.manufacturer, device.model) == (
+        "Studio",
+        "Control4",
+        "C4-TSTAT",
+    )
 
 
 @pytest.mark.parametrize(

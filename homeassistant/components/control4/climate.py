@@ -82,7 +82,7 @@ async def async_setup_entry(
                 item_device_name = None
                 item_model = None
 
-                for parent_item in items_of_category:
+                for parent_item in runtime_data.director_all_items:
                     if parent_item["id"] == item_parent_id:
                         item_manufacturer = parent_item.get("manufacturer")
                         item_device_name = parent_item.get("roomName")

@@ -116,7 +116,9 @@ class Control4Sensor(Control4Entity, SensorEntity):
         # Let the device class name the entity
         del self._attr_name
         self.entity_description = description
-        self._attr_unique_id = f"{item['id']}_{description.key}"
+        self._attr_unique_id = (
+            f"{runtime_data.controller_unique_id}_{item['id']}_{description.key}"
+        )
 
     @property
     def _thermostat_data(self) -> dict[str, Any]:
