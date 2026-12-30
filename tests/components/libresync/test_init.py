@@ -13,7 +13,7 @@ from homeassistant.components.libresync.const import CONNECT_TIMEOUT
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 from .conftest import HOST, LS9, STATE, push
@@ -31,6 +31,23 @@ async def test_load_unload(
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_client.async_disconnect.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_client")
+async def test_platforms(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the entry sets up every platform."""
+    await setup_integration(hass, mock_config_entry)
+    entries = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    assert {entry.entity_id for entry in entries} == {
+        "media_player.stereo",
+        "select.stereo_eq_preset",
+    }
 
 
 @pytest.mark.parametrize("lssdp", [LS9, None], ids=["ls9", "no_lssdp"])
