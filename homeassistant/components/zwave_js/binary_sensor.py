@@ -176,6 +176,8 @@ class ZWaveBinarySensorEntityDescription(
 ):
     """Describe a Z-Wave binary sensor entity."""
 
+    is_on_fn: Callable[[ZwaveValue], bool] = lambda value: bool(value.value)
+
 
 @dataclass(frozen=True, kw_only=True)
 class NotificationZWaveJSEntityDescription(BinarySensorEntityDescription):
@@ -195,13 +197,6 @@ class KnownStateNotificationZWaveJSEntityDescription(
     is_on_fn: Callable[[ZwaveValue, str], bool | None] = (
         _notification_is_on_if_known_state
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class PropertyZWaveJSEntityDescription(ZWaveBinarySensorEntityDescription):
-    """Represent the entity description for property name sensors."""
-
-    on_states: tuple[str, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -508,10 +503,6 @@ async def async_setup_entry(
             entity = ZWaveLegacyDoorStateBinarySensor(config_entry, driver, info)
             entities.append(entity)
             _async_check_legacy_entity_repair(hass, driver, entity)
-        elif info.entity_class is ZWavePropertyBinarySensor and isinstance(
-            info.entity_description, PropertyZWaveJSEntityDescription
-        ):
-            entities.append(ZWavePropertyBinarySensor(config_entry, driver, info))
 
         async_add_entities(entities)
 
@@ -527,13 +518,15 @@ async def async_setup_entry(
 class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
     """Representation of a Z-Wave binary_sensor."""
 
+    entity_description: ZWaveBinarySensorEntityDescription
+
     @property
     @override
     def is_on(self) -> bool | None:
         """Return if the sensor is on or off."""
         if self.info.primary_value.value is None:
             return None
-        return bool(self.info.primary_value.value)
+        return self.entity_description.is_on_fn(self.info.primary_value)
 
 
 class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
@@ -670,20 +663,6 @@ class ZWaveOpeningStateBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
             return self.entity_description.parse_opening_state(OpeningState(int(value)))
         except TypeError, ValueError:
             return None
-
-
-class ZWavePropertyBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
-    """Representation of a Z-Wave binary_sensor from a property."""
-
-    entity_description: PropertyZWaveJSEntityDescription
-
-    @property
-    @override
-    def is_on(self) -> bool | None:
-        """Return if the sensor is on or off."""
-        if self.info.primary_value.value is None:
-            return None
-        return self.info.primary_value.value in self.entity_description.on_states
 
 
 OPENING_STATE_NOTIFICATION_SCHEMA = ZWaveValueDiscoverySchema(
@@ -1166,7 +1145,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"Tilt"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="window_door_is_tilted",
             name="Window/door is tilted",
             device_class=BinarySensorDeviceClass.WINDOW,
@@ -1199,7 +1178,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"Any"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="motion",
             name=None,
             device_class=BinarySensorDeviceClass.MOTION,
@@ -1362,13 +1341,13 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={DOOR_STATUS_PROPERTY},
             type={ValueType.ANY},
         ),
-        entity_description=PropertyZWaveJSEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key=DOOR_STATUS_PROPERTY,
-            on_states=("open",),
             device_class=BinarySensorDeviceClass.DOOR,
             name_source=ZWaveNameSource.VALUE_LABEL,
+            is_on_fn=lambda value: value.value == "open",
         ),
-        entity_class=ZWavePropertyBinarySensor,
+        entity_class=ZWaveBooleanBinarySensor,
     ),
     # Notification sensors
     # https://github.com/zwave-js/specs/blob/master/Registries/Notification%20Command%20Class%2C%20list%20of%20assigned%20Notifications.xlsx
