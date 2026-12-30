@@ -45,7 +45,8 @@ class WorkerSync:
     def resume(self):
         """Allow the worker thread to finalize the stream."""
         _LOGGER.debug("waking blocked worker")
-        self._event.set()
+        if self._event:
+            self._event.set()
 
     def blocking_discontinuity(self, stream_state: StreamState):
         """Intercept call to pause stream worker."""
@@ -70,6 +71,9 @@ def stream_worker_sync() -> Generator[WorkerSync]:
         autospec=True,
     ):
         yield sync
+        # A test that fails before it resumes the worker leaves the worker
+        # thread blocked, and the teardown of hass waits for that thread.
+        sync.resume()
 
 
 class HLSSync:
