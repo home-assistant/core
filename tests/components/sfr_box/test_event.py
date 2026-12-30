@@ -16,7 +16,7 @@ from sfrbox_api.models import VoipCallHistoryCall, VoipCallHistoryList
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.event import EventEntityStateAttribute
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
@@ -220,3 +220,36 @@ async def test_availability_without_calls(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
+
+
+async def test_initial_failure(
+    hass: HomeAssistant,
+    config_entry_with_auth: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    voip_get_call_history_list: AsyncMock,
+) -> None:
+    """Test that a failure at startup does not block the setup."""
+    voip_get_call_history_list.side_effect = SFRBoxError
+    await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry_with_auth.state is ConfigEntryState.LOADED
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    # The first calls received are not new
+    voip_get_call_history_list.side_effect = None
+    voip_get_call_history_list.return_value = VoipCallHistoryList(
+        calls=NEW_CALLS.calls[1:]
+    )
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
+
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    voip_get_call_history_list.return_value = NEW_CALLS
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [
+        event.data["new_state"].attributes["number"] for event in state_changes
+    ] == ["0234567890"]

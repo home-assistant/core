@@ -127,7 +127,7 @@ WSDiscovery==2.1.2
 accuweather==6.0.0
 
 # homeassistant.components.actron_air
-actron-neo-api==0.5.16
+actron-neo-api==0.5.17
 
 # homeassistant.components.adax
 adax==0.4.0
@@ -514,7 +514,7 @@ aiotractive==2.1.2
 aiotrimlight==0.4.0
 
 # homeassistant.components.ubus
-aioubus==0.7.0
+aioubus==0.9.0
 
 # homeassistant.components.unifi
 aiounifi==105
@@ -604,7 +604,7 @@ anova-wifi==1.0.1
 anthemav==1.4.2
 
 # homeassistant.components.anthropic
-anthropic==2.3.0
+anthropic==2.25.0
 
 # homeassistant.components.mcp_server
 anyio==4.16.0
@@ -3221,7 +3221,7 @@ smart-meter-texas==0.6.0
 snapcast==2.3.8
 
 # homeassistant.components.sonos
-soco==0.32.6
+soco==0.33.3
 
 # homeassistant.components.sofar
 sofar-modbus==0.36.2

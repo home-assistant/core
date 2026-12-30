@@ -1,21 +1,23 @@
-"""LLM tools for the LoRaWAN integration."""
+"""LLM API of the LoRaWAN integration."""
 
 from typing import override
 
-from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import (
-    LLM_API_HOME_ASSISTANT,
     LLMContext,
+    StaticAPI,
     Tool,
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_register_api,
 )
 from homeassistant.util.json import JsonValueType
 
 from .const import DOMAIN
 from .websocket_api import _snapshot
+
+API_PROMPT = "Tools to inspect the LoRaWAN devices and network servers."
 
 
 class ListDevicesTool(Tool):
@@ -71,11 +73,16 @@ class ListDevicesTool(Tool):
 
 
 @callback
-def async_get_tools(
-    hass: HomeAssistant, llm_context: LLMContext, api_id: str
-) -> LLMTools | None:
-    """Return the LoRaWAN LLM tools for the Home Assistant API."""
-    if api_id != LLM_API_HOME_ASSISTANT:
-        return None
-
-    return LLMTools(tools=[ListDevicesTool()])
+def async_register_llm_api(hass: HomeAssistant) -> None:
+    """Register the LoRaWAN LLM API."""
+    async_register_api(
+        hass,
+        StaticAPI(
+            hass=hass,
+            id=DOMAIN,
+            name="LoRaWAN",
+            requires_admin=True,
+            api_prompt=API_PROMPT,
+            tools=[ListDevicesTool()],
+        ),
+    )

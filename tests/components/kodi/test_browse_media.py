@@ -1,15 +1,28 @@
 """Tests for the Kodi media browser."""
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from jsonrpc_base.jsonrpc import ProtocolError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.kodi.browse_media import (
     build_item_response,
     get_media_info,
 )
-from homeassistant.components.media_player import MediaType
+from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
+    MediaType,
+)
+from homeassistant.const import TargetKey
+from homeassistant.core import HomeAssistant
+
+from . import setup_integration
+
+ENTITY_ID = "media_player.name"
 
 CHANNELS = {
     "channels": [
@@ -249,24 +262,30 @@ async def test_season_asked_for_by_bare_season_id() -> None:
     library = create_media_library()
     episodes = [{"episodeid": 101, "seasonid": 25, "tvshowid": 4, "label": "Episode 1"}]
     library.get_season_details = AsyncMock(
-        side_effect=[
-            {"seasondetails": {"tvshowid": 4, "season": 2}},
-            {
-                "seasondetails": {
+        return_value={"seasondetails": {"tvshowid": 4, "season": 2}}
+    )
+    library.get_episodes = AsyncMock(return_value={"episodes": episodes})
+    library.get_seasons = AsyncMock(
+        return_value={
+            "seasons": [
+                {
+                    "season": 2,
                     "label": "Season 2",
                     "art": {"poster": "image://season_2/"},
                 }
-            },
-        ]
+            ]
+        }
     )
-    library.get_episodes = AsyncMock(return_value={"episodes": episodes})
 
     thumbnail, title, media = await get_media_info(library, "25", MediaType.SEASON)
 
     library.get_episodes.assert_awaited_once_with(
         tv_show_id=4,
         season_id=2,
-        properties=["thumbnail", "tvshowid", "seasonid", "art"],
+        properties=["thumbnail", "art"],
+    )
+    library.get_seasons.assert_awaited_once_with(
+        tv_show_id=4, properties=["season", "thumbnail", "art"]
     )
     assert thumbnail == "http://1.1.1.1:8080/image/image://season_2/"
     assert title == "Season 2"
@@ -335,3 +354,139 @@ async def test_unexpected_protocol_error_on_season_episodes_propagates() -> None
 
     with pytest.raises(ProtocolError):
         await get_media_info(library, "4/99", MediaType.SEASON)
+
+
+async def browse_media(
+    hass: HomeAssistant, media_type: str, media_id: str
+) -> dict[str, Any]:
+    """Browse the media of the Kodi media player."""
+    response = await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.BROWSE_MEDIA,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    return response[ENTITY_ID].as_dict()
+
+
+@pytest.mark.parametrize(
+    ("media_type", "method", "key", "id_field"),
+    [
+        pytest.param(MediaType.MOVIE, "get_movies", "movies", "movieid", id="movies"),
+        pytest.param(
+            MediaType.TVSHOW, "get_tv_shows", "tvshows", "tvshowid", id="tv_shows"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_connection")
+async def test_titles_are_sorted_without_case_and_leading_article(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    media_type: str,
+    method: str,
+    key: str,
+    id_field: str,
+) -> None:
+    """Test only a "The" at the start of a title is left out of the order."""
+    titles = [
+        "Zorro",
+        "Theory",
+        "Beyond The Sea",
+        "THE CROW",
+        "amelie",
+        "Beyond Sunset",
+        "The Abyss",
+    ]
+    getattr(mock_kodi, method).return_value = {
+        key: [
+            {id_field: index, "label": title} for index, title in enumerate(titles, 1)
+        ]
+    }
+    await setup_integration(hass, mock_config_entry)
+
+    result = await browse_media(hass, media_type, "")
+
+    assert [child["title"] for child in result["children"]] == [
+        "The Abyss",
+        "amelie",
+        "Beyond Sunset",
+        "Beyond The Sea",
+        "THE CROW",
+        "Theory",
+        "Zorro",
+    ]
+
+
+@pytest.mark.parametrize(
+    "media_id",
+    [
+        pytest.param("7/1", id="show_and_season"),
+        pytest.param("31", id="season_id"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("seasons", "title", "image"),
+    [
+        pytest.param(
+            [
+                {"season": 0, "label": "Specials", "art": {"poster": "specials"}},
+                {"season": 1, "label": "First Season", "art": {"poster": "season_1"}},
+            ],
+            "First Season",
+            "season_1",
+            id="listed",
+        ),
+        pytest.param(
+            [
+                {"season": 0, "label": "Specials", "art": {}, "thumbnail": "specials"},
+                {
+                    "season": 1,
+                    "label": "First Season",
+                    "art": {},
+                    "thumbnail": "season_1",
+                },
+            ],
+            "First Season",
+            "season_1",
+            id="without_poster",
+        ),
+        pytest.param(
+            [{"season": 0, "label": "Specials", "art": {"poster": "specials"}}],
+            "Season 1",
+            None,
+            id="not_listed",
+        ),
+    ],
+)
+async def test_season_with_a_special_first(
+    media_id: str, seasons: list[dict[str, Any]], title: str, image: str | None
+) -> None:
+    """Test a season keeps its own title and image when Kodi sorts a special first."""
+    library = create_media_library()
+    library.thumbnail_url.side_effect = lambda thumbnail: thumbnail
+    library.get_episodes = AsyncMock(
+        return_value={
+            "episodes": [
+                {"episodeid": 50, "label": "Christmas Special", "season": 0},
+                {"episodeid": 9, "label": "Pilot", "season": 1},
+            ]
+        }
+    )
+    library.get_season_details = AsyncMock(
+        return_value={"seasondetails": {"tvshowid": 7, "season": 1}}
+    )
+    library.get_seasons = AsyncMock(return_value={"seasons": seasons})
+
+    thumbnail, season_title, media = await get_media_info(
+        library, media_id, MediaType.SEASON
+    )
+
+    assert season_title == title
+    assert thumbnail == image
+    assert [episode["label"] for episode in media] == ["Christmas Special", "Pilot"]
