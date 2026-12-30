@@ -507,7 +507,7 @@ class IntentTool(Tool):
             or f"Execute Home Assistant {self.intent_type} intent"
         )
         self.extra_slots = None
-        self.refuse_unknown_arguments = False
+        self.allow_unknown_arguments = True
         if not (slot_schema := intent_handler.slot_schema):
             return
 
@@ -520,7 +520,7 @@ class IntentTool(Tool):
                 del slot_schema[field]
 
         self.parameters = probatio.Schema(slot_schema)
-        self.refuse_unknown_arguments = not allow_unknown_arguments
+        self.allow_unknown_arguments = allow_unknown_arguments
         if extra_slots:
             self.extra_slots = extra_slots
 
@@ -537,7 +537,7 @@ class IntentTool(Tool):
 
         # The intent handler ignores a slot it does not know. The caller would
         # then get a result for a call it did not mean.
-        if self.refuse_unknown_arguments:
+        if not self.allow_unknown_arguments:
             # Read the names now: a platform can replace the parameters of
             # the tool after it made the tool.
             argument_names: set[str] = set()

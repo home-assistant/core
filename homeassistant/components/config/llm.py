@@ -1388,6 +1388,48 @@ def _check_sensor_options(
         )
 
 
+class ListUsersTool(Tool):
+    """LLM Tool to list the users."""
+
+    name = "config__list_users"
+    title = "List users"
+    description = (
+        "List the users of Home Assistant, sorted by name, with the 'id' that "
+        "other tools need as user ID. 'username' is the login name of a user of "
+        "the Home Assistant auth provider. An inactive user cannot log in. A "
+        "local-only user can only log in from the local network. Users that "
+        "Home Assistant made for itself are not listed."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the users."""
+        users: list[JsonObjectType] = []
+        for user in await hass.auth.async_get_users():
+            if user.system_generated:
+                continue
+            info: JsonObjectType = {
+                "id": user.id,
+                "name": user.name,
+                "is_owner": user.is_owner,
+                "is_admin": user.is_admin,
+                "is_active": user.is_active,
+                "local_only": user.local_only,
+            }
+            for credentials in user.credentials:
+                if credentials.auth_provider_type == "homeassistant":
+                    info["username"] = credentials.data["username"]
+            users.append(info)
+        users.sort(key=lambda user: (str(user["name"]).casefold(), str(user["id"])))
+        return ToolResult(data={"users": list[JsonValueType](users)})
+
+
 class GetEntitySettingsTool(Tool):
     """LLM Tool to get the settings of an entity."""
 
@@ -2528,6 +2570,7 @@ def async_get_tools(
             ConfigureFlowTool(),
             GetCoreConfigTool(),
             UpdateCoreConfigTool(),
+            ListUsersTool(),
             GetEntitySettingsTool(),
             UpdateEntitySettingsTool(),
             RemoveEntityTool(),
