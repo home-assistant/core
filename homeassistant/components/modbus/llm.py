@@ -39,8 +39,9 @@ class ListConnectionsTool(Tool):
     title = "List Modbus connections"
     description = (
         "List the Modbus connections that Home Assistant keeps open, and "
-        "what uses them. Use this to check whether a Modbus device or "
-        "gateway is connected, and which integrations share it. 'type' is "
+        "what uses them. Use this to check whether the transport link is up "
+        "and which integrations share it. This does not show whether "
+        "individual Modbus units are responding. 'type' is "
         "the transport, for example 'tcp' or 'serial'. 'address' is the "
         "host, or the serial port of a serial connection, and 'port' is "
         "null for a serial connection. 'connected' is false when the "
