@@ -5,86 +5,219 @@
   "days": [
     {
       "weekday": "monday",
-      "parameter_id": "1501",
+      "parameter_id": "561",
       "status": "readable",
-      "raw_value": "06:00-07:30 18:00-22:00",
+      "raw_value": "06:00-07:30 18:00-22:00 ##:##-##:##",
       "schedule": {
         "slots": [
-          { "start": "06:00:00", "end": "07:30:00" },
-          { "start": "18:00:00", "end": "22:00:00" }
+          {
+            "start": "06:00:00",
+            "end": "07:30:00"
+          },
+          {
+            "start": "18:00:00",
+            "end": "22:00:00"
+          }
         ]
+      },
+      "metadata": {
+        "name": "Monday",
+        "unit": "",
+        "desc": "",
+        "value": "06:00-07:30 18:00-22:00 ##:##-##:##",
+        "data_type": 9,
+        "error": 0,
+        "readonly": 0,
+        "readwrite": 0,
+        "precision": null,
+        "data_type_name": "TIMEPROG",
+        "data_type_family": "TMPR"
       }
     },
     {
       "weekday": "tuesday",
-      "parameter_id": "1502",
+      "parameter_id": "562",
       "status": "readable",
-      "raw_value": "06:00-07:30 18:00-22:00",
+      "raw_value": "06:00-07:30 18:00-22:00 ##:##-##:##",
       "schedule": {
         "slots": [
-          { "start": "06:00:00", "end": "07:30:00" },
-          { "start": "18:00:00", "end": "22:00:00" }
+          {
+            "start": "06:00:00",
+            "end": "07:30:00"
+          },
+          {
+            "start": "18:00:00",
+            "end": "22:00:00"
+          }
         ]
+      },
+      "metadata": {
+        "name": "Tuesday",
+        "unit": "",
+        "desc": "",
+        "value": "06:00-07:30 18:00-22:00 ##:##-##:##",
+        "data_type": 9,
+        "error": 0,
+        "readonly": 0,
+        "readwrite": 0,
+        "precision": null,
+        "data_type_name": "TIMEPROG",
+        "data_type_family": "TMPR"
       }
     },
     {
       "weekday": "wednesday",
-      "parameter_id": "1503",
+      "parameter_id": "563",
       "status": "readable",
-      "raw_value": "06:00-07:30 18:00-22:00",
+      "raw_value": "06:00-07:30 18:00-22:00 ##:##-##:##",
       "schedule": {
         "slots": [
-          { "start": "06:00:00", "end": "07:30:00" },
-          { "start": "18:00:00", "end": "22:00:00" }
+          {
+            "start": "06:00:00",
+            "end": "07:30:00"
+          },
+          {
+            "start": "18:00:00",
+            "end": "22:00:00"
+          }
         ]
+      },
+      "metadata": {
+        "name": "Wednesday",
+        "unit": "",
+        "desc": "",
+        "value": "06:00-07:30 18:00-22:00 ##:##-##:##",
+        "data_type": 9,
+        "error": 0,
+        "readonly": 0,
+        "readwrite": 0,
+        "precision": null,
+        "data_type_name": "TIMEPROG",
+        "data_type_family": "TMPR"
       }
     },
     {
       "weekday": "thursday",
-      "parameter_id": "1504",
+      "parameter_id": "564",
       "status": "readable",
-      "raw_value": "06:00-07:30 18:00-22:00",
+      "raw_value": "06:00-07:30 18:00-22:00 ##:##-##:##",
       "schedule": {
         "slots": [
-          { "start": "06:00:00", "end": "07:30:00" },
-          { "start": "18:00:00", "end": "22:00:00" }
+          {
+            "start": "06:00:00",
+            "end": "07:30:00"
+          },
+          {
+            "start": "18:00:00",
+            "end": "22:00:00"
+          }
         ]
+      },
+      "metadata": {
+        "name": "Thursday",
+        "unit": "",
+        "desc": "",
+        "value": "06:00-07:30 18:00-22:00 ##:##-##:##",
+        "data_type": 9,
+        "error": 0,
+        "readonly": 0,
+        "readwrite": 0,
+        "precision": null,
+        "data_type_name": "TIMEPROG",
+        "data_type_family": "TMPR"
       }
     },
     {
       "weekday": "friday",
-      "parameter_id": "1505",
+      "parameter_id": "565",
       "status": "readable",
-      "raw_value": "06:00-07:30 18:00-22:00",
+      "raw_value": "06:00-07:30 18:00-22:00 ##:##-##:##",
       "schedule": {
         "slots": [
-          { "start": "06:00:00", "end": "07:30:00" },
-          { "start": "18:00:00", "end": "22:00:00" }
+          {
+            "start": "06:00:00",
+            "end": "07:30:00"
+          },
+          {
+            "start": "18:00:00",
+            "end": "22:00:00"
+          }
         ]
+      },
+      "metadata": {
+        "name": "Friday",
+        "unit": "",
+        "desc": "",
+        "value": "06:00-07:30 18:00-22:00 ##:##-##:##",
+        "data_type": 9,
+        "error": 0,
+        "readonly": 0,
+        "readwrite": 0,
+        "precision": null,
+        "data_type_name": "TIMEPROG",
+        "data_type_family": "TMPR"
       }
     },
     {
       "weekday": "saturday",
-      "parameter_id": "1506",
+      "parameter_id": "566",
       "status": "readable",
-      "raw_value": "08:00-09:00 19:00-23:00",
+      "raw_value": "08:00-09:00 19:00-23:00 ##:##-##:##",
       "schedule": {
         "slots": [
-          { "start": "08:00:00", "end": "09:00:00" },
-          { "start": "19:00:00", "end": "23:00:00" }
+          {
+            "start": "08:00:00",
+            "end": "09:00:00"
+          },
+          {
+            "start": "19:00:00",
+            "end": "23:00:00"
+          }
         ]
+      },
+      "metadata": {
+        "name": "Saturday",
+        "unit": "",
+        "desc": "",
+        "value": "08:00-09:00 19:00-23:00 ##:##-##:##",
+        "data_type": 9,
+        "error": 0,
+        "readonly": 0,
+        "readwrite": 0,
+        "precision": null,
+        "data_type_name": "TIMEPROG",
+        "data_type_family": "TMPR"
       }
     },
     {
       "weekday": "sunday",
-      "parameter_id": "1507",
+      "parameter_id": "567",
       "status": "readable",
-      "raw_value": "08:00-09:00 19:00-23:00",
+      "raw_value": "08:00-09:00 19:00-23:00 ##:##-##:##",
       "schedule": {
         "slots": [
-          { "start": "08:00:00", "end": "09:00:00" },
-          { "start": "19:00:00", "end": "23:00:00" }
+          {
+            "start": "08:00:00",
+            "end": "09:00:00"
+          },
+          {
+            "start": "19:00:00",
+            "end": "23:00:00"
+          }
         ]
+      },
+      "metadata": {
+        "name": "Sunday",
+        "unit": "",
+        "desc": "",
+        "value": "08:00-09:00 19:00-23:00 ##:##-##:##",
+        "data_type": 9,
+        "error": 0,
+        "readonly": 0,
+        "readwrite": 0,
+        "precision": null,
+        "data_type_name": "TIMEPROG",
+        "data_type_family": "TMPR"
       }
     }
   ]
