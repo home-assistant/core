@@ -1013,3 +1013,729 @@ async def test_removed_camera_closes_session_when_a_poll_fails_auth(
 
     mock_live.stop_proxy.assert_awaited_once()
     assert not mock_config_entry.runtime_data.live_sessions.camera_ids
+
+
+@pytest.mark.parametrize("error", [None, TimeoutError])
+async def test_renewal_failure_ends_the_session(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception] | None,
+) -> None:
+    """Test any failed renewal drops the session and the stream."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    await _watch(hass)
+    if error:
+        patcher = patch.object(
+            OAuth2Session, "async_ensure_token_valid", side_effect=error
+        )
+    else:
+        mock_live.pre_warm.return_value = False
+        patcher = patch.object(OAuth2Session, "async_ensure_token_valid")
+
+    with patcher:
+        await _fire(hass, freezer)
+
+    assert "Could not renew the live session" in caplog.text
+    assert _entity(hass).stream is None
+    mock_live.pre_warm.return_value = True
+    assert await async_get_stream_source(hass, ENTITY_ID)
+
+
+async def test_stale_renewal_is_ignored(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a renewal of a session that is already gone does nothing."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    live = mock_config_entry.runtime_data.live_sessions
+    session = live._sessions[CAMERA_ID]
+    await live.async_close(CAMERA_ID)
+
+    await live._async_renew(CAMERA_ID, session)
+
+    mock_live.open.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [BoschCameraConnectionError, BoschCameraInvalidResponseError],
+)
+async def test_open_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_live: LiveMocks,
+    error: type[Exception],
+) -> None:
+    """Test library errors surface as a translated error and can be retried."""
+    await setup_integration(hass, mock_config_entry)
+    real = mock_live.open.side_effect
+    mock_live.open.side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_get_stream_source(hass, ENTITY_ID)
+    assert exc_info.value.translation_key == "stream_failed"
+    assert exc_info.value.translation_domain == DOMAIN
+
+    mock_live.open.side_effect = real
+    assert await async_get_stream_source(hass, ENTITY_ID)
+
+
+async def test_auth_error_starts_reauth(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a rejected token asks the user to sign in again."""
+    await setup_integration(hass, mock_config_entry)
+    mock_live.open.side_effect = BoschCameraAuthError
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_get_stream_source(hass, ENTITY_ID)
+
+    assert exc_info.value.translation_key == "auth_failed"
+    mock_live.start_proxy.assert_not_called()
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert all(flow["context"]["source"] == "reauth" for flow in flows)
+
+
+async def test_failed_pre_warm(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a camera that does not answer leaves no proxy behind."""
+    await setup_integration(hass, mock_config_entry)
+    mock_live.pre_warm.return_value = False
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_get_stream_source(hass, ENTITY_ID)
+
+    assert exc_info.value.translation_key == "stream_failed"
+    mock_live.stop_proxy.assert_awaited_once()
+    mock_live.pre_warm.return_value = True
+    assert await async_get_stream_source(hass, ENTITY_ID)
+
+
+async def test_proxy_death_during_pre_warm_discards_the_open(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a proxy that dies while the camera wakes up is not published."""
+    await setup_integration(hass, mock_config_entry)
+
+    async def die_while_waking(*args: object, **kwargs: object) -> bool:
+        mock_live.proxy_died[CAMERA_ID]()
+        return True
+
+    mock_live.pre_warm.side_effect = die_while_waking
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_get_stream_source(hass, ENTITY_ID)
+
+    assert exc_info.value.translation_key == "stream_failed"
+    mock_live.stop_proxy.assert_awaited_once()
+    await hass.async_block_till_done()
+    assert not mock_config_entry.runtime_data.live_sessions.camera_ids
+
+
+async def test_proxy_death_before_the_waiter_resumes(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a proxy dying after the session was published is not handed out."""
+    await setup_integration(hass, mock_config_entry)
+    sessions = mock_config_entry.runtime_data.live_sessions
+    opened = sessions._opened
+
+    async def wake(*args: object, **kwargs: object) -> bool:
+        await asyncio.sleep(0)
+        return True
+
+    mock_live.pre_warm.side_effect = wake
+
+    def die_after_open(camera_id: str, task: asyncio.Task[Any]) -> None:
+        opened(camera_id, task)
+        mock_live.proxy_died[CAMERA_ID]()
+
+    with (
+        patch.object(sessions, "_opened", die_after_open),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await async_get_stream_source(hass, ENTITY_ID)
+
+    assert exc_info.value.translation_key == "stream_failed"
+    assert await async_get_stream_source(hass, ENTITY_ID)
+
+
+async def test_cameras_are_isolated(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test one failing camera does not affect another."""
+    mock_list_cameras.return_value = [*CAMERAS, OTHER]
+    await setup_integration(hass, mock_config_entry)
+    real = mock_live.open.side_effect
+
+    async def fail_for_other(session: object, token: str, camera_id: str):
+        if camera_id == OTHER_ID:
+            raise BoschCameraConnectionError
+        return await real(session, token, camera_id)
+
+    mock_live.open.side_effect = fail_for_other
+
+    with pytest.raises(HomeAssistantError):
+        await async_get_stream_source(hass, "camera.hall")
+    assert await async_get_stream_source(hass, ENTITY_ID)
+
+    mock_live.open.side_effect = real
+    other_url = await async_get_stream_source(hass, "camera.hall")
+    mock_live.proxy_died[OTHER_ID]()
+    await hass.async_block_till_done()
+    assert CAMERA_ID in mock_config_entry.runtime_data.live_sessions.camera_ids
+    assert OTHER_ID not in mock_config_entry.runtime_data.live_sessions.camera_ids
+    assert await async_get_stream_source(hass, "camera.hall") != other_url
+
+
+async def test_proxy_death_drops_session_and_stream(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a dead proxy makes the next request open a new session."""
+    await setup_integration(hass, mock_config_entry)
+    first = await async_get_stream_source(hass, ENTITY_ID)
+    await _watch(hass)
+
+    mock_live.proxy_died[CAMERA_ID]()
+    await hass.async_block_till_done()
+
+    assert _entity(hass).stream is None
+    assert await async_get_stream_source(hass, ENTITY_ID) != first
+    assert mock_live.open.await_count == 2
+
+
+async def test_proxy_death_moves_a_preloaded_stream(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a preloaded stream keeps its worker and gets the new session."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    stream = await _watch(hass, viewer=False, preload=True)
+
+    mock_live.proxy_died[CAMERA_ID]()
+    await hass.async_block_till_done()
+
+    assert _entity(hass).stream is stream
+    assert "user2" in stream.source
+
+
+async def test_preloaded_stream_recovers_after_a_failed_reopen(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test the reopen of a preloaded stream is retried until it works."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    stream = await _watch(hass, viewer=False, preload=True)
+    source = stream.source
+    real = mock_live.open.side_effect
+    mock_live.open.side_effect = BoschCameraConnectionError
+
+    with patch(f"{CAMERA_MODULE}.REOPEN_INTERVAL", 0.01):
+        mock_live.proxy_died[CAMERA_ID]()
+        await asyncio.sleep(0.05)
+        assert stream.source == source
+        mock_live.open.side_effect = real
+        async with asyncio.timeout(5):
+            while stream.source == source:
+                await asyncio.sleep(0.01)
+
+    assert _entity(hass).stream is stream
+    assert "user" in stream.source
+
+
+async def test_reopen_gives_up_when_preload_is_switched_off(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a failing reopen ends and releases the stream once preload is off."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    entity = _entity(hass)
+    stream = await _watch(hass, viewer=False, preload=True)
+    mock_live.open.side_effect = BoschCameraConnectionError
+
+    with patch(f"{CAMERA_MODULE}.REOPEN_INTERVAL", 0.01):
+        mock_live.proxy_died[CAMERA_ID]()
+        await asyncio.sleep(0.03)
+        task = entity._reopen_task
+        assert task
+        assert not task.done()
+        stream.dynamic_stream_settings = replace(
+            stream.dynamic_stream_settings, preload_stream=False
+        )
+        async with asyncio.timeout(5):
+            await task
+
+    assert entity.stream is None
+
+
+async def test_reopen_releases_the_stream_when_preload_ends_mid_open(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a reopen finishing after preload was switched off releases the stream."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    entity = _entity(hass)
+    stream = await _watch(hass, viewer=False, preload=True)
+    real = mock_live.open.side_effect
+
+    async def _open_then_switch_off(*args: Any, **kwargs: Any) -> Any:
+        stream.dynamic_stream_settings = replace(
+            stream.dynamic_stream_settings, preload_stream=False
+        )
+        return await real(*args, **kwargs)
+
+    mock_live.open.side_effect = _open_then_switch_off
+    mock_live.proxy_died[CAMERA_ID]()
+    await hass.async_block_till_done()
+
+    assert entity.stream is None
+
+
+async def test_reopen_keeps_the_stream_of_a_viewer_when_preload_ends(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a viewer keeps the stream when preload is switched off mid-open."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    entity = _entity(hass)
+    stream = await _watch(hass, viewer=True, preload=True)
+    source = stream.source
+    real = mock_live.open.side_effect
+
+    async def _open_then_switch_off(*args: Any, **kwargs: Any) -> Any:
+        stream.dynamic_stream_settings = replace(
+            stream.dynamic_stream_settings, preload_stream=False
+        )
+        return await real(*args, **kwargs)
+
+    mock_live.open.side_effect = _open_then_switch_off
+    mock_live.proxy_died[CAMERA_ID]()
+    await hass.async_block_till_done()
+
+    assert entity.stream is stream
+    assert stream.source != source
+
+
+async def test_unload_stops_the_reopen_retry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test unloading ends a reopen that keeps failing."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    entity = _entity(hass)
+    await _watch(hass, viewer=False, preload=True)
+    mock_live.open.side_effect = BoschCameraConnectionError
+    mock_live.proxy_died[CAMERA_ID]()
+    await asyncio.sleep(0)
+    task = entity._reopen_task
+    assert task
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert task.cancelled()
+
+
+@pytest.mark.parametrize("preload", [False, True])
+async def test_unload_stops_the_stream_worker(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_live: LiveMocks,
+    preload: bool,
+) -> None:
+    """Test unloading ends the worker of a started stream, preloaded or not."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    entity = _entity(hass)
+    stream = await _watch(hass, preload=preload)
+    await stream.start()
+    assert stream._thread.is_alive()
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert stream._thread is None
+    assert entity.stream is None
+
+
+async def test_removing_the_entity_closes_its_session_and_keeps_the_settings(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a removed camera releases its session without touching cached settings."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    entity = _entity(hass)
+    stream = await _watch(hass, preload=True)
+    settings = stream.dynamic_stream_settings
+
+    await entity.async_will_remove_from_hass()
+
+    assert CAMERA_ID not in entity.coordinator.live_sessions.camera_ids
+    assert settings.preload_stream is True
+    assert entity.stream is None
+
+
+async def test_queued_stream_request_does_not_open_after_removal(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a stream request queued behind another opens nothing once removal began."""
+    mock_live.pre_warm.side_effect = _hang
+    await setup_integration(hass, mock_config_entry)
+    assert await async_setup_component(hass, "stream", {})
+    entity = _entity(hass)
+    first = hass.async_create_task(entity.async_create_stream())
+    second = hass.async_create_task(entity.async_create_stream())
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    await entity.async_will_remove_from_hass()
+    first.cancel()
+    await asyncio.gather(first, second, return_exceptions=True)
+    await hass.async_block_till_done()
+
+    assert entity.stream is None
+    assert not mock_config_entry.runtime_data.live_sessions.camera_ids
+    assert mock_live.open.await_count == 1
+
+
+async def test_session_opened_during_removal_is_not_returned(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a session that finishes opening as removal begins yields no URL."""
+    await setup_integration(hass, mock_config_entry)
+    entity = _entity(hass)
+    sessions = mock_config_entry.runtime_data.live_sessions
+    real = sessions.async_get_url
+
+    async def _open_then_remove(*args: Any, **kwargs: Any) -> str | None:
+        url = await real(*args, **kwargs)
+        entity._removing = True
+        return url
+
+    with patch.object(sessions, "async_get_url", _open_then_remove):
+        assert await entity.stream_source() is None
+
+
+async def test_idle_output_does_not_keep_the_reopen_running(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test an idle HLS output without preload counts as no viewer."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    entity = _entity(hass)
+    stream = await _watch(hass, viewer=True, preload=False)
+    assert entity._is_streaming()
+
+    stream.outputs()["hls"].idle_timer.idle = True
+    assert not entity._is_streaming()
+
+
+async def test_close_all_releases_open_sessions(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test closing everything drops the sessions that still exist."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    await hass.async_block_till_done()
+    sessions = mock_config_entry.runtime_data.live_sessions
+    assert sessions.camera_ids
+
+    await sessions.async_close_all()
+
+    assert not sessions.camera_ids
+
+
+async def test_late_proxy_death_of_an_old_proxy_is_ignored(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the report of a replaced proxy does not drop the new session."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    old_callback = mock_live.proxy_died[CAMERA_ID]
+    await _watch(hass)
+    await _fire(hass, freezer)
+    renewed = await async_get_stream_source(hass, ENTITY_ID)
+
+    old_callback()
+
+    assert await async_get_stream_source(hass, ENTITY_ID) == renewed
+    assert mock_live.open.await_count == 2
+
+
+async def test_proxy_start_failure(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a proxy that cannot listen surfaces a translated error."""
+    mock_live.start_proxy.side_effect = OSError
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_get_stream_source(hass, ENTITY_ID)
+
+    assert exc_info.value.translation_key == "stream_failed"
+
+
+async def test_unload_while_renewing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test unloading ends a renewal in flight instead of letting it revive."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    await _watch(hass)
+    mock_live.pre_warm.side_effect = _hang
+    freezer.tick(RENEWAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    live = mock_config_entry.runtime_data.live_sessions
+    assert live._renewals
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _fire(hass, freezer, EXPIRY)
+
+    assert not live._renewals
+    assert not live._sessions
+    mock_live.stop_all.assert_awaited_once()
+    assert mock_live.open.await_count == 2
+
+
+async def test_removed_camera_ends_a_renewal_in_flight(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing a camera cancels its renewal in flight."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    await _watch(hass)
+    mock_live.pre_warm.side_effect = _hang
+    freezer.tick(RENEWAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    mock_list_cameras.return_value = [OTHER]
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not mock_config_entry.runtime_data.live_sessions.camera_ids
+
+
+async def test_unload_closes_sessions(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test unloading stops the proxies and the pending renewal."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _fire(hass, freezer)
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    mock_live.stop_all.assert_awaited_once()
+    mock_live.open.assert_awaited_once()
+
+
+async def test_unload_while_opening(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test unloading cancels a session that is still being opened."""
+    mock_live.pre_warm.side_effect = _hang
+    await setup_integration(hass, mock_config_entry)
+    request = hass.async_create_task(async_get_stream_source(hass, ENTITY_ID))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert request.done()
+    mock_live.stop_all.assert_awaited_once()
+
+
+async def test_removed_camera_closes_session(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a camera that leaves the account loses its session."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    mock_list_cameras.return_value = [OTHER]
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_live.stop_proxy.assert_awaited_once()
+    assert not mock_config_entry.runtime_data.live_sessions.camera_ids
+
+
+async def test_removed_camera_cancels_open(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a camera that leaves the account stops being opened."""
+    mock_live.pre_warm.side_effect = _hang
+    await setup_integration(hass, mock_config_entry)
+    request = hass.async_create_task(async_get_stream_source(hass, ENTITY_ID))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    mock_list_cameras.return_value = [OTHER]
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert request.done()
+    assert not mock_config_entry.runtime_data.live_sessions.camera_ids
+
+
+async def test_provider_discovery_does_not_open_sessions(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_live: LiveMocks,
+) -> None:
+    """Test a registered WebRTC provider does not open a live session at setup."""
+    provider = MagicMock(spec=CameraWebRTCProvider)
+    provider.domain = "test"
+    provider.async_is_supported.return_value = True
+    assert await async_setup_component(hass, "camera", {})
+    async_register_webrtc_provider(hass, provider)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID)
+    mock_live.open.assert_not_called()
+    provider.async_is_supported.assert_not_called()
+
+
+async def test_open_waiting_on_a_renewal_reuses_its_session(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test an open queued behind a renewal does not rotate the credentials again."""
+    await setup_integration(hass, mock_config_entry)
+    live = mock_config_entry.runtime_data.live_sessions
+
+    async with live._locks[CAMERA_ID]:
+        waiting = asyncio.create_task(
+            live._async_open_once(CAMERA_ID, lambda: True, lambda url: None)
+        )
+        await asyncio.sleep(0)
+        renewed = await live._async_open(CAMERA_ID, lambda: True, lambda url: None)
+
+    assert await waiting is renewed
+    assert mock_live.open.await_count == 1
+
+
+async def test_removed_camera_closes_session_when_a_poll_fails_auth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_get_motion_settings: AsyncMock,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an authentication error does not keep a removed camera's session."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    mock_list_cameras.return_value = [OTHER]
+    mock_get_motion_settings.side_effect = BoschCameraAuthError("expired")
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_live.stop_proxy.assert_awaited_once()
+    assert not mock_config_entry.runtime_data.live_sessions.camera_ids
+
+
+async def test_close_all_cancels_timers_before_waiting_for_tasks(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test no timer can fire while the tasks in flight unwind."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    sessions = mock_config_entry.runtime_data.live_sessions
+    cancel = MagicMock()
+    sessions._sessions[CAMERA_ID].cancel_renewal = cancel
+    real = sessions._async_cancel_tasks
+
+    async def check(camera_ids: list[str]) -> None:
+        cancel.assert_called_once()
+        await real(camera_ids)
+
+    with patch.object(sessions, "_async_cancel_tasks", side_effect=check):
+        await sessions.async_close_all()
+
+    assert not sessions.camera_ids
+
+
+@pytest.mark.parametrize("error", [BoschCameraConnectionError, TimeoutError])
+async def test_failed_preload_does_not_stop_later_cameras(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_live: LiveMocks,
+    error: type[Exception],
+) -> None:
+    """Test the startup preload goes on after a camera that cannot open."""
+    mock_list_cameras.return_value = [OTHER, *CAMERAS]
+    await setup_integration(hass, mock_config_entry)
+    assert await async_setup_component(hass, "stream", {})
+    real = mock_live.open.side_effect
+
+    async def fail_for_other(session: object, token: str, camera_id: str):
+        if camera_id == OTHER_ID:
+            raise error
+        return await real(session, token, camera_id)
+
+    mock_live.open.side_effect = fail_for_other
+
+    preload = DynamicStreamSettings(preload_stream=True)
+    with patch(
+        f"{CAMERA_MODULE}.get_dynamic_camera_stream_settings", return_value=preload
+    ):
+        # The camera component's preload loop has no error handling.
+        assert await _entity(hass, "camera.hall").async_create_stream() is None
+        assert await _entity(hass).async_create_stream() is not None
+
+
+async def test_failed_stream_without_preload_raises(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
+) -> None:
+    """Test a viewer still gets the error of a camera that cannot open."""
+    await setup_integration(hass, mock_config_entry)
+    assert await async_setup_component(hass, "stream", {})
+    mock_live.open.side_effect = BoschCameraConnectionError
+
+    with pytest.raises(HomeAssistantError):
+        await _entity(hass).async_create_stream()
