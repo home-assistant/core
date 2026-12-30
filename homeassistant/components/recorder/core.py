@@ -601,7 +601,7 @@ class Recorder(threading.Thread):
         statistic_id: str,
         start_time: datetime,
         sum_adjustment: float,
-        adjustment_unit: str,
+        adjustment_unit: str | None,
     ) -> None:
         """Adjust statistics."""
         self.queue_task(

@@ -15,9 +15,8 @@ from soco.core import (
     PLAY_MODE_BY_MEANING,
     PLAY_MODES,
 )
-from soco.data_structures import DidlFavorite, DidlMusicTrack
+from soco.data_structures import DidlFavorite, DidlMusicTrack, DidlObject
 from soco.exceptions import SoCoException
-from soco.ms_data_structures import MusicServiceItem
 from sonos_websocket import CLIP_ID_KEY
 from sonos_websocket.exception import SonosWebsocketError
 
@@ -707,7 +706,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             )
 
     def _play_media_queue(
-        self, soco: SoCo, item: MusicServiceItem, enqueue: MediaPlayerEnqueue
+        self, soco: SoCo, item: DidlObject, enqueue: MediaPlayerEnqueue
     ) -> None:
         """Manage adding, replacing, playing items onto the sonos queue."""
         _LOGGER.debug(

@@ -15,7 +15,7 @@ from .config_flow import create_modbus_params
 from .const import DOMAIN, UNIT_ID, PartKind
 from .coordinator import E3dcConfigEntry, E3dcDataUpdateCoordinator, E3dcPart
 
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: E3dcConfigEntry) -> None:
