@@ -1374,7 +1374,7 @@ async def test_reconfigure_flow_prefers_onvif_identifier_over_other_mac_connecti
     device = dr.async_entries_for_config_entry(device_registry, entry.entry_id)[0]
     device_registry.async_update_device(
         device.id,
-        merge_connections={(dr.CONNECTION_NETWORK_MAC, other_mac)},
+        new_connections=device.connections | {(dr.CONNECTION_NETWORK_MAC, other_mac)},
     )
 
     interfaces = []
