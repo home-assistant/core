@@ -43,7 +43,6 @@ from homeassistant.const import (
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
     ATTR_NAME,
-    ATTR_SERVICE,
     CONF_DOMAINS,
     CONF_ENTITIES,
     CONF_EXCLUDE,
@@ -58,6 +57,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     CommonServiceArgument,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -1062,9 +1062,9 @@ async def test_logbook_entity_context_id(
     hass.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "light",
-            ATTR_SERVICE: "turn_off",
-            ATTR_ENTITY_ID: "light.switch",
+            "domain": "light",
+            "service": "turn_off",
+            "service_data": {TargetKey.ENTITY_ID: "light.switch"},
         },
         context=light_turn_off_service_context,
     )
@@ -1314,9 +1314,9 @@ async def test_logbook_entity_context_parent_id(
     hass.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "light",
-            ATTR_SERVICE: "turn_off",
-            ATTR_ENTITY_ID: "light.switch",
+            "domain": "light",
+            "service": "turn_off",
+            "service_data": {TargetKey.ENTITY_ID: "light.switch"},
         },
         context=light_turn_off_service_context,
     )
@@ -2901,9 +2901,9 @@ async def test_logbook_select_entities_context_id(
     hass.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "light",
-            ATTR_SERVICE: "turn_off",
-            ATTR_ENTITY_ID: "light.switch",
+            "domain": "light",
+            "service": "turn_off",
+            "service_data": {TargetKey.ENTITY_ID: "light.switch"},
         },
         context=light_turn_off_service_context,
     )
@@ -3252,9 +3252,9 @@ async def test_context_user_ids_lru_eviction(
     parent_row = MockRow(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "climate",
-            ATTR_SERVICE: "set_hvac_mode",
-            "service_data": {ATTR_ENTITY_ID: "climate.living_room"},
+            "domain": "climate",
+            "service": "set_hvac_mode",
+            "service_data": {TargetKey.ENTITY_ID: "climate.living_room"},
         },
         context=early_parent_context,
     )
@@ -3275,8 +3275,8 @@ async def test_context_user_ids_lru_eviction(
         filler_row = MockRow(
             EVENT_CALL_SERVICE,
             {
-                ATTR_DOMAIN: "test",
-                ATTR_SERVICE: "noop",
+                "domain": "test",
+                "service": "noop",
                 "service_data": {},
             },
             context=filler_context,
