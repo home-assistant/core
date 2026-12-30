@@ -348,8 +348,11 @@ class SmartThingsConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Reconnect with the stored credential or replace the app."""
+        # Unlike forms, menus do not get the entry title for the reauth title
         return self.async_show_menu(
-            step_id="reauth_method", menu_options=["auth", "new_app"]
+            step_id="reauth_method",
+            menu_options=["auth", "new_app"],
+            description_placeholders={"name": self._get_reauth_entry().title},
         )
 
     async def async_step_new_app(

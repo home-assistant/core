@@ -1188,6 +1188,7 @@ async def test_reauthentication_no_cloud_uses_stored_credential(
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "reauth_method"
+    assert result["description_placeholders"] == {"name": mock_config_entry.title}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": "auth"}
