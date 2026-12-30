@@ -37,6 +37,8 @@ IEEE_SWITCH = "01:2d:6f:00:0a:90:69:e8"
 IEEE_PLUG = "01:2d:6f:00:0a:90:69:e9"
 NWK_SWITCH = 0x1234
 NWK_PLUG = 0xB79C
+NODE_DESCRIPTOR_END_DEVICE = b"\x02@\x807\x10\x7fd\x00\x00*d\x00\x00"
+NODE_DESCRIPTOR_ROUTER = b"\x01@\x8e7\x10\x7fd\x00\x00*d\x00\x00"
 
 
 @pytest.fixture(autouse=True)
@@ -65,9 +67,9 @@ async def zha_devices(
     """Set up ZHA with an available plug and an unavailable switch."""
     await setup_zha()
     gateway = get_zha_gateway(hass)
-    for ieee, nwk, model in (
-        (IEEE_SWITCH, NWK_SWITCH, "Wall switch"),
-        (IEEE_PLUG, NWK_PLUG, "Plug"),
+    for ieee, nwk, model, node_descriptor in (
+        (IEEE_SWITCH, NWK_SWITCH, "Wall switch", NODE_DESCRIPTOR_END_DEVICE),
+        (IEEE_PLUG, NWK_PLUG, "Plug", NODE_DESCRIPTOR_ROUTER),
     ):
         zigpy_device = zigpy_device_mock(
             {
@@ -82,6 +84,7 @@ async def zha_devices(
             nwk=nwk,
             manufacturer="Example",
             model=model,
+            node_descriptor=node_descriptor,
         )
         gateway.application_controller.devices[zigpy_device.ieee] = zigpy_device
         gateway.get_or_create_device(zigpy_device)
@@ -185,7 +188,7 @@ async def test_get_network(
         "total": 2,
         "available": 1,
         "unavailable": 1,
-        "by_type": {"EndDevice": 2},
+        "by_type": {"EndDevice": 1, "Router": 1},
     }
     assert "key" not in str(result)
 

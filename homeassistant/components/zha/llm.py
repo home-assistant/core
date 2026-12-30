@@ -170,9 +170,10 @@ class ListDevicesTool(Tool):
         "availability, sorted by name. Use this to find devices that are "
         "unavailable or have a weak signal. 'ieee' is the Zigbee address of "
         "the device, 'nwk' its short address in the network, and 'device_id' "
-        "its device in Home Assistant. 'lqi' is "
-        "the link quality of the last message, 0 to 255, where higher is "
-        "better, and 'rssi' its signal strength in dBm: both can be null. "
+        "its device in Home Assistant. 'lqi' and 'rssi' are the most "
+        "recently reported link quality (0 to 255, where higher is better) "
+        "and signal strength in dBm. Both can be null, and both can be "
+        "older than 'last_seen'. "
         "'last_seen' is the time of the last message in UTC, or null when "
         "Home Assistant has no message from the device. A battery "
         "device can be silent for hours and still be fine. Set "
@@ -227,9 +228,10 @@ class GetDeviceTool(Tool):
         "(a 'Child' talks through this device, a 'Parent' is the router "
         "this device talks through). 'routes' are the next hops it uses to "
         "reach other devices: 'dest_nwk' and 'next_hop' are the 'nwk' "
-        "addresses of devices from zha__list_devices. Neighbors and routes are empty for a battery "
-        "device and until Home Assistant has scanned the network, which it "
-        "does some time after a start. Give exactly one of the two."
+        "addresses of devices from zha__list_devices. Both tables are "
+        "stored from the last scan of the routers and the coordinator, and "
+        "can be empty when no scan data is available. Give exactly one of "
+        "the two."
     )
     parameters = _DEVICE_SCHEMA
     annotations = ToolAnnotations(

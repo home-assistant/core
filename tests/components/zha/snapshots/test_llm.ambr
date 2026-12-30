@@ -4,7 +4,7 @@
     'area_id': None,
     'available': True,
     'coordinator': False,
-    'device_type': 'EndDevice',
+    'device_type': 'Router',
     'endpoint_names': list([
       'ON_OFF_SWITCH',
     ]),
@@ -27,7 +27,7 @@
       }),
     ]),
     'nwk': '0xB79C',
-    'power_source': 'Battery or Unknown',
+    'power_source': 'Mains',
     'quirk_applied': False,
     'quirk_class': 'zigpy.device.ZigbeeDevice',
     'routes': list([
@@ -48,7 +48,7 @@
     'area_id': None,
     'available': True,
     'coordinator': False,
-    'device_type': 'EndDevice',
+    'device_type': 'Router',
     'endpoint_names': list([
       'ON_OFF_SWITCH',
     ]),
@@ -71,7 +71,7 @@
       }),
     ]),
     'nwk': '0xB79C',
-    'power_source': 'Battery or Unknown',
+    'power_source': 'Mains',
     'quirk_applied': False,
     'quirk_class': 'zigpy.device.ZigbeeDevice',
     'routes': list([
@@ -99,7 +99,8 @@
     'devices': dict({
       'available': 1,
       'by_type': dict({
-        'EndDevice': 2,
+        'EndDevice': 1,
+        'Router': 1,
       }),
       'total': 2,
       'unavailable': 1,
@@ -114,14 +115,14 @@
     'area_id': None,
     'available': True,
     'coordinator': False,
-    'device_type': 'EndDevice',
+    'device_type': 'Router',
     'ieee': '01:2d:6f:00:0a:90:69:e9',
     'lqi': None,
     'manufacturer': 'Example',
     'model': 'Plug',
     'name': 'Coffee machine',
     'nwk': '0xB79C',
-    'power_source': 'Battery or Unknown',
+    'power_source': 'Mains',
     'rssi': None,
   })
 # ---
