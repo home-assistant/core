@@ -573,3 +573,45 @@ async def test_thermostat_names(
         f"{device_name} Temperature",
         f"{device_name} Humidity",
     }
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_climate_update_variables")
+@pytest.mark.parametrize("platforms", [[Platform.CLIMATE, Platform.SENSOR]])
+@pytest.mark.parametrize(
+    ("parent_name", "expected"),
+    [
+        (None, "Studio"),
+        ("C4-TSTAT", "Studio"),
+        ("Thermostat", "Studio"),
+        ("Residential Thermostat V2", "Studio"),
+        ("West Wing", "West Wing"),
+    ],
+)
+async def test_shared_thermostat_name(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    parent_name: str | None,
+    expected: str,
+) -> None:
+    """Retain room context when a thermostat shares its parent with another proxy."""
+    items = mock_c4_director.get_all_item_info.return_value
+    if parent_name is not None:
+        next(item for item in items if item["id"] == 456)["name"] = parent_name
+    items.append(
+        {"id": 789, "type": 7, "parentId": 456, "name": "Aux", "categories": ["other"]}
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "456"), mock_config_entry.entry_id
+    )
+    assert device and device.name == expected
+    assert [state.name for state in hass.states.async_all(Platform.CLIMATE)] == [
+        f"{expected} Residential Thermostat V2"
+    ]
+    assert {state.name for state in hass.states.async_all(Platform.SENSOR)} == {
+        f"{expected} Temperature",
+        f"{expected} Humidity",
+    }

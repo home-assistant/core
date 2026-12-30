@@ -85,11 +85,14 @@ def iter_proxies(
     """Resolve parent devices across categories, including uncategorized parents."""
     items = runtime_data.director_all_items
     parents = {item["id"]: item for item in items if "id" in item}
-    counts = Counter(
-        item.get("parentId")
-        for item in items
-        if item.get("type") == CONTROL4_ENTITY_TYPE
-    )
+    counts: Counter[int] = Counter()
+    thermostat_parents: set[int] = set()
+    for proxy in items:
+        if proxy.get("type") != CONTROL4_ENTITY_TYPE or "parentId" not in proxy:
+            continue
+        counts[proxy["parentId"]] += 1
+        if CONTROL4_CATEGORY_COMFORT in proxy.get("categories", ()):
+            thermostat_parents.add(proxy["parentId"])
     areas = ar.async_get(hass)
     for item in items:
         if (
@@ -123,6 +126,17 @@ def iter_proxies(
                 device_name = name
             if device_name == name:
                 name = None
+        elif (
+            room
+            and parent_id in thermostat_parents
+            and (
+                not device_name
+                or device_name == model
+                or device_name.strip().casefold()
+                in ("thermostat", "residential thermostat v2")
+            )
+        ):
+            device_name = room
 
         # Home Assistant creates missing suggested areas automatically.
         area = areas.async_get_area_by_name(room) if room else None
