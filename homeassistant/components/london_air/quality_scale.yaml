@@ -17,9 +17,7 @@ rules:
     comment: Integration does not have any conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-removal-instructions:
-    status: todo
-    comment: Removal instructions are not documented yet.
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: Integration does not have any triggers.
@@ -59,22 +57,14 @@ rules:
     status: exempt
     comment: Integration is a cloud service and cannot be discovered.
   docs-data-update: done
-  docs-examples:
-    status: todo
-    comment: Documentation does not yet provide automation examples.
-  docs-known-limitations:
-    status: todo
-    comment: Data availability is mentioned, but there is no dedicated known limitations section.
+  docs-examples: done
+  docs-known-limitations: done
   docs-supported-devices:
     status: exempt
     comment: Integration has no physical devices.
   docs-supported-functions: done
-  docs-troubleshooting:
-    status: todo
-    comment: Troubleshooting is not documented yet.
-  docs-use-cases:
-    status: todo
-    comment: Use cases are not documented yet.
+  docs-troubleshooting: done
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: Devices correspond to configured locations and are created at setup or reconfigure, not discovered dynamically.
