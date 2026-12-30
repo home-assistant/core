@@ -403,9 +403,12 @@ class ReconfigureDeviceTool(Tool):
             hass, reconfigure(), f"zha reconfigure {device.ieee}"
         )
         task.add_done_callback(lambda _: unsubscribe())
-        done, _ = await asyncio.wait([task], timeout=_RECONFIGURE_TIMEOUT)
-        if not done:
-            task.add_done_callback(log_late_failure)
+        try:
+            done, _ = await asyncio.wait([task], timeout=_RECONFIGURE_TIMEOUT)
+        finally:
+            # A cancelled tool call does not stop the reconfiguration either
+            if not task.done():
+                task.add_done_callback(log_late_failure)
         if task.cancelled():
             raise HomeAssistantError(
                 "The Zigbee network was unloaded during the reconfiguration."
