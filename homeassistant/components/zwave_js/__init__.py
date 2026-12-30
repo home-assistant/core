@@ -46,6 +46,7 @@ from homeassistant.components.hassio import (
 )
 from homeassistant.components.persistent_notification import async_create
 from homeassistant.components.usb import (
+    async_rediscover,
     get_serial_by_id,
     has_unique_serial_number,
     usb_device_from_path,
@@ -1637,9 +1638,25 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Remove a config entry."""
-    if not entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
-        return
+    # A prompt to migrate the removed entry can't be completed,
+    # and would block the rediscovery.
+    for flow in hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"entry_id": entry.entry_id}
+    ):
+        # Leave flows that have progressed further, they may be busy
+        if flow["step_id"] == "confirm_usb_migration":
+            hass.config_entries.flow.async_abort(flow["flow_id"])
 
+    try:
+        if entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
+            await _async_remove_addon(hass)
+    finally:
+        # The removed entry may have consumed the discovery of a connected adapter
+        async_rediscover(hass, DOMAIN)
+
+
+async def _async_remove_addon(hass: HomeAssistant) -> None:
+    """Stop, back up and uninstall the Z-Wave JS app."""
     addon_manager: AddonManager = get_addon_manager(hass)
     try:
         await addon_manager.async_stop_addon()
