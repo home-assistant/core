@@ -445,12 +445,22 @@ class MatterAdapter:
                 entity_registry, device.id, include_disabled_entities=True
             )
             for device_id in split_device_ids:
+                # Only found for a bridged device, a node's own device is new here
+                bridge_device = device_registry.async_get_device_by_identifier(
+                    (
+                        DOMAIN,
+                        f"{ID_TYPE_DEVICE_ID}_{device_id.rpartition('-')[0]}"
+                        "-MatterNodeDevice",
+                    ),
+                    self.config_entry.entry_id,
+                )
                 split_device = device_registry.async_get_or_create(
                     config_entry_id=self.config_entry.entry_id,
                     identifiers={(DOMAIN, f"{ID_TYPE_DEVICE_ID}_{device_id}")},
                     name=device.name,
                     disabled_by=device.disabled_by,
                     suggested_area=suggested_areas.get(device_id),
+                    via_device_id=bridge_device.id if bridge_device else None,
                 )
                 # A node that isn't initialized yet has no entities to rediscover
                 for entity_entry in entity_entries:

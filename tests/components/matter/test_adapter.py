@@ -3269,6 +3269,9 @@ async def test_split_merged_endpoint_missing_from_unavailable_bridge(
         bridge,
     ]
     entry_id = merged_config_entry.entry_id
+    bridge_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id, identifiers={node_identifier(0x46)}
+    )
     bridged_identifier = (DOMAIN, f"deviceid_{FABRIC_ID}-0000000000000046-2")
     merged_device = device_registry.async_get_or_create(
         config_entry_id=entry_id,
@@ -3288,10 +3291,12 @@ async def test_split_merged_endpoint_missing_from_unavailable_bridge(
     node_device = device_registry.async_get(merged_device.id)
     assert node_device is not None
     assert node_device.identifiers == {node_identifier(30)}
+    assert node_device.via_device_id is None
     bridged_device = device_registry.async_get_device_by_identifier(
         bridged_identifier, entry_id
     )
     assert bridged_device is not None
+    assert bridged_device.via_device_id == bridge_device.id
     entity_entry = entity_registry.async_get(entity.entity_id)
     assert entity_entry is not None
     assert entity_entry.device_id == bridged_device.id
