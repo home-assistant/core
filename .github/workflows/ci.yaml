@@ -301,7 +301,7 @@ jobs:
           RUFF_OUTPUT_FORMAT: github
 
   lint-hadolint:
-    name: Check ${{ matrix.file }}
+    name: Check Dockerfiles
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -310,13 +310,6 @@ jobs:
       github.event.inputs.pylint-only != 'true'
       && github.event.inputs.mypy-only != 'true'
       && github.event.inputs.audit-licenses-only != 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        file:
-          - Dockerfile
-          - Dockerfile.dev
-          - script/hassfest/docker/Dockerfile
     steps:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
@@ -325,10 +318,10 @@ jobs:
       - name: Register hadolint problem matcher
         run: |
           echo "::add-matcher::.github/workflows/matchers/hadolint.json"
-      - name: Check ${{ matrix.file }}
+      - name: Check Dockerfiles
         uses: hadolint/hadolint-action@v3.5.0
         with:
-          dockerfile: ${{ matrix.file }}
+          dockerfile: Dockerfile Dockerfile.dev script/hassfest/docker/Dockerfile
           no-color: true
 
   base:
