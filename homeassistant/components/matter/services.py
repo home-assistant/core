@@ -2,6 +2,7 @@
 
 import probatio
 
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
@@ -73,6 +74,34 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entity_domain=NOTIFY_DOMAIN,
         schema=None,
         func="async_cancel_messages",
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.SET_THERMOSTAT_SETPOINT_HOLD,
+        entity_domain=CLIMATE_DOMAIN,
+        schema=probatio.All(
+            cv.make_entity_service_schema(
+                {
+                    probatio.Required(MatterServiceArgument.ENABLED): cv.boolean,
+                    probatio.Optional(MatterServiceArgument.DURATION): probatio.All(
+                        probatio.Coerce(float),
+                        probatio.Range(min=1, max=1440),
+                        probatio.Check(float.is_integer, "expected a whole number"),
+                        probatio.Coerce(int),
+                    ),
+                }
+            ),
+            probatio.Check(
+                lambda data: (
+                    data[MatterServiceArgument.ENABLED]
+                    or MatterServiceArgument.DURATION not in data
+                ),
+                "A duration can only be specified when enabling a setpoint hold",
+            ),
+        ),
+        func="async_set_thermostat_setpoint_hold",
     )
 
     # Lock services - Full user CRUD

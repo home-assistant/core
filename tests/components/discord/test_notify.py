@@ -204,6 +204,12 @@ async def test_send_message_local_images_opened_in_executor_and_closed(
             id="no_media_type",
         ),
         pytest.param("/", {}, "attachment", id="default"),
+        pytest.param(
+            "/",
+            {"Content-Type": "image/jpeg"},
+            "attachment.jpg",
+            id="default_extension_from_content_type",
+        ),
     ],
 )
 async def test_send_message_with_url(

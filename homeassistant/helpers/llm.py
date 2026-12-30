@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
 from datetime import datetime
 import re
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 import slugify as unicode_slug
@@ -17,7 +17,13 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_CLOSE,
     EVENT_SERVICE_REMOVED,
 )
-from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.core import (
+    Context,
+    Event,
+    EventServiceEventData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -37,6 +43,9 @@ from . import (
 from .deprecation import deprecated_function
 from .singleton import singleton
 
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
 ACTION_PARAMETERS_CACHE: HassKey[
     dict[str, dict[str, tuple[str | None, probatio.Schema]]]
 ] = HassKey("llm_action_parameters_cache")
@@ -52,6 +61,11 @@ TOOL_INTEGRATION_BREAKS_IN_HA_VERSION = "2027.10"
 DATE_TIME_PROMPT = (
     'Current time is {{ now().strftime("%H:%M:%S") }}. '
     'Today\'s date is {{ now().strftime("%Y-%m-%d") }}.\n'
+)
+
+# Has no date, so that LLM providers can cache the prompt.
+GET_DATE_TIME_PROMPT = (
+    "Before you use a date or time, call the `{tool_name}` tool to get the current one."
 )
 
 DEFAULT_INSTRUCTIONS_PROMPT = """You are a voice assistant for Home Assistant.
@@ -455,6 +469,31 @@ def format_short_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, str]:
     return result
 
 
+def format_short_config_entry_ids(entries: Iterable[ConfigEntry]) -> dict[str, str]:
+    """Return a mapping of full entry_id to short '<domain>:<suffix>' ID."""
+    return format_short_ids((entry.domain, entry.entry_id) for entry in entries)
+
+
+@callback
+def async_resolve_short_config_entry_id(
+    hass: HomeAssistant, entry_id: str
+) -> ConfigEntry:
+    """Resolve a ConfigEntry from a '<domain>:<suffix>' short ID."""
+    domain, sep, suffix = entry_id.partition(":")
+    if not sep or not domain or len(suffix) < SHORT_ID_MIN_LENGTH:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    matches = [
+        candidate
+        for candidate in hass.config_entries.async_entries(domain)
+        if candidate.entry_id.endswith(suffix)
+    ]
+    if len(matches) != 1:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    return matches[0]
+
+
 class IntentTool(Tool):
     """LLM Tool representing an Intent."""
 
@@ -479,7 +518,7 @@ class IntentTool(Tool):
             or f"Execute Home Assistant {self.intent_type} intent"
         )
         self.extra_slots = None
-        self.refuse_unknown_arguments = False
+        self.allow_unknown_arguments = True
         if not (slot_schema := intent_handler.slot_schema):
             return
 
@@ -492,7 +531,7 @@ class IntentTool(Tool):
                 del slot_schema[field]
 
         self.parameters = probatio.Schema(slot_schema)
-        self.refuse_unknown_arguments = not allow_unknown_arguments
+        self.allow_unknown_arguments = allow_unknown_arguments
         if extra_slots:
             self.extra_slots = extra_slots
 
@@ -509,7 +548,7 @@ class IntentTool(Tool):
 
         # The intent handler ignores a slot it does not know. The caller would
         # then get a result for a call it did not mean.
-        if self.refuse_unknown_arguments:
+        if not self.allow_unknown_arguments:
             # Read the names now: a platform can replace the parameters of
             # the tool after it made the tool.
             argument_names: set[str] = set()
@@ -907,7 +946,7 @@ def _get_cached_action_parameters(
         parameters_cache = hass.data[ACTION_PARAMETERS_CACHE] = {}
 
         @callback
-        def clear_cache(event: Event) -> None:
+        def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
             if (
                 event.data[ATTR_DOMAIN] in parameters_cache
