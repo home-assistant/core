@@ -2069,6 +2069,59 @@ async def test_timers_with_exact_area_name(
     assert set(manager.timers) == {other}
 
 
+@pytest.mark.parametrize(
+    ("kitchen", "alias"),
+    [
+        ("Kitchen", "Kitchen."),
+        ("Kitchen.", "Kitchen"),
+    ],
+)
+async def test_spoken_timer_area_name_before_alias(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    kitchen: str,
+    alias: str,
+) -> None:
+    """Spoken area names take precedence over aliases despite punctuation."""
+    den_timer = start_area_timer(area_registry.async_create("Den", aliases={alias}))
+    start_area_timer(area_registry.async_create(kitchen))
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": alias, "text": "kitchen"}},
+    )
+    assert result.speech_slots["canceled"] == 1
+    assert set(hass.data[TIMER_DATA].timers) == {den_timer}
+
+
+@pytest.mark.parametrize("aliases", [False, True], ids=["names", "aliases"])
+async def test_ambiguous_spoken_timer_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    aliases: bool,
+) -> None:
+    """Do not pick the first area with a shared spoken form."""
+    first, second = "Kitchen!\t", "Kitchen!\u00a0"
+    if aliases:
+        first_area = area_registry.async_create("Den", aliases={first})
+        second_area = area_registry.async_create("Study", aliases={second})
+    else:
+        first_area = area_registry.async_create(first)
+        second_area = area_registry.async_create(second)
+    timers = {start_area_timer(first_area), start_area_timer(second_area)}
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": first, "text": "kitchen"}},
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert set(hass.data[TIMER_DATA].timers) == timers
+
+
 @pytest.mark.parametrize("area", ["\t", "Kitchen\u00a0"])
 async def test_cancel_timers_with_blank_or_shared_alias(
     hass: HomeAssistant,

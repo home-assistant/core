@@ -854,38 +854,45 @@ def _async_resolve_timer_area(
 ) -> ar.AreaEntry | None:
     """Resolve a registered area name before falling back to a unique alias."""
     value: str = slot["value"]
-    name = value.strip()
-    if not name:
-        return None
-
     registry = ar.async_get(hass)
     area = registry.async_get_area_by_name(value)
-    key = normalize_name(name)
-    if name != value:
-        # Never reinterpret a shared raw alias as another area's trimmed name.
-        if area is None and len(registry.async_get_areas_by_alias(value)) > 1:
-            return None
+    # Never reinterpret a shared raw alias as another area's trimmed name.
+    if (
+        area is None
+        and value.strip() != value
+        and len(registry.async_get_areas_by_alias(value)) > 1
+    ):
+        return None
 
-        # Assist can return the first configured name matching the spoken text.
-        # Ignore padding added by the matcher, but honor an explicit padded name.
-        text = slot.get("text")
-        if isinstance(text, str) and normalize_name(text) == key:
-            area = registry.async_get_area_by_name(name)
+    # Assist returns the first configured value matching the spoken text.
+    # Compare all candidates using the same spelling as its area slot list.
+    text = slot.get("text")
+    spoken = isinstance(text, str) and "conversation" in hass.config.components
+    if spoken:
+        from hassil.util import remove_punctuation  # noqa: PLC0415
 
+    def area_key(candidate: str) -> str:
+        if spoken:
+            candidate = remove_punctuation(candidate)
+        return normalize_name(candidate.strip())
+
+    key = area_key(value)
+    if not key:
+        return None
+    if isinstance(text, str) and normalize_name(text) == key:
+        area = registry.async_get_area_by_name(text)
     if area is not None:
         return area
 
     name_matches = [
-        area
-        for area in registry.async_list_areas()
-        if normalize_name(area.name.strip()) == key
+        area for area in registry.async_list_areas() if area_key(area.name) == key
     ]
     if name_matches:
         return name_matches[0] if len(name_matches) == 1 else None
 
     matched_area: ar.AreaEntry | None = None
     for area in registry.async_list_areas():
-        if any(normalize_name(alias.strip()) == key for alias in area.aliases):
+        if any(area_key(alias) == key for alias in area.aliases):
             if matched_area is not None:
                 return None
             matched_area = area
