@@ -229,6 +229,19 @@ class InsteonEntity(Entity):
         """Add default links between the device and the modem."""
         await self._insteon_device.async_add_default_links()
 
+    def _check_command_result(self, result: ResponseStatus) -> None:
+        """Raise HomeAssistantError if an Insteon command did not succeed."""
+        if result in (ResponseStatus.SUCCESS, ResponseStatus.RUN_ON_WAKE):
+            return
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_failed",
+            translation_placeholders={
+                "address": self.address,
+                "status": str(result),
+            },
+        )
+
 
 class InsteonPropertyEntity(Entity):
     """Base entity for a configuration property of an Insteon device.

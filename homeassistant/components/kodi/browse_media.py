@@ -68,7 +68,7 @@ async def build_item_response(media_library, payload, get_thumbnail_url=None):
     )
 
     if search_type in (MediaType.TVSHOW, MediaType.MOVIE) and search_id == "":
-        children.sort(key=lambda x: x.title.replace("The ", "", 1), reverse=False)
+        children.sort(key=lambda x: x.title.casefold().removeprefix("the "))
 
     response = BrowseMedia(
         media_class=CONTAINER_TYPES_SPECIFIC_MEDIA_CLASS.get(
@@ -267,7 +267,7 @@ async def _get_season_info(media_library, search_id, properties):
         episodes = await media_library.get_episodes(
             tv_show_id=int(tv_show_id),
             season_id=int(season_id),
-            properties=["thumbnail", "tvshowid", "seasonid", "art"],
+            properties=["thumbnail", "art"],
         )
     except ProtocolError as err:
         if not err.args or err.args[0] != KODI_INVALID_PARAMS:
@@ -278,15 +278,25 @@ async def _get_season_info(media_library, search_id, properties):
     title = None
     media = episodes.get("episodes")
     if media:
-        season = await media_library.get_season_details(
-            season_id=int(media[0]["seasonid"]), properties=properties
+        # The episodes of a season can include specials Kodi sorts into it
+        seasons = await media_library.get_seasons(
+            tv_show_id=int(tv_show_id), properties=["season", *properties]
         )
-        thumbnail = media_library.thumbnail_url(
-            season["seasondetails"]["art"].get(
-                "poster", season["seasondetails"].get("thumbnail")
+        season = next(
+            (
+                item
+                for item in seasons.get("seasons") or []
+                if item["season"] == int(season_id)
+            ),
+            None,
+        )
+        if season is None:
+            title = f"Season {int(season_id)}"
+        else:
+            thumbnail = media_library.thumbnail_url(
+                season["art"].get("poster", season.get("thumbnail"))
             )
-        )
-        title = season["seasondetails"]["label"]
+            title = season["label"]
 
     return thumbnail, title, media
 
