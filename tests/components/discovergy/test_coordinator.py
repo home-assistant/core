@@ -24,6 +24,7 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -521,10 +522,18 @@ async def test_fetch_error(
 async def test_one_request_at_a_time(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    discovergy: AsyncMock,
     fake_api: FakeMeterApi,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the API is never called concurrently, as inexogy rejects that."""
+    # Two accounts with one meter each share the client IP
+    discovergy.meters.side_effect = [GET_METERS[:1], GET_METERS[1:]]
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="other@example.org",
+        data={CONF_EMAIL: "other@example.org", CONF_PASSWORD: "password"},
+    ).add_to_hass(hass)
     await _setup(hass, config_entry)
     await _next_poll(hass, freezer, timedelta(hours=1))
 

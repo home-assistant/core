@@ -11,6 +11,8 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.httpx_client import create_async_httpx_client
+from homeassistant.helpers.singleton import singleton
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN, STATISTIC_DESCRIPTIONS
 from .coordinator import (
@@ -20,6 +22,15 @@ from .coordinator import (
 )
 
 PLATFORMS = [Platform.SENSOR]
+
+_API_LOCK: HassKey[asyncio.Lock] = HassKey(f"{DOMAIN}_api_lock")
+
+
+@singleton(_API_LOCK)
+def _get_api_lock(hass: HomeAssistant) -> asyncio.Lock:
+    """Return the lock shared by all requests to the inexogy API."""
+    # inexogy rejects more than one concurrent connection per client IP
+    return asyncio.Lock()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -> None:
@@ -31,11 +42,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
         authentication=BasicAuth(),
     )
 
+    api_lock = _get_api_lock(hass)
     try:
         # try to get meters from api to check if credentials
         # are still valid and for later use;
         # if no exception is raised everything is fine to go
-        meters = await client.meters()
+        async with api_lock:
+            meters = await client.meters()
     except discovergyError.InvalidLogin as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
@@ -47,8 +60,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
             translation_key="cannot_connect_meters_setup",
         ) from err
 
-    # inexogy rejects more than one concurrent connection per client IP
-    api_lock = asyncio.Lock()
     # Init coordinators for meters
     coordinators = []
     for meter in meters:
