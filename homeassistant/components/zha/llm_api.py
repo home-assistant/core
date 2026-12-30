@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import Counter
+import logging
 from typing import Any, override
 
 import probatio
@@ -51,6 +52,8 @@ from .helpers import (
     async_get_zha_main_device_entry,
     get_zha_gateway_proxy,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 API_PROMPT = (
     "Tools to inspect the Zigbee network and its devices, and to reconfigure a device."
@@ -329,7 +332,7 @@ class ReconfigureDeviceTool(Tool):
     )
     parameters = _DEVICE_SCHEMA
     annotations = ToolAnnotations(
-        read_only=False, destructive=True, idempotent=True, open_world=False
+        read_only=False, destructive=True, idempotent=True, open_world=True
     )
     integration = DOMAIN
 
@@ -376,6 +379,16 @@ class ReconfigureDeviceTool(Tool):
                 }
             )
 
+        @callback
+        def log_late_failure(task: asyncio.Task[None]) -> None:
+            """Log a failure that the tool can no longer return."""
+            if not task.cancelled() and (err := task.exception()):
+                _LOGGER.warning(
+                    "Zigbee device '%s' could not be reconfigured: %s",
+                    device.ieee,
+                    err,
+                )
+
         async def reconfigure() -> None:
             """Interview the device and wait until it is configured again."""
             await gateway.async_reinterview_device(device.ieee)
@@ -391,6 +404,8 @@ class ReconfigureDeviceTool(Tool):
         )
         task.add_done_callback(lambda _: unsubscribe())
         done, _ = await asyncio.wait([task], timeout=_RECONFIGURE_TIMEOUT)
+        if not done:
+            task.add_done_callback(log_late_failure)
         if task.cancelled():
             raise HomeAssistantError(
                 "The Zigbee network was unloaded during the reconfiguration."

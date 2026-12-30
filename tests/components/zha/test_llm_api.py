@@ -15,6 +15,7 @@ from zha.zigbee.device import (
 )
 from zigpy.const import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
 from zigpy.device import ZigbeeDevice
+from zigpy.exceptions import ZigbeeException
 import zigpy.profiles.zha
 from zigpy.types.named import EUI64, NWK, ExtendedPanId
 from zigpy.zcl.clusters import general
@@ -171,7 +172,7 @@ async def test_api(
         LIST_DEVICES_TOOL: read_only,
         GET_DEVICE_TOOL: read_only,
         RECONFIGURE_DEVICE_TOOL: llm.ToolAnnotations(
-            read_only=False, destructive=True, idempotent=True, open_world=False
+            read_only=False, destructive=True, idempotent=True, open_world=True
         ),
     }
 
@@ -525,6 +526,39 @@ async def test_reconfigure_device_timeout(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert finished
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_fails_after_timeout(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failure after the timeout is logged with the device."""
+    release = asyncio.Event()
+
+    async def reinterview(_: EUI64) -> None:
+        await release.wait()
+        raise ZigbeeException("no answer")
+
+    with (
+        patch.object(
+            get_zha_gateway(hass), "async_reinterview_device", side_effect=reinterview
+        ),
+        patch("homeassistant.components.zha.llm_api._RECONFIGURE_TIMEOUT", 0),
+    ):
+        result = await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+        )
+        assert result["completed"] is False
+
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        f"Zigbee device '{IEEE_PLUG}' could not be reconfigured: no answer"
+        in caplog.text
+    )
 
 
 @pytest.mark.usefixtures("zha_devices")
