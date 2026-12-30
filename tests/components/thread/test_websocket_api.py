@@ -1056,6 +1056,40 @@ async def test_set_channel(
     assert MeshcopTLVType.PENDINGTIMESTAMP in pending
 
 
+async def test_merge_network(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a network is merged into the one of a stored dataset."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    border_router = _mock_border_router()
+    async_register_border_router(hass, "test", border_router)
+    await dataset_store.async_add_dataset(hass, "test", DATASET_2)
+    store = await dataset_store.async_get_store(hass)
+    client = await hass_ws_client(hass)
+    command = {
+        "type": "thread/merge_network",
+        "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+    }
+
+    await client.send_json_auto_id(command | {"dataset_id": "unknown"})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["translation_key"] == "unknown_dataset"
+    border_router.async_set_pending_dataset_tlvs.assert_not_awaited()
+
+    await client.send_json_auto_id(command | {"dataset_id": next(iter(store.datasets))})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"] == {"delay": 28800}
+
+    pending = tlv_parser.parse_tlv(
+        border_router.async_set_pending_dataset_tlvs.await_args.args[0].hex()
+    )
+    dataset = tlv_parser.parse_tlv(DATASET_2)
+    assert pending[MeshcopTLVType.EXTPANID] == dataset[MeshcopTLVType.EXTPANID]
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -1064,6 +1098,10 @@ async def test_set_channel(
             {"type": "thread/set_network", "dataset_id": "unknown"}, id="set_network"
         ),
         pytest.param({"type": "thread/set_channel", "channel": 20}, id="set_channel"),
+        pytest.param(
+            {"type": "thread/merge_network", "dataset_id": "unknown"},
+            id="merge_network",
+        ),
     ],
 )
 @pytest.mark.parametrize(

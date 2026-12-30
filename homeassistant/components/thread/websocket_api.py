@@ -6,7 +6,7 @@ from typing import Any, cast
 
 import probatio
 from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
-from python_otbr_api.tlv_parser import MeshcopTLVType, TLVError
+from python_otbr_api.tlv_parser import DELAY_TIMER_EXTENDED, MeshcopTLVType, TLVError
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
@@ -20,6 +20,7 @@ from .border_router import (
     async_create_network,
     async_get_border_router,
     async_get_border_routers,
+    async_merge_network,
     async_set_network,
 )
 from .const import DEFAULT_CHANNEL, MAX_CHANNEL, MIN_CHANNEL
@@ -40,6 +41,7 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_dataset)
     websocket_api.async_register_command(hass, ws_list_border_routers)
     websocket_api.async_register_command(hass, ws_list_datasets)
+    websocket_api.async_register_command(hass, ws_merge_network)
     websocket_api.async_register_command(hass, ws_set_channel)
     websocket_api.async_register_command(hass, ws_set_network)
     websocket_api.async_register_command(hass, ws_set_preferred_border_agent)
@@ -369,3 +371,24 @@ async def ws_discover_routers(
     connection.subscriptions[msg["id"]] = stop_discovery
 
     connection.send_message(websocket_api.result_message(msg["id"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/merge_network",
+        probatio.Required("border_agent_id"): BORDER_AGENT_ID_SCHEMA,
+        probatio.Required("dataset_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_merge_network(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Merge the Thread network of a border router into a stored one."""
+    _, border_router = await async_get_border_router(hass, msg["border_agent_id"])
+    # A device which misses a new network key has to be commissioned again
+    await async_merge_network(
+        hass, border_router, msg["dataset_id"], DELAY_TIMER_EXTENDED
+    )
+    connection.send_result(msg["id"], {"delay": DELAY_TIMER_EXTENDED / 1000})

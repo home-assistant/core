@@ -649,3 +649,29 @@ async def test_thread_set_channel_multiprotocol(
     assert not msg["success"]
     assert msg["error"]["translation_key"] == "multiprotocol_enabled"
     set_pending_dataset.assert_not_awaited()
+
+
+@pytest.mark.parametrize("pending_dataset", [_pending_dataset(120000)])
+@pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_thread")
+async def test_thread_merge_network_changing(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test no network is merged into one which is going to change."""
+    border_router = AsyncMock(spec=thread.ThreadBorderRouter)
+    border_router.async_get_border_agent_id.return_value = b"other"
+    border_router.async_get_active_dataset_tlvs.return_value = DATASET_CH15
+    thread.async_register_border_router(hass, "test", border_router)
+    store = await thread.dataset_store.async_get_store(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "thread/merge_network",
+            "border_agent_id": b"other".hex(),
+            "dataset_id": next(iter(store.datasets)),
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["error"]["translation_key"] == "network_changing"
+    border_router.async_set_pending_dataset_tlvs.assert_not_awaited()
