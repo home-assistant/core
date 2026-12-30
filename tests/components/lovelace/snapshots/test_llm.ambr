@@ -90,6 +90,65 @@
 # ---
 # name: test_tool_exposure
   dict({
+    'lovelace__create_dashboard': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'icon': dict({
+            'description': "The icon in the sidebar, for example 'mdi:flash'",
+            'type': 'string',
+          }),
+          'require_admin': dict({
+            'description': 'Only administrators can open the dashboard. Default: false',
+            'type': 'boolean',
+          }),
+          'show_in_sidebar': dict({
+            'description': 'Show the dashboard in the sidebar. Default: true',
+            'type': 'boolean',
+          }),
+          'title': dict({
+            'description': 'The name of the dashboard in the sidebar',
+            'type': 'string',
+          }),
+          'url_path': dict({
+            'description': 'The URL path of the new dashboard',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+          'title',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__delete_dashboard': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+        ]),
+        'type': 'object',
+      }),
+    }),
     'lovelace__get_dashboard_config': dict({
       'annotations': dict({
         'destructive': False,
@@ -141,6 +200,43 @@
         'additionalProperties': False,
         'properties': dict({
         }),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__update_dashboard': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'icon': dict({
+            'description': "The new icon, for example 'mdi:flash'. An empty string removes the icon",
+            'type': 'string',
+          }),
+          'require_admin': dict({
+            'description': 'Only administrators can open the dashboard',
+            'type': 'boolean',
+          }),
+          'show_in_sidebar': dict({
+            'description': 'Show the dashboard in the sidebar',
+            'type': 'boolean',
+          }),
+          'title': dict({
+            'description': 'The new name of the dashboard',
+            'type': 'string',
+          }),
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+        ]),
         'type': 'object',
       }),
     }),
