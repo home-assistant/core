@@ -1,0 +1,12 @@
+{
+  "entity": {
+    "sensor": {
+      "forecast_latitude": {
+        "default": "mdi:latitude"
+      },
+      "forecast_longitude": {
+        "default": "mdi:longitude"
+      }
+    }
+  }
+}

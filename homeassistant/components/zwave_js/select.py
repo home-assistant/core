@@ -1,5 +1,6 @@
 """Support for Z-Wave controls using the select platform."""
 
+from dataclasses import dataclass
 from typing import cast, override
 
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
@@ -35,16 +36,27 @@ from .const import (
     SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+)
 from .models import (
     BaseDiscoverySchemaDataTemplate,
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
 
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveSelectEntityDescription(SelectEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave select entity."""
+
 
 # Tone IDs the default tone select doesn't offer as options
 EXCLUDED_DEFAULT_TONE_IDS = (ToneID.DEFAULT, ToneID.OFF)
@@ -59,7 +71,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_select(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_select(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave select entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -81,13 +93,12 @@ class ZwaveSelectEntity(ZWaveBaseEntity, SelectEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveSelectEntity entity."""
         super().__init__(config_entry, driver, info)
 
         # Entity class attributes
-        self._attr_name = self.generate_name(include_value_name=True)
         self._attr_options = list(self.info.primary_value.metadata.states.values())
 
     @property
@@ -116,7 +127,7 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveDoorLockSelectEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -171,26 +182,6 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
         await self._async_set_value(self._target_value, int(key))
 
 
-class ZWaveConfigParameterSelectEntity(ZwaveSelectEntity):
-    """Representation of a Z-Wave config parameter select."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: NewZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveConfigParameterSelect entity."""
-        super().__init__(config_entry, driver, info)
-
-        property_key_name = self.info.primary_value.property_key_name
-        # Entity class attributes
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[property_key_name] if property_key_name else None,
-        )
-
-
 class ZwaveDefaultToneSelectEntity(ZWaveBaseEntity, SelectEntity):
     """Representation of a Z-Wave default tone select entity."""
 
@@ -200,16 +191,13 @@ class ZwaveDefaultToneSelectEntity(ZWaveBaseEntity, SelectEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveDefaultToneSelectEntity entity."""
         super().__init__(config_entry, driver, info)
         self._tones_value = self.get_zwave_value(
             TONE_ID_PROPERTY, command_class=CommandClass.SOUND_SWITCH
         )
-
-        # Entity class attributes
-        self._attr_name = self.generate_name(alternate_value_name="Default tone")
 
     @property
     @override
@@ -254,7 +242,7 @@ class ZwaveMultilevelSwitchSelectEntity(ZWaveBaseEntity, SelectEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveMultilevelSwitchSelectEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -291,9 +279,9 @@ def _is_enumerated_config_parameter(value: ZwaveValue) -> bool:
     )
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # FortrezZ SSA1/SSA2/SSA3
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SELECT,
         manufacturer_id={0x0084},
         product_id={0x0107, 0x0108, 0x0109, 0x010B, 0x0205},
@@ -311,7 +299,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZwaveMultilevelSwitchSelectEntity,
     ),
     # Door Lock CC current lock mode select
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SELECT,
         primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
         required_values=[
@@ -321,14 +309,16 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 type={ValueType.NUMBER},
             )
         ],
-        entity_description=SelectEntityDescription(
-            key="door_lock_mode", entity_category=EntityCategory.CONFIG
+        entity_description=ZWaveSelectEntityDescription(
+            key="door_lock_mode",
+            entity_category=EntityCategory.CONFIG,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveDoorLockSelectEntity,
     ),
     # Merten 507801 Connect Roller Shutter.
     # Disable endpoint 2, as it has no practical function. CC: Protection
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SELECT,
         manufacturer_id={0x007A},
         product_id={0x0001},
@@ -339,28 +329,31 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             endpoint={2},
             type={ValueType.NUMBER},
         ),
-        entity_description=SelectEntityDescription(
+        entity_description=ZWaveSelectEntityDescription(
             key="protection",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZwaveSelectEntity,
     ),
     # Protection CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SELECT,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.PROTECTION},
             property={LOCAL_PROPERTY, RF_PROPERTY},
             type={ValueType.NUMBER},
         ),
-        entity_description=SelectEntityDescription(
-            key="protection", entity_category=EntityCategory.CONFIG
+        entity_description=ZWaveSelectEntityDescription(
+            key="protection",
+            entity_category=EntityCategory.CONFIG,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZwaveSelectEntity,
     ),
     # Sound Switch CC default tone
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SELECT,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SOUND_SWITCH},
@@ -368,19 +361,22 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             type={ValueType.NUMBER},
         ),
         required_values=[SIREN_TONE_SCHEMA],
-        entity_description=SelectEntityDescription(key="default_tone"),
+        entity_description=SelectEntityDescription(
+            key="default_tone", name="Default tone"
+        ),
         entity_class=ZwaveDefaultToneSelectEntity,
     ),
     # Configuration CC parameters
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SELECT,
         primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
         primary_value_filter=_is_enumerated_config_parameter,
-        entity_description=SelectEntityDescription(
+        entity_description=ZWaveSelectEntityDescription(
             key="config_parameter",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.PROPERTY,
         ),
-        entity_class=ZWaveConfigParameterSelectEntity,
+        entity_class=ZwaveSelectEntity,
     ),
 ]

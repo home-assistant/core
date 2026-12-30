@@ -63,8 +63,8 @@ def mock_tracker_entry() -> MockConfigEntry:
 
 
 @pytest.fixture
-def mock_dwdwfsapi() -> Generator[MagicMock]:
-    """Return a mocked dwdwfsapi API client."""
+def mock_dwdwfsapi_class() -> Generator[MagicMock]:
+    """Return a mocked dwdwfsapi API constructor."""
     with (
         patch(
             "homeassistant.components.dwd_weather_warnings.coordinator.DwdWeatherWarningsAPI",
@@ -75,17 +75,23 @@ def mock_dwdwfsapi() -> Generator[MagicMock]:
             new=mock_api,
         ),
     ):
-        api = mock_api.return_value
-        api.data_valid = False
-        api.warncell_id = None
-        api.warncell_name = None
-        api.last_update = None
-        api.current_warning_level = None
-        api.current_warnings = None
-        api.expected_warning_level = None
-        api.expected_warnings = None
-        api.update = Mock()
-        api.__bool__ = Mock()
-        api.__bool__.return_value = True
+        yield mock_api
 
-        yield api
+
+@pytest.fixture
+def mock_dwdwfsapi(mock_dwdwfsapi_class: MagicMock) -> MagicMock:
+    """Return a mocked dwdwfsapi API client."""
+    api = mock_dwdwfsapi_class.return_value
+    api.data_valid = False
+    api.warncell_id = None
+    api.warncell_name = None
+    api.last_update = None
+    api.current_warning_level = None
+    api.current_warnings = None
+    api.expected_warning_level = None
+    api.expected_warnings = None
+    api.update = Mock()
+    api.__bool__ = Mock()
+    api.__bool__.return_value = True
+
+    return api
