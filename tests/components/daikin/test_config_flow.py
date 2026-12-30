@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PASSWORD
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PASSWORD, CONF_UUID
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -279,6 +279,92 @@ async def test_discovery_zeroconf(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_in_progress"
+
+
+@pytest.mark.usefixtures("mock_daikin", "mock_daikin_discovery")
+async def test_discovery_zeroconf_create_entry(hass: HomeAssistant) -> None:
+    """Test a discovered device is added after confirming the form."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_HOST: HOST},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == HOST
+    assert result["data"] == {
+        CONF_HOST: HOST,
+        KEY_MAC: MAC,
+        CONF_API_KEY: None,
+        CONF_UUID: None,
+        CONF_PASSWORD: None,
+    }
+    assert result["result"].unique_id == MAC
+
+
+@pytest.mark.parametrize(
+    ("user_input", "key", "uuid", "password"),
+    [
+        ({CONF_API_KEY: "secret"}, "secret", "new-uuid", None),
+        ({CONF_PASSWORD: "secret"}, None, None, "secret"),
+    ],
+    ids=["api_key", "password"],
+)
+@pytest.mark.usefixtures("mock_daikin_discovery")
+async def test_discovery_zeroconf_invalid_auth(
+    hass: HomeAssistant,
+    mock_daikin: MagicMock,
+    user_input: dict[str, str],
+    key: str | None,
+    uuid: str | None,
+    password: str | None,
+) -> None:
+    """Test a discovered device is added with a credential after a rejection."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    mock_daikin.side_effect = web_exceptions.HTTPForbidden
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_HOST: HOST},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "invalid_auth"}
+
+    mock_daikin.side_effect = AsyncMock(return_value=mock_daikin)
+    with patch(
+        "homeassistant.components.daikin.config_flow.uuid4", return_value="new-uuid"
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={CONF_HOST: HOST, **user_input},
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == HOST
+    assert result["data"] == {
+        CONF_HOST: HOST,
+        KEY_MAC: MAC,
+        CONF_API_KEY: key,
+        CONF_UUID: uuid,
+        CONF_PASSWORD: password,
+    }
+    assert result["result"].unique_id == MAC
+    # The credential and the terminal UUID must reach the adapter
+    assert mock_daikin.call_count == 2
+    assert mock_daikin.call_args.args[0] == HOST
+    assert mock_daikin.call_args.kwargs["key"] == key
+    assert mock_daikin.call_args.kwargs["uuid"] == uuid
+    assert mock_daikin.call_args.kwargs["password"] == password
 
 
 @pytest.mark.usefixtures("mock_daikin")
