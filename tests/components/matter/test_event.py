@@ -172,6 +172,15 @@ async def test_legacy_event_entity_disabled_by_default(
             "multi_press_2",
             id="multi_press",
         ),
+        pytest.param(
+            "ikea_scroll_wheel",
+            "event.bilresa_scroll_wheel_button_deprecated_1",
+            [f"multi_press_{presses}" for presses in range(1, 9)],
+            6,
+            {"totalNumberOfPressesCounted": 5},
+            "multi_press_5",
+            id="rotary",
+        ),
     ],
 )
 async def test_legacy_event_entity(
@@ -383,6 +392,20 @@ async def test_latching_switch_node(
             [],
             id="latching",
         ),
+        pytest.param(
+            "ikea_scroll_wheel",
+            "00000000000004D2-0000000000000002-MatterNodeDevice-1-GenericSwitch-59-1",
+            "Button (deprecated) (1)",
+            [
+                "event.bilresa_scroll_wheel_rotary_1",
+                "event.bilresa_scroll_wheel_button_3",
+                "event.bilresa_scroll_wheel_rotary_4",
+                "event.bilresa_scroll_wheel_button_6",
+                "event.bilresa_scroll_wheel_rotary_7",
+                "event.bilresa_scroll_wheel_button_9",
+            ],
+            id="rotary",
+        ),
     ],
 )
 async def test_upgrade_existing_event_entity(
@@ -511,34 +534,169 @@ async def test_scroll_wheel_entities(
     assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 3
 
 
+# Switch cluster events of a rotary endpoint, as event ID and data
+INITIAL_PRESS = (1, {"newPosition": 1})
+SHORT_RELEASE = (3, {"previousPosition": 1})
+COMPLETE_WITHOUT_COUNT = (6, None)
+
+
+def _ongoing(count: int) -> tuple[int, dict[str, Any]]:
+    """Return a MultiPressOngoing event."""
+    return 5, {"newPosition": 1, "currentNumberOfPressesCounted": count}
+
+
+def _complete(count: int) -> tuple[int, dict[str, Any]]:
+    """Return a MultiPressComplete event."""
+    return 6, {"previousPosition": 1, "totalNumberOfPressesCounted": count}
+
+
 @pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
+@pytest.mark.parametrize(
+    ("events", "expected_rotations"),
+    [
+        # each event is an event number, an endpoint ID and a Switch cluster event
+        pytest.param(
+            # reported right away, without waiting for a count
+            [(1, 1, INITIAL_PRESS)],
+            [("rotary_1", "clockwise", 1)],
+            id="first_detent",
+        ),
+        pytest.param(
+            [
+                (1, 1, INITIAL_PRESS),
+                (2, 1, SHORT_RELEASE),
+                (3, 1, _complete(1)),
+                (4, 1, INITIAL_PRESS),
+                (5, 1, SHORT_RELEASE),
+                (6, 1, _complete(1)),
+            ],
+            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
+            id="single_detents",
+        ),
+        pytest.param(
+            # as sent by a real device: only the first InitialPress of a sequence
+            # is a step, the later ones are part of the next running count
+            [
+                (1, 1, INITIAL_PRESS),
+                (2, 1, SHORT_RELEASE),
+                (3, 1, INITIAL_PRESS),
+                (4, 1, _ongoing(12)),
+                (5, 1, SHORT_RELEASE),
+                (6, 1, INITIAL_PRESS),
+                (7, 1, _ongoing(18)),
+                (8, 1, SHORT_RELEASE),
+                (9, 1, _complete(18)),
+            ],
+            [
+                ("rotary_1", "clockwise", 1),
+                ("rotary_1", "clockwise", 11),
+                ("rotary_1", "clockwise", 6),
+            ],
+            id="full_turn",
+        ),
+        pytest.param(
+            [
+                (1, 1, INITIAL_PRESS),
+                (2, 2, INITIAL_PRESS),
+                (3, 1, _ongoing(3)),
+                (4, 2, _ongoing(2)),
+                (5, 1, _complete(3)),
+                (6, 2, _complete(4)),
+            ],
+            [
+                ("rotary_1", "clockwise", 1),
+                ("rotary_1", "counter_clockwise", 1),
+                ("rotary_1", "clockwise", 2),
+                ("rotary_1", "counter_clockwise", 1),
+                ("rotary_1", "counter_clockwise", 2),
+            ],
+            id="both_directions",
+        ),
+        pytest.param(
+            # the device starts a new sequence once MultiPressMax is reached
+            # while the wheel keeps turning
+            [
+                (1, 2, _ongoing(16)),
+                (2, 2, _complete(18)),
+                (3, 2, _ongoing(3)),
+                (4, 2, _complete(4)),
+            ],
+            [
+                ("rotary_1", "counter_clockwise", 16),
+                ("rotary_1", "counter_clockwise", 2),
+                ("rotary_1", "counter_clockwise", 3),
+                ("rotary_1", "counter_clockwise", 1),
+            ],
+            id="new_sequence_without_initial_press",
+        ),
+        pytest.param(
+            [
+                (1, 1, _ongoing(9)),
+                (3, 1, INITIAL_PRESS),
+                (4, 1, _ongoing(2)),
+                (5, 1, _complete(4)),
+            ],
+            [
+                ("rotary_1", "clockwise", 9),
+                ("rotary_1", "clockwise", 2),
+                ("rotary_1", "clockwise", 2),
+            ],
+            id="missed_completion_lower_count",
+        ),
+        pytest.param(
+            [(1, 1, _ongoing(2)), (3, 1, _ongoing(2)), (4, 1, _complete(2))],
+            [("rotary_1", "clockwise", 2), ("rotary_1", "clockwise", 2)],
+            id="missed_completion_equal_count",
+        ),
+        pytest.param(
+            # known event numbers are sent again after a resubscription
+            [
+                (1, 1, INITIAL_PRESS),
+                (2, 1, _ongoing(5)),
+                (3, 1, _complete(5)),
+                (1, 1, INITIAL_PRESS),
+                (2, 1, _ongoing(5)),
+                (3, 1, _complete(5)),
+            ],
+            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 4)],
+            id="replayed_events",
+        ),
+        pytest.param(
+            [(1, 1, _complete(3)), (1, 1, _complete(3))],
+            [("rotary_1", "clockwise", 3)],
+            id="replayed_last_event",
+        ),
+        pytest.param(
+            [(1, 1, INITIAL_PRESS), (2, 1, _complete(0)), (3, 1, INITIAL_PRESS)],
+            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
+            id="aborted_sequence",
+        ),
+        pytest.param(
+            [
+                (1, 1, INITIAL_PRESS),
+                (2, 1, COMPLETE_WITHOUT_COUNT),
+                (3, 1, INITIAL_PRESS),
+            ],
+            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
+            id="completion_without_count",
+        ),
+        pytest.param(
+            [(1, 4, _complete(5)), (2, 5, _complete(2))],
+            [("rotary_4", "clockwise", 5), ("rotary_4", "counter_clockwise", 2)],
+            id="other_layer",
+        ),
+    ],
+)
 async def test_scroll_wheel_rotation(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
+    events: list[tuple[int, int, tuple[int, dict[str, Any] | None]]],
+    expected_rotations: list[tuple[str, str, int]],
 ) -> None:
     """Test the rotary entity reports the steps turned since the last report."""
-    entity_id = "event.bilresa_scroll_wheel_rotary_1"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "unknown"
-    assert state.name == "BILRESA scroll wheel Rotary (1)"
-    assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == ["rotation"]
-    other_layer_entity_id = "event.bilresa_scroll_wheel_rotary_4"
     state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
-    event_number = 100
-
-    async def send(
-        endpoint_id: int,
-        event_id: int,
-        data: dict[str, Any] | None = None,
-        *,
-        replay: int | None = None,
-    ) -> None:
-        """Send a new event, or replay the event number sent that many events ago."""
-        nonlocal event_number
-        if replay is None:
-            event_number += 1
+    for event_number, endpoint_id, (event_id, data) in events:
         await trigger_switch_event(
             hass,
             matter_client,
@@ -546,117 +704,16 @@ async def test_scroll_wheel_rotation(
             event_id,
             data,
             endpoint_id=endpoint_id,
-            event_number=event_number - (replay or 0),
+            event_number=event_number,
         )
-
-    def rotations(entity: str = entity_id) -> list[tuple[str, int]]:
-        """Return the rotations of an entity reported since the last call."""
-        result = []
-        for event in [e for e in state_changes if e.data["entity_id"] == entity]:
-            state_changes.remove(event)
-            new_state = event.data["new_state"]
-            assert (
-                new_state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "rotation"
-            )
-            result.append(
-                (new_state.attributes["direction"], new_state.attributes["steps"])
-            )
-        return result
-
-    # a one-detent turn is reported right away by InitialPress,
-    # and MultiPressComplete adds no steps
-    await send(1, 1)
-    assert rotations() == [("clockwise", 1)]
-    await send(1, 3)
-    await send(1, 6, {"totalNumberOfPressesCounted": 1})
-    assert rotations() == []
-
-    # a full turn as sent by a real device: only the first InitialPress of
-    # a sequence is a step, the later ones are part of the next running count
-    await send(1, 1)
-    await send(1, 3)
-    await send(1, 1)
-    await send(1, 5, {"currentNumberOfPressesCounted": 12})
-    await send(1, 3)
-    await send(1, 1)
-    await send(1, 5, {"currentNumberOfPressesCounted": 18})
-    await send(1, 3)
-    await send(1, 6, {"totalNumberOfPressesCounted": 18})
-    assert rotations() == [("clockwise", 1), ("clockwise", 11), ("clockwise", 6)]
-
-    # a longer turn: each report carries the running count of the sequence,
-    # the entity reports the steps since the previous report of that endpoint,
-    # and the completion after the wheel stopped adds no steps
-    await send(1, 1)
-    await send(2, 1)
-    await send(1, 5, {"currentNumberOfPressesCounted": 3})
-    await send(2, 5, {"currentNumberOfPressesCounted": 2})
-    await send(1, 5, {"currentNumberOfPressesCounted": 7})
-    await send(2, 5, {"currentNumberOfPressesCounted": 5})
-    await send(1, 6, {"totalNumberOfPressesCounted": 7})
-    await send(2, 6, {"totalNumberOfPressesCounted": 6})
-    assert rotations() == [
-        ("clockwise", 1),
-        ("counter_clockwise", 1),
-        ("clockwise", 2),
-        ("counter_clockwise", 1),
-        ("clockwise", 4),
-        ("counter_clockwise", 3),
-        ("counter_clockwise", 1),
-    ]
-
-    # the device starts a new sequence once MultiPressMax is reached
-    # while the wheel keeps turning, here with the InitialPress events missed
-    await send(2, 5, {"currentNumberOfPressesCounted": 16})
-    await send(2, 6, {"totalNumberOfPressesCounted": 18})
-    await send(2, 5, {"currentNumberOfPressesCounted": 3})
-    await send(2, 6, {"totalNumberOfPressesCounted": 4})
-    assert rotations() == [
-        ("counter_clockwise", 16),
-        ("counter_clockwise", 2),
-        ("counter_clockwise", 3),
-        ("counter_clockwise", 1),
-    ]
-
-    # a new sequence after a missed completion is reported in full,
-    # with the first detent as part of the first running count
-    await send(1, 5, {"currentNumberOfPressesCounted": 9})
-    await send(1, 1)
-    await send(1, 5, {"currentNumberOfPressesCounted": 2})
-    await send(1, 6, {"totalNumberOfPressesCounted": 4})
-    assert rotations() == [("clockwise", 9), ("clockwise", 2), ("clockwise", 2)]
-    await send(1, 5, {"currentNumberOfPressesCounted": 2})
-    await send(1, 5, {"currentNumberOfPressesCounted": 2})
-    await send(1, 6, {"totalNumberOfPressesCounted": 2})
-    assert rotations() == [("clockwise", 2), ("clockwise", 2)]
-
-    # events replayed after a resubscription (known event numbers) are ignored,
-    # as is the end of an aborted sequence or one without a count
-    await send(1, 5, {"currentNumberOfPressesCounted": 5})
-    await send(1, 6, {"totalNumberOfPressesCounted": 5})
-    await send(1, 5, {"currentNumberOfPressesCounted": 5}, replay=1)
-    await send(1, 6, {"totalNumberOfPressesCounted": 5}, replay=0)
-    await send(1, 6, {"totalNumberOfPressesCounted": 0})
-    await send(1, 6)
-    assert rotations() == [("clockwise", 5)]
-    for data in ({"totalNumberOfPressesCounted": 0}, None):
-        await send(1, 1)
-        await send(1, 6, data)
-        await send(1, 1, replay=1)
-        await send(1, 1, replay=0)
-        assert rotations() == [("clockwise", 1)]
-    await send(1, 5, {"currentNumberOfPressesCounted": 2})
-    assert rotations() == [("clockwise", 2)]
-
-    # events of another layer's endpoints are handled by that layer's entity
-    await send(4, 6, {"totalNumberOfPressesCounted": 5})
-    await send(5, 6, {"totalNumberOfPressesCounted": 2})
-    assert rotations() == []
-    assert rotations(other_layer_entity_id) == [
-        ("clockwise", 5),
-        ("counter_clockwise", 2),
-    ]
-    assert not state_changes
+    assert [
+        (
+            event.data["entity_id"].removeprefix("event.bilresa_scroll_wheel_"),
+            event.data["new_state"].attributes["direction"],
+            event.data["new_state"].attributes["steps"],
+        )
+        for event in state_changes
+    ] == expected_rotations
 
 
 def _tag(tag: int, label: str | None = None, namespace: int = 67) -> dict[str, Any]:
@@ -731,6 +788,36 @@ async def test_scroll_wheel_pairing(
     assert [event.data["entity_id"] for event in state_changes] == [
         "event.bilresa_scroll_wheel_rotary_1"
     ]
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
+async def test_scroll_wheel_pairing_endpoint_changes(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the pairing follows endpoints that are removed and added at runtime."""
+    entity_id = "event.bilresa_scroll_wheel_rotary_1"
+
+    down_endpoint = matter_node.endpoints.pop(2)
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_UPDATED, matter_node
+    )
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *_complete(2), endpoint_id=2, event_number=1
+    )
+    assert hass.states.get(entity_id).state == "unknown"
+
+    matter_node.endpoints[2] = down_endpoint
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_UPDATED, matter_node
+    )
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *_complete(2), endpoint_id=2, event_number=2
+    )
+    state = hass.states.get(entity_id)
+    assert state.attributes["direction"] == "counter_clockwise"
+    assert state.attributes["steps"] == 2
 
 
 @pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])

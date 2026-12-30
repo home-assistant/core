@@ -238,6 +238,16 @@ class MatterRotaryEventEntity(MatterEventEntityBase):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the entity."""
         super().__init__(*args, **kwargs)
+        # the count of presses (detents) of the current multi-press sequence
+        # already reported, per endpoint
+        self._reported_counts: dict[int, int] = {}
+        self._last_event_number: int | None = None
+
+    @override
+    @callback
+    def _update_from_device(self) -> None:
+        """Call when Node attribute(s) changed."""
+        # the endpoints of a node can change during the lifetime of the entity
         self._directions: dict[int, str] = {
             self._endpoint.endpoint_id: DIRECTION_CLOCKWISE
         }
@@ -256,15 +266,6 @@ class MatterRotaryEventEntity(MatterEventEntityBase):
         down = [ep for ep in same_layer if SWITCH_DOWN_TAG.on_endpoint(ep)]
         if up == [self._endpoint] and len(down) == 1:
             self._directions[down[0].endpoint_id] = DIRECTION_COUNTER_CLOCKWISE
-        else:
-            LOGGER.debug(
-                "No unambiguous counter-clockwise endpoint for rotary endpoint %s",
-                self._endpoint.endpoint_id,
-            )
-        # the count of presses (detents) of the current multi-press sequence
-        # already reported, per endpoint
-        self._reported_counts: dict[int, int] = {}
-        self._last_event_number: int | None = None
 
     @property
     @override
