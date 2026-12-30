@@ -45,6 +45,8 @@ COLOR_MODE_MAP = {
     _CC_COLOR_MODE.kColorTemperatureMireds: ColorMode.COLOR_TEMP,
 }
 
+EFFECT_MUSIC_SYNC = "music_sync"
+
 _AQARA_EFFECT_LABEL = (
     custom_clusters.AqaraLightingCluster.Enums.BuiltInEffectLabelIDEnum
 )
@@ -194,6 +196,7 @@ class MatterLight(MatterEntity, LightEntity):
     _supports_color = False
     _supports_color_temperature = False
     _supports_aqara_effects = False
+    _supports_aqara_music_sync = False
     _transitions_disabled = False
     _platform_translation_key = "light"
     _attr_min_color_temp_kelvin = DEFAULT_MIN_KELVIN
@@ -276,8 +279,28 @@ class MatterLight(MatterEntity, LightEntity):
             )
         )
 
+    def _is_aqara_music_sync_enabled(self) -> bool:
+        """Return whether Aqara music sync is currently enabled."""
+        return self._supports_aqara_music_sync and bool(
+            self.get_matter_attribute_value(
+                custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync
+            )
+        )
+
+    async def _set_aqara_music_sync(self, enabled: bool) -> None:
+        """Enable or disable Aqara music sync."""
+        await self.write_attribute(
+            value=enabled,
+            matter_attribute=(
+                custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync
+            ),
+        )
+
     async def _set_aqara_effect(self, effect: str) -> None:
         """Set Aqara lighting effect."""
+        if effect == EFFECT_MUSIC_SYNC and self._supports_aqara_music_sync:
+            await self._set_aqara_music_sync(True)
+            return
         if (effect_id := self._aqara_effect_name_to_id.get(effect)) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -419,6 +442,9 @@ class MatterLight(MatterEntity, LightEntity):
         if self._transitions_disabled:
             transition = 0
 
+        if effect == EFFECT_OFF and self._is_aqara_music_sync_enabled():
+            await self._set_aqara_music_sync(False)
+
         if effect not in (None, EFFECT_OFF) and self._supports_aqara_effects:
             await self._set_aqara_effect(effect)
         elif self.supported_color_modes is not None:
@@ -514,7 +540,16 @@ class MatterLight(MatterEntity, LightEntity):
                 self._attr_supported_features |= LightEntityFeature.TRANSITION
 
             if self._entity_info.endpoint.has_attribute(
-                None, custom_clusters.AqaraLightingCluster.Attributes.CurrentEffectID
+                None, custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync
+            ):
+                self._supports_aqara_music_sync = True
+
+            if (
+                self._supports_aqara_music_sync
+                or self._entity_info.endpoint.has_attribute(
+                    None,
+                    custom_clusters.AqaraLightingCluster.Attributes.CurrentEffectID,
+                )
             ):
                 self._supports_aqara_effects = True
                 self._attr_supported_features |= LightEntityFeature.EFFECT
@@ -569,12 +604,17 @@ class MatterLight(MatterEntity, LightEntity):
         """Update Aqara lighting effects."""
         effects_by_id: dict[int, str] = {}
         effect_name_to_id: dict[str, int] = {}
+        reserved_names = (
+            {EFFECT_OFF, EFFECT_MUSIC_SYNC}
+            if self._supports_aqara_music_sync
+            else {EFFECT_OFF}
+        )
 
         def _register_effect(effect_id: int, name: str) -> None:
             if effect_id in effects_by_id:
                 return
             exposed_name = name
-            if exposed_name in effect_name_to_id or exposed_name == EFFECT_OFF:
+            if exposed_name in effect_name_to_id or exposed_name in reserved_names:
                 exposed_name = f"{name} ({effect_id})"
                 suffix = 2
                 while exposed_name in effect_name_to_id:
@@ -614,7 +654,15 @@ class MatterLight(MatterEntity, LightEntity):
                 if user_effect.effectName:
                     _register_effect(user_effect.effectID, user_effect.effectName)
         self._aqara_effect_name_to_id = effect_name_to_id
-        self._attr_effect_list = list(effect_name_to_id)
+        sorted_effects = sorted(effect_name_to_id, key=str.casefold)
+        self._attr_effect_list = (
+            [EFFECT_MUSIC_SYNC, *sorted_effects]
+            if self._supports_aqara_music_sync
+            else sorted_effects
+        )
+        if self._is_aqara_music_sync_enabled():
+            self._attr_effect = EFFECT_MUSIC_SYNC
+            return
         effect_id = self.get_matter_attribute_value(
             custom_clusters.AqaraLightingCluster.Attributes.CurrentEffectID
         )
@@ -669,6 +717,7 @@ DISCOVERY_SCHEMAS = [
             clusters.ColorControl.Attributes.ColorTemperatureMireds,
             custom_clusters.AqaraLightingCluster.Attributes.BuiltInEffects,
             custom_clusters.AqaraLightingCluster.Attributes.CurrentEffectID,
+            custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
             custom_clusters.AqaraLightingCluster.Attributes.UserDefinedEffects,
         ),
         device_type=(

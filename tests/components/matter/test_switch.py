@@ -781,44 +781,6 @@ async def test_window_covering_reverse_motor_direction_accepted(
     assert matter_client.write_attribute.call_count == 1
 
 
-@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
-async def test_aqara_led_strip_t2(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test switch entities on Aqara LED Strip T2."""
-    state = hass.states.get("switch.aqara_led_strip_t2_music_sync")
-    assert state
-    assert state.state == "on"
-
-    await hass.services.async_call(
-        "switch",
-        "turn_off",
-        {
-            "entity_id": "switch.aqara_led_strip_t2_music_sync",
-        },
-        blocking=True,
-    )
-
-    assert matter_client.write_attribute.call_count == 1
-    assert matter_client.write_attribute.call_args == call(
-        node_id=matter_node.node_id,
-        attribute_path=create_attribute_path_from_attribute(
-            endpoint_id=1,
-            attribute=custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
-        ),
-        value=False,
-    )
-
-    set_node_attribute(matter_node, 1, 291503119, 19, False)
-    await trigger_subscription_callback(hass, matter_client)
-
-    state = hass.states.get("switch.aqara_led_strip_t2_music_sync")
-    assert state
-    assert state.state == "off"
-
-
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_discharging_switch_not_discovered_without_v2x(
     hass: HomeAssistant,
