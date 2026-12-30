@@ -4,6 +4,7 @@ from typing import override
 
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -52,7 +53,12 @@ class GetSystemStatusTool(Tool):
             # the ones of the system status subscription
             cpu_percent = psutil.cpu_percent(interval=_CPU_INTERVAL)
             memory = psutil.virtual_memory()
-            disk = psutil.disk_usage(hass.config.config_dir)
+            try:
+                disk = psutil.disk_usage(hass.config.config_dir)
+            except OSError as err:
+                raise HomeAssistantError(
+                    "The disk that holds the configuration could not be read."
+                ) from err
             return {
                 "cpu_percent": round(cpu_percent),
                 "memory_total_mb": round(memory.total / 1024**2, 1),
