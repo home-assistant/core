@@ -7,6 +7,7 @@ from homeassistant.helpers.typing import ConfigType
 from . import websocket_api
 from .connection import ModbusDeviceInUseError, async_get_temporary_unit, async_get_unit
 from .const import DATA_MODBUS_HUBS, DOMAIN
+from .llm_api import async_register_llm_api
 from .modbus import ModbusHub, async_modbus_setup
 from .schemas import CONFIG_SCHEMA
 from .services import async_setup_services
@@ -48,6 +49,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Modbus component."""
     async_setup_services(hass)
     websocket_api.async_setup(hass)
+    async_register_llm_api(hass)
 
     if DOMAIN not in config:
         return True

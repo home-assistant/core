@@ -1,21 +1,23 @@
-"""LLM tools for the Modbus integration."""
+"""LLM API of the Modbus integration."""
 
 from typing import override
 
-from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import (
-    LLM_API_HOME_ASSISTANT,
     LLMContext,
+    StaticAPI,
     Tool,
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_register_api,
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .connection import ModbusEndpoint, async_get_connection_info
 from .const import DATA_MODBUS_HUBS, DOMAIN
+
+API_PROMPT = "Tools to inspect the Modbus connections."
 
 
 def _connection(
@@ -89,11 +91,16 @@ class ListConnectionsTool(Tool):
 
 
 @callback
-def async_get_tools(
-    hass: HomeAssistant, llm_context: LLMContext, api_id: str
-) -> LLMTools | None:
-    """Return the Modbus LLM tools for the Home Assistant API."""
-    if api_id != LLM_API_HOME_ASSISTANT:
-        return None
-
-    return LLMTools(tools=[ListConnectionsTool()])
+def async_register_llm_api(hass: HomeAssistant) -> None:
+    """Register the Modbus LLM API."""
+    async_register_api(
+        hass,
+        StaticAPI(
+            hass=hass,
+            id=DOMAIN,
+            name="Modbus",
+            requires_admin=True,
+            api_prompt=API_PROMPT,
+            tools=[ListConnectionsTool()],
+        ),
+    )
