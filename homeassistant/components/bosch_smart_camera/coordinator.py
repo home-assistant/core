@@ -600,6 +600,7 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
             update_interval=WIFI_SCAN_INTERVAL,
         )
         self._cameras = cameras
+        self._unreachable: set[str] = set()
 
     @override
     async def _async_update_data(self) -> dict[str, int | None]:
@@ -624,8 +625,20 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
                 ) from err
             except BoschCameraConnectionError, BoschCameraInvalidResponseError:
                 # One failing camera must not hide the others; it stays unavailable.
-                _LOGGER.debug("Wi-Fi info of camera %s unavailable", camera_id)
+                if camera_id not in self._unreachable:
+                    self._unreachable.add(camera_id)
+                    _LOGGER.info(
+                        "The Wi-Fi signal of %s is unreachable",
+                        self._cameras.data[camera_id].title,
+                    )
+                _LOGGER.debug("Unable to read the Wi-Fi info", exc_info=True)
                 continue
+            if camera_id in self._unreachable:
+                self._unreachable.discard(camera_id)
+                _LOGGER.info(
+                    "The Wi-Fi signal of %s is reachable again",
+                    self._cameras.data[camera_id].title,
+                )
             data[camera_id] = info.signal_strength
         return data
 

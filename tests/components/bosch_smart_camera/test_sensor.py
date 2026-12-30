@@ -111,6 +111,33 @@ async def test_update_failure_makes_sensor_unavailable(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_unreachable_and_recovery_logged_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_get_wifi_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an unreachable Wi-Fi signal is logged once, and again on recovery."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_get_wifi_info.side_effect = BoschCameraConnectionError
+    for _ in range(3):
+        freezer.tick(WIFI_SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert caplog.text.count("Wi-Fi signal of") == 1
+    assert "is unreachable" in caplog.text
+
+    mock_get_wifi_info.side_effect = None
+    for _ in range(2):
+        freezer.tick(WIFI_SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert caplog.text.count("is reachable again") == 1
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_first_refresh_failure_keeps_setup_alive(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
