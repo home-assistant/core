@@ -100,6 +100,9 @@
     "invalid_media_type": {
       "message": "Media type {media_type} is not supported. Use `SONG` or `ALBUM`."
     },
+    "invalid_season_id": {
+      "message": "Season ID {media_id} is not valid. Use the ID of the TV show and the season number, for example `4/1`."
+    },
     "invalid_seek_position": {
       "message": "Seek position {position} is out of range."
     },
@@ -129,6 +132,9 @@
     },
     "no_albums": {
       "message": "Artist {artist_name} has no albums in the Kodi music library."
+    },
+    "no_episodes": {
+      "message": "{name} has no episodes to play for media ID {media_id}."
     },
     "notify_failed": {
       "message": "Unable to send the notification to Kodi. Is Kodi online?"

@@ -16,7 +16,8 @@ from homeassistant.components.media_player import (
 PLAYABLE_MEDIA_TYPES = [
     MediaType.ALBUM,
     MediaType.ARTIST,
-    MediaType.TRACK,
+    MediaType.SEASON,
+    MediaType.TVSHOW,
 ]
 
 CONTAINER_TYPES_SPECIFIC_MEDIA_CLASS = {
@@ -130,12 +131,12 @@ async def item_payload(item, get_thumbnail_url=None):
     elif "seasonid" in item:
         media_content_type = MediaType.SEASON
         media_content_id = f"{item['tvshowid']}/{item['season']}"
-        can_play = False
+        can_play = True
         can_expand = True
     elif "tvshowid" in item:
         media_content_type = MediaType.TVSHOW
         media_content_id = f"{item['tvshowid']}"
-        can_play = False
+        can_play = True
         can_expand = True
     elif "channelid" in item:
         media_content_type = MediaType.CHANNEL

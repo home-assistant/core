@@ -1,5 +1,6 @@
 """Support for interfacing with the XBMC/Kodi JSON-RPC API."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 import logging
@@ -82,9 +83,8 @@ def _media_id(media_id: str | int) -> int:
 MAP_KODI_MEDIA_TYPES: dict[MediaType | str, str] = {
     MediaType.MOVIE: "movieid",
     MediaType.EPISODE: "episodeid",
-    MediaType.SEASON: "seasonid",
-    MediaType.TVSHOW: "tvshowid",
 }
+VIDEO_PLAYLIST = 1
 
 
 async def async_setup_entry(
@@ -181,6 +181,8 @@ class KodiEntity(MediaPlayerEntity):
         self._media_position = None
         # Asks a running refresh to read Kodi once more
         self._refresh_requested = False
+        # Actions run in parallel, and two of them must not mix their items
+        self._playlist_lock = asyncio.Lock()
 
     @property
     @override
@@ -692,22 +694,66 @@ class KodiEntity(MediaPlayerEntity):
             MediaType.TRACK,
         ]:
             library_id = _media_id(media_id)
-            await self.async_clear_playlist()
-            await self.async_add_to_playlist(media_type_lower, library_id)
-            await self._kodi.play_playlist(0)
-        elif media_type_lower in [
-            MediaType.MOVIE,
-            MediaType.EPISODE,
-            MediaType.SEASON,
-            MediaType.TVSHOW,
-        ]:
+            async with self._playlist_lock:
+                await self.async_clear_playlist()
+                await self.async_add_to_playlist(media_type_lower, library_id)
+                await self._kodi.play_playlist(0)
+        elif media_type_lower in [MediaType.MOVIE, MediaType.EPISODE]:
             await self._kodi.play_item(
                 {MAP_KODI_MEDIA_TYPES[media_type_lower]: _media_id(media_id)}
             )
+        elif media_type_lower in [MediaType.SEASON, MediaType.TVSHOW]:
+            await self._async_play_episodes(media_type_lower, media_id)
         else:
             media_id = async_process_play_media_url(self.hass, media_id)
 
             await self._kodi.play_file(media_id)
+
+    async def _async_play_episodes(self, media_type: str, media_id: str) -> None:
+        """Play the episodes of a TV show or a season from the video playlist."""
+        season: int | None = None
+        if media_type == MediaType.TVSHOW:
+            tv_show_id = _media_id(media_id)
+        elif "/" in media_id:
+            tv_show_text, season_text = media_id.split("/", 1)
+            if not (tv_show_text.isdecimal() and season_text.isdecimal()):
+                raise _validation_error("invalid_season_id", media_id=media_id)
+            tv_show_id = int(tv_show_text)
+            season = int(season_text)
+        else:
+            details = await self._kodi.get_season_details(
+                _media_id(media_id), ["tvshowid", "season"]
+            )
+            tv_show_id = details["seasondetails"]["tvshowid"]
+            season = details["seasondetails"]["season"]
+
+        episodes: list[dict[str, Any]] = []
+        # pykodi leaves out an ID of 0, and Kodi would return every episode
+        if tv_show_id > 0:
+            result = await self._kodi.get_episodes(
+                tv_show_id, season, ["season", "episode"]
+            )
+            episodes = sorted(
+                (
+                    episode
+                    for episode in result.get("episodes", [])
+                    # A TV show plays without its specials (season 0)
+                    if season is not None or episode["season"] > 0
+                ),
+                key=lambda episode: (episode["season"], episode["episode"]),
+            )
+        if not episodes:
+            raise _validation_error(
+                "no_episodes", name=self.device_name, media_id=media_id
+            )
+
+        async with self._playlist_lock:
+            await self._kodi.clear_playlist(VIDEO_PLAYLIST)
+            await self._kodi.add_to_playlist(
+                VIDEO_PLAYLIST,
+                [{"episodeid": episode["episodeid"]} for episode in episodes],
+            )
+            await self._kodi.play_playlist(VIDEO_PLAYLIST)
 
     @cmd
     @override

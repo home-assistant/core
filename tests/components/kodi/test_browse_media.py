@@ -697,6 +697,49 @@ async def test_kodi_error_keeps_the_credentials_out_of_the_log(
     assert "dXNlcjpwYXNz" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("media_type", "media_id", "can_play", "children"),
+    [
+        pytest.param(MediaType.TVSHOW, "", False, [("4", True)], id="tv_shows"),
+        pytest.param(MediaType.TVSHOW, "4", True, [("4/1", True)], id="tv_show"),
+        pytest.param(MediaType.SEASON, "4/1", True, [("11", True)], id="season"),
+    ],
+)
+@pytest.mark.usefixtures("mock_connection")
+async def test_tv_shows_and_seasons_can_be_played(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    media_type: str,
+    media_id: str,
+    can_play: bool,
+    children: list[tuple[str, bool]],
+) -> None:
+    """Test a TV show and a season can be played, but not the list of TV shows."""
+    show = {"tvshowid": 4, "label": "Example Show", "art": {}}
+    season = {
+        "seasonid": 25,
+        "tvshowid": 4,
+        "season": 1,
+        "label": "Season 1",
+        "art": {},
+    }
+    mock_kodi.get_tv_shows.return_value = {"tvshows": [show]}
+    mock_kodi.get_tv_show_details.return_value = {"tvshowdetails": show}
+    mock_kodi.get_seasons.return_value = {"seasons": [season]}
+    mock_kodi.get_episodes.return_value = {
+        "episodes": [{"episodeid": 11, "label": "1x01. Pilot", "art": {}}]
+    }
+    await setup_integration(hass, mock_config_entry)
+
+    result = await browse_media(hass, media_type, media_id)
+
+    assert result["can_play"] is can_play
+    assert [
+        (child["media_content_id"], child["can_play"]) for child in result["children"]
+    ] == children
+
+
 INVALID_MEDIA = [
     *(
         pytest.param(media_type, media_id, id=f"{media_type}_{name}")
