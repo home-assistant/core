@@ -34,6 +34,7 @@ TEST_MULTIPART_ATTACHMENT_HEADER = (
 TEST_MESSAGE_HEADERS3 = b""
 
 TEST_MESSAGE = TEST_MESSAGE_HEADERS1 + DATE_HEADER1 + TEST_MESSAGE_HEADERS2
+TEST_OTHER_MESSAGE = TEST_MESSAGE.replace(b"Message-ID: <", b"Message-ID: <other-")
 
 TEST_MESSAGE_MULTIPART = (
     TEST_MESSAGE_HEADERS1 + DATE_HEADER1 + TEST_MESSAGE_HEADERS2 + TEST_MULTIPART_HEADER
@@ -216,6 +217,21 @@ TEST_FETCH_RESPONSE_TEXT_PLAIN = (
         + str(len(TEST_MESSAGE + TEST_CONTENT_TEXT_PLAIN)).encode("utf-8")
         + b"}",
         bytearray(TEST_MESSAGE + TEST_CONTENT_TEXT_PLAIN),
+        b")",
+        b"Fetch completed (0.0001 + 0.000 secs).",
+    ],
+)
+
+# A UID FETCH of a UID that does not exist is not an error
+TEST_FETCH_RESPONSE_NOT_FOUND = ("OK", [b"Fetch completed (0.0001 + 0.000 secs)."])
+
+TEST_FETCH_RESPONSE_OTHER_MESSAGE = (
+    "OK",
+    [
+        b"1 FETCH (BODY[] {"
+        + str(len(TEST_OTHER_MESSAGE + TEST_CONTENT_TEXT_PLAIN)).encode("utf-8")
+        + b"}",
+        bytearray(TEST_OTHER_MESSAGE + TEST_CONTENT_TEXT_PLAIN),
         b")",
         b"Fetch completed (0.0001 + 0.000 secs).",
     ],
