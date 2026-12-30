@@ -48,14 +48,15 @@ class OverkizExecutor:
             [Command(name=command_name, parameters=parameters)]
         )
 
-    async def async_execute_commands(self, commands: list[Command]) -> None:
+    async def async_execute_commands(self, commands: list[Command]) -> str | None:
         """Execute multiple device commands as a single batch execution.
 
         The Overkiz API processes all commands in order within a single action group,
-        which is required when commands depend on each other.
+        which is required when commands depend on each other. Returns the id of the
+        execution, None when there was nothing to execute.
         """
         if not commands:
-            return
+            return None
 
         actions = [Action(device_url=self.device.device_url, commands=commands)]
 
@@ -74,6 +75,7 @@ class OverkizExecutor:
             raise HomeAssistantError("Failed to connect") from exception
 
         self.coordinator.async_execution_started(exec_id, actions)
+        return exec_id
 
     async def async_cancel_command(
         self, commands_to_cancel: list[OverkizCommand]
