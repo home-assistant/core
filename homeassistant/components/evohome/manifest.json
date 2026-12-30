@@ -1,6 +1,6 @@
 {
   "domain": "evohome",
-  "name": "Honeywell Total Connect Comfort (Europe)",
+  "name": "Honeywell Evohome/TCC (International)",
   "categories": ["climate.thermostats_heating"],
   "codeowners": ["@zxdavb"],
   "config_flow": true,

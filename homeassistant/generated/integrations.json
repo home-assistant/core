@@ -6548,7 +6548,7 @@
           "connectivity": [
             "cloud"
           ],
-          "name": "Honeywell Total Connect Comfort (Europe)"
+          "name": "Honeywell Evohome/TCC (International)"
         },
         "honeywell": {
           "integration_type": "hub",
