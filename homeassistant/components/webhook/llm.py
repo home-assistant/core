@@ -25,7 +25,8 @@ class ListWebhooksTool(Tool):
     description = (
         "List the webhooks of Home Assistant, sorted by integration and name. A "
         "webhook is an address that a device or service can call without a "
-        "login: the secret ID in the address is its only protection. Use this "
+        "Home Assistant login. The caller needs the secret ID in the address, "
+        "and an integration can ask for more, such as a signature. Use this "
         "to check what can reach Home Assistant without a login. 'domain' is "
         "the integration that made the webhook, which is 'automation' for a "
         "webhook trigger. A webhook with local_only only accepts calls from "
