@@ -57,14 +57,15 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
                 data_schema=data_schema,
             )
 
-        # A disabled entry does not migrate, so it can still have the IP
-        # address as unique ID.
-        self._async_abort_entries_match({CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]})
-
         mill_data_connection = MillLocal(
             user_input[CONF_IP_ADDRESS],
             websession=async_get_clientsession(self.hass),
         )
+
+        # A disabled entry does not migrate, so it can still have the IP
+        # address as unique ID.
+        await self.async_set_unique_id(mill_data_connection.device_ip)
+        self._abort_if_unique_id_configured()
 
         if not (status := await mill_data_connection.connect()):
             return self.async_show_form(
