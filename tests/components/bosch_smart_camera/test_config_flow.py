@@ -1,6 +1,7 @@
 """Test the Bosch Smart Camera config flow."""
 
 import base64
+from copy import deepcopy
 from http import HTTPStatus
 import json
 from unittest.mock import AsyncMock
@@ -308,6 +309,7 @@ async def test_reauth_api_errors(
 ) -> None:
     """Test reauthentication aborts and keeps the token when the API check fails."""
     mock_config_entry.add_to_hass(hass)
+    token_before = deepcopy(dict(mock_config_entry.data["token"]))
     result = await mock_config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.EXTERNAL_STEP
@@ -333,7 +335,7 @@ async def test_reauth_api_errors(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
-    assert mock_config_entry.data["token"]["access_token"] == "fake-access-token"
+    assert mock_config_entry.data["token"] == token_before
 
 
 async def test_camera_list_failure_is_logged(
