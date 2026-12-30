@@ -2061,6 +2061,36 @@ async def test_local_unit_added_while_running(
     assert hass.states.get(entity_ids[5]).state == "14.38"
 
 
+async def test_local_unit_sensors_follow_reordered_units(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test each unit keeps its own readings when the gateway lists units in a new order."""
+    await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_ids = [
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{SITE_ID}-{unit_id}-energy_remaining"
+        )
+        for unit_id in LOCAL_UNIT_IDS
+    ]
+    expected = ["10.54", "11.83", "11.27"]
+    assert [hass.states.get(entity_id).state for entity_id in entity_ids] == expected
+
+    components = deepcopy(POWERWALL_COMPONENTS)
+    for kind in ("bms", "hvp"):
+        rows = components["components"][kind]
+        rows[1], rows[2] = rows[2], rows[1]
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+    freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [hass.states.get(entity_id).state for entity_id in entity_ids] == expected
+
+
 async def test_local_unit_kept_without_capacity(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
