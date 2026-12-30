@@ -601,12 +601,24 @@ def test_number_selector_schema_default_mode() -> None:
     }
     assert selector.selector({"number": {}}).config == {
         "mode": "box",
-        "step": 1.0,
+        "step": "any",
     }
     assert selector.selector({"number": {"min": "10"}}).config == {
         "mode": "box",
         "min": 10.0,
-        "step": 1.0,
+        "step": "any",
+    }
+    assert selector.selector(
+        {"number": {"min": 10, "max": 50, "mode": "box"}}
+    ).config == {
+        "mode": "box",
+        "min": 10.0,
+        "max": 50.0,
+        "step": "any",
+    }
+    assert selector.selector({"number": {"mode": "box", "step": 0.5}}).config == {
+        "mode": "box",
+        "step": 0.5,
     }
 
 

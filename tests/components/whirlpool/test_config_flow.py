@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import aiohttp
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from whirlpool.auth import AccountLockedError
 from whirlpool.backendselector import Brand, Region
 
@@ -45,6 +45,17 @@ def assert_successful_user_flow(
     }
     assert result["result"].unique_id == CONFIG_INPUT[CONF_USERNAME]
     assert len(mock_whirlpool_setup_entry.mock_calls) == 1
+
+
+def assert_user_form_keeps_input(
+    result: ConfigFlowResult, region: str, brand: str
+) -> None:
+    """Assert that the user form suggests the submitted values, except the password."""
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_USERNAME) == "test-username"
+    assert get_schema_suggested_value(schema, CONF_PASSWORD) is None
+    assert get_schema_suggested_value(schema, CONF_REGION) == region
+    assert get_schema_suggested_value(schema, CONF_BRAND) == brand
 
 
 def assert_successful_reauth_flow(
@@ -117,6 +128,7 @@ async def test_user_flow_invalid_auth(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_auth"}
+    assert_user_form_keeps_input(result, region[0], brand[0])
 
     mock_auth_api.return_value.is_access_token_valid.return_value = True
     result = await hass.config_entries.flow.async_configure(
@@ -159,6 +171,7 @@ async def test_user_flow_auth_error(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": expected_error}
+    assert_user_form_keeps_input(result, region[0], brand[0])
 
     # Test that it succeeds after the error is cleared
     mock_auth_api.return_value.do_auth.side_effect = None
@@ -187,6 +200,7 @@ async def test_user_flow_connect_error(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "cannot_connect"}
+    assert_user_form_keeps_input(result, region[0], brand[0])
 
     # Test that it succeeds if the connection is successful
     mock_appliances_manager_api.return_value.connect.return_value = True
@@ -267,6 +281,7 @@ async def test_no_appliances_flow(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "no_appliances"}
+    assert_user_form_keeps_input(result, region[0], brand[0])
 
     # Test that it succeeds if appliances are found
     setattr(
@@ -389,6 +404,9 @@ async def test_reauth_flow_invalid_auth(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_auth"}
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_BRAND) == brand[0]
+    assert get_schema_suggested_value(schema, CONF_PASSWORD) is None
 
     # Test that it succeeds if the credentials are valid
     mock_auth_api.return_value.is_access_token_valid.return_value = True
@@ -438,6 +456,9 @@ async def test_reauth_flow_auth_error(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": expected_error}
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_BRAND) == brand[0]
+    assert get_schema_suggested_value(schema, CONF_PASSWORD) is None
 
     # Test that it succeeds if the exception is cleared
     mock_auth_api.return_value.do_auth.side_effect = None

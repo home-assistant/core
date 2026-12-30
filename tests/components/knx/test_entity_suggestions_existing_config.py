@@ -13,6 +13,7 @@ from homeassistant.components.knx.storage.entity_suggestions.existing_config imp
     _disambiguate_names,
     _matched_group_addresses,
     _source_addresses,
+    _validates,
 )
 from homeassistant.components.knx.storage.entity_suggestions.ga_mapping import (
     ChannelMapping,
@@ -23,6 +24,7 @@ from homeassistant.components.knx.storage.entity_suggestions.ga_mapping import (
     derive_channel_mappings,
 )
 from homeassistant.const import Platform
+from homeassistant.helpers import entity_registry as er
 
 from . import KnxEntityGenerator, KnxSuggestionGetter
 from .conftest import KNXTestKit
@@ -460,6 +462,40 @@ async def test_suggestions_for_other_channels(
     ]
 
 
+@pytest.mark.parametrize(
+    ("device_class", "registry"),
+    [
+        pytest.param("shutter", {"device_class": "shutter"}, id="set_by_user"),
+        pytest.param(None, {}, id="not_set"),
+        pytest.param("outlet", {}, id="not_of_the_platform"),
+    ],
+)
+@pytest.mark.usefixtures("load_project")
+async def test_device_class_of_template_entity_is_suggested(
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+    entity_registry: er.EntityRegistry,
+    device_class: str | None,
+    registry: dict[str, str],
+) -> None:
+    """Test the device class the user gave an entity is offered for channels like it."""
+    await knx.setup_integration()
+    entity = await create_ui_entity(Platform.COVER, COVER_CONFIG)
+    await knx.assert_read("1/0/4", (0,))
+    entity_registry.async_update_entity(entity.entity_id, device_class=device_class)
+
+    result = await get_entity_suggestions()
+    assert {
+        suggestion["id"]: suggestion["suggestions"]["cover"]["registry"]
+        for suggestion in result["suggestions"]
+    } == {
+        "cfg_1.0.1_CH-2": registry,
+        "cfg_1.0.2_CH-1": registry,
+        "cfg_1.0.2_CH-2": registry,
+    }
+
+
 @pytest.mark.usefixtures("load_project")
 @pytest.mark.parametrize(
     "ga_switch",
@@ -738,6 +774,65 @@ def test_lone_match_in_other_folder_is_not_used() -> None:
     assert mappings[0].unmatched == ["brightness"]
 
 
+def test_address_of_the_source_channel_is_not_kept() -> None:
+    """Test an address linked to the source channel is never device global.
+
+    A state address linked to a write-only object of the source channel by
+    mistake has no object to map from - it must not be kept for other channels.
+    """
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1", function_text="Switch"),
+            # the state address is linked to the absolute value object
+            _dim_object(2, "CH-1", "6/0/2"),
+            _dim_object(11, "CH-2", "6/1/1", function_text="Switch"),
+            _dim_object(12, "CH-2", "6/1/2"),
+        ],
+        [],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [
+            SourceAddress("switch", "6/0/1", "write"),
+            SourceAddress("brightness_state", "6/0/2", "state"),
+        ],
+    )
+    assert len(mappings) == 1
+    assert mappings[0].addresses == {"switch": MappedAddress("6/1/1")}
+    assert mappings[0].unmatched == ["brightness_state"]
+
+
+def test_address_received_by_both_channels_is_kept() -> None:
+    """Test a state address the target channel links as well is kept.
+
+    The ETS configuration is the same for both channels, so it is copied -
+    like a shared `write` address mapping to itself.
+    """
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1", function_text="Switch"),
+            _com_object(
+                2, "1.0.30", "Dim absolute", ["6/9/1"], channel="CH-1", write=True
+            ),
+            _dim_object(11, "CH-2", "6/1/1", function_text="Switch"),
+            _com_object(
+                12, "1.0.30", "Dim absolute", ["6/9/1"], channel="CH-2", write=True
+            ),
+        ],
+        [],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [
+            SourceAddress("switch", "6/0/1", "write"),
+            SourceAddress("brightness_state", "6/9/1", "state"),
+        ],
+    )
+    assert len(mappings) == 1
+    assert mappings[0].addresses == {"switch": MappedAddress("6/1/1")}
+    assert mappings[0].unmatched == []
+
+
 def test_lone_match_without_folder_is_used() -> None:
     """Test folders only rule a match out if both objects are in one."""
     project = _folder_project(
@@ -944,6 +1039,39 @@ def test_apply() -> None:
     }
     # the configuration the mapping is applied to stays as it is
     assert config["ga_switch"]["write"] == "1/2/3"
+
+
+def test_apply_cover_without_state_addresses() -> None:
+    """Test a cover whose state addresses are cleared is still suggested."""
+    config = {
+        "ga_up_down": {"write": "2/0/1", "passive": []},
+        "ga_position_set": {"write": "2/0/2", "passive": []},
+        # linked to write-only objects of the template channel by mistake
+        "ga_position_state": {"state": "2/0/2", "passive": []},
+        "ga_angle": {"write": "2/0/3", "state": "2/0/3", "passive": []},
+        "travelling_time_up": 25,
+        "travelling_time_down": 25,
+    }
+    mapping = ChannelMapping(
+        target=ChannelRef("1.0.1", "CH-2"),
+        device_name="Device",
+        channel_name="Output",
+        addresses={
+            "ga_up_down.write": MappedAddress("2/1/1"),
+            "ga_position_set.write": MappedAddress("2/1/2"),
+            "ga_angle.write": MappedAddress("2/1/3"),
+        },
+        unmatched=["ga_position_state.state", "ga_angle.state"],
+    )
+    result = _apply(config, mapping)
+    assert result == {
+        "ga_up_down": {"write": "2/1/1", "passive": []},
+        "ga_position_set": {"write": "2/1/2", "passive": []},
+        "ga_angle": {"write": "2/1/3", "state": None, "passive": []},
+        "travelling_time_up": 25,
+        "travelling_time_down": 25,
+    }
+    assert _validates(Platform.COVER, result)
 
 
 def test_matched_group_addresses() -> None:

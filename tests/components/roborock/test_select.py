@@ -303,6 +303,16 @@ async def test_dust_collection_mode_none(
     assert select_entity.state == expected_state
 
 
+async def test_dust_collection_mode_options(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+) -> None:
+    """Test that the dust collection mode only offers the modes the app offers."""
+    select_entity = hass.states.get("select.roborock_s7_maxv_dock_empty_mode")
+    assert select_entity
+    assert select_entity.attributes["options"] == ["smart", "light", "balanced", "max"]
+
+
 @pytest.fixture
 def q7_device(fake_devices: list[FakeDevice]) -> FakeDevice:
     """Get the fake Q7 vacuum device."""

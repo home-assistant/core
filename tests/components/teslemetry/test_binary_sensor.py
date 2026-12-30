@@ -195,6 +195,77 @@ async def test_driver_seat_belt_warning(
     )
 
 
+CHARGING_ENTITY_ID = "binary_sensor.test_charging"
+
+
+@pytest.mark.usefixtures("mock_legacy")
+@pytest.mark.parametrize(
+    ("charging_state", "expected_state"),
+    [
+        pytest.param("Charging", STATE_ON, id="charging"),
+        pytest.param("Starting", STATE_OFF, id="starting"),
+        pytest.param("Stopped", STATE_OFF, id="stopped"),
+        pytest.param("Complete", STATE_OFF, id="complete"),
+        pytest.param("Disconnected", STATE_OFF, id="disconnected"),
+        pytest.param("NoPower", STATE_OFF, id="no_power"),
+        pytest.param("Calibrating", STATE_UNKNOWN, id="unrecognized"),
+        pytest.param(None, STATE_UNAVAILABLE, id="missing"),
+    ],
+)
+async def test_battery_charging_polling(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    charging_state: str | None,
+    expected_state: str,
+) -> None:
+    """Tests that the polled charging state sets the charging binary sensor."""
+
+    vehicle_data = deepcopy(VEHICLE_DATA_ALT)
+    vehicle_data["response"]["charge_state"]["charging_state"] = charging_state
+    mock_vehicle_data.return_value = vehicle_data
+
+    await setup_platform(hass, [Platform.BINARY_SENSOR])
+
+    assert hass.states.get(CHARGING_ENTITY_ID).state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("charge_state", "expected_state"),
+    [
+        pytest.param("DetailedChargeStateCharging", STATE_ON, id="charging"),
+        pytest.param("DetailedChargeStateStarting", STATE_OFF, id="starting"),
+        pytest.param("DetailedChargeStateStopped", STATE_OFF, id="stopped"),
+        pytest.param("DetailedChargeStateComplete", STATE_OFF, id="complete"),
+        pytest.param("DetailedChargeStateDisconnected", STATE_OFF, id="disconnected"),
+        pytest.param("DetailedChargeStateNoPower", STATE_OFF, id="no_power"),
+        pytest.param("DetailedChargeStateUnknown", STATE_UNKNOWN, id="unknown"),
+        pytest.param(None, STATE_UNKNOWN, id="missing"),
+    ],
+)
+async def test_battery_charging_streaming(
+    hass: HomeAssistant,
+    mock_add_listener: AsyncMock,
+    charge_state: str | None,
+    expected_state: str,
+) -> None:
+    """Tests that the streamed charge state sets the charging binary sensor."""
+
+    await setup_platform(hass, [Platform.BINARY_SENSOR])
+
+    # Start from charging, since the sensor is already unknown before any message
+    for value in ("DetailedChargeStateCharging", charge_state):
+        mock_add_listener.send(
+            {
+                "vin": VEHICLE_DATA_ALT["response"]["vin"],
+                "data": {Signal.DETAILED_CHARGE_STATE: value},
+                "createdAt": "2024-10-04T10:45:17.537Z",
+            }
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get(CHARGING_ENTITY_ID).state == expected_state
+
+
 @pytest.mark.parametrize("restored_state", [STATE_UNKNOWN, STATE_UNAVAILABLE])
 @pytest.mark.parametrize(
     "entity_id",

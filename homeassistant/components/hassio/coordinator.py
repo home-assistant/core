@@ -35,7 +35,6 @@ from aiohasupervisor.models import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_NAME, ATTR_STATE
 from homeassistant.core import (
     CALLBACK_TYPE,
     HomeAssistant,
@@ -64,9 +63,11 @@ from .const import (
     ATTR_ADDONS,
     ATTR_DATA,
     ATTR_HEALTHY,
+    ATTR_NAME,
     ATTR_REPOSITORIES,
     ATTR_SLUG,
     ATTR_STARTUP,
+    ATTR_STATE,
     ATTR_SUPPORTED,
     ATTR_UNHEALTHY_REASONS,
     ATTR_UNSUPPORTED_REASONS,
@@ -112,7 +113,6 @@ from .const import (
     ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST,
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
     ISSUE_KEY_SYSTEM_FREE_SPACE,
-    ISSUE_KEY_SYSTEM_REBOOT_REQUIRED,
     ISSUE_LEARN_MORE_URLS,
     ISSUE_MOUNT_MOUNT_FAILED,
     PLACEHOLDER_KEY_ADDON,
@@ -152,7 +152,6 @@ ISSUE_KEYS_FOR_REPAIRS = {
     ISSUE_KEY_ADDON_BOOT_FAIL,
     ISSUE_MOUNT_MOUNT_FAILED,
     "issue_system_multiple_data_disks",
-    ISSUE_KEY_SYSTEM_REBOOT_REQUIRED,
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
     ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING,
     ISSUE_KEY_ADDON_DETACHED_ADDON_REMOVED,

@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import codecs
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, replace
 import datetime as dt
@@ -13,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from google.genai import Client
 from google.genai.errors import APIError, ClientError
+from google.genai.interactions import Usage as InteractionUsage
 from google.genai.types import (
     AutomaticFunctionCallingConfig,
     Content,
@@ -22,6 +22,7 @@ from google.genai.types import (
     FunctionDeclaration,
     GenerateContentConfig,
     GenerateContentResponse,
+    GenerateContentResponseUsageMetadata,
     GoogleSearch,
     HarmCategory,
     Part,
@@ -32,14 +33,16 @@ from google.genai.types import (
     ThinkingLevel,
     Tool,
     ToolListUnion,
+    UsageMetadata,
 )
 import probatio
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, llm
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import Entity
 
 from .const import (
@@ -57,15 +60,19 @@ from .const import (
     CONF_USE_GOOGLE_SEARCH_TOOL,
     DOMAIN,
     FILE_POLLING_INTERVAL_SECONDS,
+    LIVE_MODEL,
     LOGGER,
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
     RECOMMENDED_MAX_TOKENS,
+    RECOMMENDED_STT_MODEL,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_THINKING_BUDGET,
     RECOMMENDED_THINKING_LEVEL,
     RECOMMENDED_TOP_K,
     RECOMMENDED_TOP_P,
+    RECOMMENDED_TTS_MODEL,
+    SIGNAL_USAGE,
     TIMEOUT_MILLIS,
 )
 
@@ -102,6 +109,14 @@ _GEMINI_TEXT_ALIASES = {
     "gemini-pro-latest",
     "gemini-flash-lite-latest",
 }
+_GEMINI_ELEMENTAL_MODELS = {
+    "helium",
+    "hydrogen",
+    "neon",
+    "carbon",
+    "argon",
+}
+_NON_TEXT_MODEL_TOKENS = {"tts", "image", "live", "transcribe", "embedding"}
 
 
 def _gemini_version(name: str) -> tuple[int, int] | None:
@@ -139,6 +154,42 @@ def supports_voice_library(model: str) -> bool:
     return version is not None and version >= (3, 8)
 
 
+def _gemini_elemental_family(name: str) -> str | None:
+    """Return the elemental family for a Gemini 4+ elemental text model."""
+    if (version := _gemini_version(name)) is not None:
+        if version[0] < 4:
+            return None
+        tokens = name.split("-")[2:]
+    elif name.startswith("gemini-"):
+        tokens = name.split("-")[1:]
+    else:
+        return None
+    if (
+        tokens
+        and tokens[0] in _GEMINI_ELEMENTAL_MODELS
+        and not _NON_TEXT_MODEL_TOKENS.intersection(tokens[1:])
+    ):
+        return tokens[0]
+    return None
+
+
+def _supports_minimal_thinking(name: str) -> bool:
+    """Return whether a thinking-level Gemini model supports minimal thinking."""
+    if "pro" in name or name in _GEMINI_TEXT_ALIASES:
+        return False
+    if (elemental_family := _gemini_elemental_family(name)) is not None:
+        return elemental_family == "helium"
+    version = _gemini_version(name)
+    return version is not None and (
+        version < (3, 6)
+        or (
+            version == (3, 6)
+            and name.startswith("gemini-3.6-flash")
+            and "lite" not in name.split("-")
+        )
+    )
+
+
 def _is_thinking_model(model: str) -> bool:
     """Check if the model uses the integration's thinking configuration."""
     name = model.removeprefix("models/")
@@ -146,6 +197,8 @@ def _is_thinking_model(model: str) -> bool:
     if name.endswith(("tts", "image", "image-preview")):
         return False
     if name in _GEMINI_TEXT_ALIASES:
+        return True
+    if _gemini_elemental_family(name) is not None:
         return True
     if (version := _gemini_version(name)) is None:
         return False
@@ -157,15 +210,17 @@ def _is_thinking_model(model: str) -> bool:
         version[0] > 3
         and bool(tokens)
         and tokens[0] in {"flash", "pro"}
-        and not {"tts", "image", "live", "transcribe", "embedding"}.intersection(tokens)
+        and not _NON_TEXT_MODEL_TOKENS.intersection(tokens)
     )
 
 
 def _is_gemini_3_model(model: str) -> bool:
     """Check if the model uses thinking levels rather than numeric budgets."""
     name = model.removeprefix("models/")
-    return name in _GEMINI_TEXT_ALIASES or (
-        (version := _gemini_version(name)) is not None and version[0] >= 3
+    return (
+        name in _GEMINI_TEXT_ALIASES
+        or _gemini_elemental_family(name) is not None
+        or ((version := _gemini_version(name)) is not None and version[0] >= 3)
     )
 
 
@@ -188,9 +243,9 @@ def _create_thinking_config(
             -1 = automatic (default behavior),
             0 = disable thinking,
             >0 = custom token budget (Gemini 2.5 only).
-        thinking_level: The user-configured thinking level for Gemini 3 and
-            Gemma 4 models: "auto" = automatic (default), "minimal", "low",
-            "medium", "high".
+        thinking_level: The user-configured thinking level for Gemini 3,
+            Gemini 4, and Gemma 4 models: "auto" = automatic (default),
+            "minimal", "low", "medium", "high".
 
     """
     if _is_gemma_4_model(model):
@@ -214,20 +269,7 @@ def _create_thinking_config(
             "medium": ThinkingLevel.MEDIUM,
             "high": ThinkingLevel.HIGH,
         }
-        version = _gemini_version(name)
-        if (
-            "pro" in name
-            or name in _GEMINI_TEXT_ALIASES
-            or (
-                version is not None
-                and version >= (3, 6)
-                and not (
-                    version == (3, 6)
-                    and name.startswith("gemini-3.6-flash")
-                    and "lite" not in name.split("-")
-                )
-            )
-        ):
+        if not _supports_minimal_thinking(name):
             level_map.pop("minimal")
         if thinking_level and thinking_level in level_map:
             return ThinkingConfig(
@@ -258,14 +300,18 @@ def _camel_to_snake(name: str) -> str:
     return "".join(["_" + c.lower() if c.isupper() else c for c in name]).lstrip("_")
 
 
-def _format_schema(schema: dict[str, Any]) -> Schema:
+def _format_schema(
+    schema: dict[str, Any], *, allow_undefined_objects: bool = False
+) -> Schema:
     """Format the schema to be compatible with Gemini API."""
     if subschemas := schema.get("allOf"):
         for subschema in subschemas:  # Gemini API does not support allOf keys
             if "type" in subschema:  # Fallback to first subschema with 'type' field
-                return _format_schema(subschema)
+                return _format_schema(
+                    subschema, allow_undefined_objects=allow_undefined_objects
+                )
         return _format_schema(
-            subschemas[0]
+            subschemas[0], allow_undefined_objects=allow_undefined_objects
         )  # Or, if not found, to any of the subschemas
 
     result = {}
@@ -286,10 +332,15 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
                 continue
             if schema.get("type") not in ("string", "number", "integer"):
                 continue
+        elif key == "enum":
+            val = [item for item in val if item is not None]
         elif key == "items":
-            val = _format_schema(val)
+            val = _format_schema(val, allow_undefined_objects=allow_undefined_objects)
         elif key == "properties":
-            val = {k: _format_schema(v) for k, v in val.items()}
+            val = {
+                k: _format_schema(v, allow_undefined_objects=allow_undefined_objects)
+                for k, v in val.items()
+            }
         result[key] = val
 
     if result.get("enum") and result.get("type") != "STRING":
@@ -299,8 +350,14 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
         result["type"] = "STRING"
         result["enum"] = [str(item) for item in result["enum"]]
 
-    if result.get("type") == "OBJECT" and not result.get("properties"):
-        # An object with undefined properties is not supported by Gemini API.
+    if (
+        not allow_undefined_objects
+        and result.get("type") == "OBJECT"
+        and not result.get("properties")
+    ):
+        # Gemini only fills an object with undefined properties in the tool calls of
+        # normal requests. In structured output it leaves the object empty, and Live
+        # models refuse to call the tool.
         # Fallback to JSON string. This will probably fail for most tools that want it,
         # but we don't have a better fallback strategy so far.
         result["properties"] = {"json": {"type": "STRING"}}
@@ -309,13 +366,17 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
 
 
 def _format_tool(
-    tool: llm.Tool, custom_serializer: Callable[[Any], Any] | None
+    tool: llm.Tool,
+    custom_serializer: Callable[[Any], Any] | None,
+    *,
+    allow_undefined_objects: bool = False,
 ) -> Tool:
     """Format tool specification."""
 
     if tool.parameters.schema:
         parameters = _format_schema(
-            probatio.to_openapi(tool.parameters, custom_serializer=custom_serializer)
+            probatio.to_openapi(tool.parameters, custom_serializer=custom_serializer),
+            allow_undefined_objects=allow_undefined_objects,
         )
     else:
         parameters = None
@@ -329,17 +390,6 @@ def _format_tool(
             )
         ]
     )
-
-
-def _escape_decode(value: Any) -> Any:
-    """Recursively call codecs.escape_decode on all values."""
-    if isinstance(value, str):
-        return codecs.escape_decode(bytes(value, "utf-8"))[0].decode("utf-8")
-    if isinstance(value, list):
-        return [_escape_decode(item) for item in value]
-    if isinstance(value, dict):
-        return {k: _escape_decode(v) for k, v in value.items()}
-    return value
 
 
 def _validate_tool_results(value: Any) -> Any:
@@ -483,7 +533,7 @@ def _convert_content(
             parts.append(
                 Part.from_function_call(
                     name=tool_call.tool_name,
-                    args=_escape_decode(tool_call.tool_args),
+                    args=tool_call.tool_args,
                 )
             )
             if details := next(
@@ -502,17 +552,95 @@ def _convert_content(
     return Content(role="model", parts=parts)
 
 
+@dataclass(frozen=True, slots=True)
+class TokenUsage:
+    """Token usage reported by a Google Generative AI response."""
+
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    thought_tokens: int = 0
+
+    @classmethod
+    def from_generate_content_usage(
+        cls, usage: GenerateContentResponseUsageMetadata
+    ) -> TokenUsage:
+        """Create TokenUsage from generate_content response usage metadata."""
+        return cls(
+            input_tokens=(
+                (usage.prompt_token_count or 0)
+                + (usage.tool_use_prompt_token_count or 0)
+            ),
+            cached_input_tokens=usage.cached_content_token_count or 0,
+            output_tokens=usage.candidates_token_count or 0,
+            thought_tokens=usage.thoughts_token_count or 0,
+        )
+
+    @classmethod
+    def from_live_usage(cls, usage: UsageMetadata) -> TokenUsage:
+        """Create TokenUsage from Live API usage metadata."""
+        return cls(
+            input_tokens=(
+                (usage.prompt_token_count or 0)
+                + (usage.tool_use_prompt_token_count or 0)
+            ),
+            cached_input_tokens=usage.cached_content_token_count or 0,
+            output_tokens=usage.response_token_count or 0,
+            thought_tokens=usage.thoughts_token_count or 0,
+        )
+
+    @classmethod
+    def from_interaction_usage(cls, usage: InteractionUsage) -> TokenUsage:
+        """Create TokenUsage from Interactions API usage metadata."""
+        return cls(
+            input_tokens=(
+                (usage.total_input_tokens or 0) + (usage.total_tool_use_tokens or 0)
+            ),
+            cached_input_tokens=usage.total_cached_tokens or 0,
+            output_tokens=usage.total_output_tokens or 0,
+            thought_tokens=usage.total_thought_tokens or 0,
+        )
+
+
+_DEFAULT_MODELS: dict[str, str] = {
+    "live": LIVE_MODEL,
+    "stt": RECOMMENDED_STT_MODEL,
+    "tts": RECOMMENDED_TTS_MODEL,
+}
+
+
+def get_default_model(subentry_type: str) -> str:
+    """Return the default model for a subentry type."""
+    return _DEFAULT_MODELS.get(subentry_type, RECOMMENDED_CHAT_MODEL)
+
+
+def get_device_info(subentry: ConfigSubentry) -> dr.DeviceInfo:
+    """Return the device info for a subentry."""
+    return dr.DeviceInfo(
+        identifiers={(DOMAIN, subentry.subentry_id)},
+        name=subentry.title,
+        manufacturer="Google",
+        model=subentry.data.get(
+            CONF_CHAT_MODEL, get_default_model(subentry.subentry_type)
+        ).split("/")[-1],
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
+
+
 async def _transform_stream(
     chat_log: conversation.ChatLog,
     result: AsyncIterator[GenerateContentResponse],
+    usage_callback: Callable[[TokenUsage], None] | None = None,
 ) -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
     new_message = True
     part_details: list[PartDetails] = []
+    last_usage: GenerateContentResponseUsageMetadata | None = None
     try:
         async for response in result:
             LOGGER.debug("Received response chunk: %s", response)
 
             if (usage := response.usage_metadata) is not None:
+                last_usage = usage
                 chat_log.async_trace(
                     {
                         "stats": {
@@ -577,37 +705,30 @@ async def _transform_stream(
                 if part.text:
                     if part.thought:
                         chunk["thinking_content"] = part.text
-                        if part.thought_signature:
-                            part_details.append(
-                                PartDetails(
-                                    part_type="thought",
-                                    index=thinking_content_index,
-                                    length=len(part.text),
-                                    thought_signature=base64.b64encode(
-                                        part.thought_signature
-                                    ).decode("utf-8"),
-                                )
-                            )
+                        part_type: Literal["thought", "text"] = "thought"
+                        part_index = thinking_content_index
                         thinking_content_index += len(part.text)
                     else:
                         chunk["content"] = part.text
-                        if part.thought_signature:
-                            part_details.append(
-                                PartDetails(
-                                    part_type="text",
-                                    index=content_index,
-                                    length=len(part.text),
-                                    thought_signature=base64.b64encode(
-                                        part.thought_signature
-                                    ).decode("utf-8"),
-                                )
-                            )
+                        part_type = "text"
+                        part_index = content_index
                         content_index += len(part.text)
+                    if part.thought_signature:
+                        part_details.append(
+                            PartDetails(
+                                part_type=part_type,
+                                index=part_index,
+                                length=len(part.text),
+                                thought_signature=base64.b64encode(
+                                    part.thought_signature
+                                ).decode("utf-8"),
+                            )
+                        )
 
                 if part.function_call:
                     tool_call = part.function_call
                     tool_name = tool_call.name or ""
-                    tool_args = _escape_decode(tool_call.args)
+                    tool_args = tool_call.args or {}
                     chunk["tool_calls"] = [
                         llm.ToolInput(tool_name=tool_name, tool_args=tool_args)
                     ]
@@ -639,6 +760,9 @@ async def _transform_stream(
             message = type(err).__name__
         error = f"{ERROR_GETTING_RESPONSE}: {message}"
         raise HomeAssistantError(error) from err
+    finally:
+        if last_usage is not None and usage_callback is not None:
+            usage_callback(TokenUsage.from_generate_content_usage(last_usage))
 
 
 class GoogleGenerativeAILLMBaseEntity(Entity):
@@ -648,21 +772,21 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
         self,
         entry: GoogleGenerativeAIConfigEntry,
         subentry: ConfigSubentry,
-        default_model: str = RECOMMENDED_CHAT_MODEL,
     ) -> None:
         """Initialize the agent."""
         self.entry = entry
         self.subentry = subentry
-        self.default_model = default_model
+        self.default_model = get_default_model(subentry.subentry_type)
         self._attr_name = subentry.title
         self._genai_client = entry.runtime_data
         self._attr_unique_id = subentry.subentry_id
-        self._attr_device_info = dr.DeviceInfo(
-            identifiers={(DOMAIN, subentry.subentry_id)},
-            name=subentry.title,
-            manufacturer="Google",
-            model=subentry.data.get(CONF_CHAT_MODEL, default_model).split("/")[-1],
-            entry_type=dr.DeviceEntryType.SERVICE,
+        self._attr_device_info = get_device_info(subentry)
+
+    @callback
+    def _async_report_usage(self, usage: TokenUsage) -> None:
+        """Send token usage to the diagnostic sensors of this subentry."""
+        async_dispatcher_send(
+            self.hass, SIGNAL_USAGE.format(self.subentry.subentry_id), usage
         )
 
     async def _async_handle_chat_log(
@@ -678,7 +802,11 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
         tools: ToolListUnion | None = None
         if chat_log.llm_api:
             tools = [
-                _format_tool(tool, chat_log.llm_api.custom_serializer)
+                _format_tool(
+                    tool,
+                    chat_log.llm_api.custom_serializer,
+                    allow_undefined_objects=True,
+                )
                 for tool in chat_log.llm_api.tools
             ]
 
@@ -810,7 +938,11 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
                         content
                         async for content in chat_log.async_add_delta_content_stream(
                             self.entity_id,
-                            _transform_stream(chat_log, chat_response_generator),
+                            _transform_stream(
+                                chat_log,
+                                chat_response_generator,
+                                self._async_report_usage,
+                            ),
                         )
                         if isinstance(content, conversation.ToolResultContent)
                     ]
@@ -818,6 +950,15 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
             )
 
             if not chat_log.unresponded_tool_results:
+                break
+
+            if not chat_request:
+                # The model replied to the tool results without any content.
+                # A chat only sends the new parts of a turn, so there is
+                # nothing to send: end the turn with a silent response.
+                chat_log.async_add_assistant_content_without_tools(
+                    conversation.AssistantContent(agent_id=self.entity_id, content="")
+                )
                 break
 
     def create_generate_content_config(
