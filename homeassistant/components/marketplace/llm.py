@@ -209,8 +209,8 @@ class GetRepositoryTool(Tool):
         "'homeassistant' is the oldest version it works with. "
         "'replaces_built_in' says that the install takes the place of an "
         "integration that is part of Home Assistant. 'selected_version' is "
-        "the version the user chose to stay on, and null when the repository "
-        "follows the newest version. 'beta' says that beta versions count as "
+        "the version picked for the next install, and null when that is the "
+        "newest version: it is cleared after each install. 'beta' says that beta versions count as "
         "updates. 'update_entity_id' is the update entity of an installed "
         "repository. The README of the repository is not returned."
     )
@@ -317,8 +317,9 @@ class ListRemovedRepositoriesTool(Tool):
         "that there are more: pass search with a part of the repository name "
         "to find one. 'critical' has every repository that was removed for a "
         "critical reason, such as a security problem: the Marketplace "
-        "uninstalls those by itself. 'acknowledged' says that the user has "
-        "seen the removal."
+        "uninstalls those by itself. 'acknowledged' is true after the user "
+        "confirmed the removal, and for a critical repository that was never "
+        "installed here."
     )
     parameters = probatio.Schema(
         {
