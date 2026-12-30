@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, patch
 
+from pyinsteon.constants import DeviceAction
+from pyinsteon.managers.utils import create_x10_device
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -61,6 +63,27 @@ async def test_device_serial_number(
         )
         assert ha_device is not None
         assert ha_device.serial_number == address
+
+
+@pytest.mark.parametrize("platforms", [[Platform.LIGHT]])
+async def test_x10_device_has_no_serial_number(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    property_devices: MockDevices,
+) -> None:
+    """Test an X10 device, whose address is set by the user, has no serial number."""
+    device = create_x10_device("a", 1, "dimmable")
+    property_devices._devices[device.address] = device
+    for subscription in property_devices.subscribe.call_args_list:
+        subscription.args[0](address=device.address, action=DeviceAction.ADDED)
+    await hass.async_block_till_done()
+
+    ha_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(device.address)),
+        hass.config_entries.async_entries(DOMAIN)[0].entry_id,
+    )
+    assert ha_device is not None
+    assert ha_device.serial_number is None
 
 
 async def test_setup_entry_failed_connection(

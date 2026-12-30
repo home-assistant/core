@@ -32,7 +32,7 @@ from .const import (
     SIGNAL_SAVE_DEVICES,
     STATE_NAME_LABEL_MAP,
 )
-from .utils import find_property, print_aldb_to_log
+from .utils import device_serial_number, find_property, print_aldb_to_log
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ class InsteonEntity(Entity):
                 f" 0x{self._insteon_device.subcat:02x})"
             ),
             name=f"{self._insteon_device.description} {self._insteon_device.address}",
-            serial_number=str(self._insteon_device.address),
+            serial_number=device_serial_number(self._insteon_device),
             sw_version=(
                 f"{self._insteon_device.firmware:02x} Engine Version:"
                 f" {self._insteon_device.engine_version}"
