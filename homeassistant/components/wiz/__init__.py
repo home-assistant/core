@@ -14,6 +14,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    CONF_SIGNING_KEY,
     DISCOVER_SCAN_TIMEOUT,
     DISCOVERY_INTERVAL,
     DOMAIN,
@@ -62,7 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WizConfigEntry) -> None:
     """Set up the wiz integration from a config entry."""
     ip_address = entry.data[CONF_HOST]
     _LOGGER.debug("Get bulb with IP: %s", ip_address)
-    bulb = wizlight(ip_address)
+    bulb = wizlight(ip_address, signing_key=entry.data.get(CONF_SIGNING_KEY))
     try:
         scenes = await bulb.getSupportedScenes()
         await bulb.getMac()
@@ -106,11 +107,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: WizConfigEntry) -> None:
     )
 
     @callback
-    def _async_push_update(state: PilotParser) -> None:
+    def _async_push_update(states: list[PilotParser | None]) -> None:
         """Receive a push update."""
-        _LOGGER.debug("%s: Got push update: %s", bulb.mac, state.pilotResult)
+        _LOGGER.debug(
+            "%s: Got push update: %s",
+            bulb.mac,
+            [state.pilotResult if state else None for state in states],
+        )
         coordinator.async_set_updated_data(coordinator.data)
-        if state.get_source() in OCCUPANCY_SOURCES:
+        if (state := states[0] if states else None) and (
+            state.get_source() in OCCUPANCY_SOURCES
+        ):
             async_dispatcher_send(hass, SIGNAL_WIZ_PIR.format(bulb.mac))
 
     await bulb.start_push(_async_push_update)

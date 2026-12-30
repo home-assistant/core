@@ -4,12 +4,7 @@ from typing import override
 
 import probatio
 
-from homeassistant.config_entries import (
-    ConfigEntry,
-    ConfigFlow,
-    ConfigFlowResult,
-    OptionsFlow,
-)
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_LANGUAGE,
@@ -26,6 +21,7 @@ from homeassistant.helpers.selector import (
     LocationSelectorConfig,
 )
 
+from . import OpenweathermapConfigEntry
 from .const import (
     CONFIG_FLOW_VERSION,
     DEFAULT_LANGUAGE,
@@ -69,7 +65,7 @@ class OpenWeatherMapConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: OpenweathermapConfigEntry,
     ) -> OpenWeatherMapOptionsFlow:
         """Get the options flow for this handler."""
         return OpenWeatherMapOptionsFlow()
@@ -78,7 +74,6 @@ class OpenWeatherMapConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
         errors = {}
-        description_placeholders = {}
 
         if user_input is not None:
             latitude = user_input[CONF_LOCATION][CONF_LATITUDE]
@@ -88,9 +83,7 @@ class OpenWeatherMapConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(f"{latitude}-{longitude}")
             self._abort_if_unique_id_configured()
 
-            errors, description_placeholders = await validate_api_key(
-                user_input[CONF_API_KEY], mode
-            )
+            errors = await validate_api_key(user_input[CONF_API_KEY], mode)
 
             if not errors:
                 # Flatten location
@@ -111,15 +104,13 @@ class OpenWeatherMapConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_LANGUAGE: self.hass.config.language,
             }
 
-        description_placeholders["doc_url"] = (
-            "https://www.home-assistant.io/integrations/openweathermap/"
-        )
-
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, schema_data),
             errors=errors,
-            description_placeholders=description_placeholders,
+            description_placeholders={
+                "doc_url": "https://www.home-assistant.io/integrations/openweathermap/"
+            },
         )
 
 

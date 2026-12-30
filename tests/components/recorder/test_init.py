@@ -210,6 +210,39 @@ async def test_canceled_before_startup_finishes(
     await hass.async_add_executor_job(instance._shutdown)
 
 
+async def test_stop_queued_before_event_loop(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+) -> None:
+    """Test a stop queued before the event loop starts stops the recorder."""
+    hass.set_state(CoreState.not_running)
+    recorder_helper.async_initialize_recorder(hass)
+    hass.async_create_task(async_setup_recorder_instance(hass))
+    await async_wait_recorder(hass)
+    instance = get_instance(hass)
+    await instance.async_db_ready
+
+    before_event_loop = threading.Event()
+    stop_queued = threading.Event()
+    adjust_lru_size = instance._adjust_lru_size
+
+    def _hold_before_event_loop() -> None:
+        before_event_loop.set()
+        stop_queued.wait()
+        adjust_lru_size()
+
+    with patch.object(instance, "_adjust_lru_size", _hold_before_event_loop):
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        try:
+            assert await hass.async_add_executor_job(before_event_loop.wait, 5)
+            instance.queue_task(recorder.tasks.StopTask())
+        finally:
+            stop_queued.set()
+        await hass.async_add_executor_job(instance.join, 5)
+
+    assert not instance.is_alive()
+
+
 async def test_shutdown_closes_connections(
     hass: HomeAssistant, setup_recorder: None
 ) -> None:
@@ -1086,7 +1119,7 @@ async def test_recorder_setup_failure(hass: HomeAssistant) -> None:
     "function_to_patch", ["_get_current_schema_version", "_get_initial_schema_version"]
 )
 async def test_recorder_validate_schema_failure(
-    hass: HomeAssistant, function_to_patch: str
+    hass: HomeAssistant, function_to_patch: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test some exceptions."""
     recorder_helper.async_initialize_recorder(hass)
@@ -1102,6 +1135,8 @@ async def test_recorder_validate_schema_failure(
         rec.start()
         rec.join()
 
+    assert "Recorder setup failed, recorder shutting down" in caplog.text
+    assert "threw unexpected exception" not in caplog.text
     hass.stop()
 
 
@@ -1809,6 +1844,7 @@ async def test_database_corruption_while_running(
     hass: HomeAssistant,
     recorder_db_url: str,
     caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test we can recover from sqlite3 db corruption."""
     await hass.async_block_till_done()
@@ -1849,6 +1885,12 @@ async def test_database_corruption_while_running(
     assert "Unrecoverable sqlite3 database corruption detected" in caplog.text
     assert "The system will rename the corrupt database file" in caplog.text
     assert "Connected to recorder database" in caplog.text
+    # The kept corrupt files are reported without waiting for a restart.
+    await hass.async_block_till_done()
+    assert any(
+        domain == DOMAIN and issue_id.startswith("corrupt_database_files_")
+        for domain, issue_id in issue_registry.issues
+    )
 
     # This state should go into the new database
     hass.states.async_set("test.two", "on", {})
@@ -2975,6 +3017,57 @@ async def test_setup_fails_after_downgrade(
         f"than {SCHEMA_VERSION} which is the maximum database schema "
         "version supported by the installed version of Home Assistant Core"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    "func_to_patch",
+    [
+        "_initialize_database",
+        "_get_initial_schema_version",
+        "non_live_data_migration_needed",
+    ],
+)
+async def test_recorder_recovers_from_database_error_during_schema_validation(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, func_to_patch: str
+) -> None:
+    """Test a transient database error during startup validation is retried."""
+    original = getattr(migration, func_to_patch)
+    calls = 0
+
+    def _fail_once(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OperationalError(
+                "SELECT 1", {}, Exception("Lost connection to server during query")
+            )
+        return original(*args, **kwargs)
+
+    with (
+        patch.object(migration, func_to_patch, side_effect=_fail_once),
+        patch("homeassistant.components.recorder.ALLOW_IN_MEMORY_DB", True),
+    ):
+        if recorder.DOMAIN not in hass.data:
+            recorder_helper.async_initialize_recorder(hass)
+        assert await async_setup_component(
+            hass,
+            recorder.DOMAIN,
+            {
+                recorder.DOMAIN: {
+                    CONF_DB_URL: "sqlite://",
+                    CONF_DB_RETRY_WAIT: 0,
+                    CONF_DB_MAX_RETRIES: 3,
+                }
+            },
+        )
+        await hass.async_block_till_done()
+        instance = recorder.get_instance(hass)
+        await async_wait_recording_done(hass)
+
+    assert calls == 2
+    assert instance.recording
+    assert "recorder shutting down" not in caplog.text
+    await hass.async_stop()
 
 
 async def test_events_are_recorded_until_final_write(

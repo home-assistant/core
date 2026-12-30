@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 import datetime as dt
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun import freeze_time
@@ -75,11 +76,43 @@ async def test_default_prompt(
     assert mock_chat_log.content[1:] == snapshot
     call = mock_openai_client.chat.completions.create.call_args_list[0][1]
     assert call["model"] == "openai/gpt-3.5-turbo"
-    assert call["extra_body"] == {"provider": {"require_parameters": True}}
+    assert call["extra_body"] == {
+        "provider": {"require_parameters": True},
+        "session_id": mock_chat_log.conversation_id,
+    }
     assert call["extra_headers"] == {
         "HTTP-Referer": "https://www.home-assistant.io/integrations/open_router",
         "X-Title": "Home Assistant",
     }
+
+
+@pytest.mark.parametrize(
+    ("reasoning", "expected_reasoning"),
+    [
+        pytest.param("auto", None, id="auto"),
+        pytest.param("off", {"enabled": False}, id="off"),
+        pytest.param("on", {"enabled": True}, id="on"),
+        pytest.param("high", {"effort": "high"}, id="effort"),
+    ],
+)
+async def test_reasoning(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    expected_reasoning: dict[str, Any] | None,
+) -> None:
+    """Test the reasoning setting is sent with the request."""
+    await setup_integration(hass, mock_config_entry)
+    await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.gpt_3_5_turbo",
+    )
+    call = mock_openai_client.chat.completions.create.call_args_list[0][1]
+    assert call["extra_body"].get("reasoning") == expected_reasoning
 
 
 @pytest.mark.parametrize(
@@ -416,6 +449,10 @@ async def test_function_call(
     # Don't test the prompt, as it's not deterministic
     assert mock_chat_log.content[1:] == snapshot
     assert mock_openai_client.chat.completions.create.call_count == 2
+    assert [
+        call.kwargs["extra_body"]["session_id"]
+        for call in mock_openai_client.chat.completions.create.call_args_list
+    ] == [mock_chat_log.conversation_id] * 2
     assert (
         mock_openai_client.chat.completions.create.call_args.kwargs["messages"]
         == snapshot

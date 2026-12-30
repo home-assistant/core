@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from roombapy import RoombaClient
 
@@ -19,7 +19,7 @@ from homeassistant.const import (
     UnitOfArea,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -39,16 +39,49 @@ class RoombaSensorEntityDescription(SensorEntityDescription):
     # actually read "signal" have to opt back in or they never refresh.
     refresh_on_signal: bool = False
 
+    exists_fn: Callable[[dict[str, Any]], bool] = lambda _: True
 
-DOCK_SENSORS: list[RoombaSensorEntityDescription] = [
-    RoombaSensorEntityDescription(
-        key="dock_tank_level",
-        translation_key="dock_tank_level",
-        native_unit_of_measurement=PERCENTAGE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda self: self.dock_tank_level,
-    ),
-]
+
+PHASE_TO_STATUS = {
+    "charge": "charging",
+    "chargingerror": "charging_error",
+    "evac": "emptying",
+    "hmMidMsn": "recharging",
+    "hmPostMsn": "returning_finished",
+    "hmUsrDock": "returning_canceled",
+    "pause": "paused",
+    "refill": "refilling",
+    "run": "cleaning",
+    "spot": "spot_cleaning",
+    "stop": "stopped",
+    "stuck": "stuck",
+}
+
+
+def _battery_cycles(entity: IRobotEntity) -> int | None:
+    """Return the battery cycles, falling back to the battery's own count."""
+    return next(
+        (
+            value
+            for value in (
+                entity.battery_stats.get("nLithChrg"),
+                entity.battery_stats.get("nNimhChrg"),
+                entity.battery_info.get("cCount"),
+            )
+            if value is not None
+        ),
+        None,
+    )
+
+
+def _total_cleaning_minutes(entity: IRobotEntity) -> int | None:
+    """Return the lifetime cleaning time in minutes."""
+    hours = entity.run_stats.get("hr")
+    minutes = entity.run_stats.get("min")
+    if hours is None and minutes is None:
+        return None
+    return (hours or 0) * 60 + (minutes or 0)
+
 
 SENSORS: list[RoombaSensorEntityDescription] = [
     RoombaSensorEntityDescription(
@@ -64,22 +97,33 @@ SENSORS: list[RoombaSensorEntityDescription] = [
         native_unit_of_measurement=PERCENTAGE,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda self: self.tank_level,
+        exists_fn=lambda state: "tankLvl" in state,
+    ),
+    RoombaSensorEntityDescription(
+        key="dock_tank_level",
+        translation_key="dock_tank_level",
+        native_unit_of_measurement=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda self: self.dock_tank_level,
+        exists_fn=lambda state: "tankLvl" in state.get("dock", {}),
     ),
     RoombaSensorEntityDescription(
         key="battery_cycles",
         translation_key="battery_cycles",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda self: (
-            self.battery_stats.get("nLithChrg") or self.battery_stats.get("nNimhChrg")
-        ),
+        value_fn=_battery_cycles,
     ),
     RoombaSensorEntityDescription(
         key="total_cleaning_time",
         translation_key="total_cleaning_time",
-        native_unit_of_measurement=UnitOfTime.HOURS,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        suggested_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda self: self.run_stats.get("hr"),
+        value_fn=_total_cleaning_minutes,
     ),
     RoombaSensorEntityDescription(
         key="average_mission_time",
@@ -132,10 +176,13 @@ SENSORS: list[RoombaSensorEntityDescription] = [
     RoombaSensorEntityDescription(
         key="total_cleaned_area",
         translation_key="total_cleaned_area",
-        native_unit_of_measurement=UnitOfArea.SQUARE_METERS,
+        device_class=SensorDeviceClass.AREA,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfArea.SQUARE_FEET,
         entity_category=EntityCategory.DIAGNOSTIC,
+        # Reported in hundreds of square feet
         value_fn=lambda self: (
-            None if (sqft := self.run_stats.get("sqft")) is None else sqft * 9.29
+            None if (sqft := self.run_stats.get("sqft")) is None else sqft * 100
         ),
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
@@ -147,6 +194,16 @@ SENSORS: list[RoombaSensorEntityDescription] = [
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda self: self.last_mission,
         entity_registry_enabled_default=False,
+    ),
+    RoombaSensorEntityDescription(
+        key="status",
+        translation_key="status",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(PHASE_TO_STATUS.values()),
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda self: PHASE_TO_STATUS.get(
+            self.vacuum_state.get("cleanMissionStatus", {}).get("phase")
+        ),
     ),
     RoombaSensorEntityDescription(
         key="rssi",
@@ -171,17 +228,31 @@ async def async_setup_entry(
     roomba = domain_data.roomba
     blid = domain_data.blid
 
-    sensor_list: list[RoombaSensorEntityDescription] = list(SENSORS)
-
-    has_dock: bool = len(roomba_reported_state(roomba).get("dock", {})) > 0
-
-    if has_dock:
-        sensor_list.extend(DOCK_SENSORS)
-
+    reported = roomba_reported_state(roomba)
     async_add_entities(
-        RoombaSensor(roomba, blid, entity_description)
-        for entity_description in sensor_list
+        RoombaSensor(roomba, blid, description)
+        for description in SENSORS
+        if description.exists_fn(reported)
     )
+
+    # The first report can be partial, so add the rest once the robot reports them
+    pending = [
+        description for description in SENSORS if not description.exists_fn(reported)
+    ]
+
+    @callback
+    def _async_add_reported_sensors(_json_data: dict[str, Any]) -> None:
+        reported = roomba_reported_state(roomba)
+        if not (new := [d for d in pending if d.exists_fn(reported)]):
+            return
+        for description in new:
+            pending.remove(description)
+        async_add_entities(RoombaSensor(roomba, blid, d) for d in new)
+
+    if pending:
+        config_entry.async_on_unload(
+            roomba.register_on_message_callback(_async_add_reported_sensors)
+        )
 
 
 class RoombaSensor(IRobotEntity, SensorEntity):

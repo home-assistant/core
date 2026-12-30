@@ -28,7 +28,6 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util.network import is_ip_address
 
-from .config_flow import get_client_controller
 from .const import (
     CONF_ALLOW_INACTIVE_ZONES_TO_RUN,
     CONF_DEFAULT_ZONE_RUN_TIME,
@@ -39,6 +38,7 @@ from .const import (
     DATA_PROVISION_SETTINGS,
     DATA_RESTRICTIONS_CURRENT,
     DATA_RESTRICTIONS_UNIVERSAL,
+    DATA_WATERING_QUEUE,
     DATA_ZONES,
     DEFAULT_ZONE_RUN,
     DOMAIN,
@@ -46,6 +46,7 @@ from .const import (
 )
 from .coordinator import RainMachineDataUpdateCoordinator
 from .services import async_setup_services
+from .util import get_client_controller
 
 DEFAULT_SSL = True
 
@@ -68,6 +69,7 @@ COORDINATOR_UPDATE_INTERVAL_MAP = {
     DATA_RESTRICTIONS_CURRENT: timedelta(minutes=1),
     DATA_RESTRICTIONS_UNIVERSAL: timedelta(minutes=1),
     DATA_ZONES: timedelta(seconds=15),
+    DATA_WATERING_QUEUE: timedelta(seconds=15),
 }
 
 
@@ -143,8 +145,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: RainMachineConfigEntry) 
             f"found {controller.mac}"
         )
 
+    queue_supported = True
+
     async def async_update(api_category: str) -> dict:
         """Update the appropriate API data based on a category."""
+        nonlocal queue_supported
         data: dict = {}
 
         try:
@@ -160,6 +165,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: RainMachineConfigEntry) 
                 data = await controller.restrictions.current()
             elif api_category == DATA_RESTRICTIONS_UNIVERSAL:
                 data = await controller.restrictions.universal()
+            elif api_category == DATA_WATERING_QUEUE:
+                if queue_supported:
+                    try:
+                        data = {"queue": await controller.watering.queue()}
+                    except UnknownAPICallError:
+                        queue_supported = False
+                    except KeyError, RainMachineError, TimeoutError:
+                        LOGGER.debug(
+                            "Unable to read watering queue from %s", controller.name
+                        )
+                        data = {"queue": None}
             else:
                 data = await controller.zones.all(details=True, include_inactive=True)
         except UnknownAPICallError:

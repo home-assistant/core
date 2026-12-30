@@ -22,19 +22,15 @@ from satel_integra.exceptions import SatelCommandExpiredError, SatelNotConnected
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.satel_integra.const import DOMAIN
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_CODE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -143,8 +139,8 @@ async def test_switch_change_state(
     # Test turn on
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.switchable_output"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.switchable_output"},
         blocking=True,
     )
 
@@ -158,8 +154,8 @@ async def test_switch_change_state(
     # Test turn off
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.switchable_output"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.switchable_output"},
         blocking=True,
     )
 
@@ -197,8 +193,8 @@ async def test_switch_command_validation_error(
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.switchable_output"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.switchable_output"},
             blocking=True,
         )
 
@@ -257,8 +253,8 @@ async def test_switch_command_error(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.switchable_output"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.switchable_output"},
             blocking=True,
         )
 
@@ -301,6 +297,7 @@ async def test_switch_actions_require_code(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry_with_subentries: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test switch actions fail when access code is missing."""
 
@@ -310,21 +307,25 @@ async def test_switch_actions_require_code(
         mock_config_entry_with_subentries, options={CONF_CODE: None}
     )
     await hass.async_block_till_done()
+    # Let the coalesced reload apply the changed code to the entity.
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
     # Turning the device on or off should raise ServiceValidationError.
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.switchable_output"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.switchable_output"},
             blocking=True,
         )
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.switchable_output"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.switchable_output"},
             blocking=True,
         )
 

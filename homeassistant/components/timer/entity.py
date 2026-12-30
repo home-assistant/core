@@ -154,12 +154,23 @@ class Timer(collection.CollectionEntity, RestoreEntity):
         # If we get here, the timer must have been active so we need to decide what
         # to do based on end time and the current time
         end = cv.datetime(state.attributes[TimerEntityStateAttribute.FINISHES_AT])
-        # If there is time remaining in the timer, restore the remaining time then
-        # start the timer
+        # If there is time remaining in the timer, keep its deadline running
         if (remaining := end - dt_util.utcnow().replace(microsecond=0)) > timedelta(0):
+            # Restore the remaining time from before the restart, so a later
+            # timer.start restarts the timer as it would have without one. Fall
+            # back to the time left for states saved without it.
+            if (
+                saved_remaining := state.attributes.get(
+                    TimerEntityStateAttribute.REMAINING
+                )
+            ) is not None:
+                remaining = cv.time_period(saved_remaining)
             self._remaining = remaining
-            self._state = STATUS_PAUSED
-            self.async_start()
+            self._end = end
+            self._listener = async_track_point_in_utc_time(
+                self.hass, self._async_finished, self._end
+            )
+            self._fire_event_and_write_state(EVENT_TIMER_RESTARTED)
         # If the timer ended before now, finish the timer. The event will indicate
         # when the timer was expected to fire.
         else:
@@ -203,14 +214,7 @@ class Timer(collection.CollectionEntity, RestoreEntity):
                 translation_key="timer_not_running",
                 translation_placeholders={"entity_id": self.entity_id},
             )
-        # Check against new remaining time before checking boundaries
         new_remaining = (self._end + duration) - dt_util.utcnow().replace(microsecond=0)
-        if self._remaining and new_remaining > self._running_duration:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="change_beyond_duration",
-                translation_placeholders={"entity_id": self.entity_id},
-            )
         if self._remaining and (self._remaining + duration) < timedelta():
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -221,6 +225,7 @@ class Timer(collection.CollectionEntity, RestoreEntity):
         self._listener()
         self._end += duration
         self._remaining = new_remaining
+        self._running_duration = max(self._running_duration, new_remaining)
         self._listener = async_track_point_in_utc_time(
             self.hass, self._async_finished, self._end
         )

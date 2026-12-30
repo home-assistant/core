@@ -1,6 +1,6 @@
 """Test for the switchbot_cloud relay switch & bot."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from switchbot_api import Device
@@ -10,25 +10,25 @@ from switchbot_api.exceptions import (
     SwitchBotError,
 )
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.switchbot_cloud import SwitchBotAPI
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import configure_integration
 
 
+@pytest.mark.parametrize(
+    "device_model",
+    ["Relay Switch 1", "Plug Mini (EU)", "Plug Mini (IT)"],
+)
 async def test_relay_switch(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_model: str,
 ) -> None:
     """Test turn on and turn off."""
     mock_list_devices.return_value = [
@@ -36,7 +36,7 @@ async def test_relay_switch(
             version="V1.0",
             deviceId="relay-switch-id-1",
             deviceName="relay-switch-1",
-            deviceType="Relay Switch 1",
+            deviceType=device_model,
             hubDeviceId="test-hub-id",
         ),
     ]
@@ -51,13 +51,19 @@ async def test_relay_switch(
 
     with patch.object(SwitchBotAPI, "send_command"):
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
         )
     assert hass.states.get(entity_id).state == STATE_ON
 
     with patch.object(SwitchBotAPI, "send_command"):
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
         )
     assert hass.states.get(entity_id).state == STATE_OFF
 
@@ -100,13 +106,19 @@ async def test_switchmode_bot(
 
     with patch.object(SwitchBotAPI, "send_command"):
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
         )
     assert hass.states.get(entity_id).state == STATE_ON
 
     with patch.object(SwitchBotAPI, "send_command"):
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
         )
     assert hass.states.get(entity_id).state == STATE_OFF
 
@@ -169,7 +181,10 @@ async def test_switch_relay_2pm_turn_on(
 
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
         )
     mock_send_command.assert_called_once()
 
@@ -198,7 +213,10 @@ async def test_switch_relay_2pm_turn_off(
 
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
         )
     mock_send_command.assert_called_once()
 
@@ -262,8 +280,8 @@ async def test_switch_api_error_is_translated(
     ):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.relay_switch_1"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.relay_switch_1"},
             blocking=True,
         )
     assert exc_info.value.translation_key == translation_key

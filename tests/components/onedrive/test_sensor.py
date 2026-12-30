@@ -4,10 +4,10 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
+from aioonedrive.const import DriveType
+from aioonedrive.exceptions import HttpRequestException
+from aioonedrive.models.items import Drive
 from freezegun.api import FrozenDateTimeFactory
-from onedrive_personal_sdk.const import DriveType
-from onedrive_personal_sdk.exceptions import HttpRequestException
-from onedrive_personal_sdk.models.items import Drive
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,

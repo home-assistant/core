@@ -1,11 +1,14 @@
 """Services for the seventeentrack integration."""
 
+from enum import StrEnum
+from json import JSONDecodeError
 from typing import Any, Final
 
 import probatio
+from pyseventeentrack.errors import SeventeenTrackError
 from pyseventeentrack.package import PACKAGE_STATUS_MAP, Package
 
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID, ATTR_FRIENDLY_NAME, ATTR_LOCATION
+from homeassistant.const import ATTR_LOCATION, CommonServiceArgument
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -13,6 +16,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, selector, service
 from homeassistant.util import slugify
 
@@ -20,25 +24,53 @@ from .const import (
     ATTR_DESTINATION_COUNTRY,
     ATTR_INFO_TEXT,
     ATTR_ORIGIN_COUNTRY,
-    ATTR_PACKAGE_FRIENDLY_NAME,
-    ATTR_PACKAGE_STATE,
-    ATTR_PACKAGE_TRACKING_NUMBER,
     ATTR_PACKAGE_TYPE,
     ATTR_STATUS,
     ATTR_TIMESTAMP,
     ATTR_TRACKING_INFO_LANGUAGE,
     ATTR_TRACKING_NUMBER,
     DOMAIN,
-    SERVICE_ADD_PACKAGE,
-    SERVICE_ARCHIVE_PACKAGE,
-    SERVICE_GET_PACKAGES,
+    LOGGER,
 )
 from .coordinator import SeventeenTrackConfigEntry
 
+
+class SeventeenTrackService(StrEnum):
+    """Store keys for 17Track services."""
+
+    GET_PACKAGES = "get_packages"
+    ADD_PACKAGE = "add_package"
+    ARCHIVE_PACKAGE = "archive_package"
+
+
+class SeventeenTrackServiceArgument(StrEnum):
+    """Store keys for 17Track service arguments."""
+
+    PACKAGE_STATE = "package_state"
+    PACKAGE_TRACKING_NUMBER = "package_tracking_number"
+    PACKAGE_FRIENDLY_NAME = "package_friendly_name"
+    FIRST_CARRIER = "first_carrier"
+    SECOND_CARRIER = "second_carrier"
+
+
+_ATTR_FRIENDLY_NAME = "friendly_name"
+
+CARRIER_CODE = probatio.All(
+    probatio.Any(
+        probatio.Check(lambda value: type(value) is int, "Expected an integer"),
+        probatio.Match(r"[0-9]+\Z"),
+        msg="Expected a carrier code",
+    ),
+    probatio.Coerce(int),
+    probatio.Range(min=1),
+)
+
 SERVICE_GET_PACKAGES_SCHEMA: Final = probatio.Schema(
     {
-        probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Optional(ATTR_PACKAGE_STATE): selector.SelectSelector(
+        probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): cv.string,
+        probatio.Optional(
+            SeventeenTrackServiceArgument.PACKAGE_STATE
+        ): selector.SelectSelector(
             selector.SelectSelectorConfig(
                 multiple=True,
                 options=[
@@ -46,34 +78,52 @@ SERVICE_GET_PACKAGES_SCHEMA: Final = probatio.Schema(
                     for value in PACKAGE_STATUS_MAP.values()
                 ],
                 mode=selector.SelectSelectorMode.DROPDOWN,
-                translation_key=ATTR_PACKAGE_STATE,
+                translation_key="package_state",
             )
         ),
     }
 )
 
-SERVICE_ADD_PACKAGE_SCHEMA: Final = probatio.Schema(
-    {
-        probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Required(ATTR_PACKAGE_TRACKING_NUMBER): cv.string,
-        probatio.Required(ATTR_PACKAGE_FRIENDLY_NAME): cv.string,
-    }
+SERVICE_ADD_PACKAGE_SCHEMA: Final = probatio.All(
+    probatio.Schema(
+        {
+            probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): cv.string,
+            probatio.Required(
+                SeventeenTrackServiceArgument.PACKAGE_TRACKING_NUMBER
+            ): cv.string,
+            probatio.Required(
+                SeventeenTrackServiceArgument.PACKAGE_FRIENDLY_NAME
+            ): cv.string,
+            probatio.Optional(
+                SeventeenTrackServiceArgument.FIRST_CARRIER
+            ): CARRIER_CODE,
+            probatio.Optional(
+                SeventeenTrackServiceArgument.SECOND_CARRIER
+            ): CARRIER_CODE,
+        }
+    ),
+    cv.key_dependency(
+        SeventeenTrackServiceArgument.SECOND_CARRIER,
+        SeventeenTrackServiceArgument.FIRST_CARRIER,
+    ),
 )
 
 SERVICE_ARCHIVE_PACKAGE_SCHEMA: Final = probatio.Schema(
     {
-        probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Required(ATTR_PACKAGE_TRACKING_NUMBER): cv.string,
+        probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): cv.string,
+        probatio.Required(
+            SeventeenTrackServiceArgument.PACKAGE_TRACKING_NUMBER
+        ): cv.string,
     }
 )
 
 
 async def _get_packages(call: ServiceCall) -> ServiceResponse:
     """Get packages from 17Track."""
-    package_states = call.data.get(ATTR_PACKAGE_STATE, [])
+    package_states = call.data.get(SeventeenTrackServiceArgument.PACKAGE_STATE, [])
 
     entry: SeventeenTrackConfigEntry = service.async_get_config_entry(
-        call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+        call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
     )
 
     seventeen_coordinator = entry.runtime_data
@@ -94,25 +144,35 @@ async def _get_packages(call: ServiceCall) -> ServiceResponse:
 
 async def _add_package(call: ServiceCall) -> None:
     """Add a new package to 17Track."""
-    tracking_number = call.data[ATTR_PACKAGE_TRACKING_NUMBER]
-    friendly_name = call.data[ATTR_PACKAGE_FRIENDLY_NAME]
+    tracking_number = call.data[SeventeenTrackServiceArgument.PACKAGE_TRACKING_NUMBER]
+    friendly_name = call.data[SeventeenTrackServiceArgument.PACKAGE_FRIENDLY_NAME]
 
     entry: SeventeenTrackConfigEntry = service.async_get_config_entry(
-        call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+        call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
     )
 
     seventeen_coordinator = entry.runtime_data
 
-    await seventeen_coordinator.client.profile.add_package(
-        tracking_number, friendly_name
-    )
+    try:
+        await seventeen_coordinator.client.profile.add_package(
+            tracking_number,
+            friendly_name,
+            first_carrier=call.data.get(SeventeenTrackServiceArgument.FIRST_CARRIER),
+            second_carrier=call.data.get(SeventeenTrackServiceArgument.SECOND_CARRIER),
+        )
+    except (JSONDecodeError, SeventeenTrackError, TimeoutError) as err:
+        LOGGER.debug("Failed to add package to 17TRACK", exc_info=True)
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="add_package_failed",
+        ) from err
 
 
 async def _archive_package(call: ServiceCall) -> None:
-    tracking_number = call.data[ATTR_PACKAGE_TRACKING_NUMBER]
+    tracking_number = call.data[SeventeenTrackServiceArgument.PACKAGE_TRACKING_NUMBER]
 
     entry: SeventeenTrackConfigEntry = service.async_get_config_entry(
-        call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+        call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
     )
 
     seventeen_coordinator = entry.runtime_data
@@ -130,7 +190,7 @@ def _package_to_dict(package: Package) -> dict[str, Any]:
         ATTR_LOCATION: package.location,
         ATTR_STATUS: package.status,
         ATTR_INFO_TEXT: package.info_text,
-        ATTR_FRIENDLY_NAME: package.friendly_name,
+        _ATTR_FRIENDLY_NAME: package.friendly_name,
     }
     if timestamp := package.timestamp:
         result[ATTR_TIMESTAMP] = timestamp.isoformat()
@@ -143,7 +203,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(
         DOMAIN,
-        SERVICE_GET_PACKAGES,
+        SeventeenTrackService.GET_PACKAGES,
         _get_packages,
         schema=SERVICE_GET_PACKAGES_SCHEMA,
         supports_response=SupportsResponse.ONLY,
@@ -151,14 +211,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(
         DOMAIN,
-        SERVICE_ADD_PACKAGE,
+        SeventeenTrackService.ADD_PACKAGE,
         _add_package,
         schema=SERVICE_ADD_PACKAGE_SCHEMA,
     )
 
     hass.services.async_register(
         DOMAIN,
-        SERVICE_ARCHIVE_PACKAGE,
+        SeventeenTrackService.ARCHIVE_PACKAGE,
         _archive_package,
         schema=SERVICE_ARCHIVE_PACKAGE_SCHEMA,
     )

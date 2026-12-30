@@ -2,8 +2,9 @@
 
 from enum import StrEnum, unique
 
-from pyoverkiz.enums import Protocol
+from pyoverkiz.enums import OverkizCommand, Protocol
 from pyoverkiz.enums.ui import UIWidget
+from pyoverkiz.models import Device
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -11,11 +12,15 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .. import OverkizDataConfigEntry
+from ..entity import OverkizEntity
 from .atlantic_electrical_heater import AtlanticElectricalHeater
 from .atlantic_electrical_heater_with_adjustable_temperature_setpoint import (
     AtlanticElectricalHeaterWithAdjustableTemperatureSetpoint,
 )
 from .atlantic_electrical_towel_dryer import AtlanticElectricalTowelDryer
+from .atlantic_electrical_towel_dryer_heating_level import (
+    AtlanticElectricalTowelDryerHeatingLevel,
+)
 from .atlantic_heat_recovery_ventilation import AtlanticHeatRecoveryVentilation
 from .atlantic_pass_apc_heat_pump_main_component import (
     AtlanticPassAPCHeatPumpMainComponent,
@@ -23,6 +28,7 @@ from .atlantic_pass_apc_heat_pump_main_component import (
 from .atlantic_pass_apc_heating_zone import AtlanticPassAPCHeatingZone
 from .atlantic_pass_apc_zone_control import AtlanticPassAPCZoneControl
 from .atlantic_pass_apc_zone_control_zone import AtlanticPassAPCZoneControlZone
+from .dynamic_hvac_zone import DynamicHvacZone
 from .evo_home_controller import EvoHomeController
 from .hitachi_air_to_air_heat_pump_hlrrwifi import HitachiAirToAirHeatPumpHLRRWIFI
 from .hitachi_air_to_air_heat_pump_ovp import HitachiAirToAirHeatPumpOVP
@@ -44,7 +50,7 @@ class Controllable(StrEnum):
     )
 
 
-WIDGET_TO_CLIMATE_ENTITY = {
+WIDGET_TO_CLIMATE_ENTITY: dict[UIWidget, type[OverkizEntity]] = {
     UIWidget.ATLANTIC_ELECTRICAL_HEATER: AtlanticElectricalHeater,
     UIWidget.ATLANTIC_ELECTRICAL_HEATER_WITH_ADJUSTABLE_TEMPERATURE_SETPOINT: (
         AtlanticElectricalHeaterWithAdjustableTemperatureSetpoint
@@ -53,6 +59,7 @@ WIDGET_TO_CLIMATE_ENTITY = {
     UIWidget.ATLANTIC_HEAT_RECOVERY_VENTILATION: AtlanticHeatRecoveryVentilation,
     UIWidget.ATLANTIC_PASS_APC_HEATING_ZONE: AtlanticPassAPCHeatingZone,
     UIWidget.ATLANTIC_PASS_APC_ZONE_CONTROL: AtlanticPassAPCZoneControl,
+    UIWidget.DYNAMIC_HVAC_ZONE: DynamicHvacZone,
     UIWidget.HITACHI_AIR_TO_WATER_HEATING_ZONE: HitachiAirToWaterHeatingZone,
     UIWidget.EVO_HOME_CONTROLLER: EvoHomeController,
     UIWidget.SOMFY_HEATING_TEMPERATURE_INTERFACE: SomfyHeatingTemperatureInterface,
@@ -91,6 +98,16 @@ WIDGET_AND_PROTOCOL_TO_CLIMATE_ENTITY = {
 PARALLEL_UPDATES = 0
 
 
+def _widget_climate_entity(device: Device) -> type[OverkizEntity]:
+    """Return the climate entity class for a device matched on its widget."""
+    # Some towel dryers (e.g. Atlantic Adélis 2 Digit) only support heating levels
+    if device.widget == UIWidget.ATLANTIC_ELECTRICAL_TOWEL_DRYER and not (
+        device.supports_command(OverkizCommand.SET_TOWEL_DRYER_OPERATING_MODE)
+    ):
+        return AtlanticElectricalTowelDryerHeatingLevel
+    return WIDGET_TO_CLIMATE_ENTITY[device.widget]
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: OverkizDataConfigEntry,
@@ -101,7 +118,7 @@ async def async_setup_entry(
 
     # Match devices based on the widget.
     entities_based_on_widget: list[Entity] = [
-        WIDGET_TO_CLIMATE_ENTITY[device.widget](device.device_url, data.coordinator)
+        _widget_climate_entity(device)(device.device_url, data.coordinator)
         for device in data.platforms[Platform.CLIMATE]
         if device.widget in WIDGET_TO_CLIMATE_ENTITY
     ]

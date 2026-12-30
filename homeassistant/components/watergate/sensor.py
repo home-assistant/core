@@ -16,6 +16,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
+    UnitOfElectricPotential,
     UnitOfPressure,
     UnitOfTemperature,
     UnitOfTime,
@@ -61,7 +62,7 @@ DESCRIPTIONS: list[WatergateSensorEntityDescription] = [
     WatergateSensorEntityDescription(
         value_fn=lambda data: (
             data.state.water_meter_positive.volume
-            if data.state and data.state.water_meter_positive
+            if data.state.water_meter_positive
             else None
         ),
         translation_key="water_meter_volume",
@@ -73,7 +74,7 @@ DESCRIPTIONS: list[WatergateSensorEntityDescription] = [
     WatergateSensorEntityDescription(
         value_fn=lambda data: (
             data.state.water_meter_positive.duration
-            if data.state and data.state.water_meter_positive
+            if data.state.water_meter_positive
             else None
         ),
         translation_key="water_meter_duration",
@@ -85,7 +86,7 @@ DESCRIPTIONS: list[WatergateSensorEntityDescription] = [
     WatergateSensorEntityDescription(
         value_fn=lambda data: (
             data.state.water_meter_negative.volume
-            if data.state and data.state.water_meter_negative
+            if data.state.water_meter_negative
             else None
         ),
         translation_key="water_meter_negative_volume",
@@ -97,7 +98,7 @@ DESCRIPTIONS: list[WatergateSensorEntityDescription] = [
     WatergateSensorEntityDescription(
         value_fn=lambda data: (
             data.state.water_meter_negative.duration
-            if data.state and data.state.water_meter_negative
+            if data.state.water_meter_negative
             else None
         ),
         translation_key="water_meter_negative_duration",
@@ -173,10 +174,8 @@ DESCRIPTIONS: list[WatergateSensorEntityDescription] = [
         state_class=SensorStateClass.MEASUREMENT,
     ),
     WatergateSensorEntityDescription(
-        value_fn=lambda data: (
-            dt_util.as_utc(dt_util.now() - timedelta(seconds=data.state.uptime))
-            if data.state
-            else None
+        value_fn=lambda data: dt_util.as_utc(
+            dt_util.now() - timedelta(seconds=data.state.uptime)
         ),
         translation_key="up_since",
         key="up_since",
@@ -185,14 +184,21 @@ DESCRIPTIONS: list[WatergateSensorEntityDescription] = [
         device_class=SensorDeviceClass.TIMESTAMP,
     ),
     WatergateSensorEntityDescription(
-        value_fn=lambda data: (
-            PowerSupplyMode(
-                data.state.power_supply.replace("+", "_").replace(
-                    "external_battery", "battery_external"
-                )
+        value_fn=lambda data: data.power.batteries_voltage if data.power else None,
+        translation_key="battery_voltage",
+        key="battery_voltage",
+        native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        suggested_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=2,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    WatergateSensorEntityDescription(
+        value_fn=lambda data: PowerSupplyMode(
+            data.state.power_supply.replace("+", "_").replace(
+                "external_battery", "battery_external"
             )
-            if data.state
-            else None
         ),
         translation_key="power_supply_mode",
         key="power_supply_mode",

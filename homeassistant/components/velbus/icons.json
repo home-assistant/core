@@ -11,11 +11,16 @@
     "select": {
       "select_program": {
         "state": {
-          "0": "mdi:numeric-0-box",
-          "1": "mdi:numeric-1-box",
-          "2": "mdi:numeric-2-box",
-          "3": "mdi:numeric-3-box"
+          "holiday": "mdi:beach",
+          "none": "mdi:circle-outline",
+          "summer": "mdi:weather-sunny",
+          "winter": "mdi:snowflake"
         }
+      }
+    },
+    "sensor": {
+      "counter": {
+        "default": "mdi:counter"
       }
     }
   },

@@ -17,29 +17,25 @@ from pytest_homeassistant.test_util.aiohttp import (
 from yarl import URL
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.components.modern_forms.const import (
-    ATTR_SLEEP_TIME,
-    DOMAIN,
-    SERVICE_CLEAR_LIGHT_SLEEP_TIMER,
-    SERVICE_SET_LIGHT_SLEEP_TIMER,
-)
+from homeassistant.components.modern_forms.const import DOMAIN
 from homeassistant.components.modern_forms.coordinator import SCAN_INTERVAL
+from homeassistant.components.modern_forms.services import (
+    ModernFormsService,
+    ModernFormsServiceArgument,
+)
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -58,8 +54,11 @@ async def test_light_state(
 
     state = hass.states.get("light.modernformsfan_light")
     assert state
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 128
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "ModernFormsFan Light"
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 128
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "ModernFormsFan Light"
+    )
     assert state.state == STATE_ON
 
     entry = entity_registry.async_get("light.modernformsfan_light")
@@ -78,8 +77,8 @@ async def test_change_state(
     with patch("aiomodernforms.ModernFormsDevice.light") as light_mock:
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "light.modernformsfan_light"},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.modernformsfan_light"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -90,8 +89,11 @@ async def test_change_state(
     with patch("aiomodernforms.ModernFormsDevice.light") as light_mock:
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "light.modernformsfan_light", ATTR_BRIGHTNESS: 255},
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.modernformsfan_light",
+                LightServiceArgument.BRIGHTNESS: 255,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -109,8 +111,11 @@ async def test_sleep_timer_services(
     with patch("aiomodernforms.ModernFormsDevice.light") as light_mock:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_LIGHT_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "light.modernformsfan_light", ATTR_SLEEP_TIME: 1},
+            ModernFormsService.SET_LIGHT_SLEEP_TIMER,
+            {
+                TargetKey.ENTITY_ID: "light.modernformsfan_light",
+                ModernFormsServiceArgument.SLEEP_TIME: 1,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -119,8 +124,8 @@ async def test_sleep_timer_services(
     with patch("aiomodernforms.ModernFormsDevice.light") as light_mock:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAR_LIGHT_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "light.modernformsfan_light"},
+            ModernFormsService.CLEAR_LIGHT_SLEEP_TIMER,
+            {TargetKey.ENTITY_ID: "light.modernformsfan_light"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -146,8 +151,8 @@ async def test_light_error(
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "light.modernformsfan_light"},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.modernformsfan_light"},
             blocking=True,
         )
 
@@ -173,8 +178,8 @@ async def test_light_connection_error(
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "light.modernformsfan_light"},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.modernformsfan_light"},
             blocking=True,
         )
 
@@ -195,9 +200,12 @@ async def test_light_state_gen4(
 
     state = hass.states.get("light.modernformsfan_uplight")
     assert state
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "ModernFormsFan Uplight"
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "ModernFormsFan Uplight"
+    )
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 204
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 204
 
     entry = entity_registry.async_get("light.modernformsfan_uplight")
     assert entry
@@ -205,9 +213,12 @@ async def test_light_state_gen4(
 
     state = hass.states.get("light.modernformsfan_downlight")
     assert state
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "ModernFormsFan Downlight"
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "ModernFormsFan Downlight"
+    )
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_BRIGHTNESS) is None
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
 
     entry = entity_registry.async_get("light.modernformsfan_downlight")
     assert entry
@@ -244,7 +255,7 @@ async def test_light_name_requires_word_boundary_gen4(
     state = hass.states.get(entity_id)
     assert state
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == "ModernFormsFan ModernFormsFancy Light"
     )
 
@@ -278,7 +289,7 @@ async def test_light_name_falls_back_to_device_name_gen4(
     assert entity_id
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "ModernFormsFan"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "ModernFormsFan"
 
 
 async def test_light_unavailable_when_fixture_disappears_gen4(
@@ -333,8 +344,8 @@ async def test_light_change_state_gen4(
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "light.modernformsfan_uplight"},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.modernformsfan_uplight"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -352,8 +363,11 @@ async def test_light_sleep_timer_not_supported_gen4(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_LIGHT_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "light.modernformsfan_uplight", ATTR_SLEEP_TIME: 1},
+            ModernFormsService.SET_LIGHT_SLEEP_TIMER,
+            {
+                TargetKey.ENTITY_ID: "light.modernformsfan_uplight",
+                ModernFormsServiceArgument.SLEEP_TIME: 1,
+            },
             blocking=True,
         )
 
@@ -371,8 +385,8 @@ async def test_clear_light_sleep_timer_not_supported_gen4(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAR_LIGHT_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "light.modernformsfan_uplight"},
+            ModernFormsService.CLEAR_LIGHT_SLEEP_TIMER,
+            {TargetKey.ENTITY_ID: "light.modernformsfan_uplight"},
             blocking=True,
         )
 
@@ -389,18 +403,26 @@ async def test_light_color_temp_gen4(
 
     state = hass.states.get("light.modernformsfan_uplight")
     assert state
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == 3000
-    assert state.attributes.get(ATTR_MIN_COLOR_TEMP_KELVIN) == 2700
-    assert state.attributes.get(ATTR_MAX_COLOR_TEMP_KELVIN) == 5000
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.COLOR_TEMP]
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 3000
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN)
+        == 2700
+    )
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN)
+        == 5000
+    )
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.COLOR_TEMP]
 
     with patch("aiomodernforms.ModernFormsDevice.light_fixture") as light_fixture_mock:
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_ENTITY_ID: "light.modernformsfan_uplight",
-                ATTR_COLOR_TEMP_KELVIN: 4000,
+                TargetKey.ENTITY_ID: "light.modernformsfan_uplight",
+                LightServiceArgument.COLOR_TEMP_KELVIN: 4000,
             },
             blocking=True,
         )
@@ -431,8 +453,10 @@ async def test_light_color_temp_missing_bounds_gen4(
 
     state = hass.states.get("light.modernformsfan_downlight")
     assert state
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.BRIGHTNESS]
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) is None
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.BRIGHTNESS]
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) is None
 
 
 async def test_light_no_color_temp_on_legacy(
@@ -444,4 +468,6 @@ async def test_light_no_color_temp_on_legacy(
 
     state = hass.states.get("light.modernformsfan_light")
     assert state
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.BRIGHTNESS]
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.BRIGHTNESS]

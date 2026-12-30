@@ -1,6 +1,13 @@
 """Constants for the Home Connect integration."""
 
-from aiohomeconnect.model import EventKey, OptionKey, ProgramKey, SettingKey, StatusKey
+from aiohomeconnect.model import (
+    ApplianceType,
+    EventKey,
+    OptionKey,
+    ProgramKey,
+    SettingKey,
+    StatusKey,
+)
 
 from homeassistant.const import UnitOfTemperature, UnitOfTime, UnitOfVolume
 
@@ -9,19 +16,22 @@ from .utils import bsh_key_to_translation_key
 DOMAIN = "home_connect"
 
 API_DEFAULT_RETRY_AFTER = 60
+# The API blocks all requests for 10 minutes
+# after 10 successive failed requests within 10 minutes.
+UNKNOWN_APPLIANCE_RETRY_AFTER = 600
 
 APPLIANCES_WITH_PROGRAMS = (
-    "AirConditioner",
-    "CleaningRobot",
-    "CoffeeMaker",
-    "Dishwasher",
-    "Dryer",
-    "Hood",
-    "Microwave",
-    "Oven",
-    "WarmingDrawer",
-    "Washer",
-    "WasherDryer",
+    ApplianceType.AIR_CONDITIONER,
+    ApplianceType.CLEANING_ROBOT,
+    ApplianceType.COFFEE_MAKER,
+    ApplianceType.DISHWASHER,
+    ApplianceType.DRYER,
+    ApplianceType.HOOD,
+    ApplianceType.MICROWAVE,
+    ApplianceType.OVEN,
+    ApplianceType.WARMING_DRAWER,
+    ApplianceType.WASHER,
+    ApplianceType.WASHER_DRYER,
 )
 
 UNIT_MAP = {
@@ -44,7 +54,6 @@ BSH_EVENT_PRESENT_STATE_OFF = "BSH.Common.EnumType.EventPresentState.Off"
 
 BSH_OPERATION_STATE_INACTIVE = "BSH.Common.EnumType.OperationState.Inactive"
 BSH_OPERATION_STATE_READY = "BSH.Common.EnumType.OperationState.Ready"
-BSH_OPERATION_STATE_DELAYED_START = "BSH.Common.EnumType.OperationState.DelayedStart"
 BSH_OPERATION_STATE_RUN = "BSH.Common.EnumType.OperationState.Run"
 BSH_OPERATION_STATE_PAUSE = "BSH.Common.EnumType.OperationState.Pause"
 BSH_OPERATION_STATE_FINISHED = "BSH.Common.EnumType.OperationState.Finished"
@@ -70,15 +79,6 @@ BSH_DOOR_STATE_CLOSED = "BSH.Common.EnumType.DoorState.Closed"
 BSH_DOOR_STATE_LOCKED = "BSH.Common.EnumType.DoorState.Locked"
 BSH_DOOR_STATE_OPEN = "BSH.Common.EnumType.DoorState.Open"
 
-
-SERVICE_SET_PROGRAM_AND_OPTIONS = "set_program_and_options"
-SERVICE_SETTING = "change_setting"
-SERVICE_START_SELECTED_PROGRAM = "start_selected_program"
-
-ATTR_AFFECTS_TO = "affects_to"
-ATTR_KEY = "key"
-ATTR_PROGRAM = "program"
-ATTR_VALUE = "value"
 
 AFFECTS_TO_ACTIVE_PROGRAM = "active_program"
 AFFECTS_TO_SELECTED_PROGRAM = "selected_program"

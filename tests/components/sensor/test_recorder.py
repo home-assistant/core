@@ -61,9 +61,9 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.components.recorder.util import get_instance, session_scope
 from homeassistant.components.sensor import (
-    ATTR_OPTIONS,
     DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.components.sensor.recorder import (
@@ -71,9 +71,15 @@ from homeassistant.components.sensor.recorder import (
     STATE_CLASS_REMOVED_ISSUE,
     UNITS_CHANGED_ISSUE,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, DEGREE, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    DEGREE,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    Platform,
+)
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
@@ -357,7 +363,6 @@ async def test_compile_hourly_statistics(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -636,7 +641,6 @@ async def test_compile_hourly_statistics_angle(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -751,7 +755,6 @@ async def test_compile_hourly_statistics_with_some_same_last_updated(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -844,7 +847,6 @@ async def test_compile_hourly_statistics_with_some_same_last_updated_angle(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -988,7 +990,6 @@ async def test_compile_hourly_statistics_with_all_same_last_updated(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
             "mean_type": mean_type,
             "has_sum": False,
             "name": None,
@@ -1131,7 +1132,6 @@ async def test_compile_hourly_statistics_only_state_is_at_end_of_period(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
             "mean_type": mean_type,
             "has_sum": False,
             "name": None,
@@ -1215,7 +1215,6 @@ async def test_compile_hourly_statistics_purged_state_changes(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1302,7 +1301,6 @@ async def test_compile_hourly_statistics_ignore_future_state(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1395,7 +1393,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "°C",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1405,7 +1402,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         },
         {
             "display_unit_of_measurement": "invalid",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1416,7 +1412,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         },
         {
             "display_unit_of_measurement": None,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1428,7 +1423,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         {
             "statistic_id": "sensor.test6",
             "display_unit_of_measurement": "°C",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1439,7 +1433,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         {
             "statistic_id": "sensor.test7",
             "display_unit_of_measurement": "°C",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1611,7 +1604,6 @@ async def test_compile_hourly_sum_statistics_amount(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": statistics_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -1816,7 +1808,6 @@ async def test_compile_hourly_sum_statistics_amount_reset_every_state_change(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -1926,7 +1917,6 @@ async def test_compile_hourly_sum_statistics_amount_invalid_last_reset(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2023,7 +2013,6 @@ async def test_compile_hourly_sum_statistics_nan_inf_state(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2171,7 +2160,6 @@ async def test_compile_hourly_sum_statistics_negative_state(
     statistic_ids = await async_list_statistic_ids(hass)
     assert {
         "display_unit_of_measurement": display_unit,
-        "has_mean": False,
         "mean_type": StatisticMeanType.NONE,
         "has_sum": True,
         "name": None,
@@ -2274,7 +2262,6 @@ async def test_compile_hourly_sum_statistics_total_no_reset(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2388,7 +2375,6 @@ async def test_compile_hourly_sum_statistics_total_increasing(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2516,7 +2502,6 @@ async def test_compile_hourly_sum_statistics_total_increasing_small_dip(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2621,7 +2606,6 @@ async def test_compile_hourly_energy_statistics_unsupported(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2724,7 +2708,6 @@ async def test_compile_hourly_energy_statistics_multiple(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2735,7 +2718,6 @@ async def test_compile_hourly_energy_statistics_multiple(
         {
             "statistic_id": "sensor.test2",
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2746,7 +2728,6 @@ async def test_compile_hourly_energy_statistics_multiple(
         {
             "statistic_id": "sensor.test3",
             "display_unit_of_measurement": "Wh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -3159,6 +3140,52 @@ async def test_compile_hourly_statistics_unavailable_angle(
     assert "Error while processing event StatisticsTask" not in caplog.text
 
 
+async def test_compile_statistics_restored_state_applies_customize(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a sensor customized to have no state class gets no statistics.
+
+    sensor.test1 is customized, sensor.test2 is the control
+    """
+    await async_process_ha_core_config(
+        hass, {"customize": {"sensor.test1": {"state_class": None}}}
+    )
+    zero = get_start_time(dt_util.utcnow())
+    await async_setup_component(hass, DOMAIN, {})
+    # Wait for the sensor recorder platform to be added
+    await async_recorder_block_till_done(hass)
+    entries = [
+        entity_registry.async_get_or_create(
+            "sensor",
+            "test",
+            object_id,
+            suggested_object_id=object_id,
+            capabilities={"state_class": "measurement"},
+            unit_of_measurement="%",
+        )
+        for object_id in ("test1", "test2")
+    ]
+
+    with freeze_time(zero) as freezer:
+        hass.states.async_set(
+            "sensor.test1", "10", {"state_class": None, "unit_of_measurement": "%"}
+        )
+        hass.states.async_set(
+            "sensor.test2",
+            "10",
+            {"state_class": "measurement", "unit_of_measurement": "%"},
+        )
+        freezer.tick(timedelta(minutes=1))
+        for entry in entries:
+            entry.write_unavailable_state(hass)
+    await async_wait_recording_done(hass)
+
+    do_adhoc_statistics(hass, start=zero)
+    await async_wait_recording_done(hass)
+    stats = statistics_during_period(hass, zero, period="5minute")
+    assert stats.keys() == {"sensor.test2"}
+
+
 async def test_compile_hourly_statistics_fails(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -3500,7 +3527,6 @@ async def test_list_statistic_ids(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
             "mean_type": mean_type,
             "has_sum": statistic_type == "sum",
             "name": None,
@@ -3517,7 +3543,6 @@ async def test_list_statistic_ids(
                 {
                     "statistic_id": "sensor.test1",
                     "display_unit_of_measurement": display_unit,
-                    "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
                     "mean_type": mean_type,
                     "has_sum": statistic_type == "sum",
                     "name": None,
@@ -3625,7 +3650,6 @@ async def test_compile_hourly_statistics_changing_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3661,7 +3685,6 @@ async def test_compile_hourly_statistics_changing_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3753,7 +3776,6 @@ async def test_compile_hourly_statistics_changing_units_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "cats",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3836,7 +3858,6 @@ async def test_compile_hourly_statistics_changing_units_3(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3872,7 +3893,6 @@ async def test_compile_hourly_statistics_changing_units_3(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3988,7 +4008,6 @@ async def test_compile_hourly_statistics_convert_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit_1,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4036,7 +4055,6 @@ async def test_compile_hourly_statistics_convert_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit_2,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4117,7 +4135,6 @@ async def test_compile_hourly_statistics_convert_zero_to_inverse_unit(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "km/kWh",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4289,7 +4306,6 @@ async def test_compile_hourly_statistics_equivalent_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4321,7 +4337,6 @@ async def test_compile_hourly_statistics_equivalent_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit2,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4434,7 +4449,6 @@ async def test_compile_hourly_statistics_equivalent_units_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4537,7 +4551,6 @@ async def test_compile_hourly_statistics_custom_equivalent_units(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4720,7 +4733,6 @@ async def test_compile_hourly_statistics_changing_device_class_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": unit_1,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4772,7 +4784,6 @@ async def test_compile_hourly_statistics_changing_device_class_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": unit_2,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4833,7 +4844,6 @@ async def test_compile_hourly_statistics_changing_device_class_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": unit_3,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4939,7 +4949,6 @@ async def test_compile_hourly_statistics_changing_device_class_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4989,7 +4998,6 @@ async def test_compile_hourly_statistics_changing_device_class_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5078,7 +5086,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": None,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5092,7 +5099,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         "sensor.test1": (
             1,
             {
-                "has_mean": True,
                 "mean_type": StatisticMeanType.ARITHMETIC,
                 "has_sum": False,
                 "name": None,
@@ -5123,7 +5129,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": None,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -5137,7 +5142,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         "sensor.test1": (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": None,
@@ -5364,7 +5368,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "%",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5375,7 +5378,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test2",
             "display_unit_of_measurement": "%",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5386,7 +5388,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test3",
             "display_unit_of_measurement": "%",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5397,7 +5398,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test4",
             "display_unit_of_measurement": "EUR",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -5408,7 +5408,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test5",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -7070,8 +7069,8 @@ async def test_exclude_attributes(hass: HomeAssistant) -> None:
 
     states: list[State] = await hass.async_add_executor_job(_fetch_states)
     assert len(states) == 1
-    assert ATTR_OPTIONS not in states[0].attributes
-    assert ATTR_FRIENDLY_NAME in states[0].attributes
+    assert SensorEntityCapabilityAttribute.OPTIONS not in states[0].attributes
+    assert EntityStateAttribute.FRIENDLY_NAME in states[0].attributes
 
 
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
@@ -7204,7 +7203,6 @@ async def test_validate_statistics_mean_type_changed(
         {
             "statistic_id": "sensor.wind_direction",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -7261,7 +7259,6 @@ async def test_validate_statistics_mean_type_changed(
         {
             "statistic_id": "sensor.wind_direction",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -7291,7 +7288,6 @@ async def test_validate_statistics_mean_type_changed(
         {
             "statistic_id": "sensor.wind_direction",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,

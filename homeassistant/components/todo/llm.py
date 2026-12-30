@@ -19,7 +19,7 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 
-from .const import DOMAIN, TodoServices
+from .const import DOMAIN, TodoService
 from .intent import (
     INTENT_LIST_ADD_ITEM,
     INTENT_LIST_COMPLETE_ITEM,
@@ -41,6 +41,14 @@ INTENT_ANNOTATIONS = {
     INTENT_LIST_COMPLETE_ITEM: ToolAnnotations(open_world=False),
     INTENT_LIST_REMOVE_ITEM: ToolAnnotations(open_world=False),
 }
+
+TODO_LLM_PROMPT = (
+    "The home has to-do lists."
+    " When the user asks about tasks, chores, or reminders,"
+    " including things like who to call or what to buy,"
+    " look them up with the todo__get_items tool"
+    " before answering; ask the user only if the list does not contain the answer."
+)
 
 
 class TodoGetItemsTool(Tool):
@@ -101,7 +109,7 @@ class TodoGetItemsTool(Tool):
             service_data["status"] = status
         service_result = await hass.services.async_call(
             DOMAIN,
-            TodoServices.GET_ITEMS,
+            TodoService.GET_ITEMS,
             service_data,
             context=llm_context.context,
             blocking=True,
@@ -144,4 +152,4 @@ def async_get_tools(
         for handler in intent.async_get(hass)
         if handler.intent_type in LLM_INTENTS
     )
-    return LLMTools(tools=tools)
+    return LLMTools(tools=tools, prompt=TODO_LLM_PROMPT)

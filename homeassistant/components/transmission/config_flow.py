@@ -11,7 +11,6 @@ from transmission_rpc.error import (
 )
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -40,6 +39,7 @@ from .const import (
     MIN_REQUIRED_TRANSMISSION_VERSION,
     SUPPORTED_ORDER_MODES,
 )
+from .coordinator import TransmissionConfigEntry
 from .helpers import create_version
 
 DATA_SCHEMA = probatio.Schema(
@@ -64,7 +64,7 @@ class TransmissionFlowHandler(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: TransmissionConfigEntry,
     ) -> TransmissionOptionsFlowHandler:
         """Get the options flow for this handler."""
         return TransmissionOptionsFlowHandler()
@@ -106,6 +106,9 @@ class TransmissionFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=DATA_SCHEMA,
             errors=errors,
+            description_placeholders={
+                "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
+            },
         )
 
     async def async_step_reauth(
@@ -142,6 +145,7 @@ class TransmissionFlowHandler(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "username": reauth_entry.data[CONF_USERNAME],
                 "name": reauth_entry.title,
+                "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
             },
             step_id="reauth_confirm",
             data_schema=probatio.Schema(

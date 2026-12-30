@@ -4,13 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, override
 
-from aioairzone.common import (
-    AirzoneStages,
-    GrilleAngle,
-    OperationMode,
-    QAdapt,
-    SleepTimeout,
-)
+from aioairzone.common import GrilleAngle, OperationMode, QAdapt, SleepTimeout
 from aioairzone.const import (
     API_COLD_ANGLE,
     API_HEAT_ANGLE,
@@ -32,11 +26,11 @@ from aioairzone.const import (
 )
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import HEAT_STAGE_DICT
 from .coordinator import AirzoneConfigEntry, AirzoneUpdateCoordinator
 from .entity import AirzoneEntity, AirzoneSystemEntity, AirzoneZoneEntity
 
@@ -58,12 +52,6 @@ GRILLE_ANGLE_DICT: Final[dict[str, int]] = {
     "50deg": GrilleAngle.DEG_50,
     "45deg": GrilleAngle.DEG_45,
     "40deg": GrilleAngle.DEG_40,
-}
-
-HEAT_STAGE_DICT: Final[dict[str, int]] = {
-    "air": AirzoneStages.Air,
-    "radiant": AirzoneStages.Radiant,
-    "combined": AirzoneStages.Combined,
 }
 
 MODE_DICT: Final[dict[str, int]] = {
@@ -276,7 +264,7 @@ class AirzoneSystemSelect(AirzoneSystemEntity, AirzoneBaseSelect):
         self,
         coordinator: AirzoneUpdateCoordinator,
         description: AirzoneSelectDescription,
-        entry: ConfigEntry,
+        entry: AirzoneConfigEntry,
         system_id: str,
         system_data: dict[str, Any],
     ) -> None:
@@ -309,7 +297,7 @@ class AirzoneZoneSelect(AirzoneZoneEntity, AirzoneBaseSelect):
         self,
         coordinator: AirzoneUpdateCoordinator,
         description: AirzoneSelectDescription,
-        entry: ConfigEntry,
+        entry: AirzoneConfigEntry,
         system_zone_id: str,
         zone_data: dict[str, Any],
     ) -> None:

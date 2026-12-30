@@ -37,7 +37,7 @@ async def test_diagnostics_missing_items(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test diagnostics."""
-    mock_psutil.net_if_addrs.return_value = None
+    mock_psutil.net_if_addrs.return_value = {}
     mock_psutil.net_io_counters.return_value = None
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)

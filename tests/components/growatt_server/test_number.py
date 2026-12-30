@@ -11,13 +11,14 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+import requests
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.growatt_server.coordinator import SCAN_INTERVAL
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
@@ -49,31 +50,50 @@ async def test_number_entities(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            GrowattV1ApiError(
+                message="Error during writing parameter",
+                error_code=GrowattV1ApiErrorCode.NO_PRIVILEGE,
+                error_msg="API Error",
+            ),
+            "api_error_with_code",
+            {"error": "API Error", "code": "10011"},
+            id="api_error",
+        ),
+        pytest.param(
+            requests.exceptions.ReadTimeout("Read timed out"),
+            "write_connection_error",
+            None,
+            id="timeout",
+        ),
+    ],
+)
 async def test_set_number_value_api_error(
     hass: HomeAssistant,
     mock_growatt_v1_api,
+    side_effect: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
 ) -> None:
-    """Test handling API error when setting number value."""
-    # Mock API to raise error
-    mock_growatt_v1_api.min_write_parameter.side_effect = GrowattV1ApiError(
-        message="API Error",
-        error_code=GrowattV1ApiErrorCode.NO_PRIVILEGE,
-        error_msg="API Error",
-    )
+    """Test handling a failed write when setting number value."""
+    mock_growatt_v1_api.min_write_parameter.side_effect = side_effect
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
                 "entity_id": "number.min123456_battery_charge_power_limit",
-                ATTR_VALUE: 75,
+                NumberServiceArgument.VALUE: 75,
             },
             blocking=True,
         )
     assert excinfo.value.translation_domain == "growatt_server"
-    assert excinfo.value.translation_key == "api_error"
-    assert "error" in excinfo.value.translation_placeholders
+    assert excinfo.value.translation_key == translation_key
+    assert excinfo.value.translation_placeholders == translation_placeholders
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
@@ -104,8 +124,8 @@ async def test_all_number_entities_service_calls(
 
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {"entity_id": entity_id, ATTR_VALUE: test_value},
+            NumberService.SET_VALUE,
+            {"entity_id": entity_id, NumberServiceArgument.VALUE: test_value},
             blocking=True,
         )
 
@@ -210,8 +230,11 @@ async def test_float_to_int_conversion(
     # Test setting a float value gets converted to int
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {"entity_id": "number.min123456_battery_charge_power_limit", ATTR_VALUE: 75.7},
+        NumberService.SET_VALUE,
+        {
+            "entity_id": "number.min123456_battery_charge_power_limit",
+            NumberServiceArgument.VALUE: 75.7,
+        },
         blocking=True,
     )
 

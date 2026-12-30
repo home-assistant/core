@@ -6,32 +6,43 @@ import datetime as dt
 import logging
 from typing import TYPE_CHECKING, Any, Concatenate, override
 
+from aiohttp import ClientError
 from spotifyaio import (
     Episode,
     Item,
     ItemType,
     PlaybackState,
     RepeatMode as SpotifyRepeatMode,
+    SpotifyError,
+    SpotifyForbiddenError,
+    SpotifyNotFoundError,
+    SpotifyRateLimitError,
     Track,
 )
 from spotifyaio.models import ProductType
 from yarl import URL
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ENQUEUE,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    OAuth2TokenRequestBaseError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .browse_media import async_browse_media_internal
 from .const import (
+    DOMAIN,
     MEDIA_PLAYER_PREFIX,
     MEDIA_TYPE_USER_SAVED_TRACKS,
     PLAYABLE_MEDIA_TYPES,
@@ -70,6 +81,12 @@ REPEAT_MODE_MAPPING_TO_SPOTIFY = {
 }
 AFTER_REQUEST_SLEEP = 1
 
+ERROR_TRANSLATION_KEYS: dict[type[Exception], str] = {
+    SpotifyForbiddenError: "command_rejected",
+    SpotifyNotFoundError: "resource_not_found",
+    SpotifyRateLimitError: "rate_limit_exceeded",
+}
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -102,10 +119,21 @@ def ensure_item[_R](
 def async_refresh_after[_T: SpotifyEntity, **_P](
     func: Callable[Concatenate[_T, _P], Awaitable[None]],
 ) -> Callable[Concatenate[_T, _P], Coroutine[Any, Any, None]]:
-    """Define a wrapper to yield and refresh after."""
+    """Define a wrapper to translate errors, yield and refresh after."""
 
     async def _async_wrap(self: _T, *args: _P.args, **kwargs: _P.kwargs) -> None:
-        await func(self, *args, **kwargs)
+        try:
+            await func(self, *args, **kwargs)
+        except OAuth2TokenRequestBaseError:
+            # Also a ClientError, but already translated
+            raise
+        except (SpotifyError, ClientError, TimeoutError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=ERROR_TRANSLATION_KEYS.get(
+                    type(err), "communication_error"
+                ),
+            ) from err
         await asyncio.sleep(AFTER_REQUEST_SLEEP)
         await self.coordinator.async_refresh()
 
@@ -144,6 +172,8 @@ class SpotifyMediaPlayer(SpotifyEntity, MediaPlayerEntity):
             return MediaPlayerEntityFeature(0)
         if not self.currently_playing or self.currently_playing.device.is_restricted:
             return MediaPlayerEntityFeature.SELECT_SOURCE
+        if not self.currently_playing.device.supports_volume:
+            return SUPPORT_SPOTIFY & ~MediaPlayerEntityFeature.VOLUME_SET
         return SUPPORT_SPOTIFY
 
     @property
@@ -214,7 +244,7 @@ class SpotifyMediaPlayer(SpotifyEntity, MediaPlayerEntity):
                 assert isinstance(item, Episode)
             if item.images:
                 return item.images[0].url
-            if item.show and item.show.images:
+            if item.show.images:
                 return item.show.images[0].url
             return None
         if TYPE_CHECKING:
@@ -354,7 +384,7 @@ class SpotifyMediaPlayer(SpotifyEntity, MediaPlayerEntity):
         media_type = media_type.removeprefix(MEDIA_PLAYER_PREFIX)
 
         enqueue: MediaPlayerEnqueue = kwargs.get(
-            ATTR_MEDIA_ENQUEUE, MediaPlayerEnqueue.REPLACE
+            MediaPlayerServiceArgument.ENQUEUE, MediaPlayerEnqueue.REPLACE
         )
 
         kwargs = {}
@@ -386,8 +416,10 @@ class SpotifyMediaPlayer(SpotifyEntity, MediaPlayerEntity):
                 MediaType.EPISODE,
                 MediaType.MUSIC,
             }:
-                raise ValueError(
-                    f"Media type {media_type} is not supported when enqueue is ADD"
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="unsupported_enqueue_media_type",
+                    translation_placeholders={"media_type": media_type},
                 )
             await self.coordinator.client.add_to_queue(
                 media_id, kwargs.get("device_id")

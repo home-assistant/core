@@ -6,7 +6,7 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 from teslemetry_stream.const import Signal
 
-from homeassistant.const import ATTR_LATITUDE, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -129,7 +129,7 @@ async def test_device_tracker_streaming_route_ends(
     )
     await hass.async_block_till_done()
     assert (state := hass.states.get("device_tracker.test_route"))
-    assert state.attributes[ATTR_LATITUDE] == -27.824252
+    assert state.attributes[EntityStateAttribute.LATITUDE] == -27.824252
 
     # The car keeps reporting the last destination after arriving, but the
     # route fields go null.
@@ -151,4 +151,4 @@ async def test_device_tracker_streaming_route_ends(
     await hass.async_block_till_done()
     assert (state := hass.states.get("device_tracker.test_route"))
     assert state.state == STATE_UNKNOWN
-    assert ATTR_LATITUDE not in state.attributes
+    assert EntityStateAttribute.LATITUDE not in state.attributes

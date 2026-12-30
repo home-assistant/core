@@ -1,6 +1,7 @@
 """Test HTML5 notify platform."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Awaitable, Callable, Generator
 from http import HTTPStatus
 import json
 from typing import Any
@@ -9,6 +10,7 @@ import warnings
 
 from aiohttp import ClientError
 from aiohttp.hdrs import AUTHORIZATION
+from aiohttp.test_utils import TestClient
 import jwt.warnings
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -17,43 +19,22 @@ from pywebpush import WebPushException
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.html5 import DOMAIN, notify as html5
-from homeassistant.components.html5.const import (
-    ATTR_ACTIONS,
-    ATTR_BADGE,
-    ATTR_DIR,
-    ATTR_IMAGE,
-    ATTR_LANG,
-    ATTR_RENOTIFY,
-    ATTR_REQUIRE_INTERACTION,
-    ATTR_SILENT,
-    ATTR_TAG,
-    ATTR_TIMESTAMP,
-    ATTR_TTL,
-    ATTR_URGENCY,
-    ATTR_VIBRATE,
-)
+from homeassistant.components.html5.const import ATTR_TAG, DATA_REGISTRATIONS
 from homeassistant.components.html5.http import ATTR_ACTION
 from homeassistant.components.html5.notify import ATTR_DISMISS, DEFAULT_TTL
-from homeassistant.components.html5.services import SERVICE_DISMISS_MESSAGE
+from homeassistant.components.html5.services import HTML5Service, HTML5ServiceArgument
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_MESSAGE,
-    ATTR_TITLE,
     DOMAIN as NOTIFY_DOMAIN,
-    SERVICE_SEND_MESSAGE,
+    NotifyService,
+    NotifyServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ICON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
+from homeassistant.util.file import WriteError
 
 CONFIG_FILE = "file.conf"
 
@@ -210,6 +191,7 @@ async def test_registering_new_device_fails_view(
     hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
     mock_save: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test subs. are not altered when registering a new device fails."""
     await async_setup_component(hass, "http", {})
@@ -221,11 +203,12 @@ async def test_registering_new_device_fails_view(
     assert config_entry.state is ConfigEntryState.LOADED
 
     client = await hass_client()
-    mock_save.side_effect = (HomeAssistantError(),)
+    mock_save.side_effect = (WriteError("Disk full"),)
 
     resp = await client.post(REGISTER_URL, data=json.dumps(SUBSCRIPTION_4))
 
     assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("load_config")
@@ -292,6 +275,7 @@ async def test_registering_existing_device_fails_view(
     hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
     mock_save: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test sub. is not updated when registering existing device fails."""
     await async_setup_component(hass, "http", {})
@@ -305,10 +289,11 @@ async def test_registering_existing_device_fails_view(
     client = await hass_client()
 
     await client.post(REGISTER_URL, data=json.dumps(SUBSCRIPTION_1))
-    mock_save.side_effect = HomeAssistantError
+    mock_save.side_effect = WriteError("Disk full")
     resp = await client.post(REGISTER_URL, data=json.dumps(SUBSCRIPTION_4))
 
     assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("load_config")
@@ -413,6 +398,7 @@ async def test_unregistering_device_view_handles_save_error(
     config_entry: MockConfigEntry,
     load_config: MagicMock,
     mock_save: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that the HTML unregister view handles save errors."""
     load_config.return_value = {
@@ -429,7 +415,7 @@ async def test_unregistering_device_view_handles_save_error(
 
     client = await hass_client()
 
-    mock_save.side_effect = HomeAssistantError()
+    mock_save.side_effect = WriteError("Disk full")
 
     resp = await client.delete(
         REGISTER_URL,
@@ -437,6 +423,7 @@ async def test_unregistering_device_view_handles_save_error(
     )
 
     assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR, resp.response
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("load_config")
@@ -537,11 +524,11 @@ async def test_send_message(
 
     await hass.services.async_call(
         NOTIFY_DOMAIN,
-        SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         {
-            ATTR_ENTITY_ID: "notify.my_desktop",
-            ATTR_MESSAGE: "World",
-            ATTR_TITLE: "Hello",
+            TargetKey.ENTITY_ID: "notify.my_desktop",
+            NotifyServiceArgument.MESSAGE: "World",
+            NotifyServiceArgument.TITLE: "Hello",
         },
         blocking=True,
     )
@@ -581,7 +568,29 @@ async def test_send_message(
         ),
     ],
 )
-@pytest.mark.parametrize("domain", [NOTIFY_DOMAIN, DOMAIN])
+@pytest.mark.parametrize(
+    ("domain", "service", "service_data"),
+    [
+        pytest.param(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                NotifyServiceArgument.MESSAGE: "World",
+                NotifyServiceArgument.TITLE: "Hello",
+            },
+            id="notify",
+        ),
+        pytest.param(
+            DOMAIN,
+            HTML5Service.SEND_MESSAGE,
+            {
+                HTML5ServiceArgument.MESSAGE: "World",
+                HTML5ServiceArgument.TITLE: "Hello",
+            },
+            id="html5",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")
 @pytest.mark.freeze_time("2009-02-13T23:31:30.000Z")
 async def test_send_message_exceptions(
@@ -592,6 +601,8 @@ async def test_send_message_exceptions(
     exception: Exception,
     translation_key: str,
     domain: str,
+    service: str,
+    service_data: dict[str, str],
 ) -> None:
     """Test sending a message with exceptions."""
     load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
@@ -607,12 +618,8 @@ async def test_send_message_exceptions(
     with pytest.raises(HomeAssistantError) as e:
         await hass.services.async_call(
             domain,
-            SERVICE_SEND_MESSAGE,
-            {
-                ATTR_ENTITY_ID: "notify.my_desktop",
-                ATTR_MESSAGE: "World",
-                ATTR_TITLE: "Hello",
-            },
+            service,
+            {TargetKey.ENTITY_ID: "notify.my_desktop", **service_data},
             blocking=True,
         )
     assert e.value.translation_key == translation_key
@@ -640,21 +647,21 @@ async def test_send_message_save_fails(
     webpush_async.side_effect = (
         WebPushException("", response=Mock(status=HTTPStatus.GONE)),
     )
-    mock_save.side_effect = HomeAssistantError
+    mock_save.side_effect = WriteError("Disk full")
     with pytest.raises(HomeAssistantError) as e:
         await hass.services.async_call(
             NOTIFY_DOMAIN,
-            SERVICE_SEND_MESSAGE,
+            NotifyService.SEND_MESSAGE,
             {
-                ATTR_ENTITY_ID: "notify.my_desktop",
-                ATTR_MESSAGE: "World",
-                ATTR_TITLE: "Hello",
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+                NotifyServiceArgument.TITLE: "Hello",
             },
             blocking=True,
         )
     assert e.value.translation_key == "channel_expired"
 
-    assert "Error saving registration" in caplog.text
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")
@@ -680,11 +687,11 @@ async def test_send_message_unavailable(
     with pytest.raises(HomeAssistantError) as e:
         await hass.services.async_call(
             NOTIFY_DOMAIN,
-            SERVICE_SEND_MESSAGE,
+            NotifyService.SEND_MESSAGE,
             {
-                ATTR_ENTITY_ID: "notify.my_desktop",
-                ATTR_MESSAGE: "World",
-                ATTR_TITLE: "Hello",
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+                NotifyServiceArgument.TITLE: "Hello",
             },
             blocking=True,
         )
@@ -698,58 +705,68 @@ async def test_send_message_unavailable(
 @pytest.mark.parametrize(
     ("service_data", "expected_payload", "expected_ttl", "expected_headers"),
     [
-        ({ATTR_MESSAGE: "World"}, {"body": "World"}, DEFAULT_TTL, None),
+        ({HTML5ServiceArgument.MESSAGE: "World"}, {"body": "World"}, DEFAULT_TTL, None),
         (
-            {ATTR_ICON: "/static/icons/favicon-192x192.png"},
+            {HTML5ServiceArgument.ICON: "/static/icons/favicon-192x192.png"},
             {"icon": "/static/icons/favicon-192x192.png"},
             DEFAULT_TTL,
             None,
         ),
         (
-            {ATTR_BADGE: "/static/images/notification-badge.png"},
+            {HTML5ServiceArgument.BADGE: "/static/images/notification-badge.png"},
             {"badge": "/static/images/notification-badge.png"},
             DEFAULT_TTL,
             None,
         ),
         (
-            {ATTR_IMAGE: "/static/images/image.jpg"},
+            {HTML5ServiceArgument.IMAGE: "/static/images/image.jpg"},
             {"image": "/static/images/image.jpg"},
             DEFAULT_TTL,
             None,
         ),
-        ({ATTR_TAG: "message-group-1"}, {"tag": "message-group-1"}, DEFAULT_TTL, None),
-        ({ATTR_DIR: "rtl"}, {"dir": "rtl"}, DEFAULT_TTL, None),
-        ({ATTR_RENOTIFY: True}, {"renotify": True}, DEFAULT_TTL, None),
-        ({ATTR_SILENT: True}, {"silent": True}, DEFAULT_TTL, None),
         (
-            {ATTR_REQUIRE_INTERACTION: True},
+            {HTML5ServiceArgument.TAG: "message-group-1"},
+            {"tag": "message-group-1"},
+            DEFAULT_TTL,
+            None,
+        ),
+        ({HTML5ServiceArgument.DIR: "rtl"}, {"dir": "rtl"}, DEFAULT_TTL, None),
+        ({HTML5ServiceArgument.RENOTIFY: True}, {"renotify": True}, DEFAULT_TTL, None),
+        ({HTML5ServiceArgument.SILENT: True}, {"silent": True}, DEFAULT_TTL, None),
+        (
+            {HTML5ServiceArgument.REQUIRE_INTERACTION: True},
             {"requireInteraction": True},
             DEFAULT_TTL,
             None,
         ),
         (
-            {ATTR_VIBRATE: [200, 100, 200]},
+            {HTML5ServiceArgument.VIBRATE: [200, 100, 200]},
             {"vibrate": [200, 100, 200]},
             DEFAULT_TTL,
             None,
         ),
-        ({ATTR_LANG: "es-419"}, {"lang": "es-419"}, DEFAULT_TTL, None),
-        ({ATTR_TIMESTAMP: "1970-01-01 00:00:00"}, {"timestamp": 0}, DEFAULT_TTL, None),
-        ({ATTR_TTL: {"days": 28}}, {}, 2419200, None),
-        ({ATTR_TTL: {"seconds": 0}}, {}, 0, None),
+        ({HTML5ServiceArgument.LANG: "es-419"}, {"lang": "es-419"}, DEFAULT_TTL, None),
         (
-            {ATTR_URGENCY: "high"},
+            {HTML5ServiceArgument.TIMESTAMP: "1970-01-01 00:00:00"},
+            {"timestamp": 0},
+            DEFAULT_TTL,
+            None,
+        ),
+        ({HTML5ServiceArgument.TTL: {"days": 28}}, {}, 2419200, None),
+        ({HTML5ServiceArgument.TTL: {"seconds": 0}}, {}, 0, None),
+        (
+            {HTML5ServiceArgument.URGENCY: "high"},
             {},
             DEFAULT_TTL,
             {"Urgency": "high"},
         ),
         (
             {
-                ATTR_ACTIONS: [
+                HTML5ServiceArgument.ACTIONS: [
                     {
                         ATTR_ACTION: "callback-event",
-                        ATTR_TITLE: "Callback Event",
-                        ATTR_ICON: "/static/icons/favicon-192x192.png",
+                        HTML5ServiceArgument.TITLE: "Callback Event",
+                        HTML5ServiceArgument.ICON: "/static/icons/favicon-192x192.png",
                     }
                 ]
             },
@@ -766,7 +783,7 @@ async def test_send_message_unavailable(
             None,
         ),
         (
-            {ATTR_DATA: {"customKey": "customValue"}},
+            {HTML5ServiceArgument.DATA: {"customKey": "customValue"}},
             {"data": {"jwt": "JWT", "customKey": "customValue"}},
             DEFAULT_TTL,
             None,
@@ -800,8 +817,12 @@ async def test_html5_send_message(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SEND_MESSAGE,
-        {ATTR_ENTITY_ID: "notify.my_desktop", ATTR_TITLE: "Hello", **service_data},
+        HTML5Service.SEND_MESSAGE,
+        {
+            TargetKey.ENTITY_ID: "notify.my_desktop",
+            HTML5ServiceArgument.TITLE: "Hello",
+            **service_data,
+        },
         blocking=True,
     )
 
@@ -828,7 +849,7 @@ async def test_html5_send_message(
     ("service_data", "expected_payload"),
     [
         (
-            {ATTR_TAG: "message-group-1"},
+            {HTML5ServiceArgument.TAG: "message-group-1"},
             {ATTR_DISMISS: True, ATTR_TAG: "message-group-1"},
         ),
         (
@@ -858,9 +879,9 @@ async def test_html5_dismiss_message(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_DISMISS_MESSAGE,
+        HTML5Service.DISMISS_MESSAGE,
         {
-            ATTR_ENTITY_ID: "notify.my_desktop",
+            TargetKey.ENTITY_ID: "notify.my_desktop",
             **service_data,
         },
         blocking=True,
@@ -882,3 +903,248 @@ def test_add_jwt_no_insecure_key_warning() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error", jwt.warnings.InsecureKeyLengthWarning)
         html5.add_jwt(1234567890, "device", "tag", short_key)
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_new_registration_kept_when_other_channel_expires(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test an expired channel doesn't drop a registration made since setup."""
+    load_config.side_effect = lambda _: {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    resp = await client.post(
+        REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-laptop"})
+    )
+    assert resp.status == HTTPStatus.OK
+
+    webpush_async.side_effect = (
+        WebPushException("", response=Mock(status=HTTPStatus.GONE)),
+    )
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+            },
+            blocking=True,
+        )
+
+    assert mock_save.mock_calls[-1][1][1] == {"my-laptop": SUBSCRIPTION_2}
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_registering_again_after_channel_expired(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test a browser can register again under its name after its channel expired."""
+    load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    webpush_async.side_effect = (
+        WebPushException("", response=Mock(status=HTTPStatus.GONE)),
+    )
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+            },
+            blocking=True,
+        )
+
+    client = await hass_client()
+    resp = await client.post(
+        REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-desktop"})
+    )
+    assert resp.status == HTTPStatus.OK
+    assert mock_save.mock_calls[-1][1][1] == {"my-desktop": SUBSCRIPTION_2}
+
+    webpush_async.side_effect = None
+    webpush_async.reset_mock()
+    await hass.services.async_call(
+        NOTIFY_DOMAIN,
+        NotifyService.SEND_MESSAGE,
+        {
+            TargetKey.ENTITY_ID: "notify.my_desktop",
+            NotifyServiceArgument.MESSAGE: "World",
+        },
+        blocking=True,
+    )
+    assert webpush_async.call_args[0][0] == SUBSCRIPTION_2["subscription"]
+
+
+async def _setup_and_expire_during_push(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    during_push: Callable[[TestClient], Awaitable[Any]],
+) -> None:
+    """Send a push that gets a 410 after `during_push` has run."""
+    load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_client()
+
+    async def push(*args: Any, **kwargs: Any) -> None:
+        await during_push(client)
+        raise WebPushException("", response=Mock(status=HTTPStatus.GONE))
+
+    webpush_async.side_effect = push
+    with pytest.raises(HomeAssistantError) as e:
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+            },
+            blocking=True,
+        )
+    assert e.value.translation_key == "channel_expired"
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_expired_channel_keeps_registration_replaced_during_push(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test a 410 doesn't remove a registration made while the push was sent."""
+
+    async def register_again(client: TestClient) -> None:
+        await client.delete(
+            REGISTER_URL,
+            data=json.dumps({"subscription": SUBSCRIPTION_1["subscription"]}),
+        )
+        await client.post(
+            REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-desktop"})
+        )
+
+    await _setup_and_expire_during_push(
+        hass, hass_client, config_entry, webpush_async, load_config, register_again
+    )
+
+    assert hass.data[DATA_REGISTRATIONS] == {"my-desktop": SUBSCRIPTION_2}
+    assert mock_save.mock_calls[-1][1][1] == {"my-desktop": SUBSCRIPTION_2}
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")
+async def test_expired_channel_after_unregistering_during_push(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+) -> None:
+    """Test a 410 after the browser unregistered during the push is handled."""
+
+    async def unregister(client: TestClient) -> None:
+        await client.delete(
+            REGISTER_URL,
+            data=json.dumps({"subscription": SUBSCRIPTION_1["subscription"]}),
+        )
+
+    await _setup_and_expire_during_push(
+        hass, hass_client, config_entry, webpush_async, load_config, unregister
+    )
+
+    assert hass.data[DATA_REGISTRATIONS] == {}
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_registration_saves_are_serialized(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test a slow save can't overwrite a newer one."""
+    load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_client()
+
+    # Like save_json, take the data when called and write it when done
+    release_first_save = asyncio.Event()
+    written: list[dict[str, Any]] = []
+    saves_started = 0
+    add_executor_job = hass.async_add_executor_job
+
+    def delayed_save(target: Any, *args: Any) -> Any:
+        if target is not mock_save:
+            return add_executor_job(target, *args)
+        nonlocal saves_started
+        saves_started += 1
+        is_first = saves_started == 1
+        snapshot = dict(args[1])
+
+        async def save() -> None:
+            if is_first:
+                await release_first_save.wait()
+            written.append(snapshot)
+
+        return hass.async_create_task(save())
+
+    webpush_async.side_effect = (
+        WebPushException("", response=Mock(status=HTTPStatus.GONE)),
+    )
+
+    async def expire() -> None:
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                NOTIFY_DOMAIN,
+                NotifyService.SEND_MESSAGE,
+                {
+                    TargetKey.ENTITY_ID: "notify.my_desktop",
+                    NotifyServiceArgument.MESSAGE: "World",
+                },
+                blocking=True,
+            )
+
+    with patch.object(hass, "async_add_executor_job", delayed_save):
+        expiring = hass.async_create_task(expire())
+        await asyncio.sleep(0.05)
+        registering = hass.async_create_task(
+            client.post(
+                REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-laptop"})
+            )
+        )
+        await asyncio.sleep(0.1)
+        release_first_save.set()
+        await expiring
+        assert (await registering).status == HTTPStatus.OK
+
+    assert written == [{}, {"my-laptop": SUBSCRIPTION_2}]

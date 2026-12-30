@@ -169,6 +169,9 @@
       },
       "time_format": {
         "default": "mdi:clock-outline"
+      },
+      "weather_icon": {
+        "default": "mdi:weather-partly-cloudy"
       }
     },
     "sensor": {
@@ -239,6 +242,9 @@
   "services": {
     "add_password": {
       "service": "mdi:key-plus"
+    },
+    "get_keypad_info": {
+      "service": "mdi:information-outline"
     }
   }
 }

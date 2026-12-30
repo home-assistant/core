@@ -29,6 +29,8 @@ from .utils import BondDevice
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 PRESET_MODE_BREEZE = "Breeze"
 
 

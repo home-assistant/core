@@ -11,12 +11,23 @@ from homeassistant.components.vallox.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 
-from . import TEST_HOST, TEST_NAME, setup_integration
+from . import TEST_HOST, TEST_NAME, TEST_UUID, setup_integration
 
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=TEST_NAME,
+        unique_id=TEST_UUID,
+        data={CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME},
+    )
+
+
+@pytest.fixture
+def mock_legacy_config_entry() -> MockConfigEntry:
+    """Return a config entry that was created before entries had a unique ID."""
     return MockConfigEntry(
         domain=DOMAIN,
         title=TEST_NAME,
@@ -32,7 +43,10 @@ def default_metrics() -> dict[str, MetricValue]:
 
 @pytest.fixture
 def metrics() -> dict[str, MetricValue]:
-    """Return metrics that override the default metrics."""
+    """Return values that replace single entries of metrics.json.
+
+    Tests override this fixture with @pytest.mark.parametrize("metrics", ...).
+    """
     return {}
 
 

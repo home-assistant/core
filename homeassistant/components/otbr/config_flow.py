@@ -17,7 +17,6 @@ from homeassistant.components.thread import async_get_preferred_dataset
 from homeassistant.config_entries import (
     SOURCE_HASSIO,
     SOURCE_RECONFIGURE,
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -29,11 +28,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .const import DEFAULT_CHANNEL, DOMAIN
-from .util import (
-    compose_default_network_name,
-    generate_random_pan_id,
-    get_allowed_channel,
-)
+from .util import get_allowed_channel, new_network_dataset_tlvs
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry
@@ -108,13 +103,8 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
                     thread_dataset_channel,
                     otbr_url,
                 )
-                pan_id = generate_random_pan_id()
-                await api.create_active_dataset(
-                    python_otbr_api.ActiveDataSet(
-                        channel=allowed_channel or DEFAULT_CHANNEL,
-                        network_name=compose_default_network_name(pan_id),
-                        pan_id=pan_id,
-                    )
+                await api.set_active_dataset_tlvs(
+                    new_network_dataset_tlvs(allowed_channel or DEFAULT_CHANNEL)
                 )
             await api.set_enabled(True)
 
@@ -236,7 +226,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     @callback
-    def _async_find_legacy_entry_by_host(self, host: str) -> ConfigEntry | None:
+    def _async_find_legacy_entry_by_host(self, host: str) -> OTBRConfigEntry | None:
         """Return an entry created by the first version of the integration.
 
         Those entries have no unique id, they can only be matched by host.

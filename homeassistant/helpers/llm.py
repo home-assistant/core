@@ -1,21 +1,26 @@
 """Module to coordinate llm tools."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
-from typing import Any, override
+from datetime import datetime
+import re
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 import slugify as unicode_slug
 
-from homeassistant.const import (
-    ATTR_DOMAIN,
-    ATTR_SERVICE,
-    EVENT_HOMEASSISTANT_CLOSE,
-    EVENT_SERVICE_REMOVED,
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, EVENT_SERVICE_REMOVED
+from homeassistant.core import (
+    Context,
+    Event,
+    EventServiceEventData,
+    HomeAssistant,
+    callback,
 )
-from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.json import JsonObjectType
 from homeassistant.util.ulid import ulid_now
@@ -33,6 +38,9 @@ from . import (
 from .deprecation import deprecated_function
 from .singleton import singleton
 
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
 ACTION_PARAMETERS_CACHE: HassKey[
     dict[str, dict[str, tuple[str | None, probatio.Schema]]]
 ] = HassKey("llm_action_parameters_cache")
@@ -48,6 +56,11 @@ TOOL_INTEGRATION_BREAKS_IN_HA_VERSION = "2027.10"
 DATE_TIME_PROMPT = (
     'Current time is {{ now().strftime("%H:%M:%S") }}. '
     'Today\'s date is {{ now().strftime("%Y-%m-%d") }}.\n'
+)
+
+# Has no date, so that LLM providers can cache the prompt.
+GET_DATE_TIME_PROMPT = (
+    "Before you use a date or time, call the `{tool_name}` tool to get the current one."
 )
 
 DEFAULT_INSTRUCTIONS_PROMPT = """You are a voice assistant for Home Assistant.
@@ -96,27 +109,33 @@ def async_register_api(hass: HomeAssistant, api: API) -> Callable[[], None]:
 
 
 async def async_get_api(
-    hass: HomeAssistant, api_id: str | list[str], llm_context: LLMContext
+    hass: HomeAssistant, api_id: str | Sequence[str | API], llm_context: LLMContext
 ) -> APIInstance:
     """Get an API.
 
     This returns a single APIInstance for one or more API ids, merging into
-    a single instance of necessary.
+    a single instance of necessary. The list can also hold API objects that
+    are not registered.
     """
     apis = _async_get_apis(hass)
 
     if isinstance(api_id, str):
         api_id = [api_id]
 
+    llm_apis: list[API] = []
     for key in api_id:
-        if key not in apis:
+        if isinstance(key, API):
+            llm_apis.append(key)
+        elif key in apis:
+            llm_apis.append(apis[key])
+        else:
             raise HomeAssistantError(f"API {key} not found")
 
     api: API
-    if len(api_id) == 1:
-        api = apis[api_id[0]]
+    if len(llm_apis) == 1:
+        api = llm_apis[0]
     else:
-        api = MergedAPI([apis[key] for key in api_id])
+        api = MergedAPI(llm_apis)
 
     return await async_get_authorized_api_instance(api, llm_context)
 
@@ -340,6 +359,38 @@ class API(ABC):
         raise NotImplementedError
 
 
+@dataclass(slots=True, kw_only=True)
+class StaticAPI(API):
+    """An API with a prompt and tools that do not depend on the LLM context.
+
+    Tool names have to start with the domain of the integration providing the
+    tool, as in "<domain>__<tool_name>".
+    """
+
+    api_prompt: str
+    tools: list[Tool]
+
+    def __post_init__(self) -> None:
+        """Reject tools that are not named after their integration."""
+        for tool in self.tools:
+            domain = tool.integration or _tool_integration_domain(tool)
+            if domain is not None and not tool.name.startswith(f"{domain}__"):
+                raise ValueError(
+                    f"The name of the LLM tool {tool.name} has to start with "
+                    f"'{domain}__'"
+                )
+
+    @override
+    async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:
+        """Return the instance of the API."""
+        return APIInstance(
+            api=self,
+            api_prompt=self.api_prompt,
+            llm_context=llm_context,
+            tools=self.tools,
+        )
+
+
 @callback
 def async_get_match_preferences(
     hass: HomeAssistant, llm_context: LLMContext
@@ -361,6 +412,83 @@ def async_get_match_preferences(
     )
 
 
+def rank_name_match(
+    query: str, names: Iterable[str], aliases: Iterable[str], other: Iterable[str]
+) -> int | None:
+    """Return the rank of an item for a casefolded query, or None if no match.
+
+    Rank 0 is an exact name match, rank 1 an exact alias match, rank 2 a
+    partial name match and rank 3 a partial alias match or a match on another
+    field. Each field is only read when it can still improve the rank.
+    """
+    rank = None
+    for name in names:
+        folded = name.casefold()
+        if folded == query:
+            return 0
+        if query in folded:
+            rank = 2
+    for alias in aliases:
+        folded = alias.casefold()
+        if folded == query:
+            return 1
+        if rank is None and query in folded:
+            rank = 3
+    if rank is None and any(query in value.casefold() for value in other):
+        rank = 3
+    return rank
+
+
+SHORT_ID_MIN_LENGTH = 4
+
+
+def format_short_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Return a mapping of full ID to short '<prefix>:<suffix>' ID.
+
+    Short IDs reduce token usage and LLM transcription errors across tool calls.
+    The trailing suffix starts at 4 characters and expands if another item with
+    the same prefix shares that suffix.
+    """
+    # A dict, so a full ID listed twice does not keep the suffix growing forever
+    groups: defaultdict[tuple[str, str], dict[str, None]] = defaultdict(dict)
+    for prefix, full_id in pairs:
+        groups[(prefix, full_id[-SHORT_ID_MIN_LENGTH:])][full_id] = None
+
+    result: dict[str, str] = {}
+    for (prefix, _), group in groups.items():
+        length = SHORT_ID_MIN_LENGTH
+        while len(group) > 1 and len({fid[-length:] for fid in group}) < len(group):
+            length += 1
+        for fid in group:
+            result[fid] = f"{prefix}:{fid[-length:]}"
+    return result
+
+
+def format_short_config_entry_ids(entries: Iterable[ConfigEntry]) -> dict[str, str]:
+    """Return a mapping of full entry_id to short '<domain>:<suffix>' ID."""
+    return format_short_ids((entry.domain, entry.entry_id) for entry in entries)
+
+
+@callback
+def async_resolve_short_config_entry_id(
+    hass: HomeAssistant, entry_id: str
+) -> ConfigEntry:
+    """Resolve a ConfigEntry from a '<domain>:<suffix>' short ID."""
+    domain, sep, suffix = entry_id.partition(":")
+    if not sep or not domain or len(suffix) < SHORT_ID_MIN_LENGTH:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    matches = [
+        candidate
+        for candidate in hass.config_entries.async_entries(domain)
+        if candidate.entry_id.endswith(suffix)
+    ]
+    if len(matches) != 1:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    return matches[0]
+
+
 class IntentTool(Tool):
     """LLM Tool representing an Intent."""
 
@@ -372,6 +500,7 @@ class IntentTool(Tool):
         title: str | None = None,
         integration: str | None = None,
         annotations: ToolAnnotations = ToolAnnotations(),
+        allow_unknown_arguments: bool = False,
     ) -> None:
         """Init the class."""
         self.name = name
@@ -384,6 +513,7 @@ class IntentTool(Tool):
             or f"Execute Home Assistant {self.intent_type} intent"
         )
         self.extra_slots = None
+        self.allow_unknown_arguments = True
         if not (slot_schema := intent_handler.slot_schema):
             return
 
@@ -396,6 +526,7 @@ class IntentTool(Tool):
                 del slot_schema[field]
 
         self.parameters = probatio.Schema(slot_schema)
+        self.allow_unknown_arguments = allow_unknown_arguments
         if extra_slots:
             self.extra_slots = extra_slots
 
@@ -409,6 +540,25 @@ class IntentTool(Tool):
             for key, val in tool_input.tool_args.items()
             if not intent.is_blank_slot_value(val)
         }
+
+        # The intent handler ignores a slot it does not know. The caller would
+        # then get a result for a call it did not mean.
+        if not self.allow_unknown_arguments:
+            # Read the names now: a platform can replace the parameters of
+            # the tool after it made the tool.
+            argument_names: set[str] = set()
+            for key in self.parameters.schema:
+                if isinstance(key, probatio.Marker):
+                    key = key.schema
+                if isinstance(key, probatio.Any):
+                    argument_names.update(key.validators)
+                else:
+                    argument_names.add(str(key))
+            if unknown := slots.keys() - argument_names:
+                raise probatio.Invalid(
+                    f"Unknown arguments: {', '.join(sorted(unknown))}."
+                    f" Valid arguments: {', '.join(sorted(argument_names))}"
+                )
 
         if self.extra_slots:
             preferences = async_get_match_preferences(hass, llm_context)
@@ -576,6 +726,60 @@ class MergedAPI(API):
         return merged
 
 
+# Best effort, as text can hold credentials that an LLM does not need. The
+# patterns only start at a word boundary, so they take linear time.
+_TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
+# A key is a whole word before : or =, possessive so it is never rescanned
+_TEXT_KEY = re.compile(r"(?<![\w.-])([\w.-]++)[\"']?\s*+[:=]\s*+")
+_TEXT_QUOTED = r"\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
+_TEXT_QUOTED_CUT_OFF = r"\"(?:[^\"\\]|\\[\s\S]?+)*+|'(?:[^'\\]|\\[\s\S]?+)*+"
+_TEXT_LIST_ITEM = rf"(?:{_TEXT_QUOTED}|[^\s\"',;&?=:\[\]{{}}]++)"
+_TEXT_VALUE = re.compile(
+    rf"{_TEXT_QUOTED}"
+    # A flat list, that can be cut off at the end of the text
+    rf"|\[\s*+(?:{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+,?+\s*+)?+"
+    rf"(?:\][^\s\"',;&}}?=]*+|(?:{_TEXT_QUOTED_CUT_OFF})?+\Z)"
+    r"|[\"']?[^\s\"',;&}?=]++"
+)
+_TEXT_SECRET_KEY = re.compile(
+    r"token|passphrase|password|passwd|pwd|psk|secret|pin[_-]?code"
+    r"|(?:api|network|private)[_-]?key",
+    re.IGNORECASE,
+)
+
+
+def parse_datetime_as_utc(value: str) -> datetime | None:
+    """Parse an ISO 8601 datetime from a tool argument and return it in UTC.
+
+    Local time is used when the value has no UTC offset. Returns None when the
+    value is not a valid datetime.
+    """
+    try:
+        parsed = dt_util.parse_datetime(value, raise_on_error=True)
+    except ValueError:
+        return None
+    return dt_util.as_utc(parsed)
+
+
+def mask_secrets_in_text(text: str) -> str:
+    """Mask the values of authorization schemes and keys that name a secret."""
+    text = _TEXT_AUTHORIZATION.sub(r"\1***", text)
+    parts: list[str] = []
+    position = 0
+    for key in _TEXT_KEY.finditer(text):
+        # A key inside a masked value can have a value that comes after it
+        if key.end() < position or not _TEXT_SECRET_KEY.search(key[1]):
+            continue
+        if not (value := _TEXT_VALUE.match(text, key.end())):
+            continue
+        quote = value[0][0] if value[0][0] in "\"'" else ""
+        end_quote = quote if len(value[0]) > 1 and value[0].endswith(quote) else ""
+        parts.append(f"{text[position : value.start()]}{quote}***{end_quote}")
+        position = value.end()
+    parts.append(text[position:])
+    return "".join(parts)
+
+
 def selector_serializer(schema: Any) -> Any:  # noqa: C901
     """Convert selectors into OpenAPI schema."""
     if schema is cv.string or schema is intent.non_empty_string:
@@ -609,7 +813,7 @@ def selector_serializer(schema: Any) -> Any:  # noqa: C901
         }
 
     if isinstance(schema, selector.ConditionSelector):
-        return probatio.to_openapi(cv.CONDITIONS_SCHEMA)
+        return probatio.to_openapi(probatio.Schema([cv.CONDITION_SCHEMA]))
 
     if isinstance(schema, selector.ConstantSelector):
         return probatio.to_openapi(probatio.Schema(schema.config["value"]))
@@ -745,14 +949,10 @@ def _get_cached_action_parameters(
         parameters_cache = hass.data[ACTION_PARAMETERS_CACHE] = {}
 
         @callback
-        def clear_cache(event: Event) -> None:
+        def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
-            if (
-                event.data[ATTR_DOMAIN] in parameters_cache
-                and event.data[ATTR_SERVICE]
-                in parameters_cache[event.data[ATTR_DOMAIN]]
-            ):
-                parameters_cache[event.data[ATTR_DOMAIN]].pop(event.data[ATTR_SERVICE])
+            if actions := parameters_cache.get(event.data["domain"]):
+                actions.pop(event.data["service"], None)
 
         cancel = hass.bus.async_listen(EVENT_SERVICE_REMOVED, clear_cache)
 
@@ -863,3 +1063,24 @@ class ActionTool(Tool):
         )
 
         return ToolResult(data={"result": result})
+
+
+_PLACEHOLDER_RE = re.compile(r"{([^{}]+)}")
+
+
+def substitute_translation_placeholders(
+    text: str | None, placeholders: Mapping[str, Any] | None
+) -> str | None:
+    """Replace {key} placeholders in a translated string using a single pass.
+
+    Leaves unknown placeholders intact and avoids re-expanding placeholder
+    syntax contained inside replacement values.
+    """
+    if not text or not placeholders:
+        return text
+    return _PLACEHOLDER_RE.sub(
+        lambda match: (
+            str(val) if (val := placeholders.get(match[1])) is not None else match[0]
+        ),
+        text,
+    )

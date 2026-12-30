@@ -1,5 +1,6 @@
 """Tests for the Input slider component."""
 
+from collections.abc import Awaitable, Callable
 import datetime as dt
 from typing import Any
 from unittest.mock import patch
@@ -26,11 +27,11 @@ from homeassistant.components.input_datetime.const import (
     InputDatetimeServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     FORMAT_DATE,
     FORMAT_DATETIME,
     FORMAT_TIME,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, State
 from homeassistant.exceptions import Unauthorized
@@ -85,7 +86,7 @@ async def async_set_date_and_time(
         DOMAIN,
         InputDatetimeService.SET,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             InputDatetimeServiceArgument.DATE: dt_value.date(),
             InputDatetimeServiceArgument.TIME: dt_value.time(),
         },
@@ -100,7 +101,10 @@ async def async_set_datetime(
     await hass.services.async_call(
         DOMAIN,
         InputDatetimeService.SET,
-        {ATTR_ENTITY_ID: entity_id, InputDatetimeServiceArgument.DATETIME: dt_value},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            InputDatetimeServiceArgument.DATETIME: dt_value,
+        },
         blocking=True,
     )
 
@@ -112,7 +116,10 @@ async def async_set_timestamp(
     await hass.services.async_call(
         DOMAIN,
         InputDatetimeService.SET,
-        {ATTR_ENTITY_ID: entity_id, InputDatetimeServiceArgument.TIMESTAMP: timestamp},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            InputDatetimeServiceArgument.TIMESTAMP: timestamp,
+        },
         blocking=True,
     )
 
@@ -654,7 +661,7 @@ async def test_update(
         CONF_NAME: "even newer name",
         CONF_HAS_DATE: False,
         CONF_HAS_TIME: True,
-        CONF_INITIAL: INITIAL_DATETIME,
+        CONF_INITIAL: INITIAL_TIME,
     }
     await client.send_json(
         {
@@ -708,6 +715,93 @@ async def test_ws_create(
     assert state.state == "1991-01-02 01:02:03"
     assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "New DateTime"
     assert state.attributes[InputDatetimeEntityStateAttribute.EDITABLE]
+
+
+INVALID_INITIAL_CASES = [
+    pytest.param(True, True, "abc", id="datetime"),
+    pytest.param(True, False, "abc", id="date"),
+    pytest.param(False, True, "abc", id="time"),
+    pytest.param(True, False, INITIAL_TIME, id="time_for_date"),
+]
+
+
+@pytest.mark.parametrize(("has_date", "has_time", "initial"), INVALID_INITIAL_CASES)
+async def test_ws_create_invalid_initial(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    storage_setup: Callable[..., Awaitable[bool]],
+    has_date: bool,
+    has_time: bool,
+    initial: str,
+) -> None:
+    """Test create WS rejects an initial value that can't be parsed."""
+    assert await storage_setup(items=[])
+
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 6,
+            "type": f"{DOMAIN}/create",
+            CONF_NAME: "New DateTime",
+            CONF_INITIAL: initial,
+            CONF_HAS_DATE: has_date,
+            CONF_HAS_TIME: has_time,
+        }
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+    assert resp["error"]["code"] == "invalid_format"
+
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/list"})
+    resp = await client.receive_json()
+    assert resp["success"]
+    assert resp["result"] == []
+    assert hass.states.get(f"{DOMAIN}.new_datetime") is None
+
+
+@pytest.mark.parametrize(("has_date", "has_time", "initial"), INVALID_INITIAL_CASES)
+async def test_ws_update_invalid_initial(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    storage_setup: Callable[..., Awaitable[bool]],
+    has_date: bool,
+    has_time: bool,
+    initial: str,
+) -> None:
+    """Test update WS rejects an initial value that can't be parsed."""
+    assert await storage_setup()
+
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 6,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "from_storage",
+            CONF_NAME: "even newer name",
+            CONF_INITIAL: initial,
+            CONF_HAS_DATE: has_date,
+            CONF_HAS_TIME: has_time,
+        }
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+    assert resp["error"]["code"] == "invalid_format"
+
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/list"})
+    resp = await client.receive_json()
+    assert resp["success"]
+    assert resp["result"] == [
+        {
+            CONF_ID: "from_storage",
+            CONF_NAME: "datetime from storage",
+            CONF_INITIAL: INITIAL_DATETIME,
+            CONF_HAS_DATE: True,
+            CONF_HAS_TIME: True,
+        }
+    ]
+    assert hass.states.get(f"{DOMAIN}.datetime_from_storage").state == INITIAL_DATETIME
 
 
 async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -> None:
@@ -820,7 +914,7 @@ async def test_timestamp(hass: HomeAssistant) -> None:
         DOMAIN,
         InputDatetimeService.SET,
         {
-            ATTR_ENTITY_ID: "input_datetime.test_datetime_initial_with_tz",
+            TargetKey.ENTITY_ID: "input_datetime.test_datetime_initial_with_tz",
             InputDatetimeServiceArgument.TIMESTAMP: state_without_tz.attributes[
                 InputDatetimeEntityStateAttribute.TIMESTAMP
             ],

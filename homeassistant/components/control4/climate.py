@@ -6,19 +6,19 @@ from typing import Any, override
 from pyControl4.climate import C4Climate
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import Control4ConfigEntry, get_items_of_category
 from .const import (
+    CONTROL4_CATEGORY_COMFORT,
     CONTROL4_COOL_SETPOINT_C,
     CONTROL4_COOL_SETPOINT_F,
     CONTROL4_CURRENT_TEMPERATURE_C,
@@ -36,8 +36,6 @@ from .const import (
 from .entity import Control4Entity
 
 _LOGGER = logging.getLogger(__name__)
-
-CONTROL4_CATEGORY = "comfort"
 
 # Map Control4 HVAC modes to Home Assistant
 C4_TO_HA_HVAC_MODE = {
@@ -70,7 +68,9 @@ async def async_setup_entry(
 
     coordinator = runtime_data.climate_coordinator
 
-    items_of_category = await get_items_of_category(hass, entry, CONTROL4_CATEGORY)
+    items_of_category = await get_items_of_category(
+        hass, entry, CONTROL4_CATEGORY_COMFORT
+    )
     entity_list = []
     for item in items_of_category:
         try:
@@ -82,7 +82,7 @@ async def async_setup_entry(
                 item_device_name = None
                 item_model = None
 
-                for parent_item in items_of_category:
+                for parent_item in runtime_data.director_all_items:
                     if parent_item["id"] == item_parent_id:
                         item_manufacturer = parent_item.get("manufacturer")
                         item_device_name = parent_item.get("roomName")
@@ -211,10 +211,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         if data is None:
             return None
         humidity = data.get(CONTROL4_HUMIDITY)
-        try:
-            return int(humidity) if humidity is not None else None
-        except ValueError, TypeError:
-            return None
+        return int(humidity) if humidity is not None else None
 
     @property
     @override
@@ -311,9 +308,9 @@ class Control4Climate(Control4Entity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         c4_climate = self._create_api_object()
-        low_temp = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        high_temp = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        temp = kwargs.get(ATTR_TEMPERATURE)
+        low_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        high_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
 
         # Handle temperature range for auto mode
         if self.hvac_mode == HVACMode.HEAT_COOL:

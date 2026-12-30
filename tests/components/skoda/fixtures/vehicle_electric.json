@@ -39,6 +39,8 @@
         "chargePowerInKw": 11.0,
         "fullyChargedAt": "2024-01-15T14:30:00Z",
         "state": "CHARGING",
+        "plugConnectionState": "CONNECTED",
+        "plugLockState": "LOCKED",
         "chargeType": "AC",
         "battery": {
           "remainingCruisingRangeInMeters": 513000,
@@ -47,6 +49,8 @@
       },
       "settings": {
         "targetStateOfChargeInPercent": 80,
+        "chargingCareMode": "ACTIVATED",
+        "maxChargeCurrentAcAmpere": 13,
         "autoUnlockPlugWhenCharged": "OFF"
       },
       "carCapturedTimestamp": "2024-01-10T11:55:00Z"
@@ -67,6 +71,11 @@
         "value": 21.5,
         "unit": "CELSIUS"
       },
+      "windowHeating": {
+        "enabled": true,
+        "front": "OFF",
+        "rear": "ON"
+      },
       "carCapturedTimestamp": "2024-01-10T11:55:00Z"
     },
     "auxiliaryHeating": {
@@ -83,6 +92,14 @@
       },
       {
         "name": "setChargingLimit"
+      },
+      {
+        "name": "setChargingCurrent",
+        "vehicleDependentParameters": [
+          {
+            "name": "maxChargingCurrentAmpere"
+          }
+        ]
       },
       {
         "name": "startAirConditioning"

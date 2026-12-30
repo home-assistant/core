@@ -954,7 +954,9 @@ class BackupManager:
         )
         for backup_id, backup in sorted(
             backups_to_delete.items(),
-            key=lambda backup_item: backup_item[1].date,
+            key=lambda backup_item: dt_util.parse_datetime(
+                backup_item[1].date, raise_on_error=True
+            ),
         ):
             for agent_id in backup.agents:
                 backups_to_delete_by_agent[agent_id][backup_id] = backup
@@ -1000,7 +1002,7 @@ class BackupManager:
             backup_id: error
             for backup_id, error_dict in zip(backup_ids, delete_results, strict=True)
             for error in error_dict.values()
-            if error and not isinstance(error, BackupNotFound)
+            if not isinstance(error, BackupNotFound)
         }
         if agent_errors:
             LOGGER.error(
