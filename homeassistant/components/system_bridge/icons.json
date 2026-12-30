@@ -28,6 +28,19 @@
     "event": {
       "notification": {
         "default": "mdi:message-badge"
+      },
+      "power": {
+        "default": "mdi:power",
+        "state_attributes": {
+          "event_type": {
+            "default": "mdi:power",
+            "state": {
+              "resumed": "mdi:power-on",
+              "shutting_down": "mdi:power-off",
+              "sleeping": "mdi:power-sleep"
+            }
+          }
+        }
       }
     },
     "media_player": {
