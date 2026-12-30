@@ -4,6 +4,7 @@ from contextlib import suppress
 import logging
 
 from pyinsteon import async_close, async_connect, devices
+from pyinsteon.address import Address
 from pyinsteon.constants import ReadWriteMode
 from pyinsteon.managers.scene_manager import async_load_scene_states
 
@@ -15,6 +16,7 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from . import api
+from .api.config import remove_device_override, remove_x10_device
 from .const import (
     CONF_CAT,
     CONF_DEV_PATH,
@@ -157,3 +159,39 @@ def create_insteon_device(hass, device, config_entry_id):
         model=f"{device.model} ({device.cat!r}, 0x{device.subcat:02x})",
         sw_version=f"{device.firmware:02x} Engine Version: {device.engine_version}",
     )
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Remove an Insteon device when it is deleted from Home Assistant.
+
+    As the Insteon panel does when it is not asked to remove all references,
+    the links between the modem and the device are removed and other
+    devices' links to it are left. The modem can't be removed.
+    """
+    address = next(
+        (
+            identifier
+            for domain, identifier in device_entry.identifiers
+            if domain == DOMAIN
+        ),
+        None,
+    )
+    if address is None:
+        return False
+    if address.startswith("X10"):
+        _, housecode, unitcode = address.split(".")
+        remove_x10_device(hass, housecode, int(unitcode))
+        with suppress(KeyError):
+            devices.pop(address)
+    else:
+        insteon_address = Address(address)
+        if devices.modem and insteon_address == devices.modem.address:
+            return False
+        remove_device_override(hass, insteon_address)
+        await devices.async_remove_device(
+            address=insteon_address, force=False, remove_all_refs=False
+        )
+    await devices.async_save(workdir=hass.config.config_dir)
+    return True

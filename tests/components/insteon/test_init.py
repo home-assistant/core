@@ -1,16 +1,22 @@
 """Test the init file for the Insteon component."""
 
-from unittest.mock import AsyncMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from pyinsteon.address import Address
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import insteon
 from homeassistant.components.insteon.const import CONF_DEV_PATH, DOMAIN, InsteonService
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
+from .conftest import KEYPADLINC_ADDRESS
 from .const import MOCK_USER_INPUT_PLM
 from .mock_devices import MockDevices
 
@@ -97,3 +103,91 @@ async def test_action_not_loaded(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             DOMAIN, InsteonService.PRINT_IM_ALL_LINK_DATABASE, {}, blocking=True
         )
+
+
+async def _remove_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    address: str,
+) -> dict[str, Any]:
+    """Delete an Insteon device the way the device page does."""
+    assert await async_setup_component(hass, "config", {})
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, address)}
+    )
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "config/device_registry/remove", "device_id": device.id}
+    )
+    return await ws_client.receive_json()
+
+
+async def test_remove_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    property_devices: MockDevices,
+) -> None:
+    """Test deleting a device removes its links with the modem only."""
+    property_devices.async_remove_device = AsyncMock()
+
+    response = await _remove_device(
+        hass, hass_ws_client, device_registry, KEYPADLINC_ADDRESS
+    )
+
+    assert response["success"]
+
+    property_devices.async_remove_device.assert_awaited_once_with(
+        address=Address(KEYPADLINC_ADDRESS), force=False, remove_all_refs=False
+    )
+    property_devices.async_save.assert_awaited_once()
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, KEYPADLINC_ADDRESS),
+            hass.config_entries.async_entries(DOMAIN)[0].entry_id,
+        )
+        is None
+    )
+
+
+async def test_remove_modem(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    property_devices: MockDevices,
+) -> None:
+    """Test the modem can't be deleted."""
+    property_devices.async_remove_device = AsyncMock()
+
+    response = await _remove_device(
+        hass, hass_ws_client, device_registry, str(property_devices.modem.address)
+    )
+
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "Failed to remove device entry, rejected by integration"
+    )
+
+    property_devices.async_remove_device.assert_not_awaited()
+
+
+async def test_remove_x10_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    property_devices: MockDevices,
+) -> None:
+    """Test deleting an X10 device removes it from the configuration."""
+    property_devices.pop = MagicMock()
+
+    with patch.object(insteon, "remove_x10_device") as mock_remove_x10:
+        response = await _remove_device(
+            hass, hass_ws_client, device_registry, "X10.A.01"
+        )
+
+    assert response["success"]
+
+    mock_remove_x10.assert_called_once_with(hass, "A", 1)
+    property_devices.pop.assert_called_once_with("X10.A.01")
