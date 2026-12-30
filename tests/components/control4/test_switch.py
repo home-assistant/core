@@ -31,6 +31,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
+from .conftest import MOCK_CONTROLLER_UNIQUE_ID
 
 AGENT_ITEM_ID = 3
 
@@ -214,7 +215,9 @@ async def test_scene_id_zero_creates_entity(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test scene_id 0 is a valid id and is not skipped as falsy."""
-    entity_id = entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, "scene_0")
+    entity_id = entity_registry.async_get_entity_id(
+        SWITCH_DOMAIN, DOMAIN, f"{MOCK_CONTROLLER_UNIQUE_ID}_scene_0"
+    )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_OFF
     assert hass.states.get(ENTITY_ID) is not None

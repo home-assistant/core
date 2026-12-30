@@ -83,7 +83,7 @@ class Control4Scene(
         self._scene_id = scene_id
         self._agent_id = runtime_data.advanced_lighting_agent_id
         self._controller_unique_id = runtime_data.controller_unique_id
-        self._attr_unique_id = f"scene_{scene_id}"
+        self._attr_unique_id = f"{self._controller_unique_id}_scene_{scene_id}"
         # The agent can report a scene without a name.
         self._attr_name = coordinator.data[scene_id].get("name") or f"Scene {scene_id}"
         self._commanded_state: bool | None = None
@@ -102,7 +102,7 @@ class Control4Scene(
     def device_info(self) -> DeviceInfo:
         """Return info of the Advanced Lighting agent that owns the scene."""
         return DeviceInfo(
-            identifiers={(DOMAIN, str(self._agent_id))},
+            identifiers={(DOMAIN, f"{self._controller_unique_id}_{self._agent_id}")},
             manufacturer="Control4",
             name="Advanced Lighting",
             via_device_id=dr.async_get_device_id_by_identifier(
