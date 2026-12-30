@@ -8,7 +8,7 @@ from mill_local import Mill as MillLocal
 
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, async_noop
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -94,6 +94,12 @@ async def async_migrate_entry(hass: HomeAssistant, entry: MillConfigEntry) -> No
             except (ClientError, TimeoutError) as error:
                 raise ConfigEntryNotReady from error
             unique_id = format_mac(status["mac_address"])
+            # Core removes one of two entries with the same unique ID at startup.
+            if hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, unique_id):
+                raise ConfigEntryError(
+                    translation_domain=DOMAIN,
+                    translation_key="heater_already_configured",
+                )
         hass.config_entries.async_update_entry(
             entry, unique_id=unique_id, minor_version=2
         )

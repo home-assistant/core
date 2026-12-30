@@ -58,6 +58,9 @@
     }
   },
   "exceptions": {
+    "heater_already_configured": {
+      "message": "This heater is already configured in another entry."
+    },
     "non_integer_power_limit": {
       "message": "The heating power limit must be a whole percentage."
     },
