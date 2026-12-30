@@ -14,6 +14,7 @@ from homeassistant.helpers.selector import (
 
 from .config_flow import apply_province
 from .const import AREA_SEPARATOR, CONF_PROVINCE, PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION
+from .coordinator import monitored_area
 
 
 class PartialProvinceRepairFlow(RepairsFlow):
@@ -23,6 +24,7 @@ class PartialProvinceRepairFlow(RepairsFlow):
         """Initialize the flow."""
         self._entry_id = entry_id
         self._areas = areas
+        self._area: tuple[Any, ...] | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -37,6 +39,12 @@ class PartialProvinceRepairFlow(RepairsFlow):
         entry = self.hass.config_entries.async_get_entry(self._entry_id)
         if entry is None:
             return self.async_abort(reason="entry_removed")
+
+        area = monitored_area(entry.data)
+        if self._area is None:
+            self._area = area
+        if area != self._area:
+            return self.async_abort(reason="region_changed")
 
         province = entry.data[CONF_PROVINCE]
         if user_input is not None:

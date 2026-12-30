@@ -1,5 +1,6 @@
 """Tests for the MeteoAlarm repair for partial region names."""
 
+from typing import Any
 from unittest.mock import MagicMock
 
 from aiohttp import ClientSession
@@ -13,6 +14,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.meteoalarm.const import (
+    CONF_GEOCODES,
     CONF_PREVIOUS_PROVINCES,
     CONF_PROVINCE,
     CONF_PROVINCE_CONFIRMED,
@@ -20,12 +22,21 @@ from homeassistant.components.meteoalarm.const import (
 )
 from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_IMPORT
-from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE, CONF_NAME, STATE_ON
+from homeassistant.const import (
+    CONF_COUNTRY,
+    CONF_LANGUAGE,
+    CONF_LATITUDE,
+    CONF_LONGITUDE,
+    CONF_NAME,
+    STATE_ON,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
+
+from .conftest import GEOCODES, LATITUDE, LONGITUDE
 
 ENTITY_ID = "binary_sensor.rogaland"
 AREA = "Coast and fjords in Rogaland"
@@ -390,6 +401,39 @@ async def test_repair_entry_removed(
     data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
     assert data["type"] == "abort"
     assert data["reason"] == "entry_removed"
+
+
+@pytest.mark.parametrize(
+    "new_data",
+    [
+        {CONF_COUNTRY: "norway", CONF_PROVINCE: "Oslo", CONF_LANGUAGE: "en"},
+        {
+            CONF_COUNTRY: "norway",
+            CONF_LANGUAGE: "en",
+            CONF_LATITUDE: LATITUDE,
+            CONF_LONGITUDE: LONGITUDE,
+            CONF_GEOCODES: GEOCODES,
+        },
+    ],
+    ids=["region", "location"],
+)
+async def test_repair_region_changed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+    new_data: dict[str, Any],
+) -> None:
+    """Test an open flow aborts when the entry was reconfigured meanwhile."""
+    await _setup(hass, partial_entry)
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
+    hass.config_entries.async_update_entry(partial_entry, data=new_data)
+
+    data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    assert data["type"] == "abort"
+    assert data["reason"] == "region_changed"
+    assert partial_entry.data == new_data
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

@@ -75,7 +75,8 @@
       "fix_flow": {
         "abort": {
           "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
-          "entry_removed": "This MeteoAlarm region has been removed."
+          "entry_removed": "This MeteoAlarm region has been removed.",
+          "region_changed": "This MeteoAlarm region has been changed."
         },
         "step": {
           "pick_area": {

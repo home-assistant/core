@@ -1,8 +1,10 @@
 """Tests for reconfiguring a MeteoAlarm entry."""
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 from meteoalarmapi import ServerError, WrongCountry
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -14,7 +16,11 @@ from homeassistant.components.meteoalarm.const import (
     CONF_PROVINCE_CONFIRMED,
     DOMAIN,
 )
-from homeassistant.components.meteoalarm.coordinator import partial_province_issue_id
+from homeassistant.components.meteoalarm.coordinator import (
+    MIN_FETCH_INTERVAL,
+    partial_province_issue_id,
+)
+from homeassistant.components.meteoalarm.services import MeteoAlarmService
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_COUNTRY,
@@ -22,6 +28,7 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
+    CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult, FlowResultType
@@ -306,3 +313,111 @@ async def test_outside_country(
     result = await _submit(hass, result, {"next_step_id": "add_anyway"})
     assert result["reason"] == "reconfigure_successful"
     assert mock_config_entry.data == {**LOCATION_DATA, CONF_GEOCODES: geocodes}
+
+
+def _get_warnings(hass: HomeAssistant, entry: MockConfigEntry) -> asyncio.Task[Any]:
+    """Start the get_warnings action, which a reload doesn't cancel."""
+    return hass.async_create_task(
+        hass.services.async_call(
+            DOMAIN,
+            MeteoAlarmService.GET_WARNINGS,
+            {CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    )
+
+
+async def test_running_update_does_not_confirm_new_region(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+) -> None:
+    """Test an update for the old region doesn't confirm the new one."""
+    api = mock_meteoalert.return_value
+    api.partial = True
+    api.province_matched = False
+    api.partial_areas = ["Mallorca north"]
+    await _setup(hass, mock_config_entry)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_alerts() -> list[dict[str, Any]]:
+        api.async_get_alerts.side_effect = None
+        started.set()
+        await release.wait()
+        return []
+
+    api.async_get_alerts.side_effect = slow_alerts
+    freezer.tick(MIN_FETCH_INTERVAL)
+    task = _get_warnings(hass, mock_config_entry)
+    await started.wait()
+
+    result = await _start(hass, mock_config_entry, "region")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], REGION_INPUT
+    )
+    assert result["reason"] == "reconfigure_successful"
+    while api.async_get_alerts.call_count < 3:
+        await asyncio.sleep(0)
+    api.province_matched = True
+    release.set()
+    await task
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.data == {
+        CONF_COUNTRY: "spain",
+        CONF_PROVINCE: "Mallorca",
+        CONF_LANGUAGE: "en",
+    }
+    issue = issue_registry.async_get_issue(
+        DOMAIN, partial_province_issue_id(mock_config_entry.entry_id)
+    )
+    assert issue
+    assert issue.translation_placeholders == {"province": "Mallorca"}
+
+
+@pytest.mark.usefixtures("mock_meteoalert")
+async def test_running_update_does_not_replace_new_areas(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    location_entry: MockConfigEntry,
+    mock_update_geocodes: AsyncMock,
+) -> None:
+    """Test an update for the old location doesn't store its areas for the new one."""
+    await _setup(hass, location_entry)
+    new_geocodes = {**GEOCODES, "latitude": 51.5, "longitude": -0.1}
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_geocodes(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        mock_update_geocodes.side_effect = None
+        mock_update_geocodes.return_value = new_geocodes
+        started.set()
+        await release.wait()
+        return {**GEOCODES, "version": "MeteoAlarm_Geocodes_2026_12_30.json"}
+
+    mock_update_geocodes.side_effect = slow_geocodes
+    freezer.tick(MIN_FETCH_INTERVAL)
+    task = _get_warnings(hass, location_entry)
+    await started.wait()
+
+    result = await _start(hass, location_entry, "location")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {**LOCATION_INPUT, CONF_LOCATION: {CONF_LATITUDE: 51.5, CONF_LONGITUDE: -0.1}},
+    )
+    assert result["reason"] == "reconfigure_successful"
+    release.set()
+    await task
+    await hass.async_block_till_done()
+
+    assert location_entry.data == {
+        **LOCATION_DATA,
+        CONF_LATITUDE: 51.5,
+        CONF_LONGITUDE: -0.1,
+        CONF_GEOCODES: new_geocodes,
+    }

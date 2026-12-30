@@ -49,6 +49,14 @@ def partial_province_issue_id(entry_id: str) -> str:
     return f"{ISSUE_PARTIAL_PROVINCE}_{entry_id}"
 
 
+def monitored_area(data: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return what identifies the region or location an entry is for."""
+    return tuple(
+        data.get(key)
+        for key in (CONF_COUNTRY, CONF_PROVINCE, CONF_LATITUDE, CONF_LONGITUDE)
+    )
+
+
 def create_client(
     hass: HomeAssistant, data: Mapping[str, Any], partial: bool = False
 ) -> AsyncMeteoalert:
@@ -120,6 +128,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             update_interval=SCAN_INTERVAL,
         )
         self.api = api
+        self._area = monitored_area(config_entry.data)
         self._last_fetch: float | None = None
 
     @override
@@ -139,6 +148,8 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             raise UpdateFailedUnreachable(
                 f"Error fetching MeteoAlarm data: {err}"
             ) from err
+        if self._area_changed():
+            return alerts
         if self.api.partial and self.api.province_matched:
             # The name is a whole area name or a code: from the next update,
             # leave out the areas whose names contain it
@@ -153,6 +164,14 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             self._async_raise_partial_province_issue()
         self._last_fetch = monotonic()
         return alerts
+
+    def _area_changed(self) -> bool:
+        """Return whether the entry was changed to another area during an update.
+
+        A reload doesn't cancel an update started by the get_warnings action,
+        and what it found is for the old area, so it mustn't be stored.
+        """
+        return monitored_area(self.config_entry.data) != self._area
 
     def current_alerts(self) -> list[dict[str, Any]]:
         """Return the alerts that haven't expired yet, most severe first."""
@@ -178,7 +197,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             outdated=outdated,
         )
         self.api.geocodes = geocodes
-        if geocodes != stored:
+        if geocodes != stored and not self._area_changed():
             self.hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_GEOCODES: geocodes}
             )
