@@ -659,21 +659,23 @@ async def test_options_flow_include_mode_all_included_entities_missing(
     assert defaults["include_exclude_mode"] == "include"
     assert defaults["domains"] == []
 
+    # Accepting the defaults would save an empty filter that exposes everything
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], user_input=defaults
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "include"
+    assert result["step_id"] == "init"
+    assert result["errors"] == {"domains": "include_no_domains"}
 
-    # Accepting the defaults would save an empty filter that exposes everything
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={}
+        result["flow_id"],
+        user_input={**defaults, "domains": ["light"]},
     )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "include"
-    assert result["errors"] == {"base": "include_nothing"}
+    assert result["data_schema"]({})["entities"] == []
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], user_input={"entities": ["light.kitchen"]}

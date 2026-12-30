@@ -666,22 +666,17 @@ class OptionsFlowHandler(OptionsFlow):
         """Choose entities to include from the domain on the bridge."""
         hk_options = self.hk_options
         domains = hk_options[CONF_DOMAINS]
-        errors: dict[str, str] = {}
         if user_input is not None:
             entities = probatio.EnsureList()(user_input[CONF_ENTITIES])
             entity_filter = _async_build_entities_filter(domains, entities)
-            # An empty filter matches every entity, so it would expose them all
-            if not entity_filter[CONF_INCLUDE_DOMAINS] and not entities:
-                errors["base"] = "include_nothing"
-            else:
-                self.included_cameras = _async_included_domain_entities(
-                    self.hass, entity_filter, entities, CAMERA_DOMAIN
-                )
-                self.included_climates = _async_included_domain_entities(
-                    self.hass, entity_filter, entities, CLIMATE_DOMAIN
-                )
-                hk_options[CONF_FILTER] = entity_filter
-                return await self.async_step_cameras()
+            self.included_cameras = _async_included_domain_entities(
+                self.hass, entity_filter, entities, CAMERA_DOMAIN
+            )
+            self.included_climates = _async_included_domain_entities(
+                self.hass, entity_filter, entities, CLIMATE_DOMAIN
+            )
+            hk_options[CONF_FILTER] = entity_filter
+            return await self.async_step_cameras()
 
         entity_filter = hk_options.get(CONF_FILTER, {})
         entities = entity_filter.get(CONF_INCLUDE_ENTITIES, [])
@@ -695,7 +690,6 @@ class OptionsFlowHandler(OptionsFlow):
 
         return self.async_show_form(
             step_id="include",
-            errors=errors,
             description_placeholders={
                 "domains": await _async_domain_names(self.hass, domains)
             },
@@ -777,13 +771,22 @@ class OptionsFlowHandler(OptionsFlow):
         if self.config_entry.source == SOURCE_IMPORT:
             return await self.async_step_yaml(user_input)
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self.hk_options.update(user_input)
-            if self.hk_options.get(CONF_HOMEKIT_MODE) == HOMEKIT_MODE_ACCESSORY:
-                return await self.async_step_accessory()
-            if user_input[CONF_INCLUDE_EXCLUDE_MODE] == MODE_INCLUDE:
-                return await self.async_step_include()
-            return await self.async_step_exclude()
+            if (
+                user_input[CONF_HOMEKIT_MODE] != HOMEKIT_MODE_ACCESSORY
+                and user_input[CONF_INCLUDE_EXCLUDE_MODE] == MODE_INCLUDE
+                and not user_input[CONF_DOMAINS]
+            ):
+                # No entities to pick, and an empty filter matches every entity
+                errors[CONF_DOMAINS] = "include_no_domains"
+            else:
+                self.hk_options.update(user_input)
+                if self.hk_options.get(CONF_HOMEKIT_MODE) == HOMEKIT_MODE_ACCESSORY:
+                    return await self.async_step_accessory()
+                if user_input[CONF_INCLUDE_EXCLUDE_MODE] == MODE_INCLUDE:
+                    return await self.async_step_include()
+                return await self.async_step_exclude()
 
         self.hk_options = deepcopy(dict(self.config_entry.options))
         homekit_mode = self.hk_options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
@@ -805,6 +808,7 @@ class OptionsFlowHandler(OptionsFlow):
         name_to_type_map = await _async_name_to_type_map(self.hass)
         return self.async_show_form(
             step_id="init",
+            errors=errors,
             data_schema=probatio.Schema(
                 {
                     probatio.Required(
