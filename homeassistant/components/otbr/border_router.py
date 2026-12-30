@@ -52,6 +52,10 @@ class OTBRBorderRouter(ThreadBorderRouter):
         return await self._data.get_active_dataset_tlvs()
 
     @override
+    async def async_get_pending_dataset_tlvs(self) -> bytes | None:
+        return await self._data.get_pending_dataset_tlvs()
+
+    @override
     async def async_set_pending_dataset_tlvs(self, dataset: bytes) -> None:
         if is_multiprotocol_url(self._data.url):
             raise HomeAssistantError(

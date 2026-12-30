@@ -2,19 +2,29 @@
 
 from abc import ABC, abstractmethod
 import asyncio
+from contextlib import suppress
+from datetime import datetime
 from enum import IntFlag
+import itertools
 import secrets
 
 from python_otbr_api import tlv_parser
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DEFAULT_CHANNEL, DOMAIN, MAX_CHANNEL, MIN_CHANNEL
 from .dataset_change import dataset_change
 from .dataset_store import async_add_dataset, async_get_store
+
+# Border routers don't all switch at the same moment, and can be away for longer
+FOLLOW_DELAY = 10  # seconds
+FOLLOW_RETRY_DELAYS = [60 * 2**retry for retry in range(10)]  # 17 hours in total
+
+type Dataset = dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
 
 
 class BorderRouterFeature(IntFlag):
@@ -47,6 +57,10 @@ class ThreadBorderRouter(ABC):
     @abstractmethod
     async def async_get_active_dataset_tlvs(self) -> bytes | None:
         """Return the active operational dataset as TLVs, or None if there is none."""
+
+    @abstractmethod
+    async def async_get_pending_dataset_tlvs(self) -> bytes | None:
+        """Return the pending operational dataset as TLVs, or None if there is none."""
 
     @abstractmethod
     async def async_set_pending_dataset_tlvs(self, dataset: bytes) -> None:
@@ -251,18 +265,149 @@ async def async_change_channel(
 
     The network switches once the delay, in milliseconds, has run out.
     """
+    active = await _async_get_active_dataset(border_router)
+    dataset = active | {
+        MeshcopTLVType.CHANNEL: tlv_parser.Channel.from_channel(channel)
+    }
+    await _async_change_network(hass, border_router, active, dataset, delay)
+
+
+async def _async_get_active_dataset(border_router: ThreadBorderRouter) -> Dataset:
+    """Return the parsed active dataset of a border router with a network."""
     if not (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()):
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="border_router_has_no_dataset"
         )
     try:
-        dataset = tlv_parser.parse_tlv(dataset_tlvs.hex())
-        dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
-        pending_dataset = tlv_parser.pending_dataset(dataset, delay)
+        return tlv_parser.parse_tlv(dataset_tlvs.hex())
     except tlv_parser.TLVError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="border_router_dataset_invalid"
         ) from err
-    await border_router.async_set_pending_dataset_tlvs(
-        bytes.fromhex(tlv_parser.encode_tlv(pending_dataset))
-    )
+
+
+def _get_extended_pan_id(dataset: Dataset) -> str | None:
+    """Return the extended PAN ID of a dataset, None if it has none."""
+    if (extended_pan_id := dataset.get(MeshcopTLVType.EXTPANID)) is None:
+        return None
+    return str(extended_pan_id)
+
+
+def _get_active_timestamp(dataset: Dataset) -> tuple[int, int]:
+    """Return the active timestamp of a dataset, which orders those of a network."""
+    timestamp = dataset.get(MeshcopTLVType.ACTIVETIMESTAMP)
+    if not isinstance(timestamp, tlv_parser.Timestamp):
+        return 0, 0
+    return timestamp.seconds, timestamp.ticks
+
+
+async def _async_get_network_border_routers(
+    hass: HomeAssistant, extended_pan_id: str | None
+) -> list[ThreadBorderRouter]:
+    """Return the registered border routers which run a network, or can't be read."""
+
+    async def async_may_run_network(border_router: ThreadBorderRouter) -> bool:
+        try:
+            dataset_tlvs = await border_router.async_get_active_dataset_tlvs()
+            dataset = tlv_parser.parse_tlv(dataset_tlvs.hex()) if dataset_tlvs else {}
+        except HomeAssistantError, tlv_parser.TLVError:
+            return True
+        return (
+            extended_pan_id is not None
+            and _get_extended_pan_id(dataset) == extended_pan_id
+        )
+
+    border_routers = [router for _, router in async_get_border_routers(hass)]
+    may_run = await asyncio.gather(*map(async_may_run_network, border_routers))
+    return list(itertools.compress(border_routers, may_run))
+
+
+async def _async_change_network(
+    hass: HomeAssistant,
+    border_router: ThreadBorderRouter,
+    active: Dataset,
+    dataset: Dataset,
+    delay: int,
+) -> None:
+    """Have the network of a border router switch to a dataset once a delay is over."""
+    try:
+        pending = tlv_parser.pending_dataset(
+            dataset, delay, [active.get(MeshcopTLVType.ACTIVETIMESTAMP)]
+        )
+    except tlv_parser.TLVError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="border_router_dataset_invalid"
+        ) from err
+    pending_tlvs = bytes.fromhex(tlv_parser.encode_tlv(pending))
+    # The other border routers of the network switch as well
+    for network_router in await _async_get_network_border_routers(
+        hass, _get_extended_pan_id(active)
+    ):
+        if network_router is not border_router:
+            await network_router.async_validate_active_dataset_tlvs(pending_tlvs)
+    try:
+        await border_router.async_set_pending_dataset_tlvs(pending_tlvs)
+    finally:
+        # The network may have the dataset even if the write failed
+        async_follow_pending_dataset(hass, pending_tlvs)
+
+
+@callback
+def async_follow_pending_dataset(hass: HomeAssistant, dataset_tlvs: bytes) -> None:
+    """Update the stored dataset of a network when a pending dataset takes effect."""
+    try:
+        dataset = tlv_parser.parse_tlv(dataset_tlvs.hex())
+    except tlv_parser.TLVError:
+        return
+    extended_pan_id = _get_extended_pan_id(dataset)
+    delay_timer = dataset.get(MeshcopTLVType.DELAYTIMER)
+    if extended_pan_id is None or not isinstance(delay_timer, tlv_parser.DelayTimer):
+        return
+    retry_delays = iter(FOLLOW_RETRY_DELAYS)
+
+    async def async_follow(_now: datetime) -> None:
+        if not await _async_update_store(
+            hass, extended_pan_id, _get_active_timestamp(dataset)
+        ) and (delay := next(retry_delays, None)):
+            schedule(delay)
+
+    @callback
+    def schedule(delay: float) -> None:
+        async_call_later(hass, delay, HassJob(async_follow, cancel_on_shutdown=True))
+
+    schedule(delay_timer.delay / 1000 + FOLLOW_DELAY)
+
+
+async def _async_update_store(
+    hass: HomeAssistant, extended_pan_id: str, timestamp: tuple[int, int]
+) -> bool:
+    """Update the stored dataset of a network from its border routers.
+
+    Returns False if the store still has a dataset older than the timestamp.
+    """
+    store = await async_get_store(hass)
+
+    def is_current() -> bool:
+        # A network which isn't stored is not added
+        return all(
+            _get_active_timestamp(entry.dataset) >= timestamp
+            for entry in store.datasets.values()
+            if entry.extended_pan_id == extended_pan_id
+        )
+
+    for domain, border_router in async_get_border_routers(hass):
+        if is_current():
+            break
+        # Passes over a border router which can't be read, or has a dataset without
+        # a timestamp
+        with suppress(HomeAssistantError, tlv_parser.TLVError):
+            dataset_tlvs = await border_router.async_get_active_dataset_tlvs()
+            dataset = tlv_parser.parse_tlv(dataset_tlvs.hex()) if dataset_tlvs else {}
+            if (
+                dataset_tlvs
+                and _get_extended_pan_id(dataset) == extended_pan_id
+                # The network can be deleted while the border router is read
+                and not is_current()
+            ):
+                store.async_add(domain, dataset_tlvs.hex(), None, None)
+    return is_current()

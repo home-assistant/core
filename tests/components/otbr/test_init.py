@@ -1,15 +1,18 @@
 """Test the OpenThread Border Router integration."""
 
 import asyncio
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import aiohttp
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 import python_otbr_api
+from python_otbr_api import tlv_parser
 from zeroconf.asyncio import AsyncServiceInfo
 
 from homeassistant.components import otbr, thread
@@ -364,6 +367,54 @@ async def test_setup_waits_for_dataset_change(
         read.assert_awaited()
 
 
+def _pending_dataset(delay: int) -> bytes:
+    """Return DATASET_CH16 as a pending dataset."""
+    dataset = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    return bytes.fromhex(
+        tlv_parser.encode_tlv(tlv_parser.pending_dataset(dataset, delay))
+    )
+
+
+@pytest.mark.parametrize(
+    "pending_dataset",
+    [
+        pytest.param(b"\x0e\x08", id="invalid_dataset"),
+        # A pending dataset always has a delay timer
+        pytest.param(DATASET_CH16, id="incomplete_dataset"),
+        pytest.param(HTTPStatus.INTERNAL_SERVER_ERROR, id="api_error"),
+    ],
+)
+@pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_thread")
+async def test_setup_ignores_unusable_pending_dataset(hass: HomeAssistant) -> None:
+    """Test the border router is set up if there is no telling when it switches."""
+    (config_entry,) = hass.config_entries.async_entries(otbr.DOMAIN)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("pending_dataset", [_pending_dataset(120000)])
+@pytest.mark.usefixtures("freezer", "supervisor_client", "otbr_config_entry_thread")
+async def test_setup_follows_pending_dataset(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    get_active_dataset_tlvs: AsyncMock,
+    pending_dataset: bytes,
+) -> None:
+    """Test a change found under way at setup is stored when it takes effect."""
+    get_active_dataset_tlvs.return_value = pending_dataset
+    store = await thread.dataset_store.async_get_store(hass)
+    assert [entry.tlv for entry in store.datasets.values()] == [DATASET_CH16.hex()]
+
+    freezer.tick(119)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [entry.tlv for entry in store.datasets.values()] == [DATASET_CH16.hex()]
+
+    freezer.tick(1 + thread.border_router.FOLLOW_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [entry.tlv for entry in store.datasets.values()] == [pending_dataset.hex()]
+
+
 async def test_config_entry_update(hass: HomeAssistant) -> None:
     """Test update config entry settings."""
     config_entry = MockConfigEntry(
@@ -376,6 +427,7 @@ async def test_config_entry_update(hass: HomeAssistant) -> None:
     config_entry.add_to_hass(hass)
     mock_api = MagicMock()
     mock_api.get_active_dataset_tlvs = AsyncMock(return_value=None)
+    mock_api.get_pending_dataset_tlvs = AsyncMock(return_value=None)
     mock_api.get_border_agent_id = AsyncMock(return_value=TEST_BORDER_AGENT_ID)
     mock_api.get_extended_address = AsyncMock(
         return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS

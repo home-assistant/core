@@ -11,6 +11,7 @@ from homeassistant.components.homeassistant_hardware.helpers import (
 )
 from homeassistant.components.thread import (
     async_add_dataset,
+    async_follow_pending_dataset,
     async_get_dataset_changes,
     async_register_border_router,
 )
@@ -100,6 +101,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
     # A reset can reload the entry while the router is still being changed
     async with async_get_dataset_changes(hass).lock:
         await _async_import_dataset(hass, entry, otbrdata)
+    # A restart ends the wait for a change which has not taken effect yet
+    try:
+        pending_dataset_tlvs = await otbrdata.get_pending_dataset_tlvs()
+    except HomeAssistantError as err:
+        _LOGGER.debug("Failed to read the pending dataset: %s", err)
+    else:
+        if pending_dataset_tlvs:
+            async_follow_pending_dataset(hass, pending_dataset_tlvs)
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     entry.runtime_data = otbrdata

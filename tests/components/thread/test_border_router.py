@@ -1,21 +1,33 @@
 """Test the Thread border router interface."""
 
-from typing import override
+from contextlib import AbstractContextManager, nullcontext
+from typing import Any, override
 from unittest.mock import AsyncMock
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from python_otbr_api import tlv_parser
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
 from homeassistant.components.thread import (
     BorderRouterFeature,
     ThreadBorderRouter,
+    async_add_dataset,
     async_change_channel,
+    async_follow_pending_dataset,
+    async_get_dataset,
+    async_register_border_router,
 )
+from homeassistant.components.thread.border_router import (
+    FOLLOW_DELAY,
+    FOLLOW_RETRY_DELAYS,
+)
+from homeassistant.components.thread.dataset_store import async_get_store
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import DATASET_1
+from . import DATASET_1, DATASET_1_LARGER_TIMESTAMP, DATASET_2
 
 
 async def test_change_channel(hass: HomeAssistant) -> None:
@@ -48,6 +60,11 @@ async def test_change_channel(hass: HomeAssistant) -> None:
         pytest.param(
             b"\x0e\x08", "border_router_dataset_invalid", id="invalid_dataset"
         ),
+        pytest.param(
+            bytes.fromhex(f"0e08{'ff' * 6}0000"),
+            "border_router_dataset_invalid",
+            id="last_timestamp",
+        ),
     ],
 )
 async def test_change_channel_no_usable_dataset(
@@ -62,6 +79,212 @@ async def test_change_channel_no_usable_dataset(
 
     assert exc_info.value.translation_key == translation_key
     border_router.async_set_pending_dataset_tlvs.assert_not_awaited()
+
+
+def _border_router(dataset: str) -> AsyncMock:
+    """Return a border router which runs a dataset."""
+    border_router = AsyncMock(spec=ThreadBorderRouter)
+    border_router.async_get_active_dataset_tlvs.return_value = bytes.fromhex(dataset)
+    return border_router
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        pytest.param({"return_value": bytes.fromhex(DATASET_1)}, id="same_network"),
+        # It may be a border router of the network
+        pytest.param({"side_effect": HomeAssistantError}, id="unreachable"),
+    ],
+)
+async def test_change_channel_checks_the_network(
+    hass: HomeAssistant, read: dict[str, Any]
+) -> None:
+    """Test a dataset another border router of the network can't run is refused."""
+    border_router = _border_router(DATASET_1)
+    shared_radio = _border_router(DATASET_1)
+    shared_radio.async_get_active_dataset_tlvs.configure_mock(**read)
+    shared_radio.async_validate_active_dataset_tlvs.side_effect = HomeAssistantError(
+        "radio is shared"
+    )
+    other_network = _border_router(DATASET_2)
+    for each in (border_router, other_network, shared_radio):
+        async_register_border_router(hass, "test", each)
+
+    with pytest.raises(HomeAssistantError, match="radio is shared"):
+        await async_change_channel(hass, border_router, 20, 300000)
+
+    border_router.async_set_pending_dataset_tlvs.assert_not_awaited()
+    # It refuses a dataset itself when it is written
+    border_router.async_validate_active_dataset_tlvs.assert_not_awaited()
+    other_network.async_validate_active_dataset_tlvs.assert_not_awaited()
+
+
+async def _stored_dataset(hass: HomeAssistant) -> str | None:
+    """Return the only stored dataset."""
+    dataset_ids = list((await async_get_store(hass)).datasets)
+    assert len(dataset_ids) == 1
+    dataset = await async_get_dataset(hass, dataset_ids[0])
+    return dataset and dataset.upper()
+
+
+@pytest.mark.parametrize(
+    ("write_error", "expectation"),
+    [
+        pytest.param(None, nullcontext(), id="written"),
+        pytest.param(
+            HomeAssistantError("no answer"),
+            pytest.raises(HomeAssistantError, match="no answer"),
+            id="no_answer",
+        ),
+    ],
+)
+async def test_store_follows_a_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    write_error: HomeAssistantError | None,
+    expectation: AbstractContextManager[Any],
+) -> None:
+    """Test the stored dataset is updated once the network has switched."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    unreachable = _border_router(DATASET_1)
+    border_router = _border_router(DATASET_1)
+    border_router.async_set_pending_dataset_tlvs.side_effect = write_error
+    async_register_border_router(hass, "test", _border_router(DATASET_2))
+    async_register_border_router(hass, "test", unreachable)
+    async_register_border_router(hass, "test", border_router)
+
+    with expectation:
+        await async_change_channel(hass, border_router, 20, 300000)
+    unreachable.async_get_active_dataset_tlvs.side_effect = HomeAssistantError
+    border_router.async_get_active_dataset_tlvs.reset_mock()
+
+    async def advance(seconds: float) -> None:
+        freezer.tick(seconds)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    await advance(300)
+    border_router.async_get_active_dataset_tlvs.assert_not_awaited()
+
+    # The router has not switched yet
+    await advance(FOLLOW_DELAY)
+    border_router.async_get_active_dataset_tlvs.assert_awaited_once()
+    assert await _stored_dataset(hass) == DATASET_1
+
+    border_router.async_get_active_dataset_tlvs.return_value = bytes.fromhex(
+        DATASET_1_LARGER_TIMESTAMP
+    )
+    await advance(FOLLOW_RETRY_DELAYS[0])
+    assert await _stored_dataset(hass) == DATASET_1_LARGER_TIMESTAMP
+
+    # Nothing is left to follow
+    border_router.async_get_active_dataset_tlvs.reset_mock()
+    await advance(FOLLOW_RETRY_DELAYS[1])
+    border_router.async_get_active_dataset_tlvs.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        pytest.param("340400000000", id="no_network"),
+        pytest.param("02081111111122222222340400000000", id="no_timestamp"),
+    ],
+)
+async def test_incomplete_pending_dataset_is_not_followed(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, dataset: str
+) -> None:
+    """Test a border router isn't asked for a change which can't be recognized."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    border_router = _border_router(DATASET_1_LARGER_TIMESTAMP)
+    async_register_border_router(hass, "test", border_router)
+
+    async_follow_pending_dataset(hass, bytes.fromhex(dataset))
+    freezer.tick(FOLLOW_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    border_router.async_get_active_dataset_tlvs.assert_not_awaited()
+
+
+async def test_store_gives_up_on_a_change(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a change which never takes effect is not followed forever."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    border_router = _border_router(DATASET_1)
+    async_register_border_router(hass, "test", border_router)
+    await async_change_channel(hass, border_router, 20, 300000)
+    border_router.async_get_active_dataset_tlvs.reset_mock()
+
+    for delay in (300 + FOLLOW_DELAY, *FOLLOW_RETRY_DELAYS, 86400, 86400):
+        freezer.tick(delay)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    reads = border_router.async_get_active_dataset_tlvs.await_count
+    assert reads == 1 + len(FOLLOW_RETRY_DELAYS)
+    assert await _stored_dataset(hass) == DATASET_1
+
+
+async def test_store_does_not_add_a_network(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a change of a network which isn't stored doesn't store it."""
+    border_router = _border_router(DATASET_1)
+    async_register_border_router(hass, "test", border_router)
+    await async_change_channel(hass, border_router, 20, 300000)
+    border_router.async_get_active_dataset_tlvs.return_value = bytes.fromhex(
+        DATASET_1_LARGER_TIMESTAMP
+    )
+
+    freezer.tick(300 + FOLLOW_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not (await async_get_store(hass)).datasets
+
+
+async def test_store_passes_over_an_unusable_dataset(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a dataset the store rejects doesn't end the wait for a usable one."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    no_timestamp = _border_router("02081111111122222222")
+    border_router = _border_router(DATASET_1)
+    async_register_border_router(hass, "test", no_timestamp)
+    async_register_border_router(hass, "test", border_router)
+    await async_change_channel(hass, border_router, 20, 300000)
+
+    border_router.async_get_active_dataset_tlvs.return_value = bytes.fromhex(
+        DATASET_1_LARGER_TIMESTAMP
+    )
+    freezer.tick(300 + FOLLOW_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert await _stored_dataset(hass) == DATASET_1_LARGER_TIMESTAMP
+
+
+async def test_store_does_not_add_a_deleted_network(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a network deleted while its border router is read stays deleted."""
+    await async_add_dataset(hass, "test", DATASET_1)
+    store = await async_get_store(hass)
+    border_router = _border_router(DATASET_1)
+    async_register_border_router(hass, "test", border_router)
+    await async_change_channel(hass, border_router, 20, 300000)
+
+    async def get_active_dataset() -> bytes:
+        store.async_delete(next(iter(store.datasets)))
+        return bytes.fromhex(DATASET_1_LARGER_TIMESTAMP)
+
+    border_router.async_get_active_dataset_tlvs.side_effect = get_active_dataset
+    freezer.tick(300 + FOLLOW_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not store.datasets
 
 
 class ReadOnlyBorderRouter(ThreadBorderRouter):
@@ -81,6 +304,10 @@ class ReadOnlyBorderRouter(ThreadBorderRouter):
 
     @override
     async def async_get_active_dataset_tlvs(self) -> bytes | None:
+        raise NotImplementedError
+
+    @override
+    async def async_get_pending_dataset_tlvs(self) -> bytes | None:
         raise NotImplementedError
 
     @override
