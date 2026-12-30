@@ -132,12 +132,13 @@ class GetBackupsTool(Tool):
 
 
 class GetConfigTool(Tool):
-    """LLM Tool to get the backup settings and the state of automatic backups."""
+    """LLM Tool to get the backup settings and the state of backups."""
 
     name = "backup__get_config"
     title = "Get backup settings"
     description = (
-        "Get the backup settings and the state of automatic backups: the schedule, "
+        "Get the backup settings and the state of automatic and manual backups: "
+        "the schedule, "
         "what automatic backups hold, the locations they are stored in, how many "
         "are kept, and when the last automatic backup was attempted and completed. "
         "When 'state' is idle and the last attempt is later than the last "
@@ -147,7 +148,8 @@ class GetConfigTool(Tool):
         "that hold Home Assistant, like those that automations start. A completed "
         "backup can still miss a location, an app or a folder: the "
         "'failed_locations', 'failed_apps' and 'failed_folders' of the newest "
-        "automatic backup in backup__get_backups tell. 'locations' lists every "
+        "backup of the same kind ('automatic' true or false) in "
+        "backup__get_backups tell. 'locations' lists every "
         "available location by "
         "its ID, with its name, if its backups are encrypted, and its own "
         "retention. A retention with null copies "
