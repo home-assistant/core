@@ -3372,7 +3372,7 @@ thermopro-ble==1.1.4
 thingspeak==1.0.0
 
 # homeassistant.components.lg_thinq
-thinqconnect==1.0.14
+thinqconnect==1.0.16
 
 # homeassistant.components.tile_ble
 tile-ble==0.1.0
