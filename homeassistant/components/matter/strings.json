@@ -1296,6 +1296,9 @@
       "led_indicator": {
         "name": "LED indicator"
       },
+      "livestream_privacy": {
+        "name": "Livestream privacy"
+      },
       "music_sync": {
         "name": "Music sync"
       },
@@ -1310,6 +1313,9 @@
       },
       "privacy_mode_button": {
         "name": "Privacy mode button"
+      },
+      "recording_privacy": {
+        "name": "Recording privacy"
       },
       "reverse_motor_direction": {
         "name": "Reverse motor direction"
