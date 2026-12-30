@@ -81,7 +81,6 @@ class DaikinZoneSwitch(DaikinEntity, SwitchEntity):
 class DaikinStreamerSwitch(DaikinEntity, SwitchEntity):
     """Streamer state."""
 
-    _attr_name = "Streamer"
     _attr_translation_key = "streamer"
 
     def __init__(self, coordinator: DaikinCoordinator) -> None:
