@@ -51,6 +51,9 @@
     "column": {
       "name": "Column {column}"
     },
+    "phase": {
+      "name": "Phase {number}"
+    },
     "position_bottom": {
       "name": "Bottom"
     },
@@ -95,6 +98,9 @@
     },
     "row_column": {
       "name": "Row {row}, column {column}"
+    },
+    "total": {
+      "name": "Total"
     }
   },
   "entity": {
@@ -261,6 +267,27 @@
               "multi_press_8": "Pressed 8 times",
               "short_release": "Released after being pressed",
               "switch_latched": "Switch latched"
+            }
+          }
+        }
+      },
+      "button_deprecated": {
+        "name": "Button (deprecated)",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "initial_press": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::initial_press%]",
+              "long_press": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::long_press%]",
+              "long_release": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::long_release%]",
+              "multi_press_1": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_1%]",
+              "multi_press_2": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_2%]",
+              "multi_press_3": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_3%]",
+              "multi_press_4": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_4%]",
+              "multi_press_5": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_5%]",
+              "multi_press_6": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_6%]",
+              "multi_press_7": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_7%]",
+              "multi_press_8": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_8%]",
+              "short_release": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::short_release%]"
             }
           }
         }
@@ -463,6 +490,9 @@
       },
       "pump_setpoint": {
         "name": "Setpoint"
+      },
+      "segment_count": {
+        "name": "Segment count"
       },
       "sensitivity_level": {
         "name": "Sensitivity"
@@ -1293,6 +1323,9 @@
       "led_indicator": {
         "name": "LED indicator"
       },
+      "livestream_privacy": {
+        "name": "Livestream privacy"
+      },
       "music_sync": {
         "name": "Music sync"
       },
@@ -1307,6 +1340,9 @@
       },
       "privacy_mode_button": {
         "name": "Privacy mode button"
+      },
+      "recording_privacy": {
+        "name": "Recording privacy"
       },
       "reverse_motor_direction": {
         "name": "Reverse motor direction"
@@ -1409,6 +1445,27 @@
     },
     "setpoint_write_failed": {
       "message": "Failed to change {name}: the device returned status {status}."
+    },
+    "thermostat_schedule_data_missing": {
+      "message": "The thermostat did not report all required schedule data."
+    },
+    "thermostat_schedule_name_ambiguous": {
+      "message": "More than one schedule has this name. Use the schedule handle instead."
+    },
+    "thermostat_schedule_not_found": {
+      "message": "No schedule with this name or handle was found on the thermostat."
+    },
+    "thermostat_schedules_not_supported": {
+      "message": "The thermostat does not support Matter schedules."
+    },
+    "thermostat_setpoint_hold_duration_not_supported": {
+      "message": "The thermostat does not support timed setpoint holds. Omit the duration to hold the setpoint without a time limit."
+    },
+    "thermostat_setpoint_hold_failed": {
+      "message": "Failed to change the setpoint hold: the thermostat returned status {status}."
+    },
+    "thermostat_setpoint_hold_not_supported": {
+      "message": "The thermostat does not support setpoint holds."
     }
   },
   "issues": {
@@ -1519,6 +1576,10 @@
     "get_lock_users": {
       "description": "Returns all users configured on a lock with their credentials.",
       "name": "Get lock users"
+    },
+    "get_thermostat_schedules": {
+      "description": "Returns the schedules stored on the thermostat, the active schedule handle, and the schedule limits. Setpoints are in degrees Celsius.",
+      "name": "Get thermostat schedules"
     },
     "get_week_day_schedule": {
       "description": "Returns a week day schedule for a lock user.",
@@ -1631,6 +1692,34 @@
         }
       },
       "name": "Set lock user"
+    },
+    "set_thermostat_active_schedule": {
+      "description": "Activates a schedule stored on the thermostat. Specify either its handle or its name.",
+      "fields": {
+        "schedule_handle": {
+          "description": "The base64 handle returned by the Get thermostat schedules action.",
+          "name": "Schedule handle"
+        },
+        "schedule_name": {
+          "description": "The exact name of the schedule. Use the handle if multiple schedules have the same name.",
+          "name": "Schedule name"
+        }
+      },
+      "name": "Set thermostat active schedule"
+    },
+    "set_thermostat_setpoint_hold": {
+      "description": "Holds or releases the current temperature setpoint for the thermostat's current mode.",
+      "fields": {
+        "duration": {
+          "description": "How long to hold the setpoint, in minutes. Leave empty for a hold without a time limit.",
+          "name": "Duration"
+        },
+        "enabled": {
+          "description": "Turn on to hold the current setpoint or off to release it.",
+          "name": "Enabled"
+        }
+      },
+      "name": "Set thermostat setpoint hold"
     },
     "set_week_day_schedule": {
       "description": "Adds or replaces a week day schedule for a lock user. Only restricts access for a user whose type supports a week day schedule; the lock may change the user's type to apply it.",

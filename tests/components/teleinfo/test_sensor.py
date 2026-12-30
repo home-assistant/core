@@ -61,11 +61,23 @@ async def test_all_entities(
 
 
 @pytest.mark.parametrize(
-    ("side_effect_attr", "side_effect"),
+    ("side_effect_attr", "side_effect", "expected_error"),
     [
-        ("mock_serial_port", OSError("device disconnected")),
-        ("mock_serial_port", serialx.SerialException("port error")),
-        ("mock_serial_port", TimeoutError("no data")),
+        (
+            "mock_serial_port",
+            OSError("device disconnected"),
+            "Failed to communicate with Teleinfo dongle",
+        ),
+        (
+            "mock_serial_port",
+            serialx.SerialException("port error"),
+            "Failed to communicate with Teleinfo dongle",
+        ),
+        (
+            "mock_serial_port",
+            TimeoutError("no data"),
+            "Timeout waiting for Teleinfo data",
+        ),
     ],
     ids=["os_error", "serial_error", "timeout"],
 )
@@ -76,8 +88,10 @@ async def test_sensor_unavailable_on_error(
     mock_serial_port: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     side_effect_attr: str,
     side_effect: Exception,
+    expected_error: str,
 ) -> None:
     """Test sensors become unavailable on each failure mode at the next poll."""
     mock_config_entry.add_to_hass(hass)
@@ -96,6 +110,7 @@ async def test_sensor_unavailable_on_error(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert f"Error fetching teleinfo data: {expected_error}" in caplog.text
 
 
 async def test_sensor_unavailable_on_decode_error(

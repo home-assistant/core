@@ -2,7 +2,6 @@
 
 from io import BytesIO
 import logging
-import mimetypes
 import os.path
 import re
 from typing import Any, cast, override
@@ -28,6 +27,7 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.url_download import (
     DownloadError,
     DownloadOptions,
+    add_file_extension,
     async_download_url,
 )
 
@@ -93,8 +93,8 @@ def _attachment_filename(
 
     Prefer the name in the requested URL, since an embed can refer to it. Discord
     needs an extension to show an image, so use the name from the download if the
-    requested name has no extension. If that name has none either, add the extension
-    of the media type.
+    requested name has no extension. The helper adds the extension of the media
+    type to that name. Add it to the fallback names too.
     """
     requested = ""
     if URL(url).name:
@@ -102,14 +102,7 @@ def _attachment_filename(
         requested = os.path.basename(re.split(r"[?#]", url, maxsplit=1)[0])
     if os.path.splitext(requested)[1]:
         return requested
-    name = filename or requested or DEFAULT_FILENAME
-    if (
-        not os.path.splitext(name)[1]
-        and content_type is not None
-        and content_type.startswith(("image/", "video/", "audio/"))
-    ):
-        name += mimetypes.guess_extension(content_type, strict=False) or ""
-    return name
+    return filename or add_file_extension(requested or DEFAULT_FILENAME, content_type)
 
 
 class DiscordNotificationService(BaseNotificationService):

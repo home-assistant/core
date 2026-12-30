@@ -320,6 +320,8 @@ class IcloudReminderList:
 class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderList]]):
     """Fetch reminder lists and their contents."""
 
+    config_entry: IcloudConfigEntry
+
     def __init__(self, hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -330,7 +332,6 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
             update_interval=REMINDERS_SCAN_INTERVAL,
         )
         self.account = entry.runtime_data
-        self._entry = entry
         self._username = entry.data[CONF_USERNAME]
         self._warned_undecoded = False
         self._skipped_undecoded = False
@@ -452,8 +453,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 data = await self._async_fetch_lists()
         except REMINDERS_ERRORS as err:
             if isinstance(err, PyiCloudAPIResponseException) and is_auth_error(err):
-                # A rejected session is not an outage: only logging in again
-                # recovers it, and the repair is raised from the reauth flow.
+                # A dead session is not a consent state; the PCS repair cannot recover it.
                 raise ConfigEntryAuthFailed from err
             if _is_zone_not_found_error(err):
                 self._handle_missing_zone()
@@ -493,7 +493,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         entries = [
             entry
             for entry in er.async_entries_for_config_entry(
-                registry, self._entry.entry_id
+                registry, self.config_entry.entry_id
             )
             if entry.domain == TODO_DOMAIN
         ]
@@ -526,7 +526,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 ir.async_create_issue(
                     self.hass,
                     DOMAIN,
-                    f"pcs_access_{self._entry.entry_id}",
+                    f"pcs_access_{self.config_entry.entry_id}",
                     is_fixable=False,
                     severity=IssueSeverity.WARNING,
                     translation_key="pcs_access",

@@ -689,6 +689,8 @@ async def test_dynamic_time_injection(
     not_assist_2_api = MyAPI(hass=hass, id="not-assist-2", name="Not Assist 2")
     llm.async_register_api(hass, not_assist_2_api)
 
+    time_tool_prompt = "call the `llm__GetDateTime` tool"
+
     # Helper to track which prompts are rendered
     rendered_prompts = []
 
@@ -711,6 +713,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT in rendered_prompts
+        assert time_tool_prompt not in chat_log.content[0].content
 
     # Case 2: Single API (not assist) -> prompt should contain the time
     with (
@@ -725,6 +728,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT in rendered_prompts
+        assert time_tool_prompt not in chat_log.content[0].content
 
     # Case 3: Single API (assist) -> prompt should NOT contain the time
     with (
@@ -739,6 +743,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT not in rendered_prompts
+        assert time_tool_prompt in chat_log.content[0].content
 
     # Case 4: Merged API (without assist) -> prompt should contain the time
     with (
@@ -753,6 +758,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT in rendered_prompts
+        assert time_tool_prompt not in chat_log.content[0].content
 
     # Case 5: Merged API (with assist) -> prompt should NOT contain the time
     with (
@@ -767,6 +773,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT not in rendered_prompts
+        assert time_tool_prompt in chat_log.content[0].content
 
 
 async def test_template_error(
