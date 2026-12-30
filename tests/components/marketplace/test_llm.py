@@ -556,3 +556,26 @@ async def test_uninstall_repository_in_use(
         )
 
     assert repository.data.installed is True
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args"),
+    [
+        pytest.param(LIST_REPOSITORIES_TOOL, {"search": None}, id="search_type"),
+        pytest.param(
+            LIST_REPOSITORIES_TOOL, {"installed_only": "no"}, id="installed_only_type"
+        ),
+        pytest.param(GET_REPOSITORY_TOOL, {}, id="repository_without_id"),
+        pytest.param(LIST_RELEASES_TOOL, {}, id="releases_without_id"),
+        pytest.param(
+            LIST_REMOVED_REPOSITORIES_TOOL, {"search": 1}, id="removed_search_type"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_invalid_arguments(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool_name: str, args: dict[str, Any]
+) -> None:
+    """Test arguments that do not fit the schema of the tool."""
+    with pytest.raises(probatio.Invalid):
+        await _async_call_tool(hass, hass_admin_user.id, tool_name, args)
