@@ -87,9 +87,11 @@ async def test_generic_switch_node(
         "long_press_end",
     ]
     # trigger firing an InitialPress event from the device
-    await trigger_switch_event(hass, matter_client, matter_node, 1)
+    await trigger_switch_event(hass, matter_client, matter_node, 1, {"newPosition": 1})
     state = hass.states.get("event.mock_generic_switch_button")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "press_start"
+    # the raw Matter event data is not passed on
+    assert "newPosition" not in state.attributes
     # trigger firing a ShortRelease event from the device
     await trigger_switch_event(hass, matter_client, matter_node, 3)
     state = hass.states.get("event.mock_generic_switch_button")
@@ -286,9 +288,9 @@ async def test_generic_switch_multi_node(
     state = hass.states.get("event.mock_generic_switch_button_1")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press"
     assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 10
-    # the raw press count is not passed on, the other event data is
+    # the raw Matter event data is not passed on
     assert "totalNumberOfPressesCounted" not in state.attributes
-    assert state.attributes["previousPosition"] == 1
+    assert "previousPosition" not in state.attributes
 
     # a MultiPressComplete event with a single press is a single_press
     await trigger_switch_event(
