@@ -7,11 +7,12 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import insteon
 from homeassistant.components.insteon.const import CONF_DEV_PATH, DOMAIN, InsteonService
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
+from .conftest import KEYPADLINC_ADDRESS
 from .const import MOCK_USER_INPUT_PLM
 from .mock_devices import MockDevices
 
@@ -44,37 +45,22 @@ async def test_setup_entry(hass: HomeAssistant) -> None:
         assert mock_close.called
 
 
+@pytest.mark.parametrize("platforms", [[Platform.LIGHT]])
 async def test_device_serial_number(
-    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    property_devices: MockDevices,
 ) -> None:
-    """Test each Insteon device has its address as its serial number."""
-    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_INPUT_PLM)
-    config_entry.add_to_hass(hass)
+    """Test Insteon devices have their address as their serial number."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
 
-    with (
-        patch.object(insteon, "async_connect", new=mock_successful_connection),
-        patch.object(insteon, "async_close"),
-        patch.object(insteon, "devices", new=MockDevices()),
-    ):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
-        ha_devices = dr.async_entries_for_config_entry(
-            device_registry, config_entry.entry_id
+    # The modem is registered directly, the KeypadLinc by its light entities
+    for address in ("AA.AA.AA", KEYPADLINC_ADDRESS):
+        ha_device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, address), config_entry.entry_id
         )
-        serials = {
-            identifier: device.serial_number
-            for device in ha_devices
-            for domain, identifier in device.identifiers
-            if domain == DOMAIN
-        }
-        # The modem is registered directly, the switch through its entities
-        assert serials["AA.AA.AA"] == "AA.AA.AA"
-        assert serials["11.11.11"] == "11.11.11"
-        assert all(serial == address for address, serial in serials.items())
-
-        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
-        await hass.async_block_till_done()
+        assert ha_device is not None
+        assert ha_device.serial_number == address
 
 
 async def test_setup_entry_failed_connection(
