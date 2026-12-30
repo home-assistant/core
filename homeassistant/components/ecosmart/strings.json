@@ -76,18 +76,18 @@
   },
   "services": {
     "get_final_prices": {
-      "description": "Retrieves the final wholesale prices of past half hours for a connection point.",
+      "description": "Retrieves historical half-hourly wholesale prices for a connection point, including provisional prices when final prices are unavailable.",
       "fields": {
         "device_id": {
           "description": "The connection point (ICP) to get the final prices for.",
           "name": "[%key:component::ecosmart::services::get_forecasts::fields::device_id::name%]"
         },
         "end_date": {
-          "description": "The last day to get prices for. One request covers at most 62 days.",
+          "description": "The last New Zealand trading date to include. One request covers at most 62 days.",
           "name": "End date"
         },
         "start_date": {
-          "description": "The first day to get prices for.",
+          "description": "The first New Zealand trading date to include.",
           "name": "Start date"
         }
       },
