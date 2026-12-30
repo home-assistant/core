@@ -23,6 +23,7 @@ from ..utils.logger import LOGGER
 from ..utils.validate import valid_ref
 from .decorators import (
     ERR_GITHUB_RATE_LIMITED,
+    ERR_NOT_LOADED,
     marketplace_command,
     send_marketplace_error,
     send_repository_not_found,
@@ -393,6 +394,11 @@ async def marketplace_repository_uninstall(
                 )
         except MarketplaceError as exception:
             repository.logger.error("%s %s", repository.string, exception)
+
+        # Unloading by now, no files are removed next to that
+        if marketplace.refreshes_paused:
+            send_translated_error(connection, msg["id"], ERR_NOT_LOADED, "not_loaded")
+            return
 
     try:
         await repository.uninstall()

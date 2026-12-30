@@ -1514,7 +1514,10 @@ class MarketplaceManager:
             try:
                 await asyncio.wait((run,))
             finally:
+                # Also when the command itself is cancelled: the lock is not
+                # released before the refresh has ended
                 run.cancel()
+                await asyncio.gather(run, return_exceptions=True)
             if not run.cancelled():
                 run.result()
                 return

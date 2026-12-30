@@ -1118,7 +1118,7 @@ async def test_commands_wait_for_a_running_refresh(
                 "type": "marketplace/repository/uninstall",
                 "repository": REPOSITORY_INTEGRATION_ID,
             },
-            None,
+            "The Marketplace is not loaded",
         ),
     ],
 )
@@ -1144,7 +1144,7 @@ async def test_unload_stops_the_refresh_of_a_command(
     with (
         patch.object(repository, "update_repository", side_effect=refresh) as update,
         patch.object(repository, "_async_install_repository") as install,
-        patch.object(repository, "_async_uninstall"),
+        patch.object(repository, "_async_uninstall") as uninstall,
         patch.object(repository, "async_get_translated_readme", return_value=None),
         patch.object(repository, "async_replaces_built_in", return_value=False),
     ):
@@ -1164,11 +1164,56 @@ async def test_unload_stops_the_refresh_of_a_command(
 
     install.assert_called_once()
     update.assert_called_once()
+    uninstall.assert_not_called()
     if error is not None:
         assert all(error in answer["error"]["message"] for answer in answers)
     # What the command had changed for the refresh is as it was
     assert repository.data.selected_tag is None
     assert repository.data.show_beta is False
+
+
+async def test_a_cancelled_command_keeps_the_lock_until_its_refresh_ended(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+) -> None:
+    """An install does not start next to a refresh that is still cleaning up."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    refreshing = asyncio.Event()
+    cleaning_up = asyncio.Event()
+    cleaned_up = asyncio.Event()
+
+    async def refresh(**_: Any) -> None:
+        refreshing.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning_up.set()
+            await cleaned_up.wait()
+
+    async def command() -> None:
+        async with repository.refresh_lock:
+            await marketplace.async_refresh_repository(repository)
+
+    with (
+        patch.object(repository, "update_repository", refresh),
+        patch.object(repository, "_async_install_repository") as install,
+    ):
+        running = hass.async_create_task(command())
+        async with asyncio.timeout(5):
+            await refreshing.wait()
+            installing = hass.async_create_task(repository.async_install_repository())
+            running.cancel()
+            await cleaning_up.wait()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert repository.refresh_lock.locked()
+            install.assert_not_called()
+
+            cleaned_up.set()
+            with pytest.raises(asyncio.CancelledError):
+                await running
+            await installing
+    install.assert_called_once()
 
 
 async def test_repository_info_is_fetched_once_for_two_clients(
