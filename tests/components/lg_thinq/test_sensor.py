@@ -270,13 +270,13 @@ async def test_energy_scheduled_update_cancelled_during_manual_update(
 @pytest.mark.parametrize("device_fixture", ["air_conditioner"])
 @pytest.mark.usefixtures("devices")
 @pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
-async def test_energy_concurrent_manual_updates_schedule_one_update(
+async def test_energy_manual_update_during_scheduled_update(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_thinq_api: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test overlapping manual energy updates leave a single scheduled update."""
+    """Test a manual update overlapping a scheduled one leaves a single timer."""
     await hass.config.async_set_time_zone("UTC")
     await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await setup_integration(hass, mock_config_entry)
@@ -291,18 +291,27 @@ async def test_energy_concurrent_manual_updates_schedule_one_update(
         await release.wait()
         return original_return_value
 
-    energy_usage.side_effect = _slow_energy_usage
-    entity = hass.data["sensor"].get_entity(entity_id)
     energy_usage.reset_mock()
-    updates = [hass.async_create_task(entity.async_update()) for _ in range(2)]
+    energy_usage.side_effect = _slow_energy_usage
+    freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
+    async_fire_time_changed(hass)
+    manual_update = hass.async_create_task(
+        hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    )
     while energy_usage.call_count < 2:
         await asyncio.sleep(0)
     release.set()
-    await asyncio.gather(*updates)
+    await manual_update
+    await hass.async_block_till_done()
     energy_usage.side_effect = original_side_effect
     energy_usage.reset_mock()
 
-    freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
+    freezer.move_to(datetime(2024, 10, 9, 12, 0, tzinfo=UTC))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
