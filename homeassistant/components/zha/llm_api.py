@@ -52,7 +52,9 @@ from .helpers import (
     get_zha_gateway_proxy,
 )
 
-API_PROMPT = "Tools to inspect the Zigbee network and its devices."
+API_PROMPT = (
+    "Tools to inspect the Zigbee network and its devices, and to reconfigure a device."
+)
 
 _MAX_DEVICES = 50
 
