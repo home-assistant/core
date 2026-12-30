@@ -3204,7 +3204,7 @@ async def test_late_presets_report_after_write_keeps_names(
     live_handles: list[bytes],
     expected_modes: list[str],
 ) -> None:
-    """Presets stay listed until the device's final list arrives after the write."""
+    """Presets stay listed if the device can't be read after an empty report."""
     night = _preset(b"\x10", 3, "Night")
     nap = _preset(b"\x05", 3, "Nap")
     eco = _preset(b"\x20", 254, "Eco")
@@ -3217,6 +3217,7 @@ async def test_late_presets_report_after_write_keeps_names(
 
     async def write_with_empty_report(*args: Any, **kwargs: Any) -> Any:
         await _set_presets(hass, matter_client, matter_node, [])
+        matter_client.read.side_effect = MatterError("Unreachable")
         return [{"Status": 0}]
 
     matter_client.write_atomic_attribute.side_effect = write_with_empty_report
@@ -3506,6 +3507,95 @@ async def test_last_preset_removed_elsewhere_during_read_stays_removed(
     state = hass.states.get(EVE_THERMO_ENTITY_ID)
     assert state
     assert state.attributes["preset_modes"] == [PRESET_NONE]
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_empty_report_before_refused_write_is_kept(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """An empty report during the read is kept if no write follows."""
+    night = _preset(b"\x10", 3, "Night")
+    await _set_presets(
+        hass, matter_client, matter_node, [night, _preset(b"\x20", 254, "Eco")]
+    )
+    _mock_preset_write(matter_client, [night])
+    report = matter_client.read.return_value
+
+    async def read_with_empty_report(*args: Any, **kwargs: Any) -> InteractionReport:
+        await _set_presets(hass, matter_client, matter_node, [])
+        return report
+
+    matter_client.read.side_effect = read_with_empty_report
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.CLEAR_THERMOSTAT_PRESET,
+            {
+                TargetKey.ENTITY_ID: EVE_THERMO_ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: "Eco",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "preset_not_found_on_device"
+    matter_client.write_atomic_attribute.assert_not_called()
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == [PRESET_NONE]
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize(
+    ("handles_after_write", "expected_modes"),
+    [
+        pytest.param([], [PRESET_NONE], id="removed_elsewhere"),
+        pytest.param(
+            [b"\x10", b"\x20"],
+            ["sleep", "Eco", PRESET_NONE],
+            id="intermediate_report",
+        ),
+    ],
+)
+async def test_empty_report_during_write_is_checked_on_device(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    handles_after_write: list[bytes],
+    expected_modes: list[str],
+) -> None:
+    """After a write, an empty report is replaced by what the device now lists."""
+    night = _preset(b"\x10", 3, "Night")
+    eco = _preset(b"\x20", 254, "Eco")
+    await _set_presets(hass, matter_client, matter_node, [night])
+    _mock_preset_write(matter_client, [night])
+
+    async def write_with_empty_report(*args: Any, **kwargs: Any) -> Any:
+        await _set_presets(hass, matter_client, matter_node, [])
+        _mock_preset_write(
+            matter_client,
+            [p for p in (night, eco) if p.presetHandle in handles_after_write],
+        )
+        return [{"Status": 0}]
+
+    matter_client.write_atomic_attribute.side_effect = write_with_empty_report
+
+    await hass.services.async_call(
+        DOMAIN,
+        MatterService.SET_THERMOSTAT_PRESET,
+        {
+            TargetKey.ENTITY_ID: EVE_THERMO_ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: "sleep",
+            MatterServiceArgument.HEATING_SETPOINT: 20.0,
+        },
+        blocking=True,
+    )
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == expected_modes
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])

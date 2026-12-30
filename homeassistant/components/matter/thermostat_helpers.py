@@ -311,11 +311,35 @@ def _validate_preset_limits(
         )
 
 
+async def read_presets(
+    matter_client: MatterClient, endpoint: MatterEndpoint
+) -> tuple[list[Any], int]:
+    """Read the device's Presets and the data version of their cluster."""
+    presets_path = create_attribute_path_from_attribute(
+        endpoint_id=endpoint.endpoint_id,
+        attribute=clusters.Thermostat.Attributes.Presets,
+    )
+    report = await matter_client.read(endpoint.node.node_id, [presets_path])
+    data_version = (report.data_versions or {}).get(
+        f"{endpoint.endpoint_id}/{clusters.Thermostat.id}"
+    )
+    # The raw read is the wire format; decode it into PresetStruct entries.
+    presets = cast(
+        list[Any] | None,
+        parse_value("presets", report.attributes.get(presets_path), _PresetsType),
+    )
+    if presets is None or data_version is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="presets_not_reported"
+        )
+    return presets, data_version
+
+
 async def _write_presets(
     matter_client: MatterClient,
     endpoint: MatterEndpoint,
     build_next: Callable[[list[Any]], list[Any]],
-    on_read: Callable[[list[Any]], None],
+    on_write: Callable[[list[Any]], None],
 ) -> list[Any]:
     """Write the list `build_next` derives from the device's Presets, and return it.
 
@@ -331,23 +355,12 @@ async def _write_presets(
         endpoint_id=endpoint.endpoint_id,
         attribute=clusters.Thermostat.Attributes.Presets,
     )
-    cluster_path = f"{endpoint.endpoint_id}/{clusters.Thermostat.id}"
     status: int | None = None
     next_presets: list[Any] = []
     for attempt in range(PRESET_WRITE_ATTEMPTS):
-        report = await matter_client.read(node.node_id, [presets_path])
-        data_version = (report.data_versions or {}).get(cluster_path)
-        # The raw read is the wire format; decode it into PresetStruct entries.
-        current_presets = cast(
-            list[Any] | None,
-            parse_value("presets", report.attributes.get(presets_path), _PresetsType),
-        )
-        if current_presets is None or data_version is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="presets_not_reported"
-            )
-        on_read(current_presets)
+        current_presets, data_version = await read_presets(matter_client, endpoint)
         next_presets = build_next(current_presets)
+        on_write(current_presets)
         result = await matter_client.write_atomic_attribute(
             node_id=node.node_id,
             attribute_path=presets_path,
@@ -374,15 +387,15 @@ async def set_thermostat_preset(
     name: str | None,
     heating_setpoint: int | None,
     cooling_setpoint: int | None,
-    on_read: Callable[[list[Any]], None],
+    on_write: Callable[[list[Any]], None],
 ) -> list[Any]:
     """Add a new preset, or edit an existing one, on the thermostat.
 
     `preset_handle` is None to add a preset (then `preset_scenario` is
     required); otherwise it identifies the preset to edit, whose scenario
     and built-in flag are kept unchanged. Setpoints are in centidegrees; a
-    setpoint of None keeps the current value of an existing preset. `on_read`
-    is called with each list read from the device, before it is changed.
+    setpoint of None keeps the current value of an existing preset. `on_write`
+    is called with the device's current list right before each write.
 
     Returns the written list. An added preset has a null handle in it, since
     the device assigns the handle.
@@ -424,7 +437,7 @@ async def set_thermostat_preset(
 
             return [*current_presets, new_preset]
 
-        return await _write_presets(matter_client, endpoint, build_add, on_read)
+        return await _write_presets(matter_client, endpoint, build_add, on_write)
 
     _validate_setpoints(endpoint, heating_setpoint, cooling_setpoint)
 
@@ -474,7 +487,7 @@ async def set_thermostat_preset(
             for preset in current_presets
         ]
 
-    return await _write_presets(matter_client, endpoint, build_next, on_read)
+    return await _write_presets(matter_client, endpoint, build_next, on_write)
 
 
 def _validate_unique_preset_name(
@@ -505,7 +518,7 @@ async def remove_thermostat_preset(
     endpoint: MatterEndpoint,
     preset_handle: bytes,
     *,
-    on_read: Callable[[list[Any]], None],
+    on_write: Callable[[list[Any]], None],
 ) -> list[Any]:
     """Remove a preset from the thermostat and return the written list.
 
@@ -521,4 +534,4 @@ async def remove_thermostat_preset(
             preset for preset in current_presets if preset.presetHandle != preset_handle
         ]
 
-    return await _write_presets(matter_client, endpoint, build_next, on_read)
+    return await _write_presets(matter_client, endpoint, build_next, on_write)
