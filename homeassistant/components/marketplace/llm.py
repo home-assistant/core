@@ -23,7 +23,7 @@ from homeassistant.util.json import JsonObjectType, JsonValueType
 from .base import MarketplaceManager, async_get_marketplace
 from .const import DOMAIN, SIGNAL_REPOSITORY_INSTALLED
 from .enums import RepositoryCategory
-from .exceptions import MarketplaceError
+from .exceptions import MarketplaceError, RepositoryBusyError
 from .repositories.base import Repository
 from .utils.storage import async_load_from_storage
 from .utils.validate import is_valid_ref
@@ -503,6 +503,10 @@ class UninstallRepositoryTool(Tool):
         marketplace = async_get_marketplace(hass)
         args = self.parameters(tool_input.tool_args)
         repository = _get_repository(marketplace, args["repository_id"])
+
+        # A refresh would change what the running install works with
+        if repository.installing:
+            raise RepositoryBusyError(repository.data.full_name)
 
         if not repository.data.installed:
             raise HomeAssistantError(
