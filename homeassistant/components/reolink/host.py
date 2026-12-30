@@ -808,7 +808,7 @@ class ReolinkHost:
 
         try:
             self._webhook_url[id] = webhook.async_generate_url(
-                self._hass, event_id, prefer_external=False
+                self._hass, event_id, prefer_external=False, allow_ip=True
             )
         except NoURLAvailableError as err:
             self.unregister_webhook(id)
