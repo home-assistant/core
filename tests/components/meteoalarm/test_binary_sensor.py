@@ -212,7 +212,7 @@ async def test_unavailable_when_update_fails(
 
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
-    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.DEBUG, "homeassistant.components.meteoalarm")
     mock_meteoalert.return_value.async_get_alerts.side_effect = exception
     for _ in range(2):
         freezer.tick(SCAN_INTERVAL)
@@ -231,10 +231,11 @@ async def test_unavailable_when_update_fails(
     assert [(record.levelno, record.getMessage()) for record in records] == [
         (
             logging.INFO,
-            f"meteoalarm is unavailable: Error fetching MeteoAlarm data: {exception}",
+            "meteoalarm is unavailable: The MeteoAlarm warnings can't be updated",
         )
     ]
     assert "Traceback" not in caplog.text
+    assert f"Could not update the MeteoAlarm warnings: {exception}" in caplog.text
 
     mock_meteoalert.return_value.async_get_alerts.side_effect = None
     freezer.tick(SCAN_INTERVAL)
