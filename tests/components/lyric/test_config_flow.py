@@ -209,7 +209,7 @@ async def test_full_flow(
 
 @pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
 @pytest.mark.parametrize(
-    ("locations", "unique_id"),
+    ("locations", "unique_id", "second_reason"),
     [
         pytest.param(
             [
@@ -217,20 +217,33 @@ async def test_full_flow(
                 location_json(2, [], [user_json(ACCOUNT_ID, True)]),
             ],
             str(ACCOUNT_ID),
+            "already_configured",
             id="current_user_in_second_location",
         ),
-        pytest.param(NO_CURRENT_USER_LOCATIONS, DOMAIN, id="no_current_user"),
+        pytest.param(
+            NO_CURRENT_USER_LOCATIONS,
+            DOMAIN,
+            "existing_entry_unidentified",
+            id="no_current_user",
+        ),
         pytest.param(
             [location_json(1, [], [{"userID": ACCOUNT_ID}])],
             DOMAIN,
+            "existing_entry_unidentified",
             id="current_user_flag_missing",
         ),
         pytest.param(
             [location_json(1, [], [{"isCurrentUser": True}])],
             DOMAIN,
+            "existing_entry_unidentified",
             id="current_user_without_id",
         ),
-        pytest.param([location_json(1, [])], DOMAIN, id="no_users"),
+        pytest.param(
+            [location_json(1, [])],
+            DOMAIN,
+            "existing_entry_unidentified",
+            id="no_users",
+        ),
     ],
 )
 async def test_account_id(
@@ -239,6 +252,7 @@ async def test_account_id(
     aioclient_mock: AiohttpClientMocker,
     locations: list[dict[str, Any]],
     unique_id: str,
+    second_reason: str,
 ) -> None:
     """Test which ID an account gets, and that it can only be added once."""
     result = await async_add_account(
@@ -251,7 +265,7 @@ async def test_account_id(
         hass, hass_client_no_auth, aioclient_mock, {"json": locations}, "second-token"
     )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == second_reason
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
@@ -327,7 +341,7 @@ async def test_add_account_while_old_entry_is_not_loaded(
         hass, hass_client_no_auth, aioclient_mock, {"json": ACCOUNT_LOCATIONS}
     )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "existing_entry_not_loaded"
+    assert result["reason"] == "existing_entry_unidentified"
     assert hass.config_entries.async_entries(DOMAIN) == [old_entry]
     # Only the token was asked for, not the locations
     assert aioclient_mock.call_count == 1
@@ -360,11 +374,29 @@ async def test_add_account_while_old_entry_is_not_loaded(
 
 @pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
 @pytest.mark.parametrize(
-    "entry_options",
+    ("entry_options", "result_type", "reason", "unique_ids"),
     [
-        pytest.param({}, id="loaded"),
-        pytest.param({"disabled_by": ConfigEntryDisabler.USER}, id="disabled"),
-        pytest.param({"source": config_entries.SOURCE_IGNORE}, id="ignored"),
+        pytest.param(
+            {},
+            FlowResultType.ABORT,
+            "existing_entry_unidentified",
+            [DOMAIN],
+            id="loaded",
+        ),
+        pytest.param(
+            {"disabled_by": ConfigEntryDisabler.USER},
+            FlowResultType.ABORT,
+            "existing_entry_unidentified",
+            [DOMAIN],
+            id="disabled",
+        ),
+        pytest.param(
+            {"source": config_entries.SOURCE_IGNORE},
+            FlowResultType.CREATE_ENTRY,
+            None,
+            [DOMAIN, str(ACCOUNT_ID)],
+            id="ignored",
+        ),
     ],
 )
 async def test_add_account_beside_old_entry(
@@ -372,8 +404,11 @@ async def test_add_account_beside_old_entry(
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
     entry_options: dict[str, Any],
+    result_type: FlowResultType,
+    reason: str | None,
+    unique_ids: list[str],
 ) -> None:
-    """Test an account is added beside a loaded or unused entry with the old ID."""
+    """Test an account is only added beside an entry with the old ID if it is ignored."""
     old_entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, **entry_options)
     old_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(old_entry.entry_id)
@@ -382,8 +417,30 @@ async def test_add_account_beside_old_entry(
     result = await async_add_account(
         hass, hass_client_no_auth, aioclient_mock, {"json": ACCOUNT_LOCATIONS}
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == str(ACCOUNT_ID)
+    assert result["type"] is result_type
+    assert result.get("reason") == reason
+    assert [
+        entry.unique_id for entry in hass.config_entries.async_entries(DOMAIN)
+    ] == unique_ids
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
+async def test_add_unknown_account_beside_another_entry(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test an account without a current user is refused beside another entry."""
+    entry = create_entry(str(ACCOUNT_ID), "old-token")
+    entry.add_to_hass(hass)
+
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"json": NO_CURRENT_USER_LOCATIONS}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unknown_account"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.data["token"]["access_token"] == "old-token"
 
 
 @pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
@@ -401,7 +458,7 @@ async def test_add_account_beside_old_entry(
         ),
         pytest.param(
             {"status": HTTPStatus.UNAUTHORIZED, "json": {}},
-            "cannot_connect",
+            "invalid_auth",
             id="unauthorized",
         ),
         pytest.param(
@@ -469,10 +526,10 @@ async def test_locations_error_and_recover(
         pytest.param(
             str(ACCOUNT_ID),
             NO_CURRENT_USER_LOCATIONS,
-            "reauth_successful",
+            "unknown_account",
             str(ACCOUNT_ID),
-            "new-token",
-            1,
+            "old-token",
+            0,
             id="no_current_user",
         ),
         pytest.param(

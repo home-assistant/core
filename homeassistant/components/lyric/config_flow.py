@@ -5,13 +5,9 @@ import logging
 from typing import Any, cast, override
 
 from aiolyric import Lyric
-from aiolyric.exceptions import LyricException
+from aiolyric.exceptions import LyricAuthenticationException, LyricException
 
-from homeassistant.config_entries import (
-    SOURCE_REAUTH,
-    ConfigEntryState,
-    ConfigFlowResult,
-)
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlowResult
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -49,15 +45,13 @@ class OAuth2FlowHandler(
     @override
     async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
         """Create an oauth config entry or update existing entry for reauth."""
-        # An entry moves from the domain to its account's ID when it loads. Until
-        # then, there is no telling whether it is the account being added.
+        # Until an entry has its account's ID instead of the domain, there is no
+        # telling whether it is the account being added.
         if self.source != SOURCE_REAUTH and any(
-            entry.unique_id == DOMAIN and entry.state is not ConfigEntryState.LOADED
-            for entry in self.hass.config_entries.async_entries(
-                DOMAIN, include_ignore=False, include_disabled=False
-            )
+            entry.unique_id == DOMAIN
+            for entry in self._async_current_entries(include_ignore=False)
         ):
-            return self.async_abort(reason="existing_entry_not_loaded")
+            return self.async_abort(reason="existing_entry_unidentified")
 
         lyric = Lyric(
             AccessTokenLyricClient(
@@ -67,6 +61,8 @@ class OAuth2FlowHandler(
         )
         try:
             await lyric.get_locations()
+        except LyricAuthenticationException:
+            return self.async_abort(reason="invalid_auth")
         except LyricException:
             return self.async_abort(reason="cannot_connect")
 
@@ -77,11 +73,15 @@ class OAuth2FlowHandler(
         await self.async_set_unique_id(account_id or DOMAIN)
 
         if self.source != SOURCE_REAUTH:
+            if account_id is None and self._async_current_entries(include_ignore=False):
+                return self.async_abort(reason="unknown_account")
             self._abort_if_unique_id_configured()
             return self.async_create_entry(title="Lyric", data=data)
 
         reauth_entry = self._get_reauth_entry()
         if account_id is None:
+            if reauth_entry.unique_id != DOMAIN:
+                return self.async_abort(reason="unknown_account")
             return self.async_update_reload_and_abort(reauth_entry, data=data)
         if reauth_entry.unique_id == DOMAIN:
             self._abort_if_unique_id_configured()
