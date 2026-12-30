@@ -11,6 +11,7 @@ import logging
 import time
 from typing import Any, override
 
+from aiohttp import ClientResponseError
 from pyportainer import (
     DockerContainerState,
     EndpointStatus,
@@ -373,25 +374,28 @@ class PortainerCoordinator(
                     for key in self._uninspectable_containers
                     if key[0] != endpoint.id or key[1] in container_ids
                 }
-                container_inspects: dict[str, DockerInspect] = {}
-                for container_name, inspect in zip(
-                    container_names,
-                    await asyncio.gather(
-                        *(
-                            self._inspect_container(endpoint.id, container)
-                            for container in containers
-                        )
-                    ),
-                    strict=False,
-                ):
-                    if inspect is not None:
-                        container_inspects[container_name] = inspect
-                    elif prev_endpoint and (
-                        prev_container := prev_endpoint.containers.get(container_name)
-                    ):
-                        container_inspects[container_name] = (
-                            prev_container.container_inspect
-                        )
+                container_inspects = {
+                    container_name: inspect
+                    for container_name, inspect in zip(
+                        container_names,
+                        await asyncio.gather(
+                            *(
+                                self._inspect_container(
+                                    endpoint.id,
+                                    container,
+                                    prev_endpoint.containers.get(container_name)
+                                    if prev_endpoint
+                                    else None,
+                                )
+                                for container_name, container in zip(
+                                    container_names, containers, strict=True
+                                )
+                            )
+                        ),
+                        strict=True,
+                    )
+                    if inspect is not None
+                }
                 local_images = dict(
                     zip(
                         container_inspects,
@@ -700,27 +704,44 @@ class PortainerCoordinator(
                 stack_callback(new_stack_data)
 
     async def _inspect_container(
-        self, endpoint_id: int, container: DockerContainer
+        self,
+        endpoint_id: int,
+        container: DockerContainer,
+        previous: PortainerContainerData | None,
     ) -> DockerInspect | None:
-        """Inspect a container, returning None if Docker can't.
+        """Inspect a container, returning None if there is nothing to show for it.
 
         Docker answers with a server error for a container with a missing layer,
-        and with not found for one removed since the containers were listed.
+        which keeps its last details, and with not found for a container removed
+        since the containers were listed.
         """
         key = (endpoint_id, container.id)
+        name = sanitize_container_name(container.names[0])
+        fallback: DockerInspect | None = None
         try:
             inspect = await self.portainer.inspect_container(endpoint_id, container.id)
         except (PortainerConnectionError, PortainerNotFoundError) as err:
+            if isinstance(err, PortainerConnectionError):
+                cause = err.__cause__
+                # Also raised if Portainer is unreachable or denies access
+                if not isinstance(cause, ClientResponseError) or cause.status < 500:
+                    raise
+                if previous and previous.container.id == container.id:
+                    fallback = previous.container_inspect
             if key not in self._uninspectable_containers:
                 self._uninspectable_containers.add(key)
                 _LOGGER.info(
                     "Unable to inspect container %s on endpoint %d: %s",
-                    sanitize_container_name(container.names[0]),
+                    name,
                     endpoint_id,
                     err,
                 )
-            return None
-        self._uninspectable_containers.discard(key)
+            return fallback
+        if key in self._uninspectable_containers:
+            self._uninspectable_containers.discard(key)
+            _LOGGER.info(
+                "Container %s on endpoint %d can be inspected again", name, endpoint_id
+            )
         return inspect
 
     async def _get_local_image(

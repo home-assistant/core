@@ -3,8 +3,9 @@
 import logging
 from types import MappingProxyType
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
+from aiohttp import ClientResponseError
 from freezegun.api import FrozenDateTimeFactory
 from pyportainer.exceptions import (
     PortainerAuthenticationError,
@@ -13,7 +14,11 @@ from pyportainer.exceptions import (
     PortainerNotFoundError,
     PortainerTimeoutError,
 )
-from pyportainer.models.docker import DockerContainer, EndpointStatus
+from pyportainer.models.docker import (
+    DockerContainer,
+    DockerContainerStats,
+    EndpointStatus,
+)
 from pyportainer.models.docker_inspect import DockerInspect
 from pyportainer.models.portainer import Endpoint
 from pyportainer.models.stacks import Stack
@@ -828,10 +833,17 @@ async def test_stack_recreated_with_new_id(
     assert new_container_device.via_device_id == new_stack_device.id
 
 
+def _http_error(status: int) -> PortainerConnectionError:
+    """Return the error the library raises for an HTTP error status."""
+    error = PortainerConnectionError(str(status))
+    error.__cause__ = ClientResponseError(Mock(), (), status=status)
+    return error
+
+
 @pytest.mark.parametrize(
     "exception",
     [
-        pytest.param(PortainerConnectionError("500"), id="server_error"),
+        pytest.param(_http_error(500), id="server_error"),
         pytest.param(PortainerNotFoundError("404"), id="not_found"),
     ],
 )
@@ -878,6 +890,10 @@ async def test_container_inspect_error_keeps_other_containers(
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    assert (
+        caplog.text.count("Container practical_morse on endpoint 1 can be inspected")
+        == 1
+    )
     # Including the entities that need the inspect data to be added
     for entity_id in (
         "sensor.practical_morse_state",
@@ -903,7 +919,7 @@ async def test_container_inspect_error_keeps_known_container(
     # Both fixture endpoints share stack IDs, which logs duplicates at setup
     caplog.clear()
 
-    for side_effect in (PortainerConnectionError("500"), None):
+    for side_effect in (_http_error(500), None):
         mock_portainer_client.inspect_container.side_effect = side_effect
         freezer.tick(DEFAULT_SCAN_INTERVAL)
         async_fire_time_changed(hass, dt_util.utcnow())
@@ -912,3 +928,64 @@ async def test_container_inspect_error_keeps_known_container(
         assert (state := hass.states.get("sensor.practical_morse_restart_count"))
         assert state.state == before.state
     assert "does not generate unique IDs" not in caplog.text
+
+
+async def test_container_removed_before_inspect(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a known container removed after it was listed doesn't affect others."""
+    await setup_integration(hass, mock_config_entry)
+
+    inspect = mock_portainer_client.inspect_container.return_value
+    stats = mock_portainer_client.container_stats.return_value
+
+    def _inspect(endpoint_id: int, container_id: str) -> DockerInspect:
+        if container_id == TEST_CONTAINER_ID:
+            raise PortainerNotFoundError("404")
+        return inspect
+
+    def _stats(endpoint_id: int, container_id: str) -> DockerContainerStats:
+        if container_id == TEST_CONTAINER_ID:
+            raise PortainerNotFoundError("404")
+        return stats
+
+    mock_portainer_client.inspect_container.side_effect = _inspect
+    mock_portainer_client.container_stats.side_effect = _stats
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("sensor.practical_morse_state"))
+    assert state.state == STATE_UNAVAILABLE
+    assert (state := hass.states.get("sensor.focused_einstein_state"))
+    assert state.state == "running"
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(_http_error(403), id="forbidden"),
+        pytest.param(PortainerConnectionError("unreachable"), id="unreachable"),
+        pytest.param(PortainerTimeoutError("timeout"), id="timeout"),
+    ],
+)
+async def test_inspect_error_not_specific_to_container(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    exception: PortainerError,
+) -> None:
+    """Test other inspect errors still make the endpoint unavailable."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_portainer_client.inspect_container.side_effect = exception
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("sensor.focused_einstein_state"))
+    assert state.state == STATE_UNAVAILABLE
