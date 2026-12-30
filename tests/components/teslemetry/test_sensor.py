@@ -2437,6 +2437,25 @@ async def test_supercharger_first_session(
     assert _recorded_states(events, SUPERCHARGER_COST_ENTITY) == ["0.0", "19.55"]
 
 
+async def test_supercharger_first_session_during_restart(
+    hass: HomeAssistant,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Test the cost of a tracked vehicle starts from zero when a restart reveals it."""
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+    mock_charging_history.return_value = {
+        "data": CHARGING_HISTORY["data"][1:],
+        "totalResults": 1,
+    }
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _recorded_states(events, SUPERCHARGER_COST_ENTITY) == ["0.0", "19.55"]
+
+
 @pytest.mark.parametrize(
     ("fees", "energy", "cost"),
     [
@@ -2537,7 +2556,7 @@ async def test_supercharger_read_error(
     error: type[TeslaFleetError],
     reauth_flows: int,
 ) -> None:
-    """Test a failed read keeps the last history and only a login error asks for reauth."""
+    """Test a failed read is unavailable and only a login error asks for reauth."""
     mock_charging_history.return_value = CHARGING_HISTORY
     entry = await setup_platform(hass, [Platform.SENSOR])
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -2547,7 +2566,7 @@ async def test_supercharger_read_error(
     await _async_poll_charging_history(hass, freezer)
 
     mock_charging_history.assert_called()
-    assert hass.states.get(SUPERCHARGER_ENERGY_ENTITY).state == "72.5"
+    assert hass.states.get(SUPERCHARGER_ENERGY_ENTITY).state == STATE_UNAVAILABLE
     assert len(list(entry.async_get_active_flows(hass, {"reauth"}))) == reauth_flows
     assert not issue_registry.async_get_issue(
         DOMAIN, f"{ISSUE_MISSING_SCOPES}_{entry.entry_id}"

@@ -471,11 +471,9 @@ class TeslemetryChargingHistoryEntity(
 
     @property
     @override
-    # Past sessions stay valid when a read fails, and the next read is hours away.
-    # pylint: disable-next=home-assistant-coordinator-entity-available
     def available(self) -> bool:
-        """Return True once the history has been read."""
-        return self.coordinator.data is not None
+        """Return if the latest read of the history succeeded."""
+        return super().available and self.coordinator.data is not None
 
     @property
     def sessions(self) -> list[ChargingSession]:

@@ -2155,15 +2155,16 @@ def _async_setup_supercharger_sensors(
             if sensor.unique_id in registered
         )
     added = {sensor.unique_id for sensor in known}
-    first_read = True
 
     @callback
     def add_sensors() -> None:
-        nonlocal first_read
         if coordinator.data is None:
             return
         sensors: list[SensorEntity] = []
         for vehicle in vehicles:
+            # Existing history is a starting point, but the first cost of a vehicle
+            # that is already tracked counts from zero.
+            tracked = f"{vehicle.vin}-{SUPERCHARGER_ENERGY_DESCRIPTION.key}" in added
             if sessions := coordinator.data[vehicle.vin]:
                 sensors.extend(
                     _supercharger_sensors(
@@ -2174,14 +2175,13 @@ def _async_setup_supercharger_sensors(
                             for session in sessions
                             for currency in session.costs
                         },
-                        seed_zero=not first_read,
+                        seed_zero=tracked,
                     )
                 )
             else:
                 sensors.append(
                     TeslemetrySuperchargerEnergySensorEntity(vehicle, coordinator)
                 )
-        first_read = False
         new = [sensor for sensor in sensors if sensor.unique_id not in added]
         added.update(sensor.unique_id for sensor in new)
         if new:
