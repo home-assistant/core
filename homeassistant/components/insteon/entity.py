@@ -112,6 +112,7 @@ class InsteonEntity(Entity):
                 f" 0x{self._insteon_device.subcat:02x})"
             ),
             name=f"{self._insteon_device.description} {self._insteon_device.address}",
+            serial_number=str(self._insteon_device.address),
             sw_version=(
                 f"{self._insteon_device.firmware:02x} Engine Version:"
                 f" {self._insteon_device.engine_version}"

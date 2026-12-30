@@ -10,6 +10,7 @@ from homeassistant.components.insteon.const import CONF_DEV_PATH, DOMAIN, Insteo
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 
 from .const import MOCK_USER_INPUT_PLM
 from .mock_devices import MockDevices
@@ -41,6 +42,39 @@ async def test_setup_entry(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
         assert insteon.devices.async_save.call_count == 1
         assert mock_close.called
+
+
+async def test_device_serial_number(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test each Insteon device has its address as its serial number."""
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_INPUT_PLM)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch.object(insteon, "async_connect", new=mock_successful_connection),
+        patch.object(insteon, "async_close"),
+        patch.object(insteon, "devices", new=MockDevices()),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        ha_devices = dr.async_entries_for_config_entry(
+            device_registry, config_entry.entry_id
+        )
+        serials = {
+            identifier: device.serial_number
+            for device in ha_devices
+            for domain, identifier in device.identifiers
+            if domain == DOMAIN
+        }
+        # The modem is registered directly, the switch through its entities
+        assert serials["AA.AA.AA"] == "AA.AA.AA"
+        assert serials["11.11.11"] == "11.11.11"
+        assert all(serial == address for address, serial in serials.items())
+
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
 
 
 async def test_setup_entry_failed_connection(
