@@ -1,7 +1,7 @@
 """Tests for the Modbus LLM API."""
 
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from modbus_connection import ModbusSerialParams, ModbusTcpParams
 import pytest
@@ -17,7 +17,7 @@ from pytest_homeassistant.common import (
 from homeassistant.components.modbus import DOMAIN, async_get_unit
 from homeassistant.config_entries import ConfigFlow
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
@@ -77,6 +77,19 @@ async def test_api(
 
     with pytest.raises(Unauthorized):
         await _async_get_api(hass, hass_read_only_user)
+
+
+async def test_no_api_when_setup_fails(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the API is not registered when the YAML hubs cannot be set up."""
+    with patch(
+        "homeassistant.components.modbus.async_modbus_setup", return_value=False
+    ):
+        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: [YAML_HUB]})
+
+    with pytest.raises(HomeAssistantError, match="API modbus not found"):
+        await _async_get_api(hass, hass_admin_user)
 
 
 async def test_not_in_home_assistant_api(

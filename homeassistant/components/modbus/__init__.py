@@ -49,9 +49,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Modbus component."""
     async_setup_services(hass)
     websocket_api.async_setup(hass)
+
+    if DOMAIN in config and not await async_modbus_setup(hass, config):
+        return False
+
     async_register_llm_api(hass)
-
-    if DOMAIN not in config:
-        return True
-
-    return await async_modbus_setup(hass, config)
+    return True
