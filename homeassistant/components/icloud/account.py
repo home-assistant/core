@@ -266,8 +266,6 @@ class IcloudAccount:
         self._icloud_dir = icloud_dir
 
         self.api: PyiCloudService | None = None
-        self.available = True
-        self._reauth_requests = 0
         # Read by the reauth flow when api.requires_2fa cannot be trusted.
         self.requires_verification_code = False
         self._owner_fullname: str | None = None
@@ -590,7 +588,6 @@ class IcloudAccount:
         if self.api is None:
             return
         _LOGGER.debug("Updating devices")
-        reauth_requests = self._reauth_requests
 
         if self.api.requires_2fa:
             self.requires_verification_code = True
@@ -732,9 +729,7 @@ class IcloudAccount:
             self._fetch_interval = self._determine_interval()
             self._retried_fetch = False
 
-        # A poll running alongside this one may have asked for a login since.
-        if self._reauth_requests == reauth_requests:
-            self.available = True
+        self.requires_verification_code = False
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
@@ -795,8 +790,6 @@ class IcloudAccount:
 
     def _require_reauth(self):
         """Require the user to log in again."""
-        self._reauth_requests += 1
-        self.available = False
         dispatcher_send(self.hass, self.signal_device_update)
         self.hass.add_job(self._config_entry.async_start_reauth, self.hass)
 
@@ -926,7 +919,6 @@ class IcloudAccount:
                 if self.requires_verification_code and _is_setup_mfa_challenge(err):
                     # The user is entering a code for the session held by the
                     # flow. Keep it and let polling resume after they finish.
-                    self._require_reauth()
                     self._fetch_interval = self._max_interval
                     return
                 raise
@@ -1063,6 +1055,11 @@ class IcloudAccount:
         if not result:
             raise ValueError(f"No device with name {name}")
         return result
+
+    @property
+    def available(self) -> bool:
+        """Return False while the user has to log in to iCloud again."""
+        return self.api is not None and not self.requires_verification_code
 
     @property
     def username(self) -> str:
