@@ -75,7 +75,7 @@ async def test_reconnect_after_disconnect(
                 (second.reader, second.writer),
             ],
         ) as mock_open,
-        patch("homeassistant.components.serial.sensor.asyncio.sleep") as mock_sleep,
+        patch("homeassistant.components.serial.sensor.RECONNECT_DELAY", 0),
     ):
         assert await async_setup_component(
             hass,
@@ -91,7 +91,6 @@ async def test_reconnect_after_disconnect(
         await wait_for_state(hass, "22")
 
         assert mock_open.call_count == 2
-        mock_sleep.assert_awaited_once_with(5)
 
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()

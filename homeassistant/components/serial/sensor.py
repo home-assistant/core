@@ -32,6 +32,8 @@ CONF_XONXOFF = "xonxoff"
 CONF_RTSCTS = "rtscts"
 CONF_DSRDTR = "dsrdtr"
 
+RECONNECT_DELAY = 5  # seconds
+
 DEFAULT_NAME = "Serial Sensor"
 DEFAULT_BAUDRATE = 9600
 DEFAULT_BYTESIZE = 8
@@ -225,7 +227,7 @@ class SerialSensor(SensorEntity):
         self._attr_native_value = None
         self._attr_extra_state_attributes = None
         self.async_write_ha_state()
-        await asyncio.sleep(5)
+        await asyncio.sleep(RECONNECT_DELAY)
 
     @callback
     def stop_serial_read(self, event):
