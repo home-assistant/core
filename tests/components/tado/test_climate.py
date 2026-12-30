@@ -76,6 +76,8 @@ async def test_heater_set_temperature(
     snapshot.assert_match(mock_set_state.call_args)
 
 
+# Shortly before the rate limit resets at noon in Berlin, a refresh runs every 5 minutes.
+@pytest.mark.freeze_time("2026-01-15 10:40:00+00:00")
 @pytest.mark.parametrize("mode", ["DRY", "FAN"])
 @pytest.mark.usefixtures("init_integration")
 async def test_aircon_set_temperature_not_supported(
@@ -89,12 +91,11 @@ async def test_aircon_set_temperature_not_supported(
     zone_state["setting"]["mode"] = mode
     zone_state["overlay"] = {"termination": {"type": "MANUAL"}}
     zone_states["zoneStates"]["5"] = zone_state
-    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
 
     with patch(
         "PyTado.interface.api.my_tado.Tado.get_zone_states", return_value=zone_states
     ):
-        freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+        freezer.tick(timedelta(minutes=5))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
