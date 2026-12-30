@@ -776,6 +776,8 @@ async def test_migrate_entity_id_zoom(
         (Platform.BINARY_SENSOR, "motion", "motion_detection", 1),
         (Platform.BINARY_SENSOR, "crossline_person_1", "ai_crossline", 0),
         (Platform.NUMBER, "crossline_sensitivity_1", "ai_crossline", 0),
+        (Platform.CAMERA, "sub", "stream", 0),
+        (Platform.CAMERA, "snapshots", "snapshot", 0),
     ],
 )
 async def test_migrate_entity_id_sub_channel(
@@ -802,6 +804,8 @@ async def test_migrate_entity_id_sub_channel(
             return True
         if capability == migrated_capability:
             return sub_channel == sub_ch
+        if capability in ("main", "sub"):
+            return True
         return sub_channel is None
 
     reolink_host.is_nvr = is_nvr
@@ -849,6 +853,47 @@ async def test_migrate_entity_id_sub_channel(
     entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, new_id)
     assert entity_id == f"{domain}.{original_id.lower()}"
     assert hass.states.get(entity_id) is not None
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, unchanged_id)
+
+
+@pytest.mark.parametrize("removed_key", ["autotrack_snapshots_sub", "ext"])
+async def test_migrate_remove_sub_channel_camera_entity(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+    entity_registry: er.EntityRegistry,
+    removed_key: str,
+) -> None:
+    """Test no longer supported camera entities are removed for sub channel cameras."""
+    domain = Platform.CAMERA
+    removed_id = f"{TEST_UID}_{TEST_UID_CAM}_{removed_key}"
+    unchanged_id = f"{TEST_UID}_{TEST_UID_CAM}_autotrack_sub"
+
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
+        if capability in ("stream", "snapshot"):
+            return sub_channel == 0
+        if capability.startswith("autotrack") or capability == "ext_stream":
+            return False
+        return sub_channel is None
+
+    reolink_host.sub_channels.return_value = {None, 0}
+    reolink_host.supported = mock_supported
+
+    for unique_id in (removed_id, unchanged_id):
+        entity_registry.async_get_or_create(
+            domain=domain,
+            platform=DOMAIN,
+            unique_id=unique_id,
+            config_entry=config_entry,
+            suggested_object_id=unique_id,
+            disabled_by=None,
+        )
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [domain]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, removed_id) is None
     assert entity_registry.async_get_entity_id(domain, DOMAIN, unchanged_id)
 
 
