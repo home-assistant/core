@@ -2389,6 +2389,43 @@ async def test_manual_credential_does_not_collide_with_client_metadata(
     assert implementation.client_id == CIMD_CLIENT_ID
 
 
+@pytest.mark.parametrize(
+    "client_id",
+    [
+        pytest.param("client_metadata", id="underscore_slug"),
+        pytest.param("client-metadata", id="hyphen_slug"),
+    ],
+)
+async def test_manual_entry_does_not_use_the_client_metadata_implementation(
+    hass: HomeAssistant, client_id: str
+) -> None:
+    """A manual entry keeps its own client when the slug is close to the metadata id."""
+    assert await async_setup_component(hass, APPLICATION_CREDENTIALS_DOMAIN, {})
+    implementation_id = slugify(f"{DOMAIN}.{client_id}")
+    assert implementation_id == "mcp_client_metadata"
+    await async_import_client_credential(
+        hass,
+        DOMAIN,
+        ClientCredential(client_id, "manual-secret"),
+        implementation_id,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "auth_implementation": implementation_id,
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+        },
+    )
+    entry.add_to_hass(hass)
+    implementation = await async_get_config_entry_implementation(hass, entry)
+    assert not isinstance(implementation, McpClientMetadataImplementation)
+    assert implementation is not None
+    assert implementation.client_id == client_id
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 @respx.mock
 async def test_reauth_client_metadata_entry_with_my(
@@ -2442,7 +2479,7 @@ async def test_reauth_client_metadata_entry_without_my(
     aioclient_mock: AiohttpClientMocker,
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
-    """Reauth falls back to discovery when My Home Assistant is not loaded."""
+    """Reauth uses saved endpoints when My Home Assistant is not loaded."""
     config_entry = _client_metadata_entry()
     config_entry.add_to_hass(hass)
 
@@ -2454,13 +2491,11 @@ async def test_reauth_client_metadata_entry_without_my(
     result = flows[0]
     assert result["step_id"] == "reauth_confirm"
 
-    respx.get(OAUTH_DISCOVERY_ENDPOINT).mock(
-        return_value=_oauth_server_metadata(client_id_metadata_document_supported=True)
-    )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "credentials_choice"
     assert result["menu_options"] == ["pick_implementation", "new_credentials"]
+    assert not respx.calls
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": "pick_implementation"}
@@ -2479,3 +2514,42 @@ async def test_reauth_client_metadata_entry_without_my(
     assert result["reason"] == "reauth_successful"
     assert config_entry.data["auth_implementation"] == AUTH_DOMAIN
     assert config_entry.data[CONF_TOKEN]
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+@respx.mock
+async def test_reauth_client_metadata_entry_without_my_uses_auth_header(
+    hass: HomeAssistant,
+    credential: None,
+) -> None:
+    """Reauth still discovers from the WWW-Authenticate header when my is off."""
+    config_entry = _client_metadata_entry()
+    config_entry.add_to_hass(hass)
+
+    auth_header = AuthenticateHeader(
+        resource_metadata_url="https://example.com/custom-discovery",
+        scopes=SCOPES,
+    )
+    config_entry.async_start_reauth(hass, data={"auth_header": auth_header})
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    result = flows[0]
+    assert result["step_id"] == "reauth_confirm"
+
+    respx.get("https://example.com/custom-discovery").mock(
+        return_value=OAUTH_PROTECTED_RESOURCE_METADATA_RESPONSE
+    )
+    respx.get(OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT).mock(
+        return_value=_oauth_server_metadata(client_id_metadata_document_supported=True)
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+    assert result["menu_options"] == ["pick_implementation", "new_credentials"]
+    fetched = [str(call.request.url) for call in respx.calls]
+    assert "https://example.com/custom-discovery" in fetched
+    assert OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT in fetched
+    assert OAUTH_DISCOVERY_ENDPOINT not in fetched

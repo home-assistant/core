@@ -510,6 +510,11 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
             and "my" not in self.hass.config.components
         ):
             # The metadata client uses the My Home Assistant redirect.
+            # Token refresh reauth has no WWW-Authenticate header, so keep the
+            # saved authorization server instead of rediscovering from the
+            # MCP resource URL.
+            if self.auth_header is None:
+                return await self.async_step_credentials_choice()
             return await self.async_step_auth_discovery()
 
         try:
