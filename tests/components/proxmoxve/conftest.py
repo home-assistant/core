@@ -27,6 +27,7 @@ from aioproxmox.model.pve import (
     LXCConfig,
     NodeAptUpdate,
     NodeAptUpdateProperty,
+    NodeRRDData,
     NodeStorageResource,
     NodeStorageResources,
     NodeTask,
@@ -217,6 +218,9 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     node.version.return_value = NodeVersion.from_dict(
         load_json_object_fixture("nodes/version.json", DOMAIN)
     )
+    node.rrddata.return_value = NodeRRDData.from_api(
+        load_json_array_fixture("nodes/rrddata.json", DOMAIN), "pve1"
+    )
 
     apt = _mock_endpoint(NodeAptEndpoint)
     apt.update.return_value = NodeAptUpdate(
@@ -293,6 +297,7 @@ def mock_pve2_node(mock_proxmox_client: MagicMock) -> MagicMock:
     node.lxc_all.return_value = []
     node.storage.return_value = NodeStorageResources(storages=[])
     node.tasks.return_value = NodeTasks(tasks=[])
+    node.rrddata.return_value = NodeRRDData(rows=[])
     node.version.return_value = NodeVersion.from_dict(
         load_json_object_fixture("nodes/version.json", DOMAIN)
     )

@@ -2193,8 +2193,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/versasense/ @imstevenxyz
 /homeassistant/components/version/ @ludeeus
 /tests/components/version/ @ludeeus
-/homeassistant/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
-/tests/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
+/homeassistant/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven @KindOfNerdy
+/tests/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven @KindOfNerdy
 /homeassistant/components/vibration/ @home-assistant/core
 /tests/components/vibration/ @home-assistant/core
 /homeassistant/components/vicare/ @CFenner @lackas

@@ -1,5 +1,6 @@
 """Tests for the llm helpers."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -596,6 +597,127 @@ async def test_intent_tool_omits_blank_arguments(
     }
 
 
+@pytest.mark.parametrize(
+    ("tool_args", "unknown"),
+    [
+        ({"entity_id": "light.kitchen", "brightness": 20}, "entity_id"),
+        (
+            {"name": "Kitchen", "entityId": "light.kitchen", "other": 1},
+            "entityId, other",
+        ),
+        # The tool fills this slot from the context of the call.
+        ({"name": "Kitchen", "preferred_area_id": "kitchen"}, "preferred_area_id"),
+    ],
+)
+async def test_intent_tool_rejects_unknown_arguments(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    tool_args: dict[str, object],
+    unknown: str,
+) -> None:
+    """Test an intent tool refuses an argument that the intent does not have."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Any("name", "area"): intent.non_empty_string,
+            probatio.Optional("brightness"): probatio.Coerce(int),
+            probatio.Optional("preferred_area_id"): cv.string,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with (
+        patch("homeassistant.helpers.intent.async_handle") as mock_intent_handle,
+        pytest.raises(
+            probatio.Invalid,
+            match=(
+                f"^Unknown arguments: {unknown}\\."
+                " Valid arguments: area, brightness, name$"
+            ),
+        ),
+    ):
+        await tool.async_call(hass, llm.ToolInput(tool.name, tool_args), llm_context)
+
+    mock_intent_handle.assert_not_called()
+
+
+async def test_intent_tool_accepts_marker_wrapped_alternatives(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool accepts each name of a required set of alternatives."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Required(probatio.Any("hours", "minutes")): cv.positive_int,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with patch(
+        "homeassistant.helpers.intent.async_handle",
+        return_value=intent.IntentResponse("*"),
+    ) as mock_intent_handle:
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"minutes": 5}), llm_context
+        )
+
+    assert mock_intent_handle.await_args.kwargs["slots"] == {"minutes": {"value": 5}}
+
+    with pytest.raises(
+        probatio.Invalid,
+        match=r"^Unknown arguments: days\. Valid arguments: hours, minutes$",
+    ):
+        await tool.async_call(hass, llm.ToolInput(tool.name, {"days": 1}), llm_context)
+
+
+async def test_intent_tool_refuses_argument_removed_from_parameters(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool refuses an argument that its parameters no longer have."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Optional("name"): cv.string,
+            probatio.Optional("hidden"): cv.string,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+    tool.parameters = probatio.Schema({probatio.Optional("name"): cv.string})
+
+    with pytest.raises(
+        probatio.Invalid, match=r"^Unknown arguments: hidden\. Valid arguments: name$"
+    ):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"hidden": "value"}), llm_context
+        )
+
+
+async def test_intent_tool_without_slot_schema_passes_arguments(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool passes all arguments to an intent without a slot schema."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with patch(
+        "homeassistant.helpers.intent.async_handle",
+        return_value=intent.IntentResponse("*"),
+    ) as mock_intent_handle:
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"anything": "value"}), llm_context
+        )
+
+    assert mock_intent_handle.await_args.kwargs["slots"] == {
+        "anything": {"value": "value"}
+    }
+
+
 async def test_assist_api(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -1159,6 +1281,10 @@ Static Context: An overview of the areas and the devices in this smart home:
         "    3.  Use the tool's response to answer"
         " the user accurately, stating the actual value"
         " or state it returned.\n"
+        "    4.  You MUST call the live context tool again for every new"
+        " question about current state. This includes repeated questions"
+        " and questions about devices already listed in an earlier result."
+        " The data from previous turns could be outdated.\n"
         "For general knowledge questions not about the"
         " home: Answer truthfully from internal"
         " knowledge.\n"
@@ -2006,3 +2132,42 @@ def test_format_short_ids(
 ) -> None:
     """Test full IDs get the shortest suffix that is unique for their prefix."""
     assert llm.format_short_ids(pairs) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(
+            "2026-12-29T10:00:00+01:00",
+            datetime(2026, 12, 29, 9, tzinfo=UTC),
+            id="offset",
+        ),
+        # The time zone of the tests is US/Pacific
+        pytest.param(
+            "2026-12-29T10:00:00",
+            datetime(2026, 12, 29, 18, tzinfo=UTC),
+            id="local_time",
+        ),
+    ],
+)
+async def test_parse_datetime_as_utc(
+    hass: HomeAssistant, value: str, expected: datetime
+) -> None:
+    """Test a tool argument is parsed as a datetime in UTC."""
+    result = llm.parse_datetime_as_utc(value)
+
+    assert result == expected
+    # Equal aware datetimes can still have different offsets
+    assert result.tzinfo is UTC
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("2026-12-29T25:00:00", id="invalid_time"),
+        pytest.param("yesterday", id="not_a_datetime"),
+    ],
+)
+async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) -> None:
+    """Test an invalid tool argument is not parsed."""
+    assert llm.parse_datetime_as_utc(value) is None

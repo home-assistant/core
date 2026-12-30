@@ -4,9 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
+from skoda_public_api.models.air_conditioning import WindowHeating
 from skoda_public_api.models.enums import (
     AirConditioningState,
     AuxiliaryHeatingState,
+    ChargeCareModeState,
     LockState,
     MovementState,
     OnOffState,
@@ -23,6 +25,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -56,6 +59,11 @@ _PLUG_CONNECTED_MAP = {
     PlugConnectionState.DISCONNECTED: False,
 }
 
+_BATTERY_CARE_MODE_MAP = {
+    ChargeCareModeState.ACTIVATED: True,
+    ChargeCareModeState.DEACTIVATED: False,
+}
+
 _AIR_CONDITIONING_RUNNING_MAP = {
     AirConditioningState.OFF: False,
     AirConditioningState.COMPLETED: False,
@@ -82,6 +90,8 @@ class SkodaBinarySensorEntityDescription(BinarySensorEntityDescription):
     required_capabilities: frozenset[VehicleCapability] = frozenset(
         {VehicleCapability.STATUS}
     )
+    # Checked once at setup. A missing section can be temporary, so return True for it
+    exists_fn: Callable[[VehicleObject], bool] = lambda _: True
 
 
 def _from_status(
@@ -107,10 +117,40 @@ def _charging_cable_lock_value(vehicle: VehicleObject) -> bool | None:
     return _UNLOCKED_MAP.get(lock_state)
 
 
+def _battery_care_mode_value(vehicle: VehicleObject) -> bool | None:
+    if vehicle.charging is None or vehicle.charging.settings is None:
+        return None
+    if (care_mode := vehicle.charging.settings.charging_care_mode) is None:
+        return None
+    return _BATTERY_CARE_MODE_MAP.get(care_mode)
+
+
+def _battery_care_mode_exists(vehicle: VehicleObject) -> bool:
+    """Return False if the charging settings do not include the battery care mode.
+
+    The API has no value for "not supported". Some vehicles, for example a Citigo
+    and an Octavia iV, report their settings without it.
+    """
+    if vehicle.charging is None or vehicle.charging.settings is None:
+        return True
+    return vehicle.charging.settings.charging_care_mode is not None
+
+
 def _air_conditioning_value(vehicle: VehicleObject) -> bool | None:
     if vehicle.air_conditioning is None:
         return None
     return _AIR_CONDITIONING_RUNNING_MAP.get(vehicle.air_conditioning.state)
+
+
+def _window_heating(vehicle: VehicleObject) -> WindowHeating:
+    """Return the window heating, without any values if they were not reported."""
+    if vehicle.air_conditioning is None:
+        return WindowHeating()
+    return vehicle.air_conditioning.window_heating or WindowHeating()
+
+
+def _on_off_value(state: OnOffState | None) -> bool | None:
+    return None if state is None else _ON_OFF_MAP.get(state)
 
 
 def _auxiliary_heating_value(vehicle: VehicleObject) -> bool | None:
@@ -199,11 +239,39 @@ BINARY_SENSOR_TYPES: tuple[SkodaBinarySensorEntityDescription, ...] = (
         is_on_fn=_charging_cable_lock_value,
     ),
     SkodaBinarySensorEntityDescription(
+        key="battery_care_mode",
+        translation_key="battery_care_mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        required_capabilities=frozenset({VehicleCapability.CHARGING}),
+        exists_fn=_battery_care_mode_exists,
+        is_on_fn=_battery_care_mode_value,
+    ),
+    SkodaBinarySensorEntityDescription(
         key="air_conditioning",
         translation_key="air_conditioning",
         device_class=BinarySensorDeviceClass.RUNNING,
         required_capabilities=frozenset({VehicleCapability.AIR_CONDITIONING}),
         is_on_fn=_air_conditioning_value,
+    ),
+    SkodaBinarySensorEntityDescription(
+        key="window_heating_front",
+        translation_key="window_heating_front",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        required_capabilities=frozenset({VehicleCapability.AIR_CONDITIONING}),
+        exists_fn=lambda vehicle: (
+            _window_heating(vehicle).front is not OnOffState.UNSUPPORTED
+        ),
+        is_on_fn=lambda vehicle: _on_off_value(_window_heating(vehicle).front),
+    ),
+    SkodaBinarySensorEntityDescription(
+        key="window_heating_rear",
+        translation_key="window_heating_rear",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        required_capabilities=frozenset({VehicleCapability.AIR_CONDITIONING}),
+        exists_fn=lambda vehicle: (
+            _window_heating(vehicle).rear is not OnOffState.UNSUPPORTED
+        ),
+        is_on_fn=lambda vehicle: _on_off_value(_window_heating(vehicle).rear),
     ),
     SkodaBinarySensorEntityDescription(
         key="auxiliary_heating",
@@ -228,12 +296,14 @@ async def async_setup_entry(
 ) -> None:
     """Set up Škoda binary sensors from a config entry."""
     coordinator = entry.runtime_data.coordinator
-    capabilities = coordinator.data.vehicle_response.supported_capabilities()
+    vehicle_response = coordinator.data.vehicle_response
+    capabilities = vehicle_response.supported_capabilities()
 
     async_add_entities(
         SkodaBinarySensor(coordinator, description)
         for description in BINARY_SENSOR_TYPES
         if description.required_capabilities <= capabilities
+        and description.exists_fn(vehicle_response.vehicle)
     )
 
 

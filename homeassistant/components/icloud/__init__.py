@@ -50,7 +50,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     if entry.unique_id is None:
         hass.config_entries.async_update_entry(entry, unique_id=username)
 
-    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY)
+    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
 
     account = IcloudAccount(
         hass,

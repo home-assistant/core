@@ -264,6 +264,27 @@
             }
           }
         }
+      },
+      "button_deprecated": {
+        "name": "Button (deprecated)",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "initial_press": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::initial_press%]",
+              "long_press": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::long_press%]",
+              "long_release": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::long_release%]",
+              "multi_press_1": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_1%]",
+              "multi_press_2": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_2%]",
+              "multi_press_3": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_3%]",
+              "multi_press_4": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_4%]",
+              "multi_press_5": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_5%]",
+              "multi_press_6": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_6%]",
+              "multi_press_7": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_7%]",
+              "multi_press_8": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::multi_press_8%]",
+              "short_release": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::short_release%]"
+            }
+          }
+        }
       }
     },
     "fan": {
@@ -463,6 +484,9 @@
       },
       "pump_setpoint": {
         "name": "Setpoint"
+      },
+      "segment_count": {
+        "name": "Segment count"
       },
       "sensitivity_level": {
         "name": "Sensitivity"
@@ -1293,6 +1317,9 @@
       "led_indicator": {
         "name": "LED indicator"
       },
+      "livestream_privacy": {
+        "name": "Livestream privacy"
+      },
       "music_sync": {
         "name": "Music sync"
       },
@@ -1307,6 +1334,9 @@
       },
       "privacy_mode_button": {
         "name": "Privacy mode button"
+      },
+      "recording_privacy": {
+        "name": "Recording privacy"
       },
       "reverse_motor_direction": {
         "name": "Reverse motor direction"
@@ -1409,6 +1439,15 @@
     },
     "setpoint_write_failed": {
       "message": "Failed to change {name}: the device returned status {status}."
+    },
+    "thermostat_setpoint_hold_duration_not_supported": {
+      "message": "The thermostat does not support timed setpoint holds. Omit the duration to hold the setpoint without a time limit."
+    },
+    "thermostat_setpoint_hold_failed": {
+      "message": "Failed to change the setpoint hold: the thermostat returned status {status}."
+    },
+    "thermostat_setpoint_hold_not_supported": {
+      "message": "The thermostat does not support setpoint holds."
     }
   },
   "issues": {
@@ -1631,6 +1670,20 @@
         }
       },
       "name": "Set lock user"
+    },
+    "set_thermostat_setpoint_hold": {
+      "description": "Holds or releases the current temperature setpoint for the thermostat's current mode.",
+      "fields": {
+        "duration": {
+          "description": "How long to hold the setpoint, in minutes. Leave empty for a hold without a time limit.",
+          "name": "Duration"
+        },
+        "enabled": {
+          "description": "Turn on to hold the current setpoint or off to release it.",
+          "name": "Enabled"
+        }
+      },
+      "name": "Set thermostat setpoint hold"
     },
     "set_week_day_schedule": {
       "description": "Adds or replaces a week day schedule for a lock user. Only restricts access for a user whose type supports a week day schedule; the lock may change the user's type to apply it.",

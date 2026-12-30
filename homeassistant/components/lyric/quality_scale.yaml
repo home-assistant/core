@@ -1,0 +1,100 @@
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow-test-coverage:
+    status: todo
+    comment: The tests do not check the unique ID, discovery, or recovery after a failed sign-in.
+  config-flow: done
+  dependency-transparency: done
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: Integration does not have any conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: Integration does not have any triggers.
+  entity-event-setup:
+    status: exempt
+    comment: Entities get their data from the coordinator and do not subscribe to events.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry:
+    status: todo
+    comment: Adding a second account replaces the first one.
+
+  # Silver
+  action-exceptions:
+    status: todo
+    comment: A timeout while the access token is refreshed is not handled. Setting a temperature does nothing when the thermostat is off.
+  config-entry-unloading: done
+  docs-configuration-parameters:
+    status: exempt
+    comment: Integration does not have an options flow.
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: todo
+    comment: Room sensors raise an error instead of becoming unavailable when their room or accessory is gone.
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: todo
+  reauthentication-flow:
+    status: todo
+    comment: Signing in again with a different account is accepted.
+  test-coverage: todo
+
+  # Gold
+  devices:
+    status: todo
+    comment: The firmware version is not set.
+  diagnostics: todo
+  discovery: done
+  discovery-update-info:
+    status: exempt
+    comment: DHCP is only used to discover the device. Integration connects to the cloud and does not store network information.
+  docs-data-update: todo
+  docs-examples: done
+  docs-known-limitations: todo
+  docs-supported-devices:
+    status: todo
+    comment: The documentation does not say which thermostats do not work.
+  docs-supported-functions:
+    status: todo
+    comment: The climate entity and the priority status sensor are not described.
+  docs-troubleshooting: todo
+  docs-use-cases: todo
+  dynamic-devices: todo
+  entity-category: done
+  entity-device-class:
+    status: todo
+    comment: The schedule status sensor does not use the enum device class.
+  entity-disabled-by-default:
+    status: todo
+    comment: The device pairing binary sensor is enabled by default.
+  entity-translations: done
+  exception-translations:
+    status: todo
+    comment: The errors for a missing target temperature and a failed update are not translated.
+  icon-translations:
+    status: todo
+    comment: The schedule status and priority status sensors do not have an icon.
+  reconfiguration-flow:
+    status: exempt
+    comment: The only settings are credentials, which the reauthentication flow handles.
+  repair-issues:
+    status: exempt
+    comment: Signing in again is the only problem users can fix, and the reauthentication flow handles it.
+  stale-devices: todo
+
+  # Platinum
+  async-dependency: done
+  inject-websession: done
+  strict-typing: todo

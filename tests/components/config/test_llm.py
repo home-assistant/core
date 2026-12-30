@@ -2,9 +2,11 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine, Generator
+from datetime import UTC, datetime, timedelta
 from typing import Any, override
 from unittest.mock import AsyncMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
 from pytest_homeassistant.common import (
@@ -18,6 +20,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries, data_entry_flow
+from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN, Credentials
 from homeassistant.components import config as config_component
 from homeassistant.components.config.llm import (
     ConfigureFlowTool,
@@ -36,6 +39,8 @@ from homeassistant.components.config.llm import (
     GetFloorSettingsTool,
     GetFlowsInProgressTool,
     GetLabelSettingsTool,
+    ListRefreshTokensTool,
+    ListUsersTool,
     ReloadConfigEntryTool,
     RemoveEntityTool,
     SearchIntegrationsTool,
@@ -177,6 +182,8 @@ async def test_async_get_tools(
         "config__configure_flow",
         "config__get_core_config",
         "config__update_core_config",
+        "config__list_users",
+        "config__list_refresh_tokens",
         "config__get_entity_settings",
         "config__update_entity_settings",
         "config__remove_entity",
@@ -300,7 +307,7 @@ async def test_call_through_api(
     )
     assert configure_tool.integration == config_component.DOMAIN
     assert configure_tool.annotations == llm.ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=True
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
 
     result = await api.async_call_tool(
@@ -2146,6 +2153,224 @@ async def test_get_core_config(
             "external_url_in_use": None,
         }
     }
+
+
+async def test_list_users(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test listing the users without the system users."""
+    credentials = Credentials(
+        id="credentials-1",
+        auth_provider_type="homeassistant",
+        auth_provider_id=None,
+        data={"username": "anna"},
+        is_new=False,
+    )
+    hass_admin_user.credentials.append(credentials)
+    owner = MockUser(id="owner-id", name="anna", is_owner=True).add_to_hass(hass)
+    MockUser(id="system-id", name="Supervisor", system_generated=True).add_to_hass(hass)
+    hass_read_only_user.name = "Ben"
+    hass_read_only_user.is_active = False
+    hass_read_only_user.local_only = True
+    enabled_mfa = {owner.id: {"totp": "Authenticator app"}}
+
+    tool = ListUsersTool()
+    with patch.object(
+        hass.auth,
+        "async_get_enabled_mfa",
+        side_effect=lambda user: enabled_mfa.get(user.id, {}),
+    ):
+        res = await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
+
+    assert res.error is False
+    assert res.data == {
+        "users": [
+            {
+                "id": owner.id,
+                "name": "anna",
+                "is_owner": True,
+                "is_admin": True,
+                "is_active": True,
+                "local_only": False,
+                "mfa_modules": ["Authenticator app"],
+            },
+            {
+                "id": hass_read_only_user.id,
+                "name": "Ben",
+                "is_owner": False,
+                "is_admin": False,
+                "is_active": False,
+                "local_only": True,
+                "mfa_modules": [],
+            },
+            {
+                "id": hass_admin_user.id,
+                "name": "Mock User",
+                "is_owner": False,
+                "is_admin": True,
+                "is_active": True,
+                "local_only": False,
+                "mfa_modules": [],
+                "username": "anna",
+            },
+        ]
+    }
+
+
+@pytest.fixture
+async def refresh_tokens(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+) -> dict[str, str]:
+    """Add a session and a long-lived token of two users and a system token."""
+    freezer.move_to(datetime(2026, 1, 1, 12, tzinfo=UTC))
+    credentials = Credentials(
+        id="credentials-1",
+        auth_provider_type="homeassistant",
+        auth_provider_id=None,
+        data={"username": "anna"},
+        is_new=False,
+    )
+    session = await hass.auth.async_create_refresh_token(
+        hass_admin_user, "https://example.com/app", credential=credentials
+    )
+    session.last_used_at = datetime(2026, 1, 3, 8, tzinfo=UTC)
+    session.last_used_ip = "192.168.1.20"
+    long_lived = await hass.auth.async_create_refresh_token(
+        hass_admin_user,
+        client_name="Backup script",
+        token_type=TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
+        access_token_expiration=timedelta(days=3650),
+    )
+    freezer.tick(timedelta(days=1))
+    other = await hass.auth.async_create_refresh_token(
+        hass_read_only_user, "https://example.com/other"
+    )
+    system_user = await hass.auth.async_create_system_user("Supervisor")
+    await hass.auth.async_create_refresh_token(system_user)
+    return {
+        session.id: "session",
+        long_lived.id: "long_lived",
+        other.id: "other",
+    }
+
+
+@pytest.mark.parametrize(
+    ("tool_args", "expected"),
+    [
+        pytest.param({}, ["session", "other", "long_lived"], id="all"),
+        pytest.param({"user_id": "admin"}, ["session", "long_lived"], id="user"),
+    ],
+)
+async def test_list_refresh_tokens(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    refresh_tokens: dict[str, str],
+    llm_context: llm.LLMContext,
+    tool_args: dict[str, str],
+    expected: list[str],
+) -> None:
+    """Test listing the sessions and tokens, the last used first."""
+    users = {"admin": hass_admin_user.id}
+    tool = ListRefreshTokensTool()
+    res = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name, {key: users[value] for key, value in tool_args.items()}
+        ),
+        llm_context,
+    )
+
+    assert res.error is False
+    assert [refresh_tokens[token["id"]] for token in res.data["tokens"]] == expected
+    assert res.data["total"] == len(expected)
+    assert "next_offset" not in res.data
+    session = res.data["tokens"][0]
+    assert session == {
+        "id": session["id"],
+        "user_id": hass_admin_user.id,
+        "user_name": "Mock User",
+        "type": "normal",
+        "client_name": None,
+        "client_id": "https://example.com/app",
+        "auth_provider_type": "homeassistant",
+        "created_at": "2026-01-01T12:00:00+00:00",
+        "last_used_at": "2026-01-03T08:00:00+00:00",
+        "last_used_ip": "192.168.1.20",
+        "expire_at": "2026-04-01T12:00:00+00:00",
+    }
+    assert res.data["tokens"][-1] == {
+        "id": res.data["tokens"][-1]["id"],
+        "user_id": hass_admin_user.id,
+        "user_name": "Mock User",
+        "type": "long_lived_access_token",
+        "client_name": "Backup script",
+        "client_id": None,
+        "auth_provider_type": None,
+        "created_at": "2026-01-01T12:00:00+00:00",
+        "last_used_at": None,
+        "last_used_ip": None,
+        "expire_at": None,
+    }
+
+
+async def test_list_refresh_tokens_paging(
+    hass: HomeAssistant, llm_context: llm.LLMContext, refresh_tokens: dict[str, str]
+) -> None:
+    """Test the sessions and tokens are returned in pages."""
+    tool = ListRefreshTokensTool()
+    with patch("homeassistant.components.config.llm._MAX_REFRESH_TOKENS", 2):
+        all_tokens = await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"offset": 0}), llm_context
+        )
+    total = len(refresh_tokens)
+    assert total > 2
+
+    pages = []
+    offset: int | None = 0
+    with patch("homeassistant.components.config.llm._MAX_REFRESH_TOKENS", 2):
+        for _ in range(total // 2 + total % 2):
+            res = await tool.async_call(
+                hass, llm.ToolInput(tool.name, {"offset": offset}), llm_context
+            )
+            assert res.data["total"] == total
+            pages.append([token["id"] for token in res.data["tokens"]])
+            offset = res.data.get("next_offset")
+
+    assert offset is None
+    assert all_tokens.data["next_offset"] == 2
+    assert [len(page) for page in pages[:-1]] == [2] * (len(pages) - 1)
+    assert sorted(token for page in pages for token in page) == sorted(refresh_tokens)
+    assert pages[0] == [token["id"] for token in all_tokens.data["tokens"]]
+
+
+@pytest.mark.parametrize("offset", [-1, "second"])
+async def test_list_refresh_tokens_invalid_offset(
+    hass: HomeAssistant, llm_context: llm.LLMContext, offset: int | str
+) -> None:
+    """Test an offset that is not a number from zero."""
+    tool = ListRefreshTokensTool()
+
+    with pytest.raises(probatio.Invalid):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"offset": offset}), llm_context
+        )
+
+
+async def test_list_refresh_tokens_unknown_user(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test a user that does not exist is reported."""
+    tool = ListRefreshTokensTool()
+    with pytest.raises(HomeAssistantError, match="User 'unknown' not found"):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"user_id": "unknown"}), llm_context
+        )
 
 
 async def test_get_core_config_urls_in_use(

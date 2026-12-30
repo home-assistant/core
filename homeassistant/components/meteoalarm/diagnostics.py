@@ -26,6 +26,6 @@ async def async_get_config_entry_diagnostics(
     if entry.state is ConfigEntryState.LOADED:
         coordinator = entry.runtime_data
         diagnostics["last_update_success"] = coordinator.last_update_success
-        diagnostics["alert"] = coordinator.data
+        diagnostics["alerts"] = coordinator.data
 
     return diagnostics
