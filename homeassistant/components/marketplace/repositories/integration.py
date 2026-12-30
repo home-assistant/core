@@ -39,7 +39,6 @@ from ..utils.decorator import concurrent
 from ..utils.file_system import async_run_to_completion
 from ..utils.filters import get_first_directory_in_directory
 from ..utils.logger import LOGGER
-from ..utils.path import resolve_in_directory
 from ..utils.url import github_raw_file, ref_version
 from ..utils.validate import INTEGRATION_MANIFEST_VALUES, VALID_DOMAIN
 from .base import Repository
@@ -133,11 +132,11 @@ def _check_loadable_manifest(directory: Path, domain: str | None) -> None:
 def write_marketplace_marker(custom_components: str, domain: str) -> None:
     """Mark the integration as installed from the Marketplace.
 
-    The domain can come from storage, so it is validated again, and a symlink
-    must not take the write out of custom_components.
+    The domain can come from storage, so it is validated again. What a symlink
+    points at, another integration for one, is not what was installed.
     """
-    directory = resolve_in_directory(custom_components, _validated_domain(domain))
-    if not directory.is_dir():
+    directory = Path(custom_components, _validated_domain(domain))
+    if directory.is_symlink() or not directory.is_dir():
         return
 
     # Only ever creates the file, which does not follow a symlink in its place

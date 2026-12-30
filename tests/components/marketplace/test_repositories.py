@@ -3939,18 +3939,32 @@ def test_marketplace_marker_refuses_an_invalid_domain(
     assert not list(tmp_path.rglob(loader.MARKETPLACE_MARKER))
 
 
-def test_marketplace_marker_stays_inside_custom_components(tmp_path: Path) -> None:
-    """Test a symlinked integration does not take the marker elsewhere."""
+@pytest.mark.parametrize("target", ["outside", "custom_components/other"])
+def test_marketplace_marker_skips_a_symlinked_integration(
+    tmp_path: Path, target: str
+) -> None:
+    """Test the marker does not end up in what a symlink points at."""
     custom_components = tmp_path / "custom_components"
     custom_components.mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (custom_components / "example").symlink_to(outside, target_is_directory=True)
+    linked = tmp_path / target
+    linked.mkdir()
+    (custom_components / "example").symlink_to(linked, target_is_directory=True)
 
-    with pytest.raises(MarketplaceError):
-        write_marketplace_marker(str(custom_components), "example")
+    write_marketplace_marker(str(custom_components), "example")
 
-    assert not list(outside.iterdir())
+    assert not list(linked.iterdir())
+
+
+def test_marketplace_marker_in_symlinked_custom_components(tmp_path: Path) -> None:
+    """Test custom_components itself can be a symlink."""
+    directory = tmp_path / "elsewhere/example"
+    directory.mkdir(parents=True)
+    custom_components = tmp_path / "custom_components"
+    custom_components.symlink_to(directory.parent, target_is_directory=True)
+
+    write_marketplace_marker(str(custom_components), "example")
+
+    assert (directory / loader.MARKETPLACE_MARKER).is_file()
 
 
 def test_marketplace_marker_does_not_follow_a_symlink(tmp_path: Path) -> None:

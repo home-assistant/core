@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 import gzip
 import math
 import os
@@ -974,10 +975,14 @@ class MarketplaceManager:
                     and repository.data.domain
                 ):
                     try:
-                        await self.hass.async_add_executor_job(
-                            write_marketplace_marker,
-                            f"{self.core.config_path}/custom_components",
-                            repository.data.domain,
+                        # A reload cancels this, the lock is held until it is written
+                        await async_run_to_completion(
+                            self.hass,
+                            partial(
+                                write_marketplace_marker,
+                                f"{self.core.config_path}/custom_components",
+                                repository.data.domain,
+                            ),
                         )
                     except (OSError, MarketplaceError) as err:
                         LOGGER.warning(
