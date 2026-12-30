@@ -45,6 +45,38 @@ async def test_setup_device_not_found(hass: HomeAssistant) -> None:
         assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize("serial_number", ["0", "", "9999999999"])
+async def test_setup_invalid_or_mismatched_serial_number(
+    hass: HomeAssistant,
+    mock_device: MockDevice,
+    device_registry: dr.DeviceRegistry,
+    serial_number: str,
+) -> None:
+    """Test setup retries instead of registering a fallback or wrong serial number."""
+    entry = configure_integration(hass)
+
+    async def partial_connect(session_instance=None) -> None:
+        mock_device.device = None
+        mock_device.serial_number = serial_number
+
+    with patch.object(mock_device, "async_connect", side_effect=partial_connect):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    mock_device.async_disconnect.assert_called_once()
+    assert (
+        device_registry.async_get_device_by_identifier((DOMAIN, "0"), entry.entry_id)
+        is None
+    )
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, serial_number), entry.entry_id
+        )
+        is None
+    )
+
+
 @pytest.mark.usefixtures("mock_device")
 async def test_unload_entry(hass: HomeAssistant) -> None:
     """Test unload entry."""

@@ -68,6 +68,18 @@ async def async_setup_entry(
             translation_placeholders={"ip_address": entry.data[CONF_IP_ADDRESS]},
         ) from err
 
+    if (
+        not device.serial_number
+        or str(device.serial_number) == "0"
+        or (entry.unique_id and str(device.serial_number) != entry.unique_id)
+    ):
+        await device.async_disconnect()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="connection_failed",
+            translation_placeholders={"ip_address": entry.data[CONF_IP_ADDRESS]},
+        )
+
     entry.runtime_data = DevoloHomeNetworkData(device=device, coordinators={})
 
     async def disconnect(event: Event) -> None:

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from devolo_plc_api.exceptions.device import DeviceNotFound, DevicePasswordProtected
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.devolo_home_network.const import (
@@ -250,6 +251,26 @@ async def test_abort_if_configured(hass: HomeAssistant) -> None:
     assert result3["type"] is FlowResultType.ABORT
     assert result3["reason"] == "already_configured"
     assert entry.data[CONF_IP_ADDRESS] == IP_ALT
+
+
+async def test_zeroconf_does_not_steal_other_entry_ip(hass: HomeAssistant) -> None:
+    """Test zeroconf does not overwrite IP with an IP owned by another entry."""
+    entry = configure_integration(hass)
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_IP_ADDRESS: IP_ALT, CONF_PASSWORD: "test"},
+        unique_id="9999999999",
+    )
+    other_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=DISCOVERY_INFO_CHANGED,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_IP_ADDRESS] == IP
 
 
 @pytest.mark.usefixtures("mock_device")

@@ -45,6 +45,10 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
 
     await device.async_connect(session_instance=async_client)
 
+    if not device.serial_number or str(device.serial_number) == "0":
+        await device.async_disconnect()
+        raise DeviceNotFound(data[CONF_IP_ADDRESS])
+
     # Try a password protected, non-writing device API
     # call that raises, if the password is wrong.
     # If only the plcnet API is available, we can continue
@@ -105,9 +109,15 @@ class DevoloHomeNetworkConfigFlow(ConfigFlow, domain=DOMAIN):
         if discovery_info.properties["MT"] in ["2600", "2601"]:
             return self.async_abort(reason="home_control")
 
-        await self.async_set_unique_id(discovery_info.properties["SN"])
+        serial_number = discovery_info.properties["SN"]
+        await self.async_set_unique_id(serial_number)
+        ip_in_use = any(
+            entry.unique_id != serial_number
+            and entry.data.get(CONF_IP_ADDRESS) == discovery_info.host
+            for entry in self._async_current_entries()
+        )
         self._abort_if_unique_id_configured(
-            updates={CONF_IP_ADDRESS: discovery_info.host}
+            updates=None if ip_in_use else {CONF_IP_ADDRESS: discovery_info.host}
         )
 
         self.host = discovery_info.host
