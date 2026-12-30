@@ -1,265 +1,391 @@
-"""Support for monitoring Repetier Server Sensors."""
+"""Sensor platform for the Repetier-Server integration."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-import logging
-import time
+from datetime import datetime, timedelta
 from typing import override
+
+from aiorepetier import HeaterState, PrinterData, PrinterState
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfLength,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, Undefined
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.variance import ignore_variance
 
-from . import REPETIER_API, UPDATE_SIGNAL
+from .coordinator import RepetierConfigEntry, RepetierDataUpdateCoordinator
+from .entity import RepetierEntity
 
-_LOGGER = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class RepetierRequiredKeysMixin:
-    """Mixin for required keys."""
-
-    type: str
+PARALLEL_UPDATES = 0
 
 
-@dataclass(frozen=True)
-class RepetierSensorEntityDescription(
-    SensorEntityDescription, RepetierRequiredKeysMixin
-):
-    """Describes Repetier sensor entity."""
+def _job_start_timestamp(printer: PrinterData) -> datetime | None:
+    """Return the job start timestamp in UTC derived from elapsed print time."""
+    if printer.job is None or printer.printed_time_comp is None:
+        return None
+    return dt_util.utcnow() - timedelta(seconds=printer.printed_time_comp)
 
 
-SENSOR_TYPES: dict[str, RepetierSensorEntityDescription] = {
-    "bed_temperature": RepetierSensorEntityDescription(
-        key="bed_temperature",
-        type="temperature",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        name="_bed_",
-        device_class=SensorDeviceClass.TEMPERATURE,
+def _job_end_timestamp(printer: PrinterData) -> datetime | None:
+    """Return the estimated job end timestamp in UTC from remaining print time."""
+    if (
+        printer.job is None
+        or printer.print_time is None
+        or printer.printed_time_comp is None
+    ):
+        return None
+    remaining = max(0.0, printer.print_time - printer.printed_time_comp)
+    return dt_util.utcnow() + timedelta(seconds=remaining)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RepetierSensorEntityDescription(SensorEntityDescription):
+    """Describes a Repetier-Server printer sensor entity."""
+
+    value_fn: Callable[[PrinterData], datetime | StateType]
+    available_fn: Callable[[PrinterData], bool] = lambda _: True
+    ignored_variance: timedelta | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RepetierHeaterSensorEntityDescription(SensorEntityDescription):
+    """Describes a Repetier-Server heater sensor entity."""
+
+    heaters_fn: Callable[[PrinterData], tuple[HeaterState, ...]]
+    value_fn: Callable[[HeaterState], StateType]
+
+
+PRINTER_SENSORS: tuple[RepetierSensorEntityDescription, ...] = (
+    RepetierSensorEntityDescription(
+        key="printer_state",
+        translation_key="printer_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=[state.value for state in PrinterState],
+        value_fn=lambda printer: printer.state,
     ),
-    "extruder_temperature": RepetierSensorEntityDescription(
-        key="extruder_temperature",
-        type="temperature",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        name="_extruder_",
-        device_class=SensorDeviceClass.TEMPERATURE,
-    ),
-    "chamber_temperature": RepetierSensorEntityDescription(
-        key="chamber_temperature",
-        type="temperature",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        name="_chamber_",
-        device_class=SensorDeviceClass.TEMPERATURE,
-    ),
-    "current_state": RepetierSensorEntityDescription(
-        key="current_state",
-        type="state",
-        icon="mdi:printer-3d",
-    ),
-    "current_job": RepetierSensorEntityDescription(
-        key="current_job",
-        type="progress",
+    RepetierSensorEntityDescription(
+        key="job_progress",
+        translation_key="job_progress",
         native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:file-percent",
-        name="_current_job",
+        suggested_display_precision=1,
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: printer.done if printer.job is not None else None,
     ),
-    "job_end": RepetierSensorEntityDescription(
-        key="job_end",
-        type="progress",
-        icon="mdi:clock-end",
-        name="_job_end",
+    RepetierSensorEntityDescription(
+        key="job_name",
+        translation_key="job_name",
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: printer.job,
     ),
-    "job_start": RepetierSensorEntityDescription(
+    RepetierSensorEntityDescription(
         key="job_start",
-        type="progress",
-        icon="mdi:clock-start",
-        name="_job_start",
+        translation_key="job_start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        ignored_variance=timedelta(minutes=2),
+        available_fn=lambda printer: printer.online,
+        value_fn=_job_start_timestamp,
     ),
-}
+    RepetierSensorEntityDescription(
+        key="job_end",
+        translation_key="job_end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        ignored_variance=timedelta(minutes=2),
+        available_fn=lambda printer: printer.online,
+        value_fn=_job_end_timestamp,
+    ),
+    RepetierSensorEntityDescription(
+        key="current_layer",
+        translation_key="current_layer",
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: printer.layer if printer.job is not None else None,
+    ),
+    RepetierSensorEntityDescription(
+        key="total_layers",
+        translation_key="total_layers",
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: (
+            printer.total_layers if printer.job is not None else None
+        ),
+    ),
+    RepetierSensorEntityDescription(
+        key="lines_sent",
+        translation_key="lines_sent",
+        entity_registry_enabled_default=False,
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: (
+            printer.lines_sent if printer.job is not None else None
+        ),
+    ),
+    RepetierSensorEntityDescription(
+        key="total_lines",
+        translation_key="total_lines",
+        entity_registry_enabled_default=False,
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: (
+            printer.total_lines if printer.job is not None else None
+        ),
+    ),
+    RepetierSensorEntityDescription(
+        key="x_position",
+        translation_key="x_position",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.MILLIMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: printer.x,
+    ),
+    RepetierSensorEntityDescription(
+        key="y_position",
+        translation_key="y_position",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.MILLIMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: printer.y,
+    ),
+    RepetierSensorEntityDescription(
+        key="z_position",
+        translation_key="z_position",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.MILLIMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: printer.z,
+    ),
+    RepetierSensorEntityDescription(
+        key="active_extruder",
+        translation_key="active_extruder",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        available_fn=lambda printer: printer.online,
+        value_fn=lambda printer: printer.active_extruder,
+    ),
+)
+
+HEATER_SENSORS: tuple[RepetierHeaterSensorEntityDescription, ...] = (
+    RepetierHeaterSensorEntityDescription(
+        key="extruder_temperature",
+        translation_key="extruder_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        heaters_fn=lambda printer: printer.extruders,
+        value_fn=lambda heater: heater.temp_read,
+    ),
+    RepetierHeaterSensorEntityDescription(
+        key="extruder_output",
+        translation_key="extruder_output",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        heaters_fn=lambda printer: printer.extruders,
+        value_fn=lambda heater: heater.output,
+    ),
+    RepetierHeaterSensorEntityDescription(
+        key="bed_temperature",
+        translation_key="bed_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        heaters_fn=lambda printer: printer.heated_beds,
+        value_fn=lambda heater: heater.temp_read,
+    ),
+    RepetierHeaterSensorEntityDescription(
+        key="bed_output",
+        translation_key="bed_output",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        heaters_fn=lambda printer: printer.heated_beds,
+        value_fn=lambda heater: heater.output,
+    ),
+    RepetierHeaterSensorEntityDescription(
+        key="chamber_temperature",
+        translation_key="chamber_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        heaters_fn=lambda printer: printer.heated_chambers,
+        value_fn=lambda heater: heater.temp_read,
+    ),
+    RepetierHeaterSensorEntityDescription(
+        key="chamber_output",
+        translation_key="chamber_output",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        heaters_fn=lambda printer: printer.heated_chambers,
+        value_fn=lambda heater: heater.output,
+    ),
+)
 
 
-def setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: RepetierConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the available Repetier Server sensors."""
-    if discovery_info is None:
-        return
+    """Set up Repetier-Server sensors from a config entry."""
+    coordinator = entry.runtime_data
+    known_printers: set[str] = set()
+    known_heaters: set[tuple[str, str, int]] = set()
 
-    sensor_map = {
-        "bed_temperature": RepetierTempSensor,
-        "extruder_temperature": RepetierTempSensor,
-        "chamber_temperature": RepetierTempSensor,
-        "current_state": RepetierSensor,
-        "current_job": RepetierJobSensor,
-        "job_end": RepetierJobEndSensor,
-        "job_start": RepetierJobStartSensor,
-    }
+    @callback
+    def _async_add_new_entities() -> None:
+        if not coordinator.last_update_success:
+            return
+        active_printers = set(coordinator.data.printers)
+        known_printers.intersection_update(active_printers)
+        known_heaters.intersection_update(
+            {key for key in known_heaters if key[0] in active_printers}
+        )
+        new_entities: list[SensorEntity] = []
+        for slug, printer in coordinator.data.printers.items():
+            if slug not in known_printers:
+                known_printers.add(slug)
+                new_entities.extend(
+                    RepetierSensor(coordinator, slug, description)
+                    for description in PRINTER_SENSORS
+                )
 
-    sensors_info: list[dict] = discovery_info["sensors"]
-    entities = []
-    for info in sensors_info:
-        printer_name = info["printer_name"]
-        api = hass.data[REPETIER_API][printer_name]
-        printer_id = info["printer_id"]
-        sensor_type = info["sensor_type"]
-        temp_id = info["temp_id"]
-        description = SENSOR_TYPES[sensor_type]
-        name_suffix = "" if description.name is Undefined else description.name
-        name = f"{info['name']}{name_suffix}"
-        if temp_id is not None:
-            _LOGGER.debug("%s Temp_id: %s", sensor_type, temp_id)
-            name = f"{name}{temp_id}"
-        sensor_class = sensor_map[sensor_type]
-        entity = sensor_class(api, temp_id, name, printer_id, description)
-        entities.append(entity)
+            for description in HEATER_SENSORS:
+                heaters = description.heaters_fn(printer)
+                for index in range(len(heaters)):
+                    heater_key = (slug, description.key, index)
+                    if heater_key not in known_heaters:
+                        known_heaters.add(heater_key)
+                        new_entities.append(
+                            RepetierHeaterSensor(coordinator, slug, description, index)
+                        )
 
-    add_entities(entities, True)
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_add_new_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_entities))
 
 
-class RepetierSensor(SensorEntity):
-    """Class to create and populate a Repetier Sensor."""
+class RepetierSensor(RepetierEntity, SensorEntity):
+    """Represents a Repetier-Server printer sensor."""
 
     entity_description: RepetierSensorEntityDescription
-    _attr_should_poll = False
 
     def __init__(
         self,
-        api,
-        temp_id,
-        name,
-        printer_id,
+        coordinator: RepetierDataUpdateCoordinator,
+        printer_slug: str,
         description: RepetierSensorEntityDescription,
     ) -> None:
-        """Init new sensor."""
+        """Initialize the Repetier printer sensor."""
+        super().__init__(coordinator, printer_slug)
         self.entity_description = description
-        self._api = api
-        self._attr_extra_state_attributes = {}
-        self._temp_id = temp_id
-        self._printer_id = printer_id
+        server_uuid = coordinator.data.server.server_uuid
+        self._attr_unique_id = f"{server_uuid}_{printer_slug}_{description.key}"
+        self._last_job_key: tuple[str | None, int | None] | None = None
+        self._ignore_variance: Callable[[datetime], datetime] | None = None
+        self._sync_ignore_variance()
 
-        self._attr_name = name
-        self._attr_available = False
+    def _sync_ignore_variance(self) -> None:
+        """Reset timestamp variance filtering when the active job changes."""
+        if (ignored_variance := self.entity_description.ignored_variance) is None:
+            return
+        job_key = (
+            (self.printer.job, self.printer.job_id)
+            if self.available and self.printer.job is not None
+            else None
+        )
+        if job_key != self._last_job_key or self._ignore_variance is None:
+            self._last_job_key = job_key
+            self._ignore_variance = ignore_variance(
+                lambda value: value, ignored_variance
+            )
 
     @callback
-    def update_callback(self):
-        """Get new data and update state."""
-        self.async_schedule_update_ha_state(True)
-
     @override
-    async def async_added_to_hass(self) -> None:
-        """Connect update callbacks."""
-        self.async_on_remove(
-            async_dispatcher_connect(self.hass, UPDATE_SIGNAL, self.update_callback)
-        )
-
-    def _get_data(self):
-        """Return new data from the api cache."""
-        sensor_type = self.entity_description.key
-        data = self._api.get_data(self._printer_id, sensor_type, self._temp_id)
-        if data is None:
-            _LOGGER.debug("Data not found for %s and %s", sensor_type, self._temp_id)
-            self._attr_available = False
-            return None
-        self._attr_available = True
-        return data
-
-    def update(self) -> None:
-        """Update the sensor."""
-        if (data := self._get_data()) is None:
-            return
-        state = data.pop("state")
-        _LOGGER.debug("Printer %s State %s", self.name, state)
-        self._attr_extra_state_attributes.update(data)
-        self._attr_native_value = state
-
-
-class RepetierTempSensor(RepetierSensor):
-    """Represent a Repetier temp sensor."""
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._sync_ignore_variance()
+        super()._handle_coordinator_update()
 
     @property
     @override
-    def native_value(self):
-        """Return sensor state."""
-        if self._attr_native_value is None:
-            return None
-        return round(self._attr_native_value, 2)
-
-    @override
-    def update(self) -> None:
-        """Update the sensor."""
-        if (data := self._get_data()) is None:
-            return
-        state = data.pop("state")
-        temp_set = data["temp_set"]
-        _LOGGER.debug("Printer %s Setpoint: %s, Temp: %s", self.name, temp_set, state)
-        self._attr_extra_state_attributes.update(data)
-        self._attr_native_value = state
-
-
-class RepetierJobSensor(RepetierSensor):
-    """Represent a Repetier job sensor."""
+    def available(self) -> bool:
+        """Return True if the sensor has valid data for this printer."""
+        return super().available and self.entity_description.available_fn(self.printer)
 
     @property
     @override
-    def native_value(self):
-        """Return sensor state."""
-        if self._attr_native_value is None:
-            return None
-        return round(self._attr_native_value, 2)
+    def native_value(self) -> datetime | StateType:
+        """Return the sensor value."""
+        value = self.entity_description.value_fn(self.printer)
+        if self._ignore_variance is not None and isinstance(value, datetime):
+            return self._ignore_variance(value)
+        return value
 
 
-class RepetierJobEndSensor(RepetierSensor):
-    """Class to create and populate a Repetier Job End timestamp Sensor."""
+class RepetierHeaterSensor(RepetierEntity, SensorEntity):
+    """Represents a Repetier-Server extruder, heated bed, or chamber sensor."""
 
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    entity_description: RepetierHeaterSensorEntityDescription
 
+    def __init__(
+        self,
+        coordinator: RepetierDataUpdateCoordinator,
+        printer_slug: str,
+        description: RepetierHeaterSensorEntityDescription,
+        heater_index: int,
+    ) -> None:
+        """Initialize the Repetier heater sensor."""
+        super().__init__(coordinator, printer_slug)
+        self.entity_description = description
+        self._heater_index = heater_index
+        server_uuid = coordinator.data.server.server_uuid
+        self._attr_unique_id = (
+            f"{server_uuid}_{printer_slug}_{description.key}_{heater_index}"
+        )
+        self._attr_translation_placeholders = {"index": str(heater_index + 1)}
+
+    @property
     @override
-    def update(self) -> None:
-        """Update the sensor."""
-        if (data := self._get_data()) is None:
-            return
-        job_name = data["job_name"]
-        start = data["start"]
-        print_time = data["print_time"]
-        from_start = data["from_start"]
-        time_end = start + round(print_time, 0)
-        self._attr_native_value = dt_util.utc_from_timestamp(time_end)
-        remaining = print_time - from_start
-        remaining_secs = int(round(remaining, 0))
-        _LOGGER.debug(
-            "Job %s remaining %s",
-            job_name,
-            time.strftime("%H:%M:%S", time.gmtime(remaining_secs)),
+    def available(self) -> bool:
+        """Return True if the printer is online and reports this heater."""
+        return (
+            super().available
+            and self.printer.online
+            and self._heater_index
+            < len(self.entity_description.heaters_fn(self.printer))
         )
 
-
-class RepetierJobStartSensor(RepetierSensor):
-    """Class to create and populate a Repetier Job Start timestamp Sensor."""
-
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
-
+    @property
     @override
-    def update(self) -> None:
-        """Update the sensor."""
-        if (data := self._get_data()) is None:
-            return
-        job_name = data["job_name"]
-        start = data["start"]
-        from_start = data["from_start"]
-        self._attr_native_value = dt_util.utc_from_timestamp(start)
-        elapsed_secs = int(round(from_start, 0))
-        _LOGGER.debug(
-            "Job %s elapsed %s",
-            job_name,
-            time.strftime("%H:%M:%S", time.gmtime(elapsed_secs)),
-        )
+    def native_value(self) -> StateType:
+        """Return the heater sensor value."""
+        heater = self.entity_description.heaters_fn(self.printer)[self._heater_index]
+        return self.entity_description.value_fn(heater)

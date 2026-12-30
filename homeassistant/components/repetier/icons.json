@@ -1,0 +1,45 @@
+{
+  "entity": {
+    "sensor": {
+      "active_extruder": {
+        "default": "mdi:printer-3d-nozzle"
+      },
+      "bed_output": {
+        "default": "mdi:heat-wave"
+      },
+      "chamber_output": {
+        "default": "mdi:heat-wave"
+      },
+      "current_layer": {
+        "default": "mdi:layers-triple"
+      },
+      "extruder_output": {
+        "default": "mdi:heat-wave"
+      },
+      "job_end": {
+        "default": "mdi:clock-end"
+      },
+      "job_name": {
+        "default": "mdi:file-outline"
+      },
+      "job_progress": {
+        "default": "mdi:file-percent"
+      },
+      "job_start": {
+        "default": "mdi:clock-start"
+      },
+      "lines_sent": {
+        "default": "mdi:format-list-numbered"
+      },
+      "printer_state": {
+        "default": "mdi:printer-3d"
+      },
+      "total_layers": {
+        "default": "mdi:layers-triple-outline"
+      },
+      "total_lines": {
+        "default": "mdi:format-list-numbered"
+      }
+    }
+  }
+}

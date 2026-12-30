@@ -2,11 +2,12 @@
   "domain": "repetier",
   "name": "Repetier-Server",
   "categories": ["computers_network.printers"],
-  "codeowners": ["@ShadowBr0ther"],
+  "codeowners": ["@ShadowBr0ther", "@zackcornelius"],
+  "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/repetier",
-  "iot_class": "local_polling",
-  "loggers": ["pyrepetierng"],
-  "quality_scale": "legacy",
-  "requirements": ["pyrepetierng==0.1.0"]
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "loggers": ["aiorepetier"],
+  "requirements": ["aiorepetier==0.1.2"]
 }

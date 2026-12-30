@@ -1,12 +1,10 @@
-"""Support for Repetier-Server sensors."""
+"""The Repetier-Server integration."""
 
-from dataclasses import dataclass
-from datetime import timedelta
-import logging
+from typing import Any
 
 import probatio
-import pyrepetierng as pyrepetier
 
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
@@ -14,107 +12,42 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_PORT,
     CONF_SENSORS,
+    Platform,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.discovery import load_platform
-from homeassistant.helpers.dispatcher import dispatcher_send
-from homeassistant.helpers.event import track_time_interval
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import slugify as util_slugify
 
-_LOGGER = logging.getLogger(__name__)
+from .const import DEFAULT_PORT, DOMAIN
+from .coordinator import RepetierConfigEntry, RepetierDataUpdateCoordinator
 
 DEFAULT_NAME = "RepetierServer"
-DOMAIN = "repetier"
-REPETIER_API = "repetier_api"
-SCAN_INTERVAL = timedelta(seconds=10)
-UPDATE_SIGNAL = "repetier_update_signal"
+INTEGRATION_TITLE = "Repetier-Server"
+MANUFACTURER = "Repetier"
+YAML_BREAKS_IN_VERSION = "2027.7.0"
+IMPORT_ERROR_REASONS = frozenset({"cannot_connect", "invalid_auth", "unknown"})
 
-TEMP_DATA = {"tempset": "temp_set", "tempread": "state", "output": "output"}
+PLATFORMS: list[Platform] = [Platform.SENSOR]
 
-
-@dataclass
-class APIMethods:
-    """API methods for properties."""
-
-    offline: dict[str, str | None]
-    state: dict[str, str]
-    temp_data: dict[str, str] | None = None
-    attribute: str | None = None
-
-
-API_PRINTER_METHODS: dict[str, APIMethods] = {
-    "bed_temperature": APIMethods(
-        offline={"heatedbeds": None, "state": "off"},
-        state={"heatedbeds": "temp_data"},
-        temp_data=TEMP_DATA,
-        attribute="heatedbeds",
-    ),
-    "extruder_temperature": APIMethods(
-        offline={"extruder": None, "state": "off"},
-        state={"extruder": "temp_data"},
-        temp_data=TEMP_DATA,
-        attribute="extruder",
-    ),
-    "chamber_temperature": APIMethods(
-        offline={"heatedchambers": None, "state": "off"},
-        state={"heatedchambers": "temp_data"},
-        temp_data=TEMP_DATA,
-        attribute="heatedchambers",
-    ),
-    "current_state": APIMethods(
-        offline={"state": None},
-        state={
-            "state": "state",
-            "activeextruder": "active_extruder",
-            "hasxhome": "x_homed",
-            "hasyhome": "y_homed",
-            "haszhome": "z_homed",
-            "firmware": "firmware",
-            "firmwareurl": "firmware_url",
-        },
-    ),
-    "current_job": APIMethods(
-        offline={"job": None, "state": "off"},
-        state={
-            "done": "state",
-            "job": "job_name",
-            "jobid": "job_id",
-            "totallines": "total_lines",
-            "linessent": "lines_sent",
-            "oflayer": "total_layers",
-            "layer": "current_layer",
-            "speedmultiply": "feed_rate",
-            "flowmultiply": "flow",
-            "x": "x",
-            "y": "y",
-            "z": "z",
-        },
-    ),
-    "job_end": APIMethods(
-        offline={"job": None, "state": "off", "start": None, "printtime": None},
-        state={
-            "job": "job_name",
-            "start": "start",
-            "printtime": "print_time",
-            "printedtimecomp": "from_start",
-        },
-    ),
-    "job_start": APIMethods(
-        offline={
-            "job": None,
-            "state": "off",
-            "start": None,
-            "printedtimecomp": None,
-        },
-        state={"job": "job_name", "start": "start", "printedtimecomp": "from_start"},
-    ),
-}
+LEGACY_MONITORED_CONDITIONS = (
+    "bed_temperature",
+    "extruder_temperature",
+    "chamber_temperature",
+    "current_state",
+    "current_job",
+    "job_end",
+    "job_start",
+)
 
 
-def has_all_unique_names(value):
-    """Validate that printers have an unique name."""
+def _has_all_unique_names(value: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Validate that YAML entries have unique names."""
     names = [util_slugify(printer[CONF_NAME]) for printer in value]
     probatio.Schema(probatio.Unique())(names)
     return value
@@ -123,132 +56,190 @@ def has_all_unique_names(value):
 SENSOR_SCHEMA = probatio.Schema(
     {
         probatio.Optional(
-            CONF_MONITORED_CONDITIONS, default=list(API_PRINTER_METHODS)
-        ): probatio.All(probatio.EnsureList(), [probatio.In(API_PRINTER_METHODS)]),
+            CONF_MONITORED_CONDITIONS, default=list(LEGACY_MONITORED_CONDITIONS)
+        ): probatio.All(
+            probatio.EnsureList(), [probatio.In(LEGACY_MONITORED_CONDITIONS)]
+        ),
         probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
     }
 )
 
 CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: probatio.All(
+        probatio.Optional(DOMAIN): probatio.All(
             probatio.EnsureList(),
             [
                 probatio.Schema(
                     {
                         probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
                         probatio.Required(CONF_HOST): cv.string,
-                        probatio.Optional(CONF_PORT, default=3344): probatio.Port(),
+                        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): (
+                            probatio.Port()
+                        ),
                         probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
                         probatio.Optional(CONF_SENSORS, default={}): SENSOR_SCHEMA,
                     }
                 )
             ],
-            has_all_unique_names,
+            _has_all_unique_names,
         )
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
 
-def setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the Repetier Server component."""
-    hass.data[REPETIER_API] = {}
-
-    for repetier in config[DOMAIN]:
-        _LOGGER.debug("Repetier server config %s", repetier[CONF_HOST])
-
-        url = f"http://{repetier[CONF_HOST]}"
-        port = repetier[CONF_PORT]
-        api_key = repetier[CONF_API_KEY]
-
-        client = pyrepetier.Repetier(url=url, port=port, apikey=api_key)
-
-        printers = client.getprinters()
-
-        if not printers:
-            return False
-
-        sensors = repetier[CONF_SENSORS][CONF_MONITORED_CONDITIONS]
-        api = PrinterAPI(hass, client, printers, sensors, repetier[CONF_NAME], config)
-        api.update()
-        track_time_interval(hass, api.update, SCAN_INTERVAL)
-
-        hass.data[REPETIER_API][repetier[CONF_NAME]] = api
-
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up Repetier-Server from legacy YAML configuration."""
+    if (conf := config.get(DOMAIN)) is None:
+        return True
+    hass.async_create_task(_async_import_yaml(hass, conf))
     return True
 
 
-class PrinterAPI:
-    """Handle the printer API."""
-
-    def __init__(self, hass, client, printers, sensors, conf_name, config):
-        """Set up instance."""
-        self._hass = hass
-        self._client = client
-        self.printers = printers
-        self.sensors = sensors
-        self.conf_name = conf_name
-        self.config = config
-        self._known_entities = set()
-
-    def get_data(self, printer_id, sensor_type, temp_id):
-        """Get data from the state cache."""
-        printer = self.printers[printer_id]
-        methods = API_PRINTER_METHODS[sensor_type]
-        for prop, offline in methods.offline.items():
-            if getattr(printer, prop) == offline:
-                # if state matches offline, sensor is offline
-                return None
-
-        data = {}
-        for prop, attr in methods.state.items():
-            prop_data = getattr(printer, prop)
-            if attr == "temp_data":
-                temp_methods = methods.temp_data or {}
-                for temp_prop, temp_attr in temp_methods.items():
-                    data[temp_attr] = getattr(prop_data[temp_id], temp_prop)
-            else:
-                data[attr] = prop_data
-        return data
-
-    def update(self, now=None):
-        """Update the state cache from the printer API."""
-        for printer in self.printers:
-            printer.get_data()
-        self._load_entities()
-        dispatcher_send(self._hass, UPDATE_SIGNAL)
-
-    def _load_entities(self):
-        sensor_info = []
-        for pidx, printer in enumerate(self.printers):
-            for sensor_type in self.sensors:
-                info = {}
-                info["sensor_type"] = sensor_type
-                info["printer_id"] = pidx
-                info["name"] = printer.slug
-                info["printer_name"] = self.conf_name
-
-                known = f"{printer.slug}-{sensor_type}"
-                if known in self._known_entities:
-                    continue
-
-                methods = API_PRINTER_METHODS[sensor_type]
-                if "temp_data" in methods.state.values():
-                    prop_data = getattr(printer, methods.attribute or "")
-                    if prop_data is None:
-                        continue
-                    for idx, _ in enumerate(prop_data):
-                        prop_info = info.copy()
-                        prop_info["temp_id"] = idx
-                        sensor_info.append(prop_info)
-                else:
-                    info["temp_id"] = None
-                    sensor_info.append(info)
-                self._known_entities.add(known)
-
-        if not sensor_info:
-            return
-        load_platform(
-            self._hass, "sensor", DOMAIN, {"sensors": sensor_info}, self.config
+async def _async_import_yaml(
+    hass: HomeAssistant, import_data: list[dict[str, Any]]
+) -> None:
+    """Import legacy YAML servers into config entries."""
+    # Run sequentially so duplicate YAML entries abort with already_configured.
+    results = [
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=data
         )
+        for data in import_data
+    ]
+    abort_reasons = {
+        result["reason"]
+        for result in results
+        if result["type"] is FlowResultType.ABORT
+        and result["reason"] != "already_configured"
+    }
+    for reason in abort_reasons & IMPORT_ERROR_REASONS:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"deprecated_yaml_import_issue_{reason}",
+            breaks_in_ha_version=YAML_BREAKS_IN_VERSION,
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=f"deprecated_yaml_import_issue_{reason}",
+            translation_placeholders={
+                "domain": DOMAIN,
+                "integration_title": INTEGRATION_TITLE,
+            },
+        )
+    # Only tell users to remove all YAML when every configured server imported.
+    if abort_reasons:
+        return
+
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version=YAML_BREAKS_IN_VERSION,
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+        },
+    )
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: RepetierConfigEntry) -> None:
+    """Set up Repetier-Server from a config entry."""
+    coordinator = RepetierDataUpdateCoordinator(hass, entry)
+    await coordinator.async_config_entry_first_refresh()
+
+    device_registry = dr.async_get(hass)
+    server = coordinator.data.server
+    hub_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, server.server_uuid)},
+        manufacturer=MANUFACTURER,
+        model=server.name or INTEGRATION_TITLE,
+        name=server.server_name or server.name or INTEGRATION_TITLE,
+        sw_version=server.version or None,
+        entry_type=dr.DeviceEntryType.SERVICE,
+        configuration_url=coordinator.configuration_url,
+    )
+    coordinator.hub_device_id = hub_device.id
+
+    @callback
+    def _async_sync_devices() -> None:
+        """Sync hub/printer device metadata and remove stale printer devices."""
+        if not coordinator.last_update_success:
+            return
+        current_server = coordinator.data.server
+        server_uuid = current_server.server_uuid
+        hub_identifier = (DOMAIN, server_uuid)
+        printer_identifiers = {
+            (DOMAIN, f"{server_uuid}_{slug}"): printer
+            for slug, printer in coordinator.data.printers.items()
+        }
+        active_identifiers = {hub_identifier, *printer_identifiers}
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        ):
+            if not (device.identifiers & active_identifiers):
+                device_registry.async_remove_device(device.id)
+                continue
+            if hub_identifier in device.identifiers:
+                hub_updates: dict[str, Any] = {}
+                hub_name = (
+                    current_server.server_name
+                    or current_server.name
+                    or INTEGRATION_TITLE
+                )
+                hub_version = current_server.version or None
+                if device.name != hub_name:
+                    hub_updates["name"] = hub_name
+                if device.sw_version != hub_version:
+                    hub_updates["sw_version"] = hub_version
+                if hub_updates:
+                    device_registry.async_update_device(device.id, **hub_updates)
+                continue
+            for identifier in device.identifiers:
+                if (printer := printer_identifiers.get(identifier)) is not None:
+                    updates: dict[str, Any] = {}
+                    if device.name != printer.name:
+                        updates["name"] = printer.name
+                    if (
+                        printer.firmware is not None
+                        and device.sw_version != printer.firmware
+                    ):
+                        updates["sw_version"] = printer.firmware
+                    if updates:
+                        device_registry.async_update_device(device.id, **updates)
+                    break
+
+    _async_sync_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_async_sync_devices))
+
+    entry.runtime_data = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.start_listening()
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: RepetierConfigEntry) -> None:
+    """Unload a Repetier-Server config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: RepetierConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
+) -> bool:
+    """Allow manual removal of a printer device no longer present on the server."""
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
+    coordinator = config_entry.runtime_data
+    server_uuid = coordinator.data.server.server_uuid
+    active_identifiers = {
+        (DOMAIN, server_uuid),
+        *((DOMAIN, f"{server_uuid}_{slug}") for slug in coordinator.data.printers),
+    }
+    return not (device_entry.identifiers & active_identifiers)

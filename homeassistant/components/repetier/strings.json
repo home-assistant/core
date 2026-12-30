@@ -1,0 +1,155 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "unique_id_mismatch": "The Repetier-Server instance does not match the previously configured server.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "[%key:component::repetier::config::step::user::data_description::api_key%]"
+        },
+        "description": "Repetier-Server at {host} rejected the API key. Enter a valid API key to restore the connection.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
+      "reconfigure": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "api_key": "Leave blank to keep the existing API key.",
+          "host": "[%key:component::repetier::config::step::user::data_description::host%]",
+          "port": "[%key:component::repetier::config::step::user::data_description::port%]",
+          "ssl": "[%key:component::repetier::config::step::user::data_description::ssl%]",
+          "verify_ssl": "[%key:common::config_flow::description::verify_ssl%]"
+        },
+        "description": "Update the connection settings for your Repetier-Server instance."
+      },
+      "user": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "api_key": "The API key found in Repetier-Server under Global Settings -> Connectivity.",
+          "host": "The hostname or IP address of your Repetier-Server instance.",
+          "port": "The port Repetier-Server is listening on (default 3344).",
+          "ssl": "Connect using HTTPS and WSS instead of HTTP and WS.",
+          "verify_ssl": "[%key:common::config_flow::description::verify_ssl%]"
+        },
+        "description": "Set up your Repetier-Server instance to monitor and control connected 3D printers."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_extruder": {
+        "name": "Active extruder"
+      },
+      "bed_output": {
+        "name": "Heated bed {index} output"
+      },
+      "bed_temperature": {
+        "name": "Heated bed {index} temperature"
+      },
+      "chamber_output": {
+        "name": "Heated chamber {index} output"
+      },
+      "chamber_temperature": {
+        "name": "Heated chamber {index} temperature"
+      },
+      "current_layer": {
+        "name": "Current layer"
+      },
+      "extruder_output": {
+        "name": "Extruder {index} output"
+      },
+      "extruder_temperature": {
+        "name": "Extruder {index} temperature"
+      },
+      "job_end": {
+        "name": "Job end"
+      },
+      "job_name": {
+        "name": "Job name"
+      },
+      "job_progress": {
+        "name": "Job progress"
+      },
+      "job_start": {
+        "name": "Job start"
+      },
+      "lines_sent": {
+        "name": "Lines sent"
+      },
+      "printer_state": {
+        "name": "Status",
+        "state": {
+          "idle": "[%key:common::state::idle%]",
+          "off": "[%key:common::state::off%]",
+          "paused": "[%key:common::state::paused%]",
+          "printing": "Printing"
+        }
+      },
+      "total_layers": {
+        "name": "Total layers"
+      },
+      "total_lines": {
+        "name": "Total lines"
+      },
+      "x_position": {
+        "name": "X position"
+      },
+      "y_position": {
+        "name": "Y position"
+      },
+      "z_position": {
+        "name": "Z position"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to Repetier-Server."
+    },
+    "invalid_auth": {
+      "message": "Repetier-Server rejected the API key. Reauthenticate with a valid API key."
+    },
+    "invalid_response": {
+      "message": "Received an invalid response from Repetier-Server."
+    }
+  },
+  "issues": {
+    "deprecated_yaml_import_issue_cannot_connect": {
+      "description": "Configuring {integration_title} using YAML is being removed, but Repetier-Server could not be reached while importing your YAML configuration. Make sure the server is running and reachable and restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and set up the integration from the UI.",
+      "title": "The {integration_title} YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_invalid_auth": {
+      "description": "Configuring {integration_title} using YAML is being removed, but Repetier-Server rejected the API key while importing your YAML configuration. Verify your API key and restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and set up the integration from the UI.",
+      "title": "[%key:component::repetier::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "Configuring {integration_title} using YAML is being removed, but an unexpected error occurred while importing your YAML configuration. Check the logs and restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and set up the integration from the UI.",
+      "title": "[%key:component::repetier::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    }
+  }
+}
