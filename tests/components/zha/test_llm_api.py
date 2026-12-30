@@ -147,7 +147,7 @@ async def _async_call_tool(
     name: str,
     args: dict[str, Any] | None = None,
 ) -> Any:
-    """Call a tool of the ZHA API."""
+    """Call a tool of the Zigbee API."""
     llm_api = await _async_get_api(hass, hass_admin_user)
     result = await llm_api.async_call_tool(
         llm.ToolInput(tool_name=name, tool_args=args or {})
@@ -161,7 +161,7 @@ async def test_api(
 ) -> None:
     """Test the API has the tools, and only for admin users."""
     llm_api = await _async_get_api(hass, hass_admin_user)
-    assert llm_api.api.name == "Zigbee Home Automation"
+    assert llm_api.api.name == "Zigbee"
     tools = llm_api.tools
     read_only = llm.ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
