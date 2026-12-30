@@ -30,6 +30,7 @@ from homeassistant.helpers.storage import Store
 from .auth_util import async_user_not_allowed_do_auth
 from .const import (
     DATA_SUPERVISOR_USER,
+    DOMAIN,
     KEY_HASS_REFRESH_TOKEN_ID,
     KEY_HASS_USER,
     is_supervisor_unix_socket_request,
@@ -90,7 +91,7 @@ def async_sign_path(
     encoded = api_jws.encode(json_payload, secret, "HS256")
     params.append((SIGN_QUERY_PARAM, encoded))
     url = url.with_query(params)
-    return f"{url.path}?{url.query_string}"
+    return f"{url.raw_path}?{url.query_string}"
 
 
 async def async_setup_auth(
@@ -98,7 +99,7 @@ async def async_setup_auth(
     app: Application,
 ) -> None:
     """Create auth middleware for the app."""
-    store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY)
+    store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
     if (data := await store.async_load()) is None:
         data = {}
 

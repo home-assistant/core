@@ -3,9 +3,11 @@
 from collections.abc import Mapping
 from typing import Any, override
 
+from botocore.exceptions import BotoCoreError
 import probatio
 import pyschlage
-from pyschlage.exceptions import NotAuthorizedError
+from pyschlage.exceptions import Error as SchlageError, NotAuthorizedError
+from requests import RequestException
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -135,13 +137,14 @@ def _authenticate(username: str, password: str) -> tuple[str | None, dict[str, s
     try:
         auth = pyschlage.Auth(username, password)
         auth.authenticate()
-    except NotAuthorizedError:
-        errors["base"] = "invalid_auth"
-    except Exception:  # noqa: BLE001
-        LOGGER.exception("Unknown error")
-        errors["base"] = "unknown"
-    else:
         # The user_id property will make a blocking call if it's not already
         # cached. To avoid blocking the event loop, we read it here.
         user_id = auth.user_id
+    except NotAuthorizedError:
+        errors["base"] = "invalid_auth"
+    except BotoCoreError, RequestException, SchlageError:
+        errors["base"] = "cannot_connect"
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("Unknown error")
+        errors["base"] = "unknown"
     return user_id, errors

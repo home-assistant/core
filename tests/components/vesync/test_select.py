@@ -446,7 +446,7 @@ async def test_purifier_auto_preference(
     payload = aioclient_mock.mock_calls[0][2]["payload"]
     assert payload["method"] == "setAutoPreference"
     assert payload["data"] == {
-        "autoPreference": "quiet",
+        "autoPreferenceType": "quiet",
         "roomSize": expected_room_size,
     }
 

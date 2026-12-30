@@ -12,7 +12,7 @@ from homeassistant.components.enocean.const import DOMAIN
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 
-from . import TelegramReceiver
+from . import GATEWAY_VERSION_INFO, TelegramReceiver
 
 ENTRY_CONFIG: Final[dict[str, str]] = {
     CONF_DEVICE: "/dev/ttyUSB0",
@@ -35,6 +35,8 @@ def mock_gateway_class() -> Generator[Mock]:
     with patch(
         "homeassistant.components.enocean.Gateway", autospec=True
     ) as gateway_class:
+        # as an ESP3 module reports itself after the gateway has started
+        gateway_class.return_value.version_info = GATEWAY_VERSION_INFO
         yield gateway_class
 
 
@@ -45,16 +47,17 @@ def mock_gateway(mock_gateway_class: Mock) -> Mock:
 
 
 @pytest.fixture
-async def receive_telegram(
+def receive_telegram(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_gateway: Mock
 ) -> TelegramReceiver:
-    """Set up the integration and return a function simulating a received telegram."""
+    """Add the config entry and return a function simulating a received telegram.
+
+    As on startup, the entry is set up together with the first EnOcean platform.
+    """
     mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    callback = mock_gateway.add_erp1_received_callback.call_args.args[0]
 
     async def _receive(telegram: ERP1Telegram) -> None:
-        callback(telegram)
+        mock_gateway.add_erp1_received_callback.call_args.args[0](telegram)
         await hass.async_block_till_done()
 
     return _receive

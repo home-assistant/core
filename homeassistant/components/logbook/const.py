@@ -1,10 +1,13 @@
 """Event parser and human readable log generator."""
 
+from typing import Any
+
 from homeassistant.components.automation import EVENT_AUTOMATION_TRIGGERED
 from homeassistant.components.event import EventEntityStateAttribute
 from homeassistant.components.script import EVENT_SCRIPT_STARTED
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import EVENT_CALL_SERVICE, EVENT_LOGBOOK_ENTRY
+from homeassistant.util.event_type import EventType
 
 #
 # Domains that are always continuous
@@ -16,8 +19,6 @@ ALWAYS_CONTINUOUS_DOMAINS = {"counter", "image", "proximity"}
 
 # Domains that are continuous if there is a UOM set on the entity
 CONDITIONALLY_CONTINUOUS_DOMAINS = {SENSOR_DOMAIN}
-
-ATTR_MESSAGE = "message"
 
 DOMAIN = "logbook"
 
@@ -54,4 +55,4 @@ EXPOSED_STATE_ATTRIBUTES = {EventEntityStateAttribute.EVENT_TYPE}
 AUTOMATION_EVENTS = {EVENT_AUTOMATION_TRIGGERED, EVENT_SCRIPT_STARTED}
 
 # Events that are built-in to the logbook or core
-BUILT_IN_EVENTS = {EVENT_LOGBOOK_ENTRY, EVENT_CALL_SERVICE}
+BUILT_IN_EVENTS: set[EventType[Any] | str] = {EVENT_LOGBOOK_ENTRY, EVENT_CALL_SERVICE}
