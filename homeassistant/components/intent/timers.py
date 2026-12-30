@@ -849,23 +849,32 @@ async def _async_find_timers(
 
 
 @callback
-def _async_resolve_timer_area(hass: HomeAssistant, value: str) -> ar.AreaEntry | None:
-    """Resolve a unique area name before falling back to a unique alias."""
+def _async_resolve_timer_area(
+    hass: HomeAssistant, slot: dict[str, Any]
+) -> ar.AreaEntry | None:
+    """Resolve a registered area name before falling back to a unique alias."""
+    value: str = slot["value"]
     name = value.strip()
     if not name:
         return None
 
     registry = ar.async_get(hass)
-    # Never reinterpret a shared raw alias as another area's trimmed name.
-    if (
-        name != value
-        and registry.async_get_area_by_name(value) is None
-        and len(registry.async_get_areas_by_alias(value)) > 1
-    ):
-        return None
-
-    # Assist can supply the configured name or a trimmed alias for the same text.
+    area = registry.async_get_area_by_name(value)
     key = normalize_name(name)
+    if name != value:
+        # Never reinterpret a shared raw alias as another area's trimmed name.
+        if area is None and len(registry.async_get_areas_by_alias(value)) > 1:
+            return None
+
+        # Assist can return the first configured name matching the spoken text.
+        # Ignore padding added by the matcher, but honor an explicit padded name.
+        text = slot.get("text")
+        if isinstance(text, str) and normalize_name(text) == key:
+            area = registry.async_get_area_by_name(name)
+
+    if area is not None:
+        return area
+
     name_matches = [
         area
         for area in registry.async_list_areas()
@@ -892,7 +901,7 @@ def _filter_timers_by_slots(
         timers = [t for t in timers if t.name_normalized == name_norm]
 
     if "area" in slots:
-        if (area := _async_resolve_timer_area(hass, slots["area"]["value"])) is None:
+        if (area := _async_resolve_timer_area(hass, slots["area"])) is None:
             return []
         timers = [t for t in timers if t.area_id == area.id]
 

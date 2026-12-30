@@ -1774,6 +1774,12 @@ async def test_start_timer_with_conversation_command_skip_validation(
     timer_manager = hass.data[TIMER_DATA]
     assert len(timer_manager.timers) == 1
 
+    # A delayed command must not appear in the list of voice timers.
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_TIMER_STATUS, {}, device_id=device_id
+    )
+    assert result.speech_slots["timers"] == []
+
 
 async def test_pause_unpause_timer_disambiguate(
     hass: HomeAssistant, init_components
@@ -2002,13 +2008,11 @@ async def test_cancel_timers_in_recreated_area(
     assert timer_id in manager.timers
 
 
-@pytest.mark.usefixtures("init_components")
-async def test_cancel_timers_with_padded_area_name(
-    hass: HomeAssistant,
-    area_registry: ar.AreaRegistry,
-    device_registry: dr.DeviceRegistry,
-) -> None:
-    """A trimmed area name must take precedence over another area's alias."""
+@pytest.fixture
+def start_area_timer(
+    hass: HomeAssistant, init_components, device_registry: dr.DeviceRegistry
+) -> Callable[[ar.AreaEntry], str]:
+    """Start a timer on a new device in the given area."""
     entry = MockConfigEntry()
     entry.add_to_hass(hass)
     manager = hass.data[TIMER_DATA]
@@ -2021,8 +2025,80 @@ async def test_cancel_timers_with_padded_area_name(
         async_register_timer_handler(hass, device.id, MagicMock())
         return manager.start_timer(device.id, None, 5, None, "en", name="tea")
 
-    den_timer = start_timer(area_registry.async_create("Den", aliases={"\tKitchen\t"}))
-    kitchen_timer = start_timer(area_registry.async_create("Kitchen\u00a0"))
+    return start_timer
+
+
+@pytest.mark.parametrize(
+    ("name", "other_name", "area_slot"),
+    [
+        pytest.param("Kitchen", "Kitchen\u00a0", {"value": "Kitchen"}, id="plain"),
+        pytest.param(
+            "Kitchen\u00a0", "Kitchen", {"value": "Kitchen\u00a0"}, id="padded"
+        ),
+        pytest.param(
+            "Kitchen",
+            "Kitchen\u00a0",
+            {"value": "Kitchen\u00a0", "text": "kitchen"},
+            id="spoken",
+        ),
+    ],
+)
+async def test_timers_with_exact_area_name(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    name: str,
+    other_name: str,
+    area_slot: dict[str, str],
+) -> None:
+    """An exact registered name wins when two names match after trimming."""
+    other = start_area_timer(area_registry.async_create(other_name))
+    target = start_area_timer(area_registry.async_create(name))
+    manager = hass.data[TIMER_DATA]
+    slots = {"area": area_slot}
+
+    result = await intent.async_handle(hass, "test", intent.INTENT_TIMER_STATUS, slots)
+    assert [timer[ATTR_DEVICE_ID] for timer in result.speech_slots["timers"]] == [
+        manager.timers[target].device_id
+    ]
+
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
+    )
+    assert result.speech_slots["canceled"] == 1
+    assert set(manager.timers) == {other}
+
+
+@pytest.mark.parametrize("area", ["\t", "Kitchen\u00a0"])
+async def test_cancel_timers_with_blank_or_shared_alias(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    area: str,
+) -> None:
+    """A blank alias or a shared alias must not select a room after trimming."""
+    timer = start_area_timer(area_registry.async_create("Kitchen", aliases={"\t"}))
+    area_registry.async_create("Den", aliases={"Kitchen\u00a0"})
+    area_registry.async_create("Study", aliases={"Kitchen\u00a0"})
+
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, {"area": {"value": area}}
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert timer in hass.data[TIMER_DATA].timers
+
+
+async def test_cancel_timers_with_padded_area_name(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+) -> None:
+    """A trimmed area name must take precedence over another area's alias."""
+    manager = hass.data[TIMER_DATA]
+    den_timer = start_area_timer(
+        area_registry.async_create("Den", aliases={"\tKitchen\t"})
+    )
+    kitchen_timer = start_area_timer(area_registry.async_create("Kitchen\u00a0"))
     slots = {"area": {"value": "Kitchen"}}
     result = await intent.async_handle(
         hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
@@ -2032,9 +2108,19 @@ async def test_cancel_timers_with_padded_area_name(
     assert den_timer in manager.timers
 
     # Ambiguous names must not select the only active kitchen or fall back to the alias.
-    other_timer = start_timer(area_registry.async_create("Kitchen\t"))
+    other_timer = start_area_timer(area_registry.async_create("Kitchen\t"))
     result = await intent.async_handle(
         hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert set(manager.timers) == {den_timer, other_timer}
+
+    # Assist can supply the first registered name for the same spoken text.
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": "Kitchen\t", "text": "kitchen"}},
     )
     assert result.speech_slots["canceled"] == 0
     assert set(manager.timers) == {den_timer, other_timer}
