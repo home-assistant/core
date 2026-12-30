@@ -16,6 +16,8 @@ from habluetooth import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
+from .const import DOMAIN
+
 REMOTE_SCANNER_STORAGE_VERSION = 1
 REMOTE_SCANNER_STORAGE_KEY = "bluetooth.remote_scanners"
 EVENT_DRIVEN_STORAGE_VERSION = 1
@@ -94,11 +96,14 @@ class BluetoothStorage:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the storage."""
         self._store: Store[DiscoveryStorageType] = Store(
-            hass, REMOTE_SCANNER_STORAGE_VERSION, REMOTE_SCANNER_STORAGE_KEY
+            hass,
+            REMOTE_SCANNER_STORAGE_VERSION,
+            REMOTE_SCANNER_STORAGE_KEY,
+            owner=DOMAIN,
         )
         self._data: DiscoveryStorageType = {}
         self._event_driven_store: Store[EventDrivenHistoryDict] = Store(
-            hass, EVENT_DRIVEN_STORAGE_VERSION, EVENT_DRIVEN_STORAGE_KEY
+            hass, EVENT_DRIVEN_STORAGE_VERSION, EVENT_DRIVEN_STORAGE_KEY, owner=DOMAIN
         )
         self._event_driven_history: dict[str, BluetoothServiceInfoBleak] = {}
 

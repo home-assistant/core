@@ -15,6 +15,9 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 
 - Start review comments with a short, one-sentence summary of the suggested fix.
 - Do not comment on code style, formatting or linting issues.
+- Review what the PR changes, not the existing code it calls. When new code uses an existing API, helper or flow and gets a limitation that other callers of that code already have, tag the finding `[PRE-EXISTING]` and do not ask for the change in this PR. Report it as a new finding only when the new code makes the problem worse, or reaches it in a way that the existing callers do not.
+- Do not ask for hardening, extra edge cases or features outside the goal of the PR as a blocking change. Make it a suggestion, or leave it out.
+- A reply saying that the problem is in existing code the PR does not change, or outside the goal of the PR, is a valid reason not to make the change in this PR. Check that the claim is true, and that the new code does not make the problem worse or reach it in a new way. Reply again only when the claim is wrong.
 - When reviewing changes under `homeassistant/components/` or `tests/components/`, use the `ha-integration-knowledge` skill as the primary reference.
 - Flag comments that over-explain straightforward code, narrate the obvious, or read like AI commentary (multi-sentence justifications for a single line).
 - Flag `# pragma: no cover` added to integrations. Ask for unreachable code to be removed and for reachable code, including unexpected-error handlers, to be tested.

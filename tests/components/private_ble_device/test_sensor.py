@@ -1,5 +1,7 @@
 """Tests for sensors."""
 
+from bluetooth_data_tools import calculate_distance_meters
+
 # pylint: disable-next=no-name-in-module
 from habluetooth.advertisement_tracker import ADVERTISING_TIMES_NEEDED
 import pytest
@@ -94,3 +96,28 @@ async def test_estimated_broadcast_interval(hass: HomeAssistant) -> None:
     )
     assert state
     assert state.state == "10.0"
+
+
+@pytest.mark.usefixtures("enable_bluetooth", "entity_registry_enabled_by_default")
+@pytest.mark.parametrize("tx_power", [None, 0, -127])
+async def test_estimated_distance_unknown(
+    hass: HomeAssistant, tx_power: int | None
+) -> None:
+    """Test estimated distance is unknown without a usable TX power."""
+    await async_mock_config_entry(hass)
+    await async_inject_broadcast(hass, MAC_RPA_VALID_1, tx_power=tx_power)
+
+    state = hass.states.get("sensor.private_ble_device_000000_estimated_distance")
+    assert state
+    assert state.state == "unknown"
+
+
+@pytest.mark.usefixtures("enable_bluetooth", "entity_registry_enabled_by_default")
+async def test_estimated_distance(hass: HomeAssistant) -> None:
+    """Test estimated distance with a TX power."""
+    await async_mock_config_entry(hass)
+    await async_inject_broadcast(hass, MAC_RPA_VALID_1, tx_power=7)
+
+    state = hass.states.get("sensor.private_ble_device_000000_estimated_distance")
+    assert state
+    assert float(state.state) == pytest.approx(calculate_distance_meters(70, -63))

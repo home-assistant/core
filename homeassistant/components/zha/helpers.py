@@ -1440,24 +1440,8 @@ class ZHAGatewayProxy(EventBase):
 @callback
 def async_capture_log_levels() -> dict[str, int]:
     """Capture current logger levels for ZHA."""
-    return {
-        DEBUG_COMP_BELLOWS: logging.getLogger(DEBUG_COMP_BELLOWS).getEffectiveLevel(),
-        DEBUG_COMP_ZHA: logging.getLogger(DEBUG_COMP_ZHA).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY: logging.getLogger(DEBUG_COMP_ZIGPY).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_ZNP: logging.getLogger(
-            DEBUG_COMP_ZIGPY_ZNP
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_DECONZ: logging.getLogger(
-            DEBUG_COMP_ZIGPY_DECONZ
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_XBEE: logging.getLogger(
-            DEBUG_COMP_ZIGPY_XBEE
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_ZIGATE: logging.getLogger(
-            DEBUG_COMP_ZIGPY_ZIGATE
-        ).getEffectiveLevel(),
-        DEBUG_LIB_ZHA: logging.getLogger(DEBUG_LIB_ZHA).getEffectiveLevel(),
-    }
+    # Not the effective levels, restoring those would stop loggers from inheriting
+    return {name: logging.getLogger(name).level for name in DEBUG_LEVELS}
 
 
 @callback
@@ -1516,6 +1500,8 @@ class HAZHAData:
     update_coordinator: ZHAFirmwareUpdateCoordinator | None = dataclasses.field(
         default=None
     )
+    # Whether the last setup failed because of the wrong firmware
+    wrong_firmware_installed: bool = dataclasses.field(default=False)
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)

@@ -23,11 +23,28 @@ requirements_test.txt @home-assistant/core
 /homeassistant/backports/ @home-assistant/core
 /homeassistant/helpers/ @home-assistant/core
 /homeassistant/scripts/ @home-assistant/core
+/homeassistant/strings.json @home-assistant/core
 /homeassistant/util/ @home-assistant/core
 /packages/hassfest/ @home-assistant/core
 /packages/pylint-homeassistant/ @home-assistant/core
 /packages/pytest-homeassistant/ @home-assistant/core
 /script/ @home-assistant/core
+/tests/*.py @home-assistant/core
+/tests/auth/ @home-assistant/core
+/tests/e2e/ @home-assistant/core
+/tests/fixtures/ @home-assistant/core
+/tests/helpers/ @home-assistant/core
+/tests/mypy_plugins/ @home-assistant/core
+/tests/non_packaged_scripts/ @home-assistant/core
+/tests/pylint/ @home-assistant/core
+/tests/resources/ @home-assistant/core
+/tests/ruff.toml @home-assistant/core
+/tests/script/ @home-assistant/core
+/tests/scripts/ @home-assistant/core
+/tests/snapshots/ @home-assistant/core
+/tests/test_util/ @home-assistant/core
+/tests/testing_config/ @home-assistant/core
+/tests/util/ @home-assistant/core
 
 # Home Assistant Supervisor
 .dockerignore @home-assistant/supervisor
@@ -2086,8 +2103,8 @@ AGENTS.md @home-assistant/core
 /tests/components/traccar/ @ludeeus
 /homeassistant/components/trace/ @home-assistant/core
 /tests/components/trace/ @home-assistant/core
-/homeassistant/components/tractive/ @Danielhiversen @zhulik @bieniu
-/tests/components/tractive/ @Danielhiversen @zhulik @bieniu
+/homeassistant/components/tractive/ @Danielhiversen @bieniu
+/tests/components/tractive/ @Danielhiversen @bieniu
 /homeassistant/components/trafikverket_camera/ @gjohansson-ST
 /tests/components/trafikverket_camera/ @gjohansson-ST
 /homeassistant/components/trafikverket_ferry/ @gjohansson-ST
@@ -2176,8 +2193,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/versasense/ @imstevenxyz
 /homeassistant/components/version/ @ludeeus
 /tests/components/version/ @ludeeus
-/homeassistant/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
-/tests/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
+/homeassistant/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven @KindOfNerdy
+/tests/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven @KindOfNerdy
 /homeassistant/components/vibration/ @home-assistant/core
 /tests/components/vibration/ @home-assistant/core
 /homeassistant/components/vicare/ @CFenner @lackas
@@ -2333,6 +2350,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/youtube/ @joostlek
 /tests/components/youtube/ @joostlek
 /homeassistant/components/zabbix/ @kruton
+/tests/components/zabbix/ @kruton
 /homeassistant/components/zamg/ @killer0071234
 /tests/components/zamg/ @killer0071234
 /homeassistant/components/zendure/ @shinecodes-lala

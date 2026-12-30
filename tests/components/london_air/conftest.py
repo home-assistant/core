@@ -9,7 +9,11 @@ from pylondonair import Authority, LondonAirData, Pollutant, Site
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.london_air.const import CONF_LOCATIONS, DOMAIN
+from homeassistant.components.london_air.const import (
+    CONF_LOCATIONS,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+)
 from homeassistant.core import HomeAssistant
 
 UPDATED = datetime(2017, 8, 3, 3, 0, 0, tzinfo=ZoneInfo("Europe/London"))
@@ -211,8 +215,10 @@ def mock_config_entry(hass: HomeAssistant, locations: list[str]) -> MockConfigEn
     """Mock an existing London Air config entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_LOCATIONS: locations},
+        data={},
+        options={CONF_LOCATIONS: locations},
         title="London Air",
+        version=CONFIG_ENTRY_VERSION,
     )
     entry.add_to_hass(hass)
     return entry
@@ -229,8 +235,10 @@ async def setup_entry(
     mock_london_air_client.async_update.return_value = london_air_data
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_LOCATIONS: locations},
+        data={},
+        options={CONF_LOCATIONS: locations},
         title="London Air",
+        version=CONFIG_ENTRY_VERSION,
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)

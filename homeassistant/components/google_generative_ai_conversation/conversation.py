@@ -1,7 +1,7 @@
 """Conversation support for the Google Generative AI Conversation integration."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import AsyncExitStack, suppress
 from typing import TYPE_CHECKING, Literal, override
 
@@ -19,6 +19,7 @@ from google.genai.types import (
     Part,
     PrebuiltVoiceConfig,
     SpeechConfig,
+    UsageMetadata,
     VoiceActivityType,
     VoiceConfig,
 )
@@ -39,6 +40,7 @@ from .entity import (
     ERROR_GETTING_RESPONSE,
     MAX_TOOL_ITERATIONS,
     GoogleGenerativeAILLMBaseEntity,
+    TokenUsage,
     _format_tool,
     _validate_tool_results,
 )
@@ -154,7 +156,7 @@ class GoogleGenerativeAILiveConversationEntity(
         self, entry: GoogleGenerativeAIConfigEntry, subentry: ConfigSubentry
     ) -> None:
         """Initialize the agent."""
-        super().__init__(entry, subentry, LIVE_MODEL)
+        super().__init__(entry, subentry)
         self._attr_supported_features = (
             conversation.ConversationEntityFeature.AUDIO_INPUT
             | conversation.ConversationEntityFeature.AUDIO_OUTPUT
@@ -190,7 +192,13 @@ class GoogleGenerativeAILiveConversationEntity(
             return err.as_conversation_result()
 
         content_count = len(chat_log.content)
-        turn = _LiveTurn(self.hass, chat_log, self.entity_id, user_input)
+        turn = _LiveTurn(
+            self.hass,
+            chat_log,
+            self.entity_id,
+            user_input,
+            self._async_report_usage,
+        )
         async with AsyncExitStack() as stack:
             try:
                 async with asyncio.timeout(TIMEOUT_MILLIS / 1000):
@@ -295,12 +303,14 @@ class _LiveTurn:
         chat_log: conversation.ChatLog,
         agent_id: str,
         user_input: conversation.ConversationInput,
+        usage_callback: Callable[[TokenUsage], None] | None = None,
     ) -> None:
         """Initialize the turn."""
         self._hass = hass
         self._chat_log = chat_log
         self._agent_id = agent_id
         self._user_input = user_input
+        self._usage_callback = usage_callback
         self._response_audio: _ResponseAudio | None = None
         if user_input.audio_output is not None:
             self._response_audio = _ResponseAudio(user_input.audio_output)
@@ -404,24 +414,31 @@ class _LiveTurn:
         """Convert the messages of one model step to chat log deltas."""
         started = False
         tool_called = False
+        last_usage: UsageMetadata | None = None
         messages = session.receive()
-        while (message := await self._async_next_message(messages)) is not None:
-            deltas = self._async_handle_message(message)
-            if message.tool_call is not None:
-                tool_called = True
-            if (
-                content := message.server_content
-            ) is not None and content.generation_complete:
-                # Pieces of the transcript of the user come before
-                self._async_add_transcript()
-                if not tool_called and self._response_audio is not None:
-                    # The model waits for the tool results to speak again
-                    self._response_audio.async_finish()
-            for delta in deltas:
-                if not started:
-                    started = True
-                    yield {"role": "assistant"}
-                yield delta
+        try:
+            while (message := await self._async_next_message(messages)) is not None:
+                if (usage := message.usage_metadata) is not None:
+                    last_usage = usage
+                deltas = self._async_handle_message(message)
+                if message.tool_call is not None:
+                    tool_called = True
+                if (
+                    content := message.server_content
+                ) is not None and content.generation_complete:
+                    # Pieces of the transcript of the user come before
+                    self._async_add_transcript()
+                    if not tool_called and self._response_audio is not None:
+                        # The model waits for the tool results to speak again
+                        self._response_audio.async_finish()
+                for delta in deltas:
+                    if not started:
+                        started = True
+                        yield {"role": "assistant"}
+                    yield delta
+        finally:
+            if last_usage is not None and self._usage_callback is not None:
+                self._usage_callback(TokenUsage.from_live_usage(last_usage))
 
     async def _async_next_message(
         self, messages: AsyncIterator[LiveServerMessage]

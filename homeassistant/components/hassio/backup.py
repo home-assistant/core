@@ -843,7 +843,9 @@ async def backup_addon_before_update(
         return dict(
             sorted(
                 backups.items(),
-                key=lambda backup_item: backup_item[1].date,
+                key=lambda backup_item: dt_util.parse_datetime(
+                    backup_item[1].date, raise_on_error=True
+                ),
             )[: max(len(backups) - retain_copies, 0)]
         )
 

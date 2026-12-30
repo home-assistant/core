@@ -1,5 +1,6 @@
 """Tests for the LaMetric notify platform."""
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from demetriek import (
@@ -20,6 +21,10 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN
+from homeassistant.components.lametric.services import (
+    LaMetricService,
+    LaMetricServiceArgument,
+)
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
@@ -30,7 +35,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, Targ
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 NOTIFY_SERVICE = "frenck_s_lametric"
 ENTITY_ID = "notify.frenck_s_lametric_message"
@@ -74,6 +79,43 @@ async def test_notification_defaults(
     assert frame.icon == "a7956"
     assert (
         frame.text == "Try not to become a man of success. Rather become a man of value"
+    )
+
+
+@pytest.mark.usefixtures("mock_lametric")
+async def test_notification_deprecated_action(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the legacy notify action creates a deprecation issue."""
+    assert not issue_registry.issues
+
+    await hass.services.async_call(
+        NOTIFY_DOMAIN,
+        NOTIFY_SERVICE,
+        {NotifyServiceArgument.MESSAGE: "Hello"},
+        blocking=True,
+    )
+
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_notify_action_{NOTIFY_SERVICE}"
+    )
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.config_entry_id == mock_config_entry.entry_id
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_key == "deprecated_notify_action"
+    assert issue.translation_placeholders == {
+        "action": f"{NOTIFY_DOMAIN}.{NOTIFY_SERVICE}",
+        "entity_id": ENTITY_ID,
+        "title": "Frenck's LaMetric",
+    }
+
+    # Removing the integration removes the issue, as its action is gone too
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_notify_action_{NOTIFY_SERVICE}"
     )
 
 
@@ -301,6 +343,112 @@ async def test_send_message_error(
             {
                 TargetKey.ENTITY_ID: ENTITY_ID,
                 NotifyServiceArgument.MESSAGE: "It's failure that gives you the proper perspective",
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == translation_key
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.freeze_time("2022-09-19 12:07:30")
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        pytest.param(
+            {},
+            Notification(
+                icon_type=NotificationIconType.NONE,
+                priority=NotificationPriority.INFO,
+                model=Model(frames=[Simple(icon="a7956", text="Hello")], cycles=1),
+            ),
+            id="defaults",
+        ),
+        pytest.param(
+            {
+                LaMetricServiceArgument.ICON: "6916",
+                LaMetricServiceArgument.ICON_TYPE: "info",
+                LaMetricServiceArgument.PRIORITY: "critical",
+                LaMetricServiceArgument.CYCLES: 3,
+                LaMetricServiceArgument.SOUND: "cat",
+                LaMetricServiceArgument.REPEAT: 2,
+            },
+            Notification(
+                icon_type=NotificationIconType.INFO,
+                priority=NotificationPriority.CRITICAL,
+                model=Model(
+                    frames=[Simple(icon="6916", text="Hello")],
+                    cycles=3,
+                    sound=Sound(sound=NotificationSound.CAT, category=None, repeat=2),
+                ),
+            ),
+            id="all_options",
+        ),
+    ],
+)
+async def test_send_lametric_message(
+    hass: HomeAssistant,
+    mock_lametric: MagicMock,
+    options: dict[str, Any],
+    expected: Notification,
+) -> None:
+    """Test sending a message with the lametric.send_message action."""
+    await hass.services.async_call(
+        DOMAIN,
+        LaMetricService.SEND_MESSAGE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            LaMetricServiceArgument.MESSAGE: "Hello",
+            **options,
+        },
+        blocking=True,
+    )
+
+    mock_lametric.notify.assert_called_once_with(notification=expected)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "2022-09-19T12:07:30+00:00"
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key", "expected_state"),
+    [
+        pytest.param(
+            LaMetricError,
+            "invalid_response",
+            STATE_UNKNOWN,
+            id="error",
+        ),
+        pytest.param(
+            LaMetricConnectionError,
+            "communication_error",
+            STATE_UNAVAILABLE,
+            id="connection_error",
+        ),
+    ],
+)
+async def test_send_lametric_message_error(
+    hass: HomeAssistant,
+    mock_lametric: MagicMock,
+    side_effect: type[LaMetricError],
+    translation_key: str,
+    expected_state: str,
+) -> None:
+    """Test a failing lametric.send_message action."""
+    mock_lametric.notify.side_effect = side_effect
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            LaMetricService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                LaMetricServiceArgument.MESSAGE: "Hello",
             },
             blocking=True,
         )
