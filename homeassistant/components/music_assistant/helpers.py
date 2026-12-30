@@ -13,13 +13,21 @@ from music_assistant_models.errors import MusicAssistantError, UserNotFoundError
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import service
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DASHBOARD_ID_PREFIX, DOMAIN
 
 if TYPE_CHECKING:
+    from aiohttp import ClientSession
     from music_assistant_client import MusicAssistantClient
 
     from . import MusicAssistantConfigEntry
+
+
+@callback
+def async_get_mass_session(hass: HomeAssistant) -> ClientSession:
+    """Return the shared session for the configured Music Assistant server."""
+    return async_get_clientsession(hass, verify_ssl=False)
 
 
 def dashboard_identifier(dashboard_id: str) -> str:

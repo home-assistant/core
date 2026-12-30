@@ -6,7 +6,6 @@ from inspect import isawaitable
 from typing import Any, override
 
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -18,7 +17,7 @@ from .coordinator import (
     TessieEnergySiteLiveCoordinator,
     TessieStateUpdateCoordinator,
 )
-from .helpers import handle_command, handle_legacy_command
+from .helpers import handle_vehicle_command
 from .models import TessieEnergyData, TessieVehicleData
 
 
@@ -103,26 +102,15 @@ class TessieEntity(TessieBaseEntity):
         **kargs: Any,
     ) -> None:
         """Run a legacy tessie_api command function or awaitable Vehicle command."""
-        if isawaitable(command):
-            response = await handle_command(command)
-            if isinstance(response, dict) and response.get("result") is False:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="command_failed",
-                    translation_placeholders={
-                        "message": response.get("reason", "unknown")
-                    },
-                )
-            return
-
-        await handle_legacy_command(
-            command(
+        if not isawaitable(command):
+            command = command(
                 session=self._session,
                 vin=self.vin,
                 api_key=self._api_key,
                 **kargs,
-            ),
-            name=getattr(self, "name", self.entity_id),
+            )
+        await handle_vehicle_command(
+            command, self.name if isinstance(self.name, str) else self.entity_id
         )
 
     @override

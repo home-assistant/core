@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiolyric.exceptions import LyricAuthenticationException
@@ -37,6 +38,7 @@ from .conftest import (
     location_json,
     lyric_exception,
     thermostat_json,
+    user_json,
 )
 
 GATEWAY_MAC_ID = "AABBCC000021"
@@ -350,6 +352,48 @@ async def test_setup_retry_on_empty_locations(
         await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    ("unique_id", "users", "expected_unique_id"),
+    [
+        pytest.param(
+            DOMAIN,
+            [user_json(1001, False), user_json(1002, True)],
+            "1002",
+            id="moves_to_account_id",
+        ),
+        pytest.param(DOMAIN, [user_json(1003, True)], DOMAIN, id="account_id_taken"),
+        pytest.param(DOMAIN, [user_json(1001, False)], DOMAIN, id="no_current_user"),
+        pytest.param("1001", [user_json(1002, True)], "1001", id="already_moved"),
+    ],
+)
+async def test_unique_id_on_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    unique_id: str,
+    users: list[dict[str, Any]],
+    expected_unique_id: str,
+) -> None:
+    """Test an entry with the old shared unique ID moves to its account's ID."""
+    lyric = build_mock_lyric(
+        [LyricLocation(MagicMock(), location_json(LOCATION_ID, [], users))]
+    )
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="1003", data=mock_config_entry.data
+    )
+    other_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=unique_id)
+
+    with patch("homeassistant.components.lyric.Lyric", return_value=lyric):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.unique_id == expected_unique_id
+    assert other_entry.unique_id == "1003"
 
 
 @pytest.fixture

@@ -35,7 +35,6 @@ from aiohasupervisor.models import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_NAME, ATTR_STATE
 from homeassistant.core import (
     CALLBACK_TYPE,
     HomeAssistant,
@@ -64,9 +63,11 @@ from .const import (
     ATTR_ADDONS,
     ATTR_DATA,
     ATTR_HEALTHY,
+    ATTR_NAME,
     ATTR_REPOSITORIES,
     ATTR_SLUG,
     ATTR_STARTUP,
+    ATTR_STATE,
     ATTR_SUPPORTED,
     ATTR_UNHEALTHY_REASONS,
     ATTR_UNSUPPORTED_REASONS,

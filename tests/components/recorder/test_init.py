@@ -210,6 +210,39 @@ async def test_canceled_before_startup_finishes(
     await hass.async_add_executor_job(instance._shutdown)
 
 
+async def test_stop_queued_before_event_loop(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+) -> None:
+    """Test a stop queued before the event loop starts stops the recorder."""
+    hass.set_state(CoreState.not_running)
+    recorder_helper.async_initialize_recorder(hass)
+    hass.async_create_task(async_setup_recorder_instance(hass))
+    await async_wait_recorder(hass)
+    instance = get_instance(hass)
+    await instance.async_db_ready
+
+    before_event_loop = threading.Event()
+    stop_queued = threading.Event()
+    adjust_lru_size = instance._adjust_lru_size
+
+    def _hold_before_event_loop() -> None:
+        before_event_loop.set()
+        stop_queued.wait()
+        adjust_lru_size()
+
+    with patch.object(instance, "_adjust_lru_size", _hold_before_event_loop):
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        try:
+            assert await hass.async_add_executor_job(before_event_loop.wait, 5)
+            instance.queue_task(recorder.tasks.StopTask())
+        finally:
+            stop_queued.set()
+        await hass.async_add_executor_job(instance.join, 5)
+
+    assert not instance.is_alive()
+
+
 async def test_shutdown_closes_connections(
     hass: HomeAssistant, setup_recorder: None
 ) -> None:

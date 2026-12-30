@@ -11,13 +11,14 @@ from typing import TYPE_CHECKING, Any, override
 import probatio
 import slugify as unicode_slug
 
-from homeassistant.const import (
-    ATTR_DOMAIN,
-    ATTR_SERVICE,
-    EVENT_HOMEASSISTANT_CLOSE,
-    EVENT_SERVICE_REMOVED,
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, EVENT_SERVICE_REMOVED
+from homeassistant.core import (
+    Context,
+    Event,
+    EventServiceEventData,
+    HomeAssistant,
+    callback,
 )
-from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -940,14 +941,10 @@ def _get_cached_action_parameters(
         parameters_cache = hass.data[ACTION_PARAMETERS_CACHE] = {}
 
         @callback
-        def clear_cache(event: Event) -> None:
+        def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
-            if (
-                event.data[ATTR_DOMAIN] in parameters_cache
-                and event.data[ATTR_SERVICE]
-                in parameters_cache[event.data[ATTR_DOMAIN]]
-            ):
-                parameters_cache[event.data[ATTR_DOMAIN]].pop(event.data[ATTR_SERVICE])
+            if actions := parameters_cache.get(event.data["domain"]):
+                actions.pop(event.data["service"], None)
 
         cancel = hass.bus.async_listen(EVENT_SERVICE_REMOVED, clear_cache)
 
