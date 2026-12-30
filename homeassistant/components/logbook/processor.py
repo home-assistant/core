@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime as dt
 import logging
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from lru import LRU
 from sqlalchemy.engine import Result
@@ -32,7 +32,7 @@ from homeassistant.const import (
     EVENT_LOGBOOK_ENTRY,
     EntityStateAttribute,
 )
-from homeassistant.core import EventCallServiceData, HomeAssistant, split_entity_id
+from homeassistant.core import HomeAssistant, split_entity_id
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import session_scope
 from homeassistant.util import dt as dt_util
@@ -357,8 +357,6 @@ def _humanify(  # noqa: C901
             if not action_calls:
                 continue
             event_data = event_cache_get(row).data
-            if TYPE_CHECKING:
-                event_data = cast(EventCallServiceData, event_data)
             data = {
                 LOGBOOK_ENTRY_DOMAIN: event_data.get("domain"),
                 LOGBOOK_ENTRY_SERVICE: event_data.get("service"),
@@ -517,8 +515,6 @@ class ContextAugmenter:
         if event_type == EVENT_CALL_SERVICE:
             event = self.event_cache.get(context_row)
             event_data = event.data
-            if TYPE_CHECKING:
-                event_data = cast(EventCallServiceData, event_data)
             data[CONTEXT_DOMAIN] = event_data.get("domain")
             data[CONTEXT_SERVICE] = event_data.get("service")
             data[CONTEXT_EVENT_TYPE] = event_type
