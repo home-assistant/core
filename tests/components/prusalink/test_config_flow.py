@@ -1,7 +1,8 @@
 """Test the PrusaLink config flow."""
 
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
+from pyprusalink import PrusaLink
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -269,11 +270,18 @@ async def test_reauth(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -
     assert len(flows) == 1
     assert flows[0]["step_id"] == "reauth_confirm"
 
-    result = await hass.config_entries.flow.async_configure(
-        flows[0]["flow_id"],
-        {CONF_USERNAME: "new-user", CONF_PASSWORD: "new-password"},
+    with patch(
+        "homeassistant.components.prusalink.config_flow.PrusaLink", wraps=PrusaLink
+    ) as mock_client:
+        result = await hass.config_entries.flow.async_configure(
+            flows[0]["flow_id"],
+            {CONF_USERNAME: "new-user", CONF_PASSWORD: "new-password"},
+        )
+        await hass.async_block_till_done()
+
+    mock_client.assert_called_once_with(
+        ANY, "http://example.com", "new-user", "new-password"
     )
-    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
