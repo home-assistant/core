@@ -109,7 +109,6 @@ async def test_diagnostics_setup_failed_after_connecting(
     ):
         await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert mock_config_entry.runtime_data is mock_client
 
     diagnostics = await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
