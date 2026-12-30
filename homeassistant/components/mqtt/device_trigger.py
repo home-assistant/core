@@ -176,6 +176,18 @@ class Trigger:
 
         return async_remove
 
+    def validate_topic(self, topic: str) -> None:
+        """Validate a new topic as it is rendered for the attached triggers."""
+        if topic == self.topic:
+            return
+        topic_template = Template(topic, self.hass)
+        for instance in self.trigger_instances:
+            valid_subscribe_topic(
+                topic_template.async_render(
+                    instance.trigger_info["variables"], limited=True, parse_result=False
+                )
+            )
+
     async def update_trigger(self, config: ConfigType) -> None:
         """Update MQTT device trigger."""
         self.type = config[CONF_TYPE]
@@ -261,6 +273,7 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
         else:
             # The trigger can exist from an automation or an earlier discovery
             trigger = self._mqtt_data.device_triggers[self.trigger_id]
+            trigger.validate_topic(self._config[CONF_TOPIC])
             trigger.discovery_data = self.discovery_data
             await trigger.update_trigger(self._config)
         debug_info.add_trigger_discovery_data(
@@ -287,17 +300,8 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
             )
             return
         device_trigger: Trigger = mqtt_data.device_triggers[self.trigger_id]
-        if config[CONF_TOPIC] != device_trigger.topic:
-            # Check the rendered topic first, so an invalid update changes nothing
-            topic_template = Template(config[CONF_TOPIC], self.hass)
-            for instance in device_trigger.trigger_instances:
-                valid_subscribe_topic(
-                    topic_template.async_render(
-                        instance.trigger_info["variables"],
-                        limited=True,
-                        parse_result=False,
-                    )
-                )
+        # Validate first, so an invalid update changes nothing
+        device_trigger.validate_topic(config[CONF_TOPIC])
         # Update the device first, so a failing update does not change the trigger
         update_device(self.hass, self._config_entry, config)
         # The debug info shares the discovery data that holds the current payload,

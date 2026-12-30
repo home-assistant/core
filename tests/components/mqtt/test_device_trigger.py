@@ -1051,6 +1051,57 @@ async def test_invalid_topic_template_update_keeps_trigger(
     assert len(service_calls) == 2
 
 
+async def test_late_discovery_after_invalid_topic_template(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    service_calls: list[ServiceCall],
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test a rejected late discovery does not block a later valid discovery."""
+    await mqtt_mock_entry()
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=hass.config_entries.async_entries("mqtt")[0].entry_id,
+        identifiers={("mqtt", "0AFFD2")},
+    )
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {
+                    "platform": "device",
+                    "domain": DOMAIN,
+                    "device_id": device_entry.id,
+                    "type": "button_short_press",
+                    "subtype": "button_1",
+                },
+                "action": {"service": "test.automation"},
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    config: dict[str, Any] = {
+        "automation_type": "trigger",
+        "device": {"identifiers": ["0AFFD2"]},
+        "topic": "{{ '$share/group/button1' }}",
+        "type": "button_short_press",
+        "subtype": "button_1",
+    }
+    discovery_topic = "homeassistant/device_automation/bla1/config"
+    async_fire_mqtt_message(hass, discovery_topic, json.dumps(config))
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(
+        hass,
+        discovery_topic,
+        json.dumps({**config, "topic": "foobar/triggers/button1"}),
+    )
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "foobar/triggers/button1", "")
+    await hass.async_block_till_done()
+    assert len(service_calls) == 1
+
+
 async def test_no_resubscribe_same_topic(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
