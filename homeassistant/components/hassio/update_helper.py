@@ -63,7 +63,8 @@ async def _async_supervisor_busy(hass: HomeAssistant) -> bool:
     """Return if Supervisor updates itself or restarts."""
     client = get_supervisor_client(hass)
     try:
-        state = (await client.info()).state
+        if (await client.info()).state == SupervisorState.STARTUP:
+            return True
         jobs = (await client.jobs.info()).jobs
     except SupervisorConnectionError, SupervisorBadRequestError:
         # Supervisor answers every request with a bad request while it stops
@@ -71,9 +72,7 @@ async def _async_supervisor_busy(hass: HomeAssistant) -> bool:
     except SupervisorError:
         # The update request reports what is wrong
         return False
-    return state == SupervisorState.STARTUP or any(
-        job.name == "supervisor_update" and job.done is False for job in jobs
-    )
+    return any(job.name == "supervisor_update" and job.done is False for job in jobs)
 
 
 @callback

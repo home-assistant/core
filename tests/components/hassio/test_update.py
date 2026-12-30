@@ -1897,6 +1897,7 @@ async def test_update_core_queued_while_supervisor_restarts(
     hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
     supervisor_root_info: AsyncMock,
+    jobs_info: AsyncMock,
     root_info: RootInfo | SupervisorError,
 ) -> None:
     """Test a core update is queued when a restarting Supervisor still responds."""
@@ -1904,10 +1905,13 @@ async def test_update_core_queued_while_supervisor_restarts(
     await _setup_hassio(hass)
 
     supervisor_root_info.side_effect = [root_info]
+    # The state is enough to queue the update, also when the jobs are unknown
+    jobs_info.side_effect = SupervisorError
     await _install_core_update(hass)
     supervisor_client.homeassistant.update.assert_not_called()
 
     supervisor_root_info.side_effect = None
+    jobs_info.side_effect = None
     await _supervisor_started(hass, hass_supervisor_ws_client)
     supervisor_client.homeassistant.update.assert_called_once_with(
         HomeAssistantUpdateOptions(version=None, backup=False)
