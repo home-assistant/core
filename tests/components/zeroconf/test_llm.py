@@ -30,6 +30,12 @@ LAMP = {
     "port": None,
     "ip_addresses": [],
 }
+INSTANCE = {
+    "name": "Home._home-assistant._tcp.local.",
+    "type": "_home-assistant._tcp.local.",
+    "port": 8123,
+    "ip_addresses": ["192.168.1.40"],
+}
 PRINTER = {
     "name": "printer._otherservice._tcp.local.",
     "type": "_otherservice._tcp.local.",
@@ -83,6 +89,11 @@ async def services(hass: HomeAssistant, socket_enabled: None) -> None:
                 631,
                 "printer.local.",
                 "192.168.1.30",
+            ),
+            # No integration matches this type, but Home Assistant looks for it
+            _pointer("_home-assistant._tcp.local.", "Home._home-assistant._tcp.local."),
+            *_service(
+                "Home._home-assistant._tcp.local.", 8123, "home.local.", "192.168.1.40"
             ),
             # Home Assistant does not look for this type
             _pointer("_unused._tcp.local.", "thing._unused._tcp.local."),
@@ -146,7 +157,10 @@ async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> 
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        pytest.param({}, [BRIDGE, LAMP, PRINTER], id="all"),
+        pytest.param({}, [BRIDGE, INSTANCE, LAMP, PRINTER], id="all"),
+        pytest.param(
+            {"type": "_home-assistant._tcp.local."}, [INSTANCE], id="other_instances"
+        ),
         pytest.param({"type": "_otherservice._tcp.local."}, [PRINTER], id="one_type"),
     ],
 )
@@ -180,9 +194,11 @@ async def test_list_services_unknown_type(
 @pytest.mark.parametrize(
     ("offset", "names", "next_offset"),
     [
-        pytest.param(0, [BRIDGE["name"], LAMP["name"]], {"next_offset": 2}, id="first"),
-        pytest.param(2, [PRINTER["name"]], {}, id="last"),
-        pytest.param(3, [], {}, id="past_the_end"),
+        pytest.param(
+            0, [BRIDGE["name"], INSTANCE["name"]], {"next_offset": 2}, id="first"
+        ),
+        pytest.param(2, [LAMP["name"], PRINTER["name"]], {}, id="last"),
+        pytest.param(4, [], {}, id="past_the_end"),
     ],
 )
 async def test_list_services_paging(
@@ -199,4 +215,4 @@ async def test_list_services_paging(
         )
 
     assert [service["name"] for service in result.pop("services")] == names
-    assert result == {"total": 3, **next_offset}
+    assert result == {"total": 4, **next_offset}

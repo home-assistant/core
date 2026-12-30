@@ -19,7 +19,8 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from .const import DATA_DISCOVERY, DATA_INSTANCE, DOMAIN
+from .const import DATA_DISCOVERY, DATA_INSTANCE, DOMAIN, ZEROCONF_TYPE
+from .discovery import HOMEKIT_TYPES
 
 _MAX_SERVICES = 50
 
@@ -37,8 +38,9 @@ class ListServicesTool(Tool):
         "discovered with Zeroconf (mDNS), such as HomeKit accessories, "
         "Matter devices, ESPHome devices, printers and media players. This "
         "includes devices that no integration uses. Home Assistant only "
-        "looks for the service types that an integration can use, so other "
-        "types are not listed. Use this to check whether Home Assistant "
+        "looks for the service types that an integration can use, plus "
+        "HomeKit and other Home Assistant instances, so other types are not "
+        "listed. Use this to check whether Home Assistant "
         "sees a device on the network and on which IP address. 'name' is "
         "the full name of the service and 'type' its service type, for "
         "example '_hap._tcp.local.'. 'port' is null and 'ip_addresses' is "
@@ -73,7 +75,16 @@ class ListServicesTool(Tool):
         args = self.parameters(tool_input.tool_args)
         offset: int = args["offset"]
         zeroconf = hass.data[DATA_INSTANCE].zeroconf
-        types = list(hass.data[DATA_DISCOVERY].zeroconf_types)
+        # The types of the browser: the ones integrations match, plus these
+        types = list(
+            dict.fromkeys(
+                (
+                    *hass.data[DATA_DISCOVERY].zeroconf_types,
+                    ZEROCONF_TYPE,
+                    *HOMEKIT_TYPES,
+                )
+            )
+        )
         if (service_type := args.get("type")) is not None:
             if service_type not in types:
                 raise HomeAssistantError(
