@@ -3451,3 +3451,121 @@ async def test_cooling_only_setpoint_limits(
     state = hass.states.get(ROOM_AC_ENTITY_ID)
     assert state
     assert state.attributes["min_temp"] == 0.0
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_renamed_preset_does_not_take_removed_plain_name(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Renaming a preset after the plain-name owner is removed keeps it suffixed."""
+    night = _preset(b"\x10", 3, "Night")
+    await _set_presets(
+        hass, matter_client, matter_node, [night, _preset(b"\x11", 3, "Nap")]
+    )
+    await _set_presets(hass, matter_client, matter_node, [_preset(b"\x11", 3, "Nap")])
+    await _set_presets(hass, matter_client, matter_node, [_preset(b"\x11", 3, "Rest")])
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == ["sleep (Rest)", PRESET_NONE]
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_last_preset_removed_elsewhere_during_read_stays_removed(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """An empty list confirmed by the read is not replaced by the old presets."""
+    await _set_presets(hass, matter_client, matter_node, [_preset(b"\x10", 3, "Night")])
+    _mock_preset_write(matter_client, [])
+    report = matter_client.read.return_value
+
+    async def read_with_empty_report(*args: Any, **kwargs: Any) -> InteractionReport:
+        await _set_presets(hass, matter_client, matter_node, [])
+        return report
+
+    matter_client.read.side_effect = read_with_empty_report
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_PRESET,
+            {
+                TargetKey.ENTITY_ID: EVE_THERMO_ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: "sleep",
+                MatterServiceArgument.HEATING_SETPOINT: 20.0,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "preset_not_found_on_device"
+    matter_client.write_atomic_attribute.assert_not_called()
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == [PRESET_NONE]
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize(
+    ("service_name", "service_data", "reported_handles", "expected_modes"),
+    [
+        pytest.param(
+            MatterService.SET_THERMOSTAT_PRESET,
+            {MatterServiceArgument.HEATING_SETPOINT: 20.0},
+            [b"\x10", b"\x20", b"\x30"],
+            ["sleep", "Eco", "wake", PRESET_NONE],
+            id="edit",
+        ),
+        pytest.param(
+            MatterService.CLEAR_THERMOSTAT_PRESET,
+            {},
+            [b"\x20", b"\x30"],
+            ["Eco", "wake", PRESET_NONE],
+            id="remove",
+        ),
+    ],
+)
+async def test_newer_presets_report_during_write_is_kept(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service_name: str,
+    service_data: dict[str, Any],
+    reported_handles: list[bytes],
+    expected_modes: list[str],
+) -> None:
+    """A preset added elsewhere before the write response arrives stays listed."""
+    night = _preset(b"\x10", 3, "Night")
+    eco = _preset(b"\x20", 254, "Eco")
+    wake = _preset(b"\x30", 4, "Wake")
+    await _set_presets(hass, matter_client, matter_node, [night, eco])
+    _mock_preset_write(matter_client, [night, eco])
+
+    async def write_with_newer_report(*args: Any, **kwargs: Any) -> Any:
+        await _set_presets(
+            hass,
+            matter_client,
+            matter_node,
+            [p for p in (night, eco, wake) if p.presetHandle in reported_handles],
+        )
+        return [{"Status": 0}]
+
+    matter_client.write_atomic_attribute.side_effect = write_with_newer_report
+
+    await hass.services.async_call(
+        DOMAIN,
+        service_name,
+        {
+            TargetKey.ENTITY_ID: EVE_THERMO_ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: "sleep",
+            **service_data,
+        },
+        blocking=True,
+    )
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == expected_modes
