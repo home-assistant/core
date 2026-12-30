@@ -313,13 +313,21 @@ async def test_trigger_variables(
     assert "Error rendering trigger variables" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (HomeAssistantError("action failed"), "Error executing actions"),
+        (ValueError("action failed"), "Unexpected error executing actions"),
+    ],
+)
 async def test_no_update_when_actions_fail(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    message: str,
 ) -> None:
     """Test a failing action is logged and does not update the entities."""
-    hass.services.async_register(
-        "test", "fail", Mock(side_effect=HomeAssistantError("action failed"))
-    )
+    hass.services.async_register("test", "fail", Mock(side_effect=error))
     with assert_setup_component(1, DOMAIN):
         assert await async_setup_component(
             hass,
@@ -337,7 +345,7 @@ async def test_no_update_when_actions_fail(
     hass.bus.async_fire("my_event")
     await hass.async_block_till_done()
 
-    assert "Error executing actions for sensor.test: action failed" in caplog.text
+    assert f"{message} for sensor.test: action failed" in caplog.text
     assert "Task exception was never retrieved" not in caplog.text
     state = hass.states.get("sensor.test")
     assert state

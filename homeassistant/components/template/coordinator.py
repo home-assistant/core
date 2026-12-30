@@ -179,7 +179,9 @@ class TriggerUpdateCoordinator(DataUpdateCoordinator[TriggerData]):
         variables.update(section.async_simple_render(variables))
         return variables
 
-    def _log_error(self, message: str, err: Exception) -> None:
+    def _log_error(
+        self, message: str, err: Exception, *, exc_info: bool = False
+    ) -> None:
         """Log an error with the entities it affects."""
         entities = sorted(entity.entity_id for entity in self.entities) or [
             entity_config_identifier(platform_domain, entity_config)
@@ -187,9 +189,8 @@ class TriggerUpdateCoordinator(DataUpdateCoordinator[TriggerData]):
             for entity_config in self.config.get(platform_domain, [])
         ]
         if entities:
-            self.logger.error("%s for %s: %s", message, ", ".join(entities), err)
-        else:
-            self.logger.error("%s: %s", message, err)
+            message = f"{message} for {', '.join(entities)}"
+        self.logger.error("%s: %s", message, err, exc_info=exc_info)
 
     @callback
     def _async_render_variables_and_conditions(
@@ -223,6 +224,9 @@ class TriggerUpdateCoordinator(DataUpdateCoordinator[TriggerData]):
             script_result = await self._script.async_run(run_variables, script_context)
         except (probatio.Invalid, HomeAssistantError) as err:
             self._log_error("Error executing actions", err)
+            return
+        except Exception as err:  # noqa: BLE001
+            self._log_error("Unexpected error executing actions", err, exc_info=True)
             return
         if script_result:
             self._execute_update(script_result.variables, context)
