@@ -220,8 +220,12 @@ async def test_get_resource_usage(
         ),
         # A stopped app has no statistics
         installed_apps.return_value[1],
+        # An app that starts already uses resources
         replace(
-            installed_apps.return_value[0], name="File editor", slug="core_configurator"
+            installed_apps.return_value[0],
+            name="File editor",
+            slug="core_configurator",
+            state=AddonState.STARTUP,
         ),
     ]
     tool = SupervisorGetResourceUsageTool()

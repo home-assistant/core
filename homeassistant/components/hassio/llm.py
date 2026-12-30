@@ -174,7 +174,11 @@ class SupervisorGetResourceUsageTool(Tool):
             raise HomeAssistantError("Could not read the resource usage") from err
 
         started_apps = sorted(
-            (app for app in apps if app.state is AddonState.STARTED),
+            (
+                app
+                for app in apps
+                if app.state in {AddonState.STARTED, AddonState.STARTUP}
+            ),
             key=lambda app: (app.name.casefold(), app.slug),
         )
         apps_stats = await asyncio.gather(
