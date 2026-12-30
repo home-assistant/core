@@ -302,13 +302,13 @@ class GetDeviceTool(Tool):
 
 @callback
 def async_register_llm_api(hass: HomeAssistant) -> None:
-    """Register the Zigbee Home Automation LLM API."""
+    """Register the Zigbee LLM API."""
     async_register_api(
         hass,
         StaticAPI(
             hass=hass,
             id=DOMAIN,
-            name="Zigbee Home Automation",
+            name="Zigbee",
             requires_admin=True,
             api_prompt=API_PROMPT,
             tools=[GetNetworkTool(), ListDevicesTool(), GetDeviceTool()],
