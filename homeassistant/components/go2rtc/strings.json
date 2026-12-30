@@ -2,6 +2,12 @@
   "exceptions": {
     "cannot_connect": {
       "message": "Could not connect to go2rtc instance on {url}"
+    },
+    "reoffer_not_connected": {
+      "message": "The connection to the go2rtc server for this WebRTC session is closed"
+    },
+    "reoffer_unknown_session": {
+      "message": "The WebRTC session does not exist"
     }
   },
   "issues": {

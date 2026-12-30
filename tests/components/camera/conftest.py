@@ -210,6 +210,23 @@ async def mock_test_webrtc_cameras(hass: HomeAssistant) -> None:
             """Handle a WebRTC candidate."""
             # Do nothing
 
+    class AsyncReofferCamera(AsyncCamera):
+        """Mock Camera with native async WebRTC and re-offer support."""
+
+        _attr_name = "Async Reoffer"
+
+        async def async_handle_async_webrtc_offer(
+            self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
+        ) -> None:
+            """Handle a WebRTC offer."""
+            send_message(WebRTCAnswer(WEBRTC_ANSWER))
+
+        async def async_handle_webrtc_reoffer(
+            self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
+        ) -> None:
+            """Handle a WebRTC re-offer."""
+            send_message(WebRTCAnswer("native_answer"))
+
     domain = "test"
 
     entry = MockConfigEntry(domain=domain)
@@ -242,7 +259,7 @@ async def mock_test_webrtc_cameras(hass: HomeAssistant) -> None:
     setup_test_component_platform(
         hass,
         camera.DOMAIN,
-        [AsyncNoCandidateCamera(), AsyncCamera()],
+        [AsyncNoCandidateCamera(), AsyncCamera(), AsyncReofferCamera()],
         from_config_entry=True,
     )
     mock_platform(hass, f"{domain}.config_flow", Mock())
