@@ -17,7 +17,13 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_CLOSE,
     EVENT_SERVICE_REMOVED,
 )
-from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.core import (
+    Context,
+    Event,
+    EventServiceEventData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -55,6 +61,11 @@ TOOL_INTEGRATION_BREAKS_IN_HA_VERSION = "2027.10"
 DATE_TIME_PROMPT = (
     'Current time is {{ now().strftime("%H:%M:%S") }}. '
     'Today\'s date is {{ now().strftime("%Y-%m-%d") }}.\n'
+)
+
+# Has no date, so that LLM providers can cache the prompt.
+GET_DATE_TIME_PROMPT = (
+    "Before you use a date or time, call the `{tool_name}` tool to get the current one."
 )
 
 DEFAULT_INSTRUCTIONS_PROMPT = """You are a voice assistant for Home Assistant.
@@ -935,7 +946,7 @@ def _get_cached_action_parameters(
         parameters_cache = hass.data[ACTION_PARAMETERS_CACHE] = {}
 
         @callback
-        def clear_cache(event: Event) -> None:
+        def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
             if (
                 event.data[ATTR_DOMAIN] in parameters_cache
