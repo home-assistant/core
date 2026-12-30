@@ -10,6 +10,7 @@ from homeassistant.components.insteon.const import CONF_DEV_PATH, DOMAIN, Insteo
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 
 from .const import MOCK_USER_INPUT_PLM
 from .mock_devices import MockDevices
@@ -41,6 +42,40 @@ async def test_setup_entry(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
         assert insteon.devices.async_save.call_count == 1
         assert mock_close.called
+
+
+async def test_device_model(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test each Insteon device shows its product name and model number."""
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_INPUT_PLM)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch.object(insteon, "async_connect", new=mock_successful_connection),
+        patch.object(insteon, "async_close"),
+        patch.object(insteon, "devices", new=MockDevices()),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        ha_devices = {
+            identifier: device
+            for device in dr.async_entries_for_config_entry(
+                device_registry, config_entry.entry_id
+            )
+            for domain, identifier in device.identifiers
+            if domain == DOMAIN
+        }
+        # The modem is registered directly, the switch through its entities
+        assert {"AA.AA.AA", "11.11.11"} <= ha_devices.keys()
+        for address, ha_device in ha_devices.items():
+            device = insteon.devices[address]
+            assert ha_device.model == device.description
+            assert ha_device.model_id == (device.model or None)
+
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
 
 
 async def test_setup_entry_failed_connection(

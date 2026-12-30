@@ -107,10 +107,8 @@ class InsteonEntity(Entity):
         return DeviceInfo(
             identifiers={(DOMAIN, str(self._insteon_device.address))},
             manufacturer="SmartLabs, Inc",
-            model=(
-                f"{self._insteon_device.model} ({self._insteon_device.cat!r},"
-                f" 0x{self._insteon_device.subcat:02x})"
-            ),
+            model=self._insteon_device.description,
+            model_id=self._insteon_device.model or None,
             name=f"{self._insteon_device.description} {self._insteon_device.address}",
             sw_version=(
                 f"{self._insteon_device.firmware:02x} Engine Version:"
