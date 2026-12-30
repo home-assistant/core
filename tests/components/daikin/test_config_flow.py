@@ -237,6 +237,45 @@ async def test_api_password_abort(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    ("user_input", "key", "password"),
+    [
+        ({CONF_API_KEY: "secret"}, "secret", None),
+        ({CONF_PASSWORD: "secret"}, None, "secret"),
+    ],
+)
+async def test_user_with_credentials(
+    hass: HomeAssistant,
+    mock_daikin: MagicMock,
+    user_input: dict[str, str],
+    key: str | None,
+    password: str | None,
+) -> None:
+    """Test user config with an API key (BRP072C) or a password (SKYFi)."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_HOST: HOST, **user_input},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    # A uuid is generated only together with an API key
+    uuid = mock_daikin.call_args.kwargs["uuid"]
+    assert bool(uuid) is bool(key)
+    assert mock_daikin.call_args.kwargs["key"] == key
+    assert mock_daikin.call_args.kwargs["password"] == password
+    assert result["data"] == {
+        CONF_HOST: HOST,
+        KEY_MAC: MAC,
+        CONF_API_KEY: key,
+        CONF_UUID: uuid,
+        CONF_PASSWORD: password,
+    }
+    assert result["result"].unique_id == MAC
+
+
 def _entry_with_credentials(
     hass: HomeAssistant,
     credentials: dict[str, str],
@@ -448,6 +487,18 @@ async def test_reauth_empty_credential(
     assert len(mock_daikin.mock_calls) == 0
     assert entry.data == data
     assert len(mock_setup_entry.mock_calls) == 0
+
+    adapter = DaikinBRP072C if field == CONF_API_KEY else DaikinSkyFi
+    mock_daikin.side_effect = _adapter(adapter)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={field: "new"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {**data, field: "new"}
+    assert len(mock_setup_entry.mock_calls) == 1
 
 
 @pytest.mark.parametrize("stored_uuid", [None, ""])
