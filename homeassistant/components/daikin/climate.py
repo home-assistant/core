@@ -241,7 +241,14 @@ class DaikinClimate(DaikinEntity, ClimateEntity):
     @property
     @override
     def target_temperature_step(self) -> float:
-        """Return the target temperature step reported by pydaikin."""
+        """Return the target temperature step reported by pydaikin.
+
+        The step is not converted to the configured unit. Half a degree
+        Fahrenheit is less than the half degree Celsius a setpoint is rounded
+        to, so Fahrenheit keeps whole degrees.
+        """
+        if self.hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+            return 1.0
         return self.device.target_temperature_step
 
     @property
