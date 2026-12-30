@@ -733,10 +733,14 @@ _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNO
 _TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
 _TEXT_SEPARATOR_VALUE = re.compile(
     r"[\"']?\s*+[:=]\s*+"
-    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|[\"']?[^\s\"',;&}?=]++)"
+    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
+    # The end of a list is optional, so a list that is cut off is masked too
+    r"|\[[^\]]*+\]?+|[\"']?[^\s\"',;&}?=]++)"
 )
 _TEXT_SECRET_KEY = re.compile(
-    r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE
+    r"token|passphrase|password|passwd|pwd|psk|secret|pin[_-]?code"
+    r"|(?:api|network|private)[_-]?key",
+    re.IGNORECASE,
 )
 
 

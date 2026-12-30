@@ -2171,3 +2171,48 @@ async def test_parse_datetime_as_utc(
 async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) -> None:
     """Test an invalid tool argument is not parsed."""
     assert llm.parse_datetime_as_utc(value) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("wifi_psk=s3cr3t", "wifi_psk=***", id="psk"),
+        pytest.param("pwd: s3cr3t, a: 1", "pwd: ***, a: 1", id="pwd"),
+        pytest.param(
+            '{"passphrase": "my s3cr3t", "a": 1}',
+            '{"passphrase": "***", "a": 1}',
+            id="passphrase",
+        ),
+        pytest.param("private_key='s3cr3t'", "private_key='***'", id="private_key"),
+        pytest.param('{"privateKey": "s3"}', '{"privateKey": "***"}', id="camel_case"),
+        pytest.param("network-key=0x01", "network-key=***", id="network_key"),
+        pytest.param("pin_code=1234", "pin_code=***", id="pin_code"),
+        pytest.param(
+            '{"network_key": [1, 3, 5], "channel": 11}',
+            '{"network_key": ***, "channel": 11}',
+            id="list",
+        ),
+        pytest.param(
+            "tokens=['abc', 'def'] loaded", "tokens=*** loaded", id="list_of_strings"
+        ),
+        pytest.param('{"network_key": [1, 3', '{"network_key": ***', id="cut_off_list"),
+    ],
+)
+def test_mask_secrets_in_text(text: str, expected: str) -> None:
+    """Test the values of keys that name a secret are masked."""
+    assert llm.mask_secrets_in_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("ping: 12, mapping: [1, 2]", id="pin"),
+        pytest.param("gpio_pin=4", id="gpio_pin"),
+        pytest.param("error_code=404", id="code"),
+        pytest.param('{"key": "temperature", "keys": [1, 2]}', id="key"),
+        pytest.param("passed=3 bypass=on", id="pass"),
+    ],
+)
+def test_mask_secrets_in_text_keeps_other_keys(text: str) -> None:
+    """Test the values of keys that only look like a secret are kept."""
+    assert llm.mask_secrets_in_text(text) == text
