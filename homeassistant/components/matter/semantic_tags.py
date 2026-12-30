@@ -201,7 +201,7 @@ def _phase_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
     """Return the name from a single Electrical Measurement AC or AC phase tag."""
     tags = [
         tag.tag
-        for tag in _standard_tags(endpoint)
+        for tag in standard_tags(endpoint)
         if tag.namespaceID == NAMESPACE_ELECTRICAL_MEASUREMENT
         and (tag.tag == TAG_AC or tag.tag in AC_PHASE_NUMBERS)
     ]
