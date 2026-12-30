@@ -6,7 +6,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.mill.const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryDisabler
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -150,54 +150,13 @@ async def test_cloud_already_configured(
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.parametrize(
-    (
-        "user_ip_address",
-        "entry_ip_address",
-        "entry_unique_id",
-        "entry_minor_version",
-        "connect_calls",
-    ),
-    [
-        pytest.param(
-            LOCAL_IP_ADDRESS, "192.0.2.10", LOCAL_MAC_ADDRESS, 2, 1, id="same_mac"
-        ),
-        pytest.param(
-            LOCAL_IP_ADDRESS,
-            LOCAL_IP_ADDRESS,
-            LOCAL_IP_ADDRESS,
-            1,
-            0,
-            id="unmigrated_same_ip",
-        ),
-        pytest.param(
-            f"http://{LOCAL_IP_ADDRESS}/",
-            LOCAL_IP_ADDRESS,
-            LOCAL_IP_ADDRESS,
-            1,
-            0,
-            id="unmigrated_same_ip_as_url",
-        ),
-    ],
-)
 async def test_local_already_configured(
     hass: HomeAssistant,
     mock_mill_local_client: MagicMock,
-    user_ip_address: str,
-    entry_ip_address: str,
-    entry_unique_id: str,
-    entry_minor_version: int,
-    connect_calls: int,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a local heater can only be added once."""
-    # A disabled entry does not migrate, so it can keep the IP address as unique ID.
-    MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=entry_unique_id,
-        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: entry_ip_address},
-        minor_version=entry_minor_version,
-        disabled_by=ConfigEntryDisabler.USER,
-    ).add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -206,12 +165,12 @@ async def test_local_already_configured(
         result["flow_id"], {CONNECTION_TYPE: LOCAL}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_IP_ADDRESS: user_ip_address}
+        result["flow_id"], {CONF_IP_ADDRESS: "192.0.2.10"}
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert mock_mill_local_client.connect.call_count == connect_calls
+    mock_mill_local_client.connect.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("mock_mill_local_client")
