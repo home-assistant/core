@@ -31,7 +31,12 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import script
-from homeassistant.components.script import DOMAIN, EVENT_SCRIPT_STARTED
+from homeassistant.components.script import (
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
+    DOMAIN,
+    EVENT_SCRIPT_STARTED,
+)
 from homeassistant.components.script.const import (
     ScriptEntityStateAttribute,
     ScriptService,
@@ -39,14 +44,7 @@ from homeassistant.components.script.const import (
 from homeassistant.components.script.entity import ScriptEntity
 from homeassistant.config import async_hass_config_yaml
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_NAME,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import (
     Context,
     CoreState,

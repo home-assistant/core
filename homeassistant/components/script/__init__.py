@@ -16,6 +16,8 @@ from homeassistant.helpers.typing import ConfigType
 from .config import ScriptConfig, async_get_config_editor
 from .const import (
     _DEPRECATED_ATTR_LAST_TRIGGERED as _DEPRECATED_ATTR_LAST_TRIGGERED,
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
     DOMAIN,
     EVENT_SCRIPT_STARTED,
     LOGGER,
@@ -29,7 +31,9 @@ from .services import async_setup_services
 from .util import async_process_config
 
 __all__ = [
+    "ATTR_ENTITY_ID",
     "ATTR_LAST_TRIGGERED",
+    "ATTR_NAME",
     "CONF_MODE",
     "DOMAIN",
     "EVENT_SCRIPT_STARTED",

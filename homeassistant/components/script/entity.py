@@ -11,8 +11,6 @@ from propcache.api import cached_property
 from homeassistant.components.blueprint import CONF_USE_BLUEPRINT
 from homeassistant.components.trace import ATTR_ITEM_ID, ATTR_RUN_ID
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_NAME,
     CONF_ALIAS,
     CONF_DESCRIPTION,
     CONF_ICON,
@@ -51,6 +49,8 @@ from homeassistant.util.dt import parse_datetime
 
 from .config import ValidationStatus
 from .const import (
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
     CONF_FIELDS,
     CONF_TRACE,
     DOMAIN,
