@@ -539,11 +539,17 @@ class UtilityMeterSensor(RestoreSensor):
 
         self.async_write_ha_state()
 
+    @callback
+    def _async_cancel_reset(self) -> None:
+        """Cancel the pending reset of the utility meter."""
+        if self._unsub_reset:
+            self._unsub_reset()
+            self._unsub_reset = None
+
     async def _program_reset(self):
         """Program the reset of the utility meter."""
         if self.scheduler:
-            if self._unsub_reset:
-                self._unsub_reset()
+            self._async_cancel_reset()
             self._next_reset = next(self.scheduler)
 
             _LOGGER.debug("Next reset of %s is %s", self.entity_id, self._next_reset)
@@ -597,6 +603,7 @@ class UtilityMeterSensor(RestoreSensor):
                 self.hass, SIGNAL_RESET_METER, self.async_reset_meter
             )
         )
+        self.async_on_remove(self._async_cancel_reset)
 
         if (last_sensor_data := await self.async_get_last_sensor_data()) is not None:
             self._attr_native_value = last_sensor_data.native_value
@@ -670,9 +677,6 @@ class UtilityMeterSensor(RestoreSensor):
         if self._collecting:
             self._collecting()
         self._collecting = None
-        if self._unsub_reset:
-            self._unsub_reset()
-            self._unsub_reset = None
 
     @property
     @override

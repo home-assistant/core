@@ -2190,6 +2190,43 @@ async def test_reset_timer_cleanup(
     assert [unsub() is not None for unsub in callbacks] == [False, False, False, True]
 
 
+async def test_reset_timer_cancelled_when_add_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that the reset timer is cancelled when the meter fails to be added."""
+    hass.set_state(CoreState.not_running)
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("sensor.energy_bill", "1"),
+                {
+                    "native_value": {
+                        "__type": "<class 'decimal.Decimal'>",
+                        "decimal_str": "NaN",
+                    },
+                    "native_unit_of_measurement": "kWh",
+                    "last_reset": "2024-01-01T11:00:00+00:00",
+                    "last_period": "0",
+                    "last_valid_state": None,
+                    "status": "paused",
+                },
+            )
+        ],
+    )
+    freezer.move_to("2024-01-01 12:00:00")
+    assert await async_setup_component(hass, DOMAIN, gen_config(HOURLY))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.energy_bill") is None
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert "Attribute hass is None" not in caplog.text
+
+
 async def test_time_zone_change_replaces_reset(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
