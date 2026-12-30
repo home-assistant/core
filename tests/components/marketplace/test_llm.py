@@ -14,6 +14,7 @@ from homeassistant.components.marketplace.const import (
     DOMAIN,
     SIGNAL_REPOSITORY_INSTALLED,
 )
+from homeassistant.components.marketplace.enums import RepositoryCategory
 from homeassistant.components.marketplace.exceptions import MarketplaceError
 from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.components.marketplace.utils.storage import async_save_to_storage
@@ -37,6 +38,10 @@ LIST_RELEASES_TOOL = "marketplace__list_releases"
 LIST_REMOVED_REPOSITORIES_TOOL = "marketplace__list_removed_repositories"
 INSTALL_REPOSITORY_TOOL = "marketplace__install_repository"
 UNINSTALL_REPOSITORY_TOOL = "marketplace__uninstall_repository"
+ADD_CUSTOM_REPOSITORY_TOOL = "marketplace__add_custom_repository"
+REMOVE_CUSTOM_REPOSITORY_TOOL = "marketplace__remove_custom_repository"
+
+REPOSITORY_CUSTOM = "hacs-test-org/integration-basic-custom"
 
 REPOSITORY_TEMPLATE = "hacs-test-org/template-basic"
 REPOSITORY_THEME = "hacs-test-org/theme-basic"
@@ -102,6 +107,8 @@ async def test_tool_exposure(
         LIST_REMOVED_REPOSITORIES_TOOL,
         INSTALL_REPOSITORY_TOOL,
         UNINSTALL_REPOSITORY_TOOL,
+        ADD_CUSTOM_REPOSITORY_TOOL,
+        REMOVE_CUSTOM_REPOSITORY_TOOL,
     ]
     assert {
         tool.name: {
@@ -264,6 +271,7 @@ async def test_get_repository_installed(
         LIST_RELEASES_TOOL,
         INSTALL_REPOSITORY_TOOL,
         UNINSTALL_REPOSITORY_TOOL,
+        REMOVE_CUSTOM_REPOSITORY_TOOL,
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -556,3 +564,239 @@ async def test_uninstall_repository_in_use(
         )
 
     assert repository.data.installed is True
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param({"repository": REPOSITORY_CUSTOM}, id="detected_category"),
+        pytest.param(
+            {
+                "repository": f"https://github.com/{REPOSITORY_CUSTOM}",
+                "category": "integration",
+            },
+            id="given_category",
+        ),
+    ],
+)
+async def test_add_custom_repository(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    marketplace: MarketplaceManager,
+    args: dict[str, Any],
+) -> None:
+    """Test adding a custom repository."""
+    result = await _async_call_tool(
+        hass, hass_admin_user.id, ADD_CUSTOM_REPOSITORY_TOOL, args
+    )
+
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_CUSTOM)
+    assert repository is not None
+    assert repository.data.id in marketplace.common.custom_repositories
+    assert result["repository"]["id"] == repository.data.id
+    assert result["repository"]["full_name"] == REPOSITORY_CUSTOM
+    assert result["repository"]["category"] == "integration"
+    assert result["repository"]["custom"] is True
+    assert result["repository"]["installed"] is False
+
+
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        pytest.param(
+            {"repository": "not a link"},
+            "Could not read a GitHub repository from not a link",
+            id="not_a_link",
+        ),
+        pytest.param(
+            {"repository": REPOSITORY_INTEGRATION},
+            "is already in the Marketplace",
+            id="exists",
+        ),
+        pytest.param(
+            {"repository": "home-assistant/core"},
+            "come with Home Assistant",
+            id="core",
+        ),
+        pytest.param(
+            {"repository": "hacs-test-org/integration-invalid"},
+            "has no content the Marketplace can install",
+            id="no_category",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_add_custom_repository_refused(
+    hass: HomeAssistant, hass_admin_user: MockUser, args: dict[str, Any], error: str
+) -> None:
+    """Test the repositories that are not added."""
+    with pytest.raises(HomeAssistantError, match=error):
+        await _async_call_tool(
+            hass, hass_admin_user.id, ADD_CUSTOM_REPOSITORY_TOOL, args
+        )
+
+
+async def test_add_custom_repository_inactive_category(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a category the Marketplace does not show."""
+    marketplace.common.categories.discard(RepositoryCategory.THEME)
+
+    with pytest.raises(
+        HomeAssistantError, match="cannot be added to the theme category"
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": REPOSITORY_CUSTOM, "category": "theme"},
+        )
+
+
+async def test_add_custom_repository_ambiguous_category(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a repository with content for more than one category."""
+    with (
+        patch.object(
+            marketplace,
+            "async_detect_categories",
+            return_value=[RepositoryCategory.INTEGRATION, RepositoryCategory.PLUGIN],
+        ),
+        pytest.raises(HomeAssistantError, match="give one of: integration, plugin"),
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": REPOSITORY_CUSTOM},
+        )
+
+    assert marketplace.repositories.get_by_full_name(REPOSITORY_CUSTOM) is None
+
+
+async def test_add_custom_repository_invalid(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a repository that fails the validation tells why."""
+    error = MarketplaceError("The structure is not compliant")
+
+    with (
+        patch.object(marketplace, "async_register_repository", return_value=[error]),
+        pytest.raises(MarketplaceError, match="The structure is not compliant"),
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": REPOSITORY_CUSTOM, "category": "integration"},
+        )
+
+
+async def test_add_custom_repository_archived(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test an archived repository is not added."""
+    with patch.object(marketplace, "async_register_repository", return_value=None):
+        result = await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": REPOSITORY_CUSTOM, "category": "integration"},
+        )
+
+    assert result == {"repository": None}
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_add_custom_repository_needs_the_warning(
+    hass: HomeAssistant, second_admin_user: User
+) -> None:
+    """Test a user who did not accept the warning cannot add a repository."""
+    with pytest.raises(HomeAssistantError, match="accept the warning"):
+        await _async_call_tool(
+            hass,
+            second_admin_user.id,
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": REPOSITORY_CUSTOM},
+        )
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration")
+async def test_add_custom_repository_needs_github(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a repository cannot be added without a GitHub account."""
+    with pytest.raises(HomeAssistantError, match="Connect a GitHub account"):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": REPOSITORY_CUSTOM},
+        )
+
+
+async def test_remove_custom_repository(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test removing a custom repository from the list."""
+    added = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        ADD_CUSTOM_REPOSITORY_TOOL,
+        {"repository": REPOSITORY_CUSTOM},
+    )
+    repository_id = added["repository"]["id"]
+
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        REMOVE_CUSTOM_REPOSITORY_TOOL,
+        {"repository_id": repository_id},
+    )
+
+    assert result == {"id": repository_id, "full_name": REPOSITORY_CUSTOM}
+    assert marketplace.repositories.get_by_id(repository_id) is None
+    assert repository_id not in marketplace.common.custom_repositories
+
+
+async def test_remove_custom_repository_installed(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test an installed custom repository stays in the list."""
+    added = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        ADD_CUSTOM_REPOSITORY_TOOL,
+        {"repository": REPOSITORY_CUSTOM},
+    )
+    repository = marketplace.repositories.get_by_id(added["repository"]["id"])
+    repository.data.installed = True
+
+    with pytest.raises(
+        HomeAssistantError, match=f"Uninstall {REPOSITORY_CUSTOM} first"
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            REMOVE_CUSTOM_REPOSITORY_TOOL,
+            {"repository_id": repository.data.id},
+        )
+
+    assert marketplace.repositories.get_by_id(repository.data.id) is repository
+
+
+async def test_remove_custom_repository_from_the_catalog(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a repository of the catalog cannot be removed."""
+    with pytest.raises(HomeAssistantError, match="is part of the catalog"):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            REMOVE_CUSTOM_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_INTEGRATION_ID},
+        )
+
+    assert marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID) is not None

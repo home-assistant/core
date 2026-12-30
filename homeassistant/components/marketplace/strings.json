@@ -100,6 +100,12 @@
     "catalog_zip_release": {
       "message": "A ZIP release can not be installed from the catalog."
     },
+    "category_ambiguous": {
+      "message": "{repository} has content for more than one category, give one of: {categories}"
+    },
+    "category_not_found": {
+      "message": "{repository} has no content the Marketplace can install."
+    },
     "content_empty": {
       "message": "There is no content to download."
     },
@@ -255,6 +261,9 @@
     },
     "repository_manifest_not_in_root": {
       "message": "{repository} has no hacs.json in its root, the Marketplace needs one to install it."
+    },
+    "repository_not_custom": {
+      "message": "{repository} is part of the catalog and cannot be removed."
     },
     "repository_not_found": {
       "message": "The Marketplace does not know the repository with ID {repository}."
