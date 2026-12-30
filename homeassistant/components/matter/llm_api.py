@@ -24,7 +24,9 @@ from .adapter import MatterAdapter
 from .const import DOMAIN
 from .helpers import get_matter, get_node_device_identifier, node_from_ha_device_id
 
-API_PROMPT = "Tools to inspect the Matter server and its nodes."
+API_PROMPT = (
+    "Tools to inspect the Matter server and its nodes, and to interview a node again."
+)
 
 _READ_ONLY = ToolAnnotations(
     read_only=True, destructive=False, idempotent=True, open_world=False
