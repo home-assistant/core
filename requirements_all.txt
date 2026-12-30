@@ -279,7 +279,7 @@ aioemonitor==1.0.5
 aioengiebelgium==0.19.1
 
 # homeassistant.components.esphome
-aioesphomeapi==46.34.0
+aioesphomeapi==46.35.1
 
 # homeassistant.components.mijn_farmad_apotheek
 aiofarmad==0.6.8
@@ -345,7 +345,7 @@ aioindiallsky==0.1.8
 aioipp==0.22.2
 
 # homeassistant.components.apache_kafka
-aiokafka==0.10.0
+aiokafka==0.15.0
 
 # homeassistant.components.karakeep
 aiokarakeep==0.3.0
@@ -1693,7 +1693,7 @@ messagebird==1.2.1
 meteo-lt-pkg==0.7.3
 
 # homeassistant.components.meteoalarm
-meteoalarmapi==0.12.0
+meteoalarmapi==0.13.0
 
 # homeassistant.components.meteo_france
 meteofrance-api==1.5.0
@@ -3563,7 +3563,7 @@ webmin-xmlrpc==0.0.2
 weheat==2026.9.3
 
 # homeassistant.components.whirlpool
-whirlpool-sixth-sense==2.2.0
+whirlpool-sixth-sense==4.0.2
 
 # homeassistant.components.whois
 whoisdomain==2.20260806.3
