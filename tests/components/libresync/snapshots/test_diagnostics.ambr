@@ -71,8 +71,6 @@
       'data': dict({
         'host': '**REDACTED**',
       }),
-      'title': 'Stereo',
-      'unique_id': 'uuid:1a2b3c4d-5e6f-11f0-9193-0123456789ab',
     }),
   })
 # ---

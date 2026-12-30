@@ -1,6 +1,6 @@
 """Tests for the LibreSync diagnostics."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from aiolibresync import NotConnectedError, PlayState
 from pytest_homeassistant.common import MockConfigEntry
@@ -69,7 +69,7 @@ async def test_diagnostics(
     mock_client: MagicMock,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the diagnostics hide the address and raw frames, and keep the UDN."""
+    """Test the diagnostics hide the address, the name, the UDN and raw frames."""
     mock_client.diagnostics.return_value = CLIENT_DIAGNOSTICS
     await setup_integration(hass, mock_config_entry)
 
@@ -94,4 +94,25 @@ async def test_diagnostics_not_loaded(
         hass, hass_client, mock_config_entry
     )
     assert diagnostics["client"] is None
-    assert diagnostics["entry"]["unique_id"] == mock_config_entry.unique_id
+
+
+async def test_diagnostics_setup_failed_after_connecting(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+) -> None:
+    """Test a client left behind by a failed setup is not asked."""
+    mock_client.diagnostics.return_value = CLIENT_DIAGNOSTICS
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", side_effect=ValueError
+    ):
+        await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.runtime_data is mock_client
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert diagnostics["client"] is None
+    mock_client.diagnostics.assert_not_called()
