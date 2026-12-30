@@ -127,7 +127,7 @@ WSDiscovery==2.1.2
 accuweather==6.0.0
 
 # homeassistant.components.actron_air
-actron-neo-api==0.5.16
+actron-neo-api==0.5.17
 
 # homeassistant.components.adax
 adax==0.4.0

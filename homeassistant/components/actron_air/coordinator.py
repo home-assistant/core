@@ -97,7 +97,9 @@ class ActronAirSystemCoordinator(DataUpdateCoordinator[ActronAirStatus]):
         """Handle a realtime status update for this system."""
         self.status = status
         self.peripherals = {
-            peripheral.serial_number: peripheral for peripheral in status.peripherals
+            peripheral.serial_number: peripheral
+            for peripheral in status.peripherals
+            if peripheral.serial_number
         }
         self.async_set_updated_data(status)
 
@@ -132,7 +134,7 @@ class ActronAirSystemCoordinator(DataUpdateCoordinator[ActronAirStatus]):
             ) from err
 
         status = self.api.state_manager.get_status(self.serial_number)
-        if status is None:
+        if status is None or not status.last_known_state:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_error",
@@ -140,6 +142,8 @@ class ActronAirSystemCoordinator(DataUpdateCoordinator[ActronAirStatus]):
             )
         self.status = status
         self.peripherals = {
-            peripheral.serial_number: peripheral for peripheral in status.peripherals
+            peripheral.serial_number: peripheral
+            for peripheral in status.peripherals
+            if peripheral.serial_number
         }
         return self.status
