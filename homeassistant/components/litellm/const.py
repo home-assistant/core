@@ -12,6 +12,7 @@ CONF_STT_KEYWORDS = "keywords"
 CONF_STT_PROMPT = "prompt"
 CONF_TTS_PREFERRED_FORMAT = "preferred_format"
 CONF_TTS_VOICE = "voice"
+CONF_REASONING_EFFORT = "reasoning_effort"
 CONF_WEB_SEARCH = "web_search"
 DEFAULT_TTS_FORMAT = "mp3"
 SUPPORTED_TTS_FORMATS = ["mp3", "opus", "aac", "flac", "wav"]
