@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    BATTERY_LEVEL_IS_LOW,
     FLUME_TYPE_BRIDGE,
     FLUME_TYPE_SENSOR,
     NOTIFICATION_HIGH_FLOW,
@@ -34,10 +35,6 @@ BINARY_SENSOR_DESCRIPTION_LOW_BATTERY = BinarySensorEntityDescription(
     entity_category=EntityCategory.DIAGNOSTIC,
     device_class=BinarySensorDeviceClass.BATTERY,
 )
-
-# Levels reported by the devices endpoint. Unlisted values map to unknown
-# rather than to a healthy battery.
-BATTERY_LEVEL_IS_LOW = {"low": True, "medium": False, "high": False}
 
 
 @dataclass(frozen=True, kw_only=True)

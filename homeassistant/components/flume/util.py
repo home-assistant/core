@@ -3,8 +3,7 @@
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from aiohttp import ClientError
-from pyflumeng import AsyncPersonalAuth, FlumeError
+from pyflumeng import AsyncPersonalAuth
 from pyflumeng.types import FlumeToken
 
 from homeassistant.const import (
@@ -16,8 +15,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
-FLUME_ERRORS = (FlumeError, ClientError, OSError)
 
 
 def create_auth(

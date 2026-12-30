@@ -14,14 +14,14 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.json import load_json_object
 
-from .const import BASE_TOKEN_FILENAME, DOMAIN, PLATFORMS
+from .const import BASE_TOKEN_FILENAME, DOMAIN, FLUME_ERRORS, PLATFORMS
 from .coordinator import (
     FlumeConfigEntry,
     FlumeNotificationDataUpdateCoordinator,
     FlumeRuntimeData,
 )
 from .services import async_setup_services
-from .util import FLUME_ERRORS, create_auth
+from .util import create_auth
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -91,3 +91,4 @@ async def async_setup_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await entry.runtime_data.async_shutdown()

@@ -3,6 +3,9 @@
 from datetime import timedelta
 import logging
 
+from aiohttp import ClientError
+from pyflumeng import FlumeError
+
 from homeassistant.const import Platform
 
 DOMAIN = "flume"
@@ -21,8 +24,13 @@ DEVICE_CONNECTION_SCAN_INTERVAL = timedelta(minutes=60)
 
 LOGGER = logging.getLogger(__package__)
 
+FLUME_ERRORS = (FlumeError, ClientError, OSError)
+
 FLUME_TYPE_BRIDGE = 1
 FLUME_TYPE_SENSOR = 2
+
+# Unrecognized battery levels map to unknown.
+BATTERY_LEVEL_IS_LOW = {"low": True, "medium": False, "high": False}
 
 CONF_TOKEN_FILE = "token_filename"
 BASE_TOKEN_FILENAME = "FLUME_TOKEN_FILE"

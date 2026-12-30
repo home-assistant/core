@@ -175,14 +175,29 @@ async def test_migrate_token(
 
 
 async def test_device_list_rate_limit(
-    hass: HomeAssistant, config_entry: MockConfigEntry, mock_client: MagicMock
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Retry setup when discovery is rate limited."""
+    """Respect Retry-After for initial discovery."""
     mock_client.list_devices.side_effect = FlumeRateLimitError(
-        "Rate limited", MagicMock(headers={"Retry-After": "600"})
+        "Rate limited", MagicMock(headers={"Retry-After": "120"})
     )
     assert not await hass.config_entries.async_setup(config_entry.entry_id)
     assert config_entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+
+    mock_client.list_devices.side_effect = None
+    freezer.tick(timedelta(seconds=119))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_client.list_devices.assert_awaited_once()
+
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_client.list_devices.await_count >= 2
+    assert config_entry.state is config_entries.ConfigEntryState.LOADED
 
 
 ROTATED_TOKEN = {"access_token": "replacement", "refresh_token": "rotated"}

@@ -16,8 +16,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN, LOGGER
-from .util import FLUME_ERRORS, create_auth
+from .const import DOMAIN, FLUME_ERRORS, LOGGER
+from .util import create_auth
 
 # If flume ever implements a login page for oauth
 # we can use the oauth2 support built into Home Assistant.
@@ -38,8 +38,6 @@ async def _async_validate_input(
     hass: HomeAssistant, data: dict[str, Any]
 ) -> dict[str, str]:
     """Validate the supplied credentials without using a cached login."""
-    if any(char in data[CONF_USERNAME] for char in ("/", "\\", "\0")):
-        return {CONF_USERNAME: "invalid_username"}
     try:
         auth = create_auth(hass, data)
         devices = await AsyncFlumeClient(auth).list_devices()

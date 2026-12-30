@@ -24,10 +24,10 @@ from .const import (
     DEVICE_CONNECTION_SCAN_INTERVAL,
     DEVICE_SCAN_INTERVAL,
     DOMAIN,
+    FLUME_ERRORS,
     LOGGER,
     NOTIFICATION_SCAN_INTERVAL,
 )
-from .util import FLUME_ERRORS
 
 
 @dataclass
@@ -41,7 +41,7 @@ class FlumeRuntimeData:
     stopping: bool = False
 
     async def async_shutdown(self) -> None:
-        """Finish rotating tokens before Home Assistant closes its HTTP session."""
+        """Finish token rotation before reload or shutdown."""
         self.stopping = True
         if self.polls:
             await asyncio.wait(self.polls)
