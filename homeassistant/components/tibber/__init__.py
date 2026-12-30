@@ -32,7 +32,6 @@ from homeassistant.util import dt as dt_util, ssl as ssl_util
 from .const import (
     DATA_API_METERS_SCOPE,
     DATA_API_PRICES_SCOPE,
-    DATA_HASS_CONFIG,
     DOMAIN,
     TibberConfigEntry,
 )
@@ -44,7 +43,7 @@ from .coordinator import (
 )
 from .services import async_setup_services
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.NOTIFY, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 DISCONNECT_TIMEOUT: Final = 10
 
@@ -185,8 +184,6 @@ class TibberRuntimeData:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Tibber component."""
 
-    hass.data[DATA_HASS_CONFIG] = config
-
     async_setup_services(hass)
 
     return True
@@ -194,6 +191,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> None:
     """Set up a config entry."""
+
+    # Clean up the removed notify entity. Added in 2027.1, can be removed after 2027.7.
+    entity_registry = er.async_get(hass)
+    if notify_entity_id := entity_registry.async_get_entity_id(
+        Platform.NOTIFY, DOMAIN, entry.entry_id
+    ):
+        entity_registry.async_remove(notify_entity_id)
 
     # Tokens without a scope list are left alone, as their scopes are unknown.
     scope: str | None = entry.data[CONF_TOKEN].get("scope")

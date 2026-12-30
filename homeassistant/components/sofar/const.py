@@ -14,6 +14,7 @@ SILENT_POLLS_BEFORE_RECONNECT = 3
 
 CONF_BAUDRATE = "baudrate"
 CONF_UNIT_ID = "unit_id"
+CONF_LEGACY = "legacy"
 
 LAST_HANDLED_FAULT = "last_handled_fault"
 

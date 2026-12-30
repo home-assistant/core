@@ -248,7 +248,9 @@ class Analytics:
 
         self._session = async_get_clientsession(hass)
         self._data = AnalyticsData(False, {})
-        self._store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = Store[dict[str, Any]](
+            hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
+        )
         self._basic_scheduled: CALLBACK_TYPE | None = None
         self._snapshot_scheduled: CALLBACK_TYPE | None = None
 

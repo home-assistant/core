@@ -2,7 +2,6 @@
 
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager
-from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock, PropertyMock, patch
 
@@ -12,13 +11,13 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.typing import ConfigType
 
 from .conftest import create_config_entry, mock_evohome_api
-from .const import CACHED_TOKENS, TOKEN_STORE_KEY, USER_ID, USERNAME
+from .const import ACCESS_TOKEN, CACHED_TOKENS, USER_ID, USERNAME
 
 NEW_PASSWORD = "new_password"
 NEW_USERNAME = "new_user@gmail.com"
@@ -75,14 +74,10 @@ FLOW_ERROR_TESTS = [
 
 async def test_user_flow(
     hass: HomeAssistant,
-    hass_storage: dict[str, Any],
     config: ConfigType,
     mock_token_request: AsyncMock,
 ) -> None:
     """Test the user step creates an entry, which sets up without logging in again."""
-
-    # the flow must not use these
-    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -99,15 +94,14 @@ async def test_user_flow(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == USERNAME
-    assert result["data"] == config
+    assert result["data"] == config | {CONF_TOKEN: result["data"][CONF_TOKEN]}
+    assert result["data"][CONF_TOKEN]["access_token"] == f"new_{ACCESS_TOKEN}"
     assert result["result"].unique_id == USER_ID
     assert result["result"].state is ConfigEntryState.LOADED
 
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the setup used its tokens
-    assert hass_storage[TOKEN_STORE_KEY]["data"]["username"] == USERNAME
-    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
@@ -157,15 +151,15 @@ async def test_user_flow_single_instance(
 
 async def test_reauth_flow(
     hass: HomeAssistant,
-    hass_storage: dict[str, Any],
     mock_config_entry: MockConfigEntry,
     mock_token_request: AsyncMock,
 ) -> None:
     """Test a reauth updates the password, and reloads the entry with its tokens."""
 
-    # the flow must not use these
-    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(  # the flow must not use these tokens
+        mock_config_entry, data={**mock_config_entry.data, CONF_TOKEN: CACHED_TOKENS}
+    )
 
     result = await mock_config_entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -180,16 +174,18 @@ async def test_reauth_flow(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
+    tokens = mock_config_entry.data[CONF_TOKEN]
+    assert tokens["access_token"] == f"new_{ACCESS_TOKEN}"
     assert mock_config_entry.data == {
         CONF_USERNAME: USERNAME,
         CONF_PASSWORD: NEW_PASSWORD,
+        CONF_TOKEN: tokens,
     }
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the reload used its tokens
-    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
@@ -225,7 +221,6 @@ async def test_reauth_flow_errors(
 
 async def test_reconfigure_flow(
     hass: HomeAssistant,
-    hass_storage: dict[str, Any],
     mock_config_entry: MockConfigEntry,
     mock_token_request: AsyncMock,
 ) -> None:
@@ -234,9 +229,10 @@ async def test_reconfigure_flow(
     The entry is reloaded with the tokens of the flow.
     """
 
-    # the flow must not use these
-    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(  # the flow must not use these tokens
+        mock_config_entry, data={**mock_config_entry.data, CONF_TOKEN: CACHED_TOKENS}
+    )
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -252,14 +248,15 @@ async def test_reconfigure_flow(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data == new_config
+    tokens = mock_config_entry.data[CONF_TOKEN]
+    assert tokens["access_token"] == f"new_{ACCESS_TOKEN}"
+    assert mock_config_entry.data == new_config | {CONF_TOKEN: tokens}
     assert mock_config_entry.title == NEW_USERNAME
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the reload used its tokens
-    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
@@ -311,14 +308,13 @@ async def test_reconfigure_flow_errors(
 )
 async def test_flow_wrong_account(
     hass: HomeAssistant,
-    hass_storage: dict[str, Any],
     config: ConfigType,
     start_flow: Callable[[MockConfigEntry, HomeAssistant], Awaitable[ConfigFlowResult]],
     user_input: dict[str, str],
 ) -> None:
-    """Test a reauth or reconfigure for another account aborts, and keeps the cache."""
+    """Test a reauth or reconfigure for another account aborts, and keeps the tokens."""
 
-    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
+    config[CONF_TOKEN] = CACHED_TOKENS
     entry = create_config_entry(config, install="h157546")  # has another user id
     entry.add_to_hass(hass)
 
@@ -332,4 +328,3 @@ async def test_flow_wrong_account(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
     assert entry.data == config
-    assert hass_storage[TOKEN_STORE_KEY] == CACHED_TOKENS
