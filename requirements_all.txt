@@ -3663,10 +3663,10 @@ zeroconf==0.154.1
 zeversolar==0.3.2
 
 # homeassistant.components.zha
-zha-quirks==2.5.1
+zha-quirks==2.6.0
 
 # homeassistant.components.zha
-zha==2.5.2
+zha==2.6.0
 
 # homeassistant.components.zhong_hong
 zhong-hong-hvac==1.0.21
