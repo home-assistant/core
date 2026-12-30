@@ -48,7 +48,8 @@ def _get_adapter(hass: HomeAssistant) -> MatterAdapter:
 
 def _get_node(hass: HomeAssistant, device_id: str) -> MatterNode:
     """Return the Matter node of a device."""
-    _get_adapter(hass)
+    if _get_adapter(hass).matter_client.server_info is None:
+        raise HomeAssistantError("The Matter server is not connected.")
     if (node := node_from_ha_device_id(hass, device_id)) is None:
         raise HomeAssistantError(f"Device '{device_id}' is not a Matter device.")
     return node

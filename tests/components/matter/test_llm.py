@@ -353,6 +353,23 @@ async def test_server_not_connected(
 
 
 @pytest.mark.usefixtures("matter_nodes")
+@pytest.mark.parametrize("tool", [GET_NODE_TOOL, PING_NODE_TOOL])
+async def test_node_server_not_connected(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    device_registry: dr.DeviceRegistry,
+    matter_client: MagicMock,
+    tool: str,
+) -> None:
+    """Test the node tools without the information of the server."""
+    device_id = _device_id(hass, device_registry, matter_client, NODE_ID_LIGHT)
+    matter_client.server_info = None
+
+    with pytest.raises(HomeAssistantError, match="not connected"):
+        await _async_call_tool(hass, hass_admin_user, tool, {"device_id": device_id})
+
+
+@pytest.mark.usefixtures("matter_nodes")
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
