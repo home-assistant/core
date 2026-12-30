@@ -2126,6 +2126,7 @@ async def test_rediscover(hass: HomeAssistant) -> None:
     new_usb = [
         {"domain": "test1", "vid": "3039", "pid": "3039"},
         {"domain": "test2", "vid": "3039", "pid": "3039"},
+        {"domain": "test1", "vid": "303A", "pid": "303A"},
         {"domain": "test3", "vid": "303A", "pid": "303A"},
         {"domain": "test4", "vid": "303A"},
     ]
@@ -2146,11 +2147,17 @@ async def test_rediscover(hass: HomeAssistant) -> None:
         description=conbee_device.description,
     )
     port_event_callback = Mock()
-    test1_discovery = call(
+    test1_port1_discovery = call(
         hass,
         "test1",
         {"source": config_entries.SOURCE_USB},
         usb.usb_service_info_from_device(port1),
+    )
+    test1_port2_discovery = call(
+        hass,
+        "test1",
+        {"source": config_entries.SOURCE_USB},
+        usb.usb_service_info_from_device(port2),
     )
 
     with (
@@ -2170,22 +2177,26 @@ async def test_rediscover(hass: HomeAssistant) -> None:
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
         await hass.async_block_till_done()
 
-        assert len(mock_create_flow.mock_calls) == 3
-        assert test1_discovery in mock_create_flow.mock_calls
+        assert len(mock_create_flow.mock_calls) == 4
+        assert test1_port1_discovery in mock_create_flow.mock_calls
+        assert test1_port2_discovery in mock_create_flow.mock_calls
         mock_create_flow.reset_mock()
         usb.async_register_port_event_callback(hass, port_event_callback)
 
         usb.async_rediscover(hass, "test1")
 
-        # The test2 matcher matches the same device but is for another domain
-        assert mock_create_flow.mock_calls == [test1_discovery]
+        # Both devices match test1. The test2 and test3 matchers match the same
+        # devices but are for other domains. The devices are in no specific order.
+        assert len(mock_create_flow.mock_calls) == 2
+        assert test1_port1_discovery in mock_create_flow.mock_calls
+        assert test1_port2_discovery in mock_create_flow.mock_calls
         mock_create_flow.reset_mock()
 
         usb.async_rediscover(hass, "unknown")
 
         assert mock_create_flow.mock_calls == []
 
-        # The more specific test3 matcher wins port2, like in the original discovery
+        # The more specific matchers win port2, like in the original discovery
         usb.async_rediscover(hass, "test4")
 
         assert mock_create_flow.mock_calls == []
@@ -2206,7 +2217,7 @@ async def test_rediscover(hass: HomeAssistant) -> None:
 
         usb.async_rediscover(hass, "test1")
 
-        assert mock_create_flow.mock_calls == [test1_discovery]
+        assert mock_create_flow.mock_calls == [test1_port1_discovery]
         assert port_event_callback.mock_calls == []
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
