@@ -62,3 +62,6 @@ CONF_PROFILE = "profile"
 
 # Installs that need a restart get an issue per repository and version
 RESTART_ISSUE_PREFIX = "restart_required_"
+
+# A built-in integration that moved gets an issue per domain
+MOVED_ISSUE_PREFIX = "moved_integration_"

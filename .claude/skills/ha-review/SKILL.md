@@ -22,6 +22,10 @@ description: Reviews Home Assistant code changes and provides constructive feedb
 - If the changes include a `quality_scale.yaml` file, run a subagent to verify all the added or modified rules, following the `ha-quality-scale-verify` skill.
 - Include the verification results in the final review comments.
 
+## Moved integrations:
+- If the changes add or change an entry in `MOVED_INTEGRATIONS` in `homeassistant/loader.py`, run a subagent for each of those entries, following the `ha-moved-integration-verify` skill.
+- Include the verification results in the final review comments.
+
 ## Verification:
 - After the review, run parallel subagents for each finding to double-check it.
 - When a finding suggests a change, also check that the suggested change is valid, for example that it does not violate one of the Home Assistant pylint plugin rules.
