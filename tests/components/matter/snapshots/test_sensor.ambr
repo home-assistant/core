@@ -26574,6 +26574,107 @@
     'state': '0.1807',
   })
 # ---
+# name: test_sensors[lixee_zlinky_tic][sensor.zlinky_current_tariff_period-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B2-2')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.zlinky_current_tariff_period',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current tariff period',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current tariff period',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'commodity_tariff_current_period',
+    'unique_id': '00000000000004D2-00000000000004B2-2-2-CommodityTariffCurrentPeriod-1792-9',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[lixee_zlinky_tic][sensor.zlinky_current_tariff_period-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ZLinky Current tariff period',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.zlinky_current_tariff_period',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Heures Pleines',
+  })
+# ---
+# name: test_sensors[lixee_zlinky_tic][sensor.zlinky_current_tariff_period_start_time-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B2-2')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.zlinky_current_tariff_period_start_time',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current tariff period start time',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Current tariff period start time',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'commodity_tariff_current_period_start_time',
+    'unique_id': '00000000000004D2-00000000000004B2-2-2-CommodityTariffCurrentPeriodStartTime-1792-10',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[lixee_zlinky_tic][sensor.zlinky_current_tariff_period_start_time-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ZLinky Current tariff period start time',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.zlinky_current_tariff_period_start_time',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-05T16:55:00+00:00',
+  })
+# ---
 # name: test_sensors[lixee_zlinky_tic][sensor.zlinky_meter_protocol_version-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -26734,6 +26835,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'utility',
+  })
+# ---
+# name: test_sensors[lixee_zlinky_tic][sensor.zlinky_next_tariff_period-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B2-2')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.zlinky_next_tariff_period',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next tariff period',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next tariff period',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'commodity_tariff_next_period',
+    'unique_id': '00000000000004D2-00000000000004B2-2-2-CommodityTariffNextPeriod-1792-11',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[lixee_zlinky_tic][sensor.zlinky_next_tariff_period-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ZLinky Next tariff period',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.zlinky_next_tariff_period',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Heures Creuses',
   })
 # ---
 # name: test_sensors[lixee_zlinky_tic][sensor.zlinky_point_of_delivery-entry]
@@ -33603,6 +33754,157 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
+  })
+# ---
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_current_tariff_period-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mock_electrical_energy_tariff_current_tariff_period',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current tariff period',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current tariff period',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'commodity_tariff_current_period',
+    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-CommodityTariffCurrentPeriod-1792-9',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_current_tariff_period-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Electrical Energy Tariff Current tariff period',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mock_electrical_energy_tariff_current_tariff_period',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Off-peak',
+  })
+# ---
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_current_tariff_period_start_time-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.mock_electrical_energy_tariff_current_tariff_period_start_time',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current tariff period start time',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Current tariff period start time',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'commodity_tariff_current_period_start_time',
+    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-CommodityTariffCurrentPeriodStartTime-1792-10',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_current_tariff_period_start_time-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Electrical Energy Tariff Current tariff period start time',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mock_electrical_energy_tariff_current_tariff_period_start_time',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-05T00:00:00+00:00',
+  })
+# ---
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_next_tariff_period-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mock_electrical_energy_tariff_next_tariff_period',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next tariff period',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next tariff period',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'commodity_tariff_next_period',
+    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-CommodityTariffNextPeriod-1792-11',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_next_tariff_period-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Electrical Energy Tariff Next tariff period',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mock_electrical_energy_tariff_next_tariff_period',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Peak',
   })
 # ---
 # name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_required_auxiliary_load_state-entry]

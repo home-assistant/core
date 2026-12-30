@@ -189,6 +189,15 @@
       "commodity_price": {
         "default": "mdi:cash"
       },
+      "commodity_tariff_current_period": {
+        "default": "mdi:tag-outline"
+      },
+      "commodity_tariff_current_period_start_time": {
+        "default": "mdi:clock-start"
+      },
+      "commodity_tariff_next_period": {
+        "default": "mdi:tag-arrow-right-outline"
+      },
       "contamination_state": {
         "default": "mdi:air-filter"
       },
