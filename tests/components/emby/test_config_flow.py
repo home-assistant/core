@@ -197,6 +197,7 @@ async def test_reauth_flow(
     mock_emby_server_class.assert_called_with(
         "192.168.1.10", "new-api-key", 8096, False, session=ANY
     )
+    await hass.async_block_till_done()
     assert len(mock_setup_entry.mock_calls) == 1
 
 
