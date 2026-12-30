@@ -1,4 +1,4 @@
-"""Tests for the MQTT LLM tools."""
+"""Tests for the MQTT LLM API."""
 
 import asyncio
 from datetime import timedelta
@@ -19,7 +19,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.models import DATA_MQTT
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
@@ -27,13 +27,12 @@ LISTEN_TOOL = "mqtt__listen"
 
 
 async def _async_get_api(
-    hass: HomeAssistant, hass_admin_user: MockUser, api_id: str
+    hass: HomeAssistant, user: MockUser, api_id: str = DOMAIN
 ) -> llm.APIInstance:
     """Return an LLM API."""
-    assert await async_setup_component(hass, "llm", {})
     llm_context = llm.LLMContext(
         platform="test",
-        context=Context(user_id=hass_admin_user.id),
+        context=Context(user_id=user.id),
         language="*",
         assistant="conversation",
         device_id=None,
@@ -45,7 +44,7 @@ async def _async_start_listening(
     hass: HomeAssistant, hass_admin_user: MockUser, args: dict[str, Any]
 ) -> asyncio.Task[llm.ToolResult]:
     """Start a call of the listen tool, and wait until it listens."""
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    llm_api = await _async_get_api(hass, hass_admin_user)
     # A background task, so that waiting for Home Assistant does not wait for it
     task = hass.async_create_background_task(
         llm_api.async_call_tool(llm.ToolInput(tool_name=LISTEN_TOOL, tool_args=args)),
@@ -55,20 +54,17 @@ async def _async_start_listening(
     return task
 
 
-async def test_tool_exposure(
+async def test_api(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the tool is only exposed on the Home Assistant API."""
+    """Test the API has the tool, and only for admin users."""
     await mqtt_mock_entry()
-    assist_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_ASSIST)
-    assert all(tool.integration != DOMAIN for tool in assist_api.tools)
-
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
-    tools = [tool for tool in llm_api.tools if tool.integration == DOMAIN]
-    assert [tool.name for tool in tools] == [LISTEN_TOOL]
+    llm_api = await _async_get_api(hass, hass_admin_user)
+    assert llm_api.api.name == "MQTT"
     assert {
         tool.name: {
             "annotations": tool.annotations,
@@ -78,8 +74,37 @@ async def test_tool_exposure(
                 openapi_version="3.1.0",
             ),
         }
-        for tool in tools
+        for tool in llm_api.tools
     } == snapshot
+
+    with pytest.raises(Unauthorized):
+        await _async_get_api(hass, hass_read_only_user)
+
+
+async def test_not_in_home_assistant_api(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test the tool is not in the Home Assistant API."""
+    await mqtt_mock_entry()
+    assert await async_setup_component(hass, "llm", {})
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    assert all(tool.integration != DOMAIN for tool in llm_api.tools)
+
+
+async def test_api_stays_when_config_entry_unloads(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test a reload does not break requests that also use another API."""
+    await mqtt_mock_entry()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    llm_api = await _async_get_api(hass, hass_admin_user)
+    assert [tool.name for tool in llm_api.tools] == [LISTEN_TOOL]
 
 
 @pytest.mark.parametrize(
@@ -187,7 +212,7 @@ async def test_listen_decodes_only_the_start_of_a_payload(
     async_fire_mqtt_message(hass, "home/exact", "\N{GRINNING FACE}" * 1000)
     async_fire_mqtt_message(hass, "home/large", "\N{GRINNING FACE}" * 1001)
     with patch(
-        "homeassistant.components.mqtt.llm.mask_secrets_in_text",
+        "homeassistant.components.mqtt.llm_api.mask_secrets_in_text",
         side_effect=lambda text: text,
     ) as mock_mask:
         async_fire_mqtt_message(hass, "home/image", b"\x00" * 100000)
@@ -214,7 +239,7 @@ async def test_listen_not_connected(
     """Test listening while the broker is not connected."""
     mqtt_mock = await mqtt_mock_entry()
     mqtt_mock.connected = False
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    llm_api = await _async_get_api(hass, hass_admin_user)
 
     with pytest.raises(HomeAssistantError, match="not connected to the broker"):
         await llm_api.async_call_tool(
@@ -248,7 +273,7 @@ async def test_listen_mqtt_not_set_up(
 ) -> None:
     """Test listening without a working MQTT integration."""
     assert await async_setup_component(hass, DOMAIN, {})
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    llm_api = await _async_get_api(hass, hass_admin_user)
 
     with pytest.raises(HomeAssistantError, match="make sure MQTT is set up"):
         await llm_api.async_call_tool(
@@ -277,7 +302,7 @@ async def test_listen_invalid_arguments(
 ) -> None:
     """Test arguments that do not fit the schema of the tool."""
     await mqtt_mock_entry()
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    llm_api = await _async_get_api(hass, hass_admin_user)
 
     with pytest.raises(probatio.Invalid):
         await llm_api.async_call_tool(
