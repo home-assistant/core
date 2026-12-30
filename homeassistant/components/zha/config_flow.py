@@ -1100,7 +1100,7 @@ class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
 
             # Then unload the integration
             with suppress(OperationNotAllowed):
-                # OperationNotAllowed: ZHA is not running
+                # OperationNotAllowed: ZHA is not running or is still being set up
                 await self.hass.config_entries.async_unload(self.config_entry.entry_id)
 
             return await self.async_step_prompt_migrate_or_reconfigure()
@@ -1157,8 +1157,8 @@ class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
             options=self.config_entry.options,
         )
 
-        # Unlike `async_setup`, a reload also works if ZHA was still being set up when
-        # the flow started and could not be unloaded then
+        # Unlike `async_setup`, a reload also works if ZHA could not be unloaded when the
+        # flow started because it was still being set up
         await self.hass.config_entries.async_reload(self.config_entry.entry_id)
         self._setup_attempted = True
 
