@@ -637,7 +637,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==2.1.0
+asusrouter==2.1.1
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms
@@ -1064,7 +1064,7 @@ eurotronic-cometblue-ha==2.0.0
 # evdev==2.0.0
 
 # homeassistant.components.evohome
-evohome-async==3.5.2
+evohome-async==3.6.0
 
 # homeassistant.components.bryant_evolution
 evolutionhttp==0.0.19
@@ -1374,7 +1374,7 @@ hole==0.9.2
 holidays==0.111
 
 # homeassistant.components.frontend
-home-assistant-frontend==20261223.0
+home-assistant-frontend==20261230.0
 
 # homeassistant.components.conversation
 home-assistant-intents==2026.12.28
@@ -1543,7 +1543,7 @@ kiwiki-client==0.1.2
 knocki==0.4.2
 
 # homeassistant.components.knx
-knx-frontend==2026.12.3.95500
+knx-frontend==2026.12.30.151101
 
 # homeassistant.components.knx
 knx-telegram-store[sqlite,postgres]==0.16.0
@@ -2101,7 +2101,7 @@ pyAtome==0.1.2
 pyCEC==0.5.2
 
 # homeassistant.components.control4
-pyControl4==2.0.2
+pyControl4==2.2.0
 
 # homeassistant.components.duotecno
 pyDuotecno==2026.12.4
@@ -3179,7 +3179,7 @@ serialx==1.15.1
 sfrbox-api==0.2.1
 
 # homeassistant.components.sharkiq
-sharkiq==1.5.0
+sharkiq==1.5.1
 
 # homeassistant.components.aquostv
 sharp_aquos_rc==0.3.2
@@ -3224,7 +3224,7 @@ snapcast==2.3.8
 soco==0.32.6
 
 # homeassistant.components.sofar
-sofar-modbus==0.36.1
+sofar-modbus==0.36.2
 
 # homeassistant.components.solaredge
 solaredge-web==0.5.2

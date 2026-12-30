@@ -148,22 +148,29 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
 
         schedule = None
         if start_datetime is not None and end_datetime is not None:
-            start_utc = dt_util.as_utc(start_datetime)
-            end_utc = dt_util.as_utc(end_datetime)
-            if start_utc >= end_utc:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="schlage_start_after_end",
-                )
+            tz = dt_util.get_default_time_zone()
+            start_aware = (
+                start_datetime.replace(tzinfo=tz)
+                if start_datetime.tzinfo is None
+                else start_datetime
+            )
+            end_aware = (
+                end_datetime.replace(tzinfo=tz)
+                if end_datetime.tzinfo is None
+                else end_datetime
+            )
             try:
-                schedule = TemporarySchedule.from_aware(
-                    start_utc, end_utc, dt_util.get_default_time_zone()
-                )
+                schedule = TemporarySchedule.from_aware(start_aware, end_aware, tz)
             except ValueError as ex:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="schlage_invalid_schedule_timezone",
                 ) from ex
+            if dt_util.as_utc(start_aware) >= dt_util.as_utc(end_aware):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="schlage_start_after_end",
+                )
 
         lock, codes = await self._async_fetch_access_codes()
         self._validate_code_name(codes, name)
@@ -236,10 +243,14 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
     ) -> dict[str, Any] | None:
         """Serialize a pyschlage schedule."""
         if isinstance(schedule, TemporarySchedule):
+            try:
+                start, end = schedule.to_aware(dt_util.get_default_time_zone())
+            except ValueError:
+                start, end = schedule.start, schedule.end
             return {
                 "type": "temporary",
-                "start_datetime": schedule.start.isoformat(),
-                "end_datetime": schedule.end.isoformat(),
+                "start_datetime": start.isoformat(),
+                "end_datetime": end.isoformat(),
             }
         if isinstance(schedule, MultiRecurringSchedule):
             schedules: list[RecurringSchedule] = []

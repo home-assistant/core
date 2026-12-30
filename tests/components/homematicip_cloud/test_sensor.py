@@ -1685,6 +1685,43 @@ async def test_hmip_window_state_unknown_device_type(
     assert hass.states.get("sensor.unknown_window_state").state == "tilted"
 
 
+async def test_hmip_smoke_detector_sensor_unknown_device_type(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an unknown device type gets the smoke detector sensors of its channel."""
+    fixture = await async_load_json_object_fixture(
+        hass, "homematicip_cloud.json", DOMAIN
+    )
+    device_data = fixture["devices"]["3014F7110000000000000018"]
+    device_data.update(id="3014F711000000000000UNKN", label="Unknown", type="NEW")
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "3014F711000000000000UNKN_dirt_level",
+        suggested_object_id="unknown_dirt_level",
+        disabled_by=None,
+    )
+    await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Unknown"], extra_devices=[device_data]
+    )
+
+    assert sorted(
+        entry.unique_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == "sensor"
+        and entry.unique_id.startswith("3014F711000000000000UNKN")
+    ) == [
+        "3014F711000000000000UNKN_dirt_level",
+        "3014F711000000000000UNKN_last_smoke_alarm",
+        "3014F711000000000000UNKN_last_smoke_test",
+        "3014F711000000000000UNKN_smoke_alarm_counter",
+        "3014F711000000000000UNKN_smoke_test_counter",
+    ]
+    assert hass.states.get("sensor.unknown_dirt_level").state == "15.0"
+
+
 async def test_hmip_sensor_second_channel_of_same_kind(
     hass: HomeAssistant,
     default_mock_hap_factory: HomeFactory,

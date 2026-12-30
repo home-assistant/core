@@ -89,6 +89,8 @@ class CecEntity(Entity):
     @property
     def physical_address(self):
         """Return the physical address of device in HDMI network."""
+        if self._device.physical_address is None:
+            return None
         return str(self._device.physical_address)
 
     @property
