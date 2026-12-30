@@ -127,17 +127,20 @@ DHW_SENSORS: Final = (
 )
 
 # The vendor's list of faults isn't documented, so any fault without a sensor of its own
-# is a problem, even if its type is unknown
-_CONTROLLER_FAULTS: Final = frozenset(d.fault_type for d in CONTROLLER_SENSORS)
+# is a problem, even if its type is unknown. All the other sensors also follow the faults
+# of the gateway and the controller.
+_ALL_SENSOR_FAULTS: Final = frozenset(
+    d.fault_type for d in CONTROLLER_SENSORS + ZONE_SENSORS + DHW_SENSORS
+)
 GATEWAY_PROBLEM: Final = EvoProblemSensorDescription(
     key="gateway_problem",
     translation_key="gateway_problem",
-    excluded_faults=_CONTROLLER_FAULTS,
+    excluded_faults=_ALL_SENSOR_FAULTS,
 )
 CONTROLLER_PROBLEM: Final = EvoProblemSensorDescription(
     key="controller_problem",
     translation_key="controller_problem",
-    excluded_faults=_CONTROLLER_FAULTS,
+    excluded_faults=_ALL_SENSOR_FAULTS,
     parent_faults=frozenset({FaultType.GWY_X_CL}),
 )
 ZONE_PROBLEM: Final = EvoProblemSensorDescription(

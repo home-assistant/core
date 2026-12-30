@@ -122,6 +122,18 @@ async def test_setup_platform(
         ),
         pytest.param(
             "controller",
+            "DHWSensorCommunicationLost",
+            {"3933910_sensor_connection": STATE_OFF},
+            id="dhw_sensor_connection_on_controller",
+        ),
+        pytest.param(
+            "gateway",
+            "DHWSensorCommunicationLost",
+            {"3933910_sensor_connection": STATE_OFF},
+            id="dhw_sensor_connection_on_gateway",
+        ),
+        pytest.param(
+            "controller",
             "BoilerCommunicationLost",
             {"3432522_boiler_connection": STATE_OFF},
             id="boiler_connection",
