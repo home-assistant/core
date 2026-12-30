@@ -125,7 +125,12 @@ def mock_client() -> Generator[MagicMock]:
 
     def subscribe(callback: Callable[[DeviceState], None]) -> Callable[[], None]:
         client.subscribers.append(callback)
-        return lambda: client.subscribers.remove(callback)
+
+        def unsubscribe() -> None:
+            if callback in client.subscribers:
+                client.subscribers.remove(callback)
+
+        return unsubscribe
 
     client.subscribe = subscribe
     with patch(

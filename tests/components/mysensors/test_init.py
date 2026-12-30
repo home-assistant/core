@@ -322,3 +322,25 @@ async def test_remove_config_entry_device_stale_device_entry_not_loaded(
 
     assert response["success"]
     assert not device_registry.async_get(stale_device.id)
+
+
+@pytest.mark.parametrize("config_entry", ["1.4"], indirect=True)
+@pytest.mark.usefixtures("text_node")
+async def test_persistent_child_with_unknown_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a persistent child with a type the protocol version does not know."""
+    assert integration.state is ConfigEntryState.LOADED
+    # S_INFO (36) is not in protocol 1.4.
+    assert "Child type 36 is not supported" in [
+        record.getMessage() for record in caplog.get_records("setup")
+    ]
+    assert [
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+    ] == [f"{integration.entry_id}-1-battery"]

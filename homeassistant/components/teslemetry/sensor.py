@@ -10,9 +10,13 @@ from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall import (
+    PV_STRING_STATES,
     component_float,
     current_power,
+    pv_power,
     pv_string_current,
+    pv_string_state,
+    site_info,
 )
 from teslemetry_stream import TeslemetryStream, TeslemetryStreamVehicle
 from teslemetry_stream.const import CreditsEvent
@@ -40,6 +44,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -53,6 +58,7 @@ from .entity import (
     TeslemetryEnergyInfoEntity,
     TeslemetryEnergyLiveEntity,
     TeslemetryEnergyLocalComponentsEntity,
+    TeslemetryEnergyLocalConfigEntity,
     TeslemetryEnergyLocalStatusEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
@@ -1751,6 +1757,24 @@ ENERGY_LOCAL_COMPONENTS_DESCRIPTIONS: tuple[
         )
         for string in PV_STRINGS
     ),
+    *(
+        TeslemetryLocalSensorEntityDescription(
+            key=f"pv_string_{string.lower()}_state",
+            value_fn=partial(pv_string_state, string=string),
+            options=list(PV_STRING_STATES),
+            device_class=SensorDeviceClass.ENUM,
+        )
+        for string in PV_STRINGS
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="pv_power",
+        value_fn=pv_power,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+    ),
 )
 
 
@@ -1782,6 +1806,28 @@ ENERGY_LOCAL_STATUS_DESCRIPTIONS: tuple[TeslemetryLocalSensorEntityDescription, 
         suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
         suggested_display_precision=2,
         device_class=SensorDeviceClass.POWER,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
+ENERGY_LOCAL_CONFIG_DESCRIPTIONS: tuple[TeslemetryLocalSensorEntityDescription, ...] = (
+    TeslemetryLocalSensorEntityDescription(
+        key="grid_code",
+        value_fn=lambda data: site_info(data).grid_code,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="country",
+        value_fn=lambda data: site_info(data).country,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="distributor",
+        value_fn=lambda data: site_info(data).distributor,
+        entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
     ),
 )
@@ -1905,6 +1951,29 @@ async def async_setup_entry(
         if coordinator.data is None
         or description.value_fn(coordinator.data) is not None
     )
+
+    entities.extend(
+        TeslemetryEnergyLocalConfigSensorEntity(energysite, description)
+        for energysite in entry.runtime_data.energysites
+        if (config_coordinator := energysite.local_config_coordinator)
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+        # Without a first config, add every sensor so they recover with the gateway.
+        if config_coordinator.data is None
+        or description.value_fn(config_coordinator.data) is not None
+    )
+
+    # A paired site keeps its subentry while its gateway is unreachable.
+    unpaired_unique_ids = {
+        f"{energysite.id}-{description.key}"
+        for energysite in entry.runtime_data.energysites
+        if energysite.subentry_id is None
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+    }
+    entity_registry = er.async_get(hass)
+    # Another account's entry can own the sensors of a site they share.
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.domain == Platform.SENSOR and entity.unique_id in unpaired_unique_ids:
+            entity_registry.async_remove(entity.entity_id)
 
     if entry.runtime_data.stream is not None:
         entities.extend(
@@ -2155,6 +2224,29 @@ class TeslemetryEnergyInfoSensorEntity(TeslemetryEnergyInfoEntity, SensorEntity)
         """Update the attributes of the sensor."""
         self._attr_available = not self.is_none
         self._attr_native_value = self._value
+
+
+class TeslemetryEnergyLocalConfigSensorEntity(
+    TeslemetryEnergyLocalConfigEntity, SensorEntity
+):
+    """Teslemetry energy sensor read from the local gateway configuration."""
+
+    entity_description: TeslemetryLocalSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        description: TeslemetryLocalSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        return self.entity_description.value_fn(self.coordinator.data)
 
 
 class TeslemetryEnergyHistorySensorEntity(TeslemetryEnergyHistoryEntity, SensorEntity):

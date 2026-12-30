@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
+import re
 from typing import Any, Concatenate, Literal, override
 
 from aiovlc.client import Client
@@ -28,6 +29,8 @@ from . import VlcConfigEntry
 from .const import DEFAULT_NAME, DOMAIN, LOGGER
 
 MAX_VOLUME = 500
+# VLC steps for each volume up or down call, 0.1 of the volume range.
+VOLUME_STEPS = 4
 
 
 def _get_str(data: dict, key: str) -> str | None:
@@ -35,6 +38,15 @@ def _get_str(data: dict, key: str) -> str | None:
     if value := data.get(key):
         return str(value)
     return None
+
+
+def _strip_auth_sig(value: str | None) -> str | None:
+    """Strip the auth signature of local media that Home Assistant serves."""
+    if value is None:
+        return None
+    # Keep the "?" when other query parameters follow the signature.
+    value = re.sub(r"\?authSig=[^&#]*&", "?", value)
+    return re.sub(r"[?&]authSig=[^&#]*", "", value)
 
 
 async def async_setup_entry(
@@ -122,6 +134,7 @@ class VlcDevice(MediaPlayerEntity):
         | MediaPlayerEntityFeature.STOP
         | MediaPlayerEntityFeature.VOLUME_MUTE
         | MediaPlayerEntityFeature.VOLUME_SET
+        | MediaPlayerEntityFeature.VOLUME_STEP
         | MediaPlayerEntityFeature.BROWSE_MEDIA
     )
     _command_error_logged = False
@@ -145,6 +158,14 @@ class VlcDevice(MediaPlayerEntity):
         )
         self._using_addon = config_entry.source == SOURCE_HASSIO
 
+    def _set_idle(self) -> None:
+        """Set the idle state and clear the attributes of the last media."""
+        self._attr_state = MediaPlayerState.IDLE
+        self._attr_media_content_id = None
+        self._attr_media_duration = None
+        self._attr_media_position = None
+        self._attr_media_position_updated_at = None
+
     @catch_vlc_errors(log=True)
     async def async_update(self) -> None:
         """Get the latest details from the device."""
@@ -164,23 +185,24 @@ class VlcDevice(MediaPlayerEntity):
                 )
                 return
 
-            self._attr_state = MediaPlayerState.IDLE
+            self._set_idle()
             self._attr_available = True
             LOGGER.debug("Connected to vlc host: %s", self._vlc.host)
 
         status = await self._vlc.status()
         LOGGER.debug("Status: %s", status)
 
-        self._attr_volume_level = status.audio_volume / MAX_VOLUME
+        self._set_volume_level_from_vlc(status.audio_volume)
         state = status.state
         if state == "playing":
             self._attr_state = MediaPlayerState.PLAYING
         elif state == "paused":
             self._attr_state = MediaPlayerState.PAUSED
         else:
-            self._attr_state = MediaPlayerState.IDLE
+            self._set_idle()
 
         if self._attr_state != MediaPlayerState.IDLE:
+            self._attr_media_content_id = _strip_auth_sig(status.input_loc)
             self._attr_media_duration = (await self._vlc.get_length()).length
             time_output = await self._vlc.get_time()
             vlc_position = time_output.time
@@ -211,13 +233,7 @@ class VlcDevice(MediaPlayerEntity):
 
         # Fall back to filename.
         if data_info := data.get("data"):
-            media_title = _get_str(data_info, "filename")
-
-            # Strip out auth signatures if streaming local media
-            if media_title and (pos := media_title.find("?authSig=")) != -1:
-                self._attr_media_title = media_title[:pos]
-            else:
-                self._attr_media_title = media_title
+            self._attr_media_title = _strip_auth_sig(_get_str(data_info, "filename"))
 
     @catch_vlc_errors()
     @override
@@ -251,6 +267,33 @@ class VlcDevice(MediaPlayerEntity):
 
     @catch_vlc_errors()
     @override
+    async def async_volume_up(self) -> None:
+        """Turn the volume up with VLC volume steps."""
+        volume_output = await self._vlc.volup(VOLUME_STEPS)
+        self._handle_volume_step(volume_output.audio_volume)
+
+    @catch_vlc_errors()
+    @override
+    async def async_volume_down(self) -> None:
+        """Turn the volume down with VLC volume steps."""
+        volume_output = await self._vlc.voldown(VOLUME_STEPS)
+        self._handle_volume_step(volume_output.audio_volume)
+
+    def _handle_volume_step(self, audio_volume: int) -> None:
+        """Set the volume level and the mute state after a volume step."""
+        self._set_volume_level_from_vlc(audio_volume)
+
+        if self.is_volume_muted and self.volume_level > 0:
+            # The volume can be raised in VLC while the entity is muted.
+            self._attr_is_volume_muted = False
+
+    def _set_volume_level_from_vlc(self, audio_volume: int) -> None:
+        """Set the volume level from a VLC volume, range 0..1."""
+        # VLC volume steps can go above MAX_VOLUME, up to 512.
+        self._attr_volume_level = min(1.0, audio_volume / MAX_VOLUME)
+
+    @catch_vlc_errors()
+    @override
     async def async_media_play(self) -> None:
         """Send play command."""
         status = await self._vlc.status()
@@ -277,7 +320,7 @@ class VlcDevice(MediaPlayerEntity):
     async def async_media_stop(self) -> None:
         """Send stop command."""
         await self._vlc.stop()
-        self._attr_state = MediaPlayerState.IDLE
+        self._set_idle()
 
     @catch_vlc_errors()
     @override

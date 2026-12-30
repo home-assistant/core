@@ -10,8 +10,8 @@ it defaults to the pull request's head. --write-github-output also writes `head_
 to GITHUB_OUTPUT, or `skip=true` when there is nothing to review.
 
 The workflow keeps no state of its own and reads it back from the pull request:
-its reviews carry gh-aw's hidden marker, and the commit of its last complete
-review is the reviewed head.
+its reviews and thread replies carry gh-aw's hidden marker, and the commit of its
+last complete review is the reviewed head.
 """
 
 import argparse
@@ -26,7 +26,7 @@ import sys
 from typing import Any
 
 BOT = "github-actions[bot]"
-# Part of the hidden marker gh-aw adds to this workflow's review bodies.
+# Part of the hidden marker gh-aw adds to this workflow's review and reply bodies.
 MARKER = "workflow_id: pr-reviewer,"
 # Closes the body of a finished review: gh-aw also posts reviews cut short.
 # No `_`: gh-aw escapes it in the body the agent writes.
@@ -219,7 +219,10 @@ def collect(
         for comment in gh_list(f"repos/{repo}/pulls/{number}/comments?per_page=100")
     ]
     for comment in comments:
-        comment["ours"] = comment["user"] == BOT and comment["review_id"] in our_reviews
+        # Thread replies aren't part of our reviews, so look for the marker in their body.
+        comment["ours"] = comment["user"] == BOT and (
+            comment["review_id"] in our_reviews or MARKER in (comment["body"] or "")
+        )
     write_json(out / "review-comments.json", comments)
 
     owner, name = repo.split("/")

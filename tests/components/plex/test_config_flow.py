@@ -825,6 +825,9 @@ async def test_reauth(
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "user"
+    assert hass.config_entries.flow.async_get(flow_id)["context"][
+        "title_placeholders"
+    ] == {"host": "1.2.3.4:32400", "name": "Plex Server 1"}
 
     with (
         patch("plexauth.PlexAuth.initiate_auth"),
