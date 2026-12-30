@@ -2,7 +2,7 @@
 
 from asyncio import timeout
 from contextlib import suppress
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import aiopulse
 import probatio
@@ -20,7 +20,7 @@ class AcmedaFlowHandler(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the config flow."""
-        self.discovered_hubs: dict[str, aiopulse.Hub] | None = None
+        self.discovered_hubs: dict[str | None, aiopulse.Hub] | None = None
 
     @override
     async def async_step_user(
@@ -69,5 +69,7 @@ class AcmedaFlowHandler(ConfigFlow, domain=DOMAIN):
 
     async def async_create(self, hub: aiopulse.Hub) -> ConfigFlowResult:
         """Create the Acmeda Hub entry."""
+        if TYPE_CHECKING:
+            assert hub.id is not None
         await self.async_set_unique_id(hub.id, raise_on_progress=False)
         return self.async_create_entry(title=hub.id, data={CONF_HOST: hub.host})
