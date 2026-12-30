@@ -83,7 +83,7 @@ def _signal_bitrate(zone: MusicCastZoneData) -> int | None:
     """Return the bitrate in kbit/s, None if the device doesn't report it."""
     if zone.signal_info is None:
         return None
-    # 0 is unknown
+    # The device reports it in kbit/s, and 0 when it is unknown
     return zone.signal_info.bitrate or None
 
 
