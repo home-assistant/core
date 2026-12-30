@@ -248,3 +248,39 @@ async def test_wine_cooler_door_heater(
         mock_device, {"heating_door": False}
     )
     assert hass.states.get(entity_id).state == "off"
+
+
+@pytest.mark.parametrize("mock_device_code", ["wsdcg_8hr6xqfsbpxnf8yi"])
+@pytest.mark.usefixtures("no_quirk")
+async def test_heat_alarm_state_update(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Test VH03W heat alarm state transitions."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    entity_id = "binary_sensor.vh03w_heat"
+    assert hass.states.is_state(entity_id, STATE_OFF)
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"temp_alarm": "upperalarm"}
+    )
+    assert hass.states.is_state(entity_id, STATE_ON)
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"temp_alarm": "cancel"}
+    )
+    assert hass.states.is_state(entity_id, STATE_OFF)
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"temp_alarm": "upperalarm"}
+    )
+    assert hass.states.is_state(entity_id, STATE_ON)
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"temp_alarm": "loweralarm"}
+    )
+    assert hass.states.is_state(entity_id, STATE_OFF)
