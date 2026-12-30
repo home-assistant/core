@@ -2,7 +2,7 @@
   "domain": "starlink",
   "name": "Starlink",
   "categories": ["computers_network.routers_network"],
-  "codeowners": [],
+  "codeowners": ["@mastermc0", "@hoffmang9"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/starlink",

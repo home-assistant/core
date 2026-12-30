@@ -1944,6 +1944,8 @@ AGENTS.md @home-assistant/core
 /tests/components/srp_energy/ @briglx @ammmze
 /homeassistant/components/starline/ @Anonym-tsk
 /tests/components/starline/ @Anonym-tsk
+/homeassistant/components/starlink/ @mastermc0 @hoffmang9
+/tests/components/starlink/ @mastermc0 @hoffmang9
 /homeassistant/components/statistics/ @ThomDietrich @gjohansson-ST
 /tests/components/statistics/ @ThomDietrich @gjohansson-ST
 /homeassistant/components/steam_online/ @tr4nt0r @tkdrob
