@@ -1,8 +1,13 @@
 """Services for Matter devices."""
 
+from collections.abc import Callable
+
 import probatio
 
-from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateServiceArgument,
+)
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
@@ -14,6 +19,7 @@ from .const import (
     CREDENTIAL_TYPE_REVERSE_MAP,
     DOMAIN,
     OPERATING_MODE_REVERSE_MAP,
+    PRESET_SCENARIO_REVERSE_MAP,
     SCHEDULE_CLEAR_ALL_INDEX,
     SCHEDULE_USER_INDEX_MAX,
     SERVICE_CREDENTIAL_TYPES,
@@ -22,6 +28,17 @@ from .const import (
     MatterService,
     MatterServiceArgument,
 )
+
+
+def _max_utf8_bytes(max_bytes: int) -> Callable[[str], str]:
+    """Return a validator for a string of at most `max_bytes` UTF-8 bytes."""
+
+    def validate(value: str) -> str:
+        if len(value.encode()) > max_bytes:
+            raise probatio.Invalid(f"must be at most {max_bytes} bytes long")
+        return value
+
+    return validate
 
 
 @callback
@@ -106,6 +123,42 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
         ),
         func="async_set_thermostat_setpoint_hold",
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.SET_THERMOSTAT_PRESET,
+        entity_domain=CLIMATE_DOMAIN,
+        schema={
+            probatio.Optional(ClimateServiceArgument.PRESET_MODE): cv.string,
+            probatio.Optional(MatterServiceArgument.PRESET_SCENARIO): probatio.In(
+                PRESET_SCENARIO_REVERSE_MAP.keys()
+            ),
+            probatio.Optional(MatterServiceArgument.NAME): probatio.All(
+                cv.string, _max_utf8_bytes(64)
+            ),
+            probatio.Optional(MatterServiceArgument.HEATING_SETPOINT): probatio.All(
+                probatio.Coerce(float), probatio.Range(min=-50, max=100)
+            ),
+            probatio.Optional(MatterServiceArgument.COOLING_SETPOINT): probatio.All(
+                probatio.Coerce(float), probatio.Range(min=-50, max=100)
+            ),
+        },
+        func="async_set_thermostat_preset",
+        admin_only=True,
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.CLEAR_THERMOSTAT_PRESET,
+        entity_domain=CLIMATE_DOMAIN,
+        schema={
+            probatio.Required(ClimateServiceArgument.PRESET_MODE): cv.string,
+        },
+        func="async_clear_thermostat_preset",
+        admin_only=True,
     )
 
     # Lock services - Full user CRUD

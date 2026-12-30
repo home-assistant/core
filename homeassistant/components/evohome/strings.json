@@ -50,8 +50,26 @@
       "actuator_battery": {
         "name": "Actuator battery"
       },
+      "actuator_connection": {
+        "name": "Actuator connection"
+      },
+      "boiler_connection": {
+        "name": "Boiler connection"
+      },
+      "ch_valve_connection": {
+        "name": "Heating valve connection"
+      },
+      "controller_connection": {
+        "name": "Controller connection"
+      },
+      "gateway_connection": {
+        "name": "Gateway connection"
+      },
       "sensor_battery": {
         "name": "Sensor battery"
+      },
+      "sensor_connection": {
+        "name": "Sensor connection"
       }
     },
     "button": {

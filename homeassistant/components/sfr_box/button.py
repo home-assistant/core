@@ -39,7 +39,7 @@ def with_error_wrapping[**_P, _R](
         *args: _P.args,
         **kwargs: _P.kwargs,
     ) -> _R:
-        """Catch SFRBoxError errors and raise HomeAssistantError."""
+        """Catch SFRBoxError and TimeoutError and raise HomeAssistantError."""
         try:
             return await func(self, *args, **kwargs)
         except SFRBoxAuthenticationError as err:
@@ -53,6 +53,11 @@ def with_error_wrapping[**_P, _R](
                 translation_domain=DOMAIN,
                 translation_key="unknown_error",
                 translation_placeholders={"error": str(err)},
+            ) from err
+        except TimeoutError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="timeout",
             ) from err
 
     return wrapper

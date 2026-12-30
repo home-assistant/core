@@ -1,7 +1,7 @@
 """Tests for the MeteoAlarm repair for partial region names."""
 
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientSession
 from freezegun.api import FrozenDateTimeFactory
@@ -21,11 +21,17 @@ from homeassistant.components.meteoalarm.const import (
     DOMAIN,
 )
 from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.components.repairs import FlowType
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    SOURCE_RECONFIGURE,
+    ConfigEntryDisabler,
+)
 from homeassistant.const import (
     CONF_COUNTRY,
     CONF_LANGUAGE,
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_NAME,
     STATE_ON,
@@ -62,7 +68,9 @@ def partial_meteoalert(mock_meteoalert: MagicMock) -> MagicMock:
     """Mock a client that matches the region only as part of an area name."""
     api = mock_meteoalert.return_value
 
-    def create(*args: str, session: ClientSession, partial: bool = False) -> MagicMock:
+    def create(
+        *args: str, session: ClientSession, partial: bool = False, **location: Any
+    ) -> MagicMock:
         api.partial = partial
         return api
 
@@ -90,6 +98,19 @@ async def _start_fix_flow(
     assert await async_setup_component(hass, "repairs", {})
     client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, _issue_id(entry))
+    return client, data
+
+
+async def _open_area_form(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    entry: MockConfigEntry,
+) -> tuple[ClientSessionGenerator, dict]:
+    client, data = await _start_fix_flow(hass, hass_client, entry)
+    assert data["type"] == "menu"
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], {"next_step_id": "pick_area"}
+    )
     return client, data
 
 
@@ -264,7 +285,7 @@ async def test_repair_picks_area(
     await _setup(hass, partial_entry)
     entity_id = hass.states.get(ENTITY_ID).entity_id
 
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
     assert data["step_id"] == "pick_area"
     assert data["description_placeholders"] == {
         "title": "Rogaland",
@@ -302,7 +323,7 @@ async def test_repair_keeps_name(
     """Test keeping the name confirms it, so it no longer matches partially."""
     await _setup(hass, partial_entry)
 
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
     data = await process_repair_fix_flow(
         client, data["flow_id"], {CONF_PROVINCE: "Rogaland"}
     )
@@ -337,7 +358,7 @@ async def test_repair_keeps_yaml_title(
     await hass.config_entries.async_setup(partial_entry.entry_id)
     await hass.async_block_till_done()
 
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
     await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
     await hass.async_block_till_done()
 
@@ -360,7 +381,7 @@ async def test_repair_keeps_yaml_title_of_region(
     )
     await _setup(hass, entry)
 
-    client, data = await _start_fix_flow(hass, hass_client, entry)
+    client, data = await _open_area_form(hass, hass_client, entry)
     await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
     await hass.async_block_till_done()
 
@@ -384,7 +405,7 @@ async def test_repair_area_already_configured(
     ).add_to_hass(hass)
     await _setup(hass, partial_entry)
 
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
     data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
 
     assert data["type"] == "abort"
@@ -402,7 +423,7 @@ async def test_repair_entry_removed(
 ) -> None:
     """Test removing the entry drops its repair issue, and an open flow aborts."""
     await _setup(hass, partial_entry)
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
 
     await hass.config_entries.async_remove(partial_entry.entry_id)
     await hass.async_block_till_done()
@@ -439,7 +460,7 @@ async def test_repair_region_changed(
 ) -> None:
     """Test an open flow aborts when the entry was reconfigured meanwhile."""
     await _setup(hass, partial_entry)
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
 
     hass.config_entries.async_update_entry(partial_entry, data=new_data)
 
@@ -479,9 +500,124 @@ async def test_repair_region_case_changed(
         partial_entry, data={**partial_entry.data, CONF_PROVINCE: "ROGALAND"}
     )
 
-    _, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    _, data = await _open_area_form(hass, hass_client, partial_entry)
 
     assert data["step_id"] == "pick_area"
+
+
+async def test_repair_uses_home_location(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+    mock_update_geocodes: AsyncMock,
+) -> None:
+    """Test the repair continues in the reconfigure flow with the home location."""
+    hass.config.latitude = LATITUDE
+    hass.config.longitude = LONGITUDE
+    await _setup(hass, partial_entry)
+
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    assert data["type"] == "menu"
+    assert data["menu_options"] == ["pick_area", "home_location"]
+    assert data["description_placeholders"] == {
+        "title": "Rogaland",
+        "province": "Rogaland",
+        "version": "2027.7",
+    }
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], {"next_step_id": "home_location"}
+    )
+    assert data["type"] == "abort"
+    assert data["reason"] == "reconfigure_started"
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "location"
+    assert flows[0]["context"]["source"] == SOURCE_RECONFIGURE
+    assert flows[0]["context"]["entry_id"] == partial_entry.entry_id
+    flow_id = flows[0]["flow_id"]
+    assert data["next_flow"] == [FlowType.CONFIG_FLOW, flow_id]
+    # Kept until the location is saved
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
+    assert partial_entry.data[CONF_PROVINCE] == "Rogaland"
+
+    # The form starts with the entry's country and language, and home
+    form = await hass.config_entries.flow.async_configure(flow_id)
+    suggested = {
+        key.schema: key.description["suggested_value"]
+        for key in form["data_schema"].schema
+    }
+    assert suggested == {
+        CONF_COUNTRY: "NO",
+        CONF_LOCATION: {CONF_LATITUDE: LATITUDE, CONF_LONGITUDE: LONGITUDE},
+        CONF_LANGUAGE: "en",
+    }
+
+    result = await hass.config_entries.flow.async_configure(flow_id, suggested)
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert partial_entry.data == {
+        CONF_COUNTRY: "norway",
+        CONF_LANGUAGE: "en",
+        CONF_LATITUDE: LATITUDE,
+        CONF_LONGITUDE: LONGITUDE,
+        CONF_GEOCODES: GEOCODES,
+    }
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+    # The entity keeps its ID
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("step", ["pick_area", "home_location"])
+@region_changes
+async def test_repair_region_changed_in_menu(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+    new_data: dict[str, Any],
+    step: str,
+) -> None:
+    """Test the repair aborts when the region changed while its menu was open."""
+    await _setup(hass, partial_entry)
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
+    hass.config_entries.async_update_entry(partial_entry, data=new_data)
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], {"next_step_id": step}
+    )
+    assert data["type"] == "abort"
+    assert data["reason"] == "region_changed"
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_repair_home_location_entry_disabled(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test the repair aborts when the entry was disabled while its menu was open."""
+    await _setup(hass, partial_entry)
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
+    await hass.config_entries.async_set_disabled_by(
+        partial_entry.entry_id, ConfigEntryDisabler.USER
+    )
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], {"next_step_id": "home_location"}
+    )
+    assert data["type"] == "abort"
+    assert data["reason"] == "cannot_reconfigure"
+    assert "next_flow" not in data
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
 
 
 def _create_issue_without_region(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -510,7 +646,7 @@ async def test_repair_issue_without_region(
     await _setup(hass, partial_entry)
     _create_issue_without_region(hass, partial_entry)
 
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
     assert data["step_id"] == "pick_area"
 
     data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
@@ -532,7 +668,7 @@ async def test_repair_issue_without_region_changed(
     partial_meteoalert.return_value.partial_areas = []
     await _setup(hass, partial_entry)
     _create_issue_without_region(hass, partial_entry)
-    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    client, data = await _open_area_form(hass, hass_client, partial_entry)
     assert data["step_id"] == "pick_area"
 
     hass.config_entries.async_update_entry(partial_entry, data=new_data)

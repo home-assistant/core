@@ -446,6 +446,12 @@ SELECTS: dict[str, tuple[TuyaSelectEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
     ),
+    DeviceCategory.ZBJ: (
+        TuyaSelectEntityDescription(
+            key=DPCode.MODE,
+            translation_key="ice_size",
+        ),
+    ),
     DeviceCategory.ZNJDQ: (
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
