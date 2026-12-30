@@ -59,9 +59,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: BrotherConfigEntry) -> N
             },
         )
 
-    # An interrupted upgrade can save entry version 1.3 without the registry rename.
-    _async_migrate_counter_unique_id(hass, entry)
-
     entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

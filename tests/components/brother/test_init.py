@@ -168,34 +168,6 @@ async def test_migrate_entry(
 
 
 @pytest.mark.usefixtures("mock_brother_client")
-async def test_interrupted_migration(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Recover when version 1.3 was saved before the registry rename."""
-    mock_config_entry.add_to_hass(hass)
-    legacy = entity_registry.async_get_or_create(
-        SENSOR_DOMAIN,
-        DOMAIN,
-        "0123456789_b/w_counter",
-        suggested_object_id="study_counter",
-        config_entry=mock_config_entry,
-    )
-    entity_registry.async_update_entity(legacy.entity_id, name="Study pages")
-
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    counter = entity_registry.async_get(legacy.entity_id)
-    assert counter
-    assert counter.id == legacy.id
-    assert counter.unique_id == "0123456789_bw_counter"
-    assert counter.name == "Study pages"
-    assert hass.states.get(legacy.entity_id)
-
-
-@pytest.mark.usefixtures("mock_brother_client")
 async def test_both_counter_ids_registered(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -203,6 +175,7 @@ async def test_both_counter_ids_registered(
 ) -> None:
     """Leave both entries intact if the new unique ID is already in use."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, minor_version=2)
     legacy = entity_registry.async_get_or_create(
         SENSOR_DOMAIN,
         DOMAIN,
@@ -219,6 +192,7 @@ async def test_both_counter_ids_registered(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    assert mock_config_entry.minor_version == 3
     assert entity_registry.async_get(legacy.entity_id) == legacy
     assert hass.states.get(current.entity_id)
 
