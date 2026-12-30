@@ -1,4 +1,4 @@
-"""LLM tools for the ZHA integration."""
+"""LLM API of the ZHA integration."""
 
 from collections import Counter
 from typing import Any, override
@@ -6,18 +6,18 @@ from typing import Any, override
 import probatio
 from zigpy.types import EUI64
 
-from homeassistant.components.llm import LLMTools
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.llm import (
-    LLM_API_HOME_ASSISTANT,
     LLMContext,
+    StaticAPI,
     Tool,
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_register_api,
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
@@ -48,6 +48,8 @@ from .helpers import (
     async_get_zha_main_device_entry,
     get_zha_gateway_proxy,
 )
+
+API_PROMPT = "Tools to inspect the Zigbee network and its devices."
 
 _MAX_DEVICES = 50
 
@@ -299,11 +301,16 @@ class GetDeviceTool(Tool):
 
 
 @callback
-def async_get_tools(
-    hass: HomeAssistant, llm_context: LLMContext, api_id: str
-) -> LLMTools | None:
-    """Return the ZHA LLM tools for the Home Assistant API."""
-    if api_id != LLM_API_HOME_ASSISTANT:
-        return None
-
-    return LLMTools(tools=[GetNetworkTool(), ListDevicesTool(), GetDeviceTool()])
+def async_register_llm_api(hass: HomeAssistant) -> None:
+    """Register the Zigbee Home Automation LLM API."""
+    async_register_api(
+        hass,
+        StaticAPI(
+            hass=hass,
+            id=DOMAIN,
+            name="Zigbee Home Automation",
+            requires_admin=True,
+            api_prompt=API_PROMPT,
+            tools=[GetNetworkTool(), ListDevicesTool(), GetDeviceTool()],
+        ),
+    )
