@@ -189,7 +189,7 @@
   },
   "services": {
     "set_heating_schedule": {
-      "description": "Sets the heating schedule for a BSB-LAN heating circuit.",
+      "description": "Sets the heating schedule for a BSB-LAN heating circuit. Time slots must not overlap and must use whole-minute times.",
       "fields": {
         "device_id": {
           "description": "The heating circuit sub-device to configure.",
@@ -227,7 +227,7 @@
       "name": "Set heating schedule"
     },
     "set_hot_water_schedule": {
-      "description": "Set the hot water heating schedule for a BSB-LAN device.",
+      "description": "Set the hot water heating schedule for a BSB-LAN device. Time slots must not overlap and must use whole-minute times.",
       "fields": {
         "device_id": {
           "description": "The BSB-LAN device to configure.",

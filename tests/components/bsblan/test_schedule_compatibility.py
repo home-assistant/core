@@ -2,12 +2,13 @@
 
 from collections.abc import Callable
 from datetime import time, timedelta
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bsblan import (
     BSBLAN,
     BSBLANConfig,
     BSBLANScheduleProbeError,
+    BSBLANUnsupportedFeatureError,
     ScheduleDay,
     ScheduleSnapshot,
 )
@@ -115,11 +116,14 @@ async def test_clearing_schedule_is_unsupported(
         (DOMAIN, "00:80:41:19:69:90-water-heater"), mock_config_entry.entry_id
     )
     assert device is not None
-    with pytest.raises(HomeAssistantError) as err:
-        await hass.services.async_call(
-            DOMAIN,
-            "set_hot_water_schedule",
-            {"device_id": device.id, "monday_slots": []},
-            blocking=True,
-        )
-    assert err.value.translation_key == "set_schedule_failed"
+    with patch.object(client, "_request", new_callable=AsyncMock) as mock_request:
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                DOMAIN,
+                "set_hot_water_schedule",
+                {"device_id": device.id, "monday_slots": []},
+                blocking=True,
+            )
+        assert err.value.translation_key == "set_schedule_failed"
+        assert isinstance(err.value.__cause__, BSBLANUnsupportedFeatureError)
+        mock_request.assert_not_awaited()
