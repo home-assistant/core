@@ -75,6 +75,19 @@ async def test_unknown_preset(
     assert hass.states.get(ENTITY_ID).state == "2"
 
 
+async def test_unknown_presets_written_once(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a change between two presets shown as unknown is not written."""
+    push(mock_client, STATE.evolve(eq_preset=None))
+    await hass.async_block_till_done()
+    written = hass.states.get(ENTITY_ID).last_reported
+
+    push(mock_client, STATE.evolve(eq_preset=0))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).last_reported == written
+
+
 async def test_command_error(hass: HomeAssistant, mock_client: MagicMock) -> None:
     """Test an unconfirmed selection is reported."""
     mock_client.async_select_eq_preset.side_effect = ConfirmationTimeout("late")

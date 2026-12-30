@@ -46,18 +46,16 @@ class LibreSyncEqPreset(LibreSyncEntity, SelectEntity):
         self._attr_unique_id = f"{unique_id}_eq_preset"
 
     @override
-    def _shown(self, state: DeviceState) -> object:
-        """Return the preset."""
-        return state.eq_preset
+    def _shown(self, state: DeviceState) -> str | None:
+        """Return the preset in use, None if it is not one of the three."""
+        preset = str(state.eq_preset)
+        return preset if preset in PRESETS else None
 
     @property
     @override
     def current_option(self) -> str | None:
-        """Return the preset in use, None if it is not one of the three."""
-        preset = self.snapshot.eq_preset
-        if preset is not None and str(preset) in PRESETS:
-            return str(preset)
-        return None
+        """Return the preset in use."""
+        return self._shown(self.snapshot)
 
     @handle_errors
     @override
