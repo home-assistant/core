@@ -2196,6 +2196,25 @@ async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) ->
             "tokens=['abc', 'def'] loaded", "tokens=*** loaded", id="list_of_strings"
         ),
         pytest.param('{"network_key": [1, 3', '{"network_key": ***', id="cut_off_list"),
+        pytest.param(
+            """tokens=["a]b", 'c'], a=1""", "tokens=***, a=1", id="bracket_in_list_item"
+        ),
+        pytest.param(
+            "password=[abc]def, a=1", "password=***, a=1", id="bracket_prefix"
+        ),
+        pytest.param(
+            "password=[abc, user=paulus",
+            "password=***, user=paulus",
+            id="bracket_prefix_not_closed",
+        ),
+        pytest.param(
+            "psk={password: 's3cr3t'}", "psk=*** '***'}", id="secret_key_in_object"
+        ),
+        pytest.param(
+            'tokens=[{"password":"abc]def"}]',
+            'tokens=***"password":"***"}]',
+            id="secret_key_in_list_of_objects",
+        ),
     ],
 )
 def test_mask_secrets_in_text(text: str, expected: str) -> None:

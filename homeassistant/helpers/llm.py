@@ -731,11 +731,15 @@ class MergedAPI(API):
 _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
 # A key is a whole word before : or =, possessive so it is never rescanned
 _TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
+_TEXT_QUOTED = r"\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
+_TEXT_LIST_ITEM = rf"(?:{_TEXT_QUOTED}|[^\s\"',;&?=:\[\]{{}}]++)"
 _TEXT_SEPARATOR_VALUE = re.compile(
     r"[\"']?\s*+[:=]\s*+"
-    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
-    # The end of a list is optional, so a list that is cut off is masked too
-    r"|\[[^\]]*+\]?+|[\"']?[^\s\"',;&}?=]++)"
+    rf"({_TEXT_QUOTED}"
+    # A flat list, that can be cut off at the end of the text
+    rf"|\[\s*+{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+"
+    r"(?:\][^\s\"',;&}?=]*+|,?\s*+\Z)"
+    r"|[\"']?[^\s\"',;&}?=]++)"
 )
 _TEXT_SECRET_KEY = re.compile(
     r"token|passphrase|password|passwd|pwd|psk|secret|pin[_-]?code"
@@ -763,10 +767,12 @@ def mask_secrets_in_text(text: str) -> str:
     parts: list[str] = []
     position = 0
     for key in _TEXT_KEY.finditer(text):
-        # Keys inside a masked value were masked with it
-        if key.start() < position or not _TEXT_SECRET_KEY.search(key[0]):
+        if not _TEXT_SECRET_KEY.search(key[0]):
             continue
         if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
+            continue
+        # A key inside a masked value can have a value that comes after it
+        if value.start(1) < position:
             continue
         quote = value[1][0] if value[1][0] in "\"'" else ""
         end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
