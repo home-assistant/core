@@ -278,6 +278,17 @@
           "unknown": "Unknown"
         }
       }
+    },
+    "switch": {
+      "eco": {
+        "name": "Eco mode"
+      },
+      "quiet": {
+        "name": "Quiet mode"
+      },
+      "turbo": {
+        "name": "Turbo mode"
+      }
     }
   },
   "exceptions": {
