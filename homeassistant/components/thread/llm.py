@@ -90,8 +90,9 @@ class ListBorderRoutersTool(Tool):
         "routers that did not answer. Border routers with different "
         "'extended_pan_id' values are on different Thread networks, and "
         "devices on one network cannot use the border routers of another. "
-        "A managed border router that is missing from 'discovered' is not "
-        "visible on the home network."
+        "'discovered' comes from the announcements that Home Assistant has "
+        "already received, so a border router can be missing from it for a "
+        "short time and still work."
     )
     annotations = _READ_ONLY
     integration = DOMAIN
