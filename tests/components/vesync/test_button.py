@@ -31,7 +31,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.components.vesync.const import DOMAIN
+from homeassistant.components.vesync.const import DOMAIN, UPDATE_INTERVAL
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -517,6 +517,7 @@ async def test_fryer_send_cook_waits_for_poll(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a poll can't run while the basket is checked and the cook is sent."""
     mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
@@ -524,11 +525,12 @@ async def test_fryer_send_cook_waits_for_poll(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    coordinator = config_entry.runtime_data
     calls: list[str] = []
 
     async def update(fryer: VeSyncFryer) -> None:
-        hass.async_create_task(coordinator.async_refresh())
+        # The next poll is due while the basket is checked
+        freezer.tick(timedelta(seconds=UPDATE_INTERVAL))
+        async_fire_time_changed(hass)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         fryer.state_chamber_1.cook_status = AirFryerCookStatus.STANDBY
