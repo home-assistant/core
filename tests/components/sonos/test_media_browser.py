@@ -3,12 +3,13 @@
 from collections.abc import Callable, Coroutine
 from functools import partial
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
-from soco.data_structures import SearchResult
+from soco.data_structures import DidlMusicTrack, SearchResult
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import BrowseMedia, MediaClass, MediaType
@@ -19,8 +20,14 @@ from homeassistant.components.sonos.media_browser import (
     get_thumbnail_url_full,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
-from .conftest import MockMusicServiceItem, SoCoMockFactory
+from .conftest import (
+    MockMusicServiceItem,
+    MockSoCo,
+    SoCoMockFactory,
+    list_from_json_fixture,
+)
 
 
 def mock_browse_by_idstring(
@@ -820,4 +827,135 @@ async def test_browse_image_for_track(
     assert result == (b"image", "image/jpeg")
     mock_fetch.assert_awaited_once_with(
         f"http://192.168.42.2:1400/getaa?{expected_query}"
+    )
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+@pytest.mark.parametrize(
+    "media_type",
+    [pytest.param("movie", id="unsupported"), pytest.param("album", id="missing")],
+)
+async def test_browse_missing_media(
+    hass_ws_client: WebSocketGenerator, soco: MockSoCo, media_type: str
+) -> None:
+    """Report a missing item with the original browser request."""
+    soco.music_library.browse_by_idstring.side_effect = None
+    soco.music_library.browse_by_idstring.return_value = None
+    client = await hass_ws_client()
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+            "media_content_type": media_type,
+            "media_content_id": "A:ALBUM/Missing",
+        }
+    )
+    response = await client.receive_json()
+    assert not response["success"]
+    assert (
+        response["error"]["message"]
+        == f"Media not found: {media_type} / A:ALBUM/Missing"
+    )
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+@pytest.mark.parametrize(
+    "category", ["A:GENRE/Classic%20Rock", "A:COMPOSER/John%20Lennon"]
+)
+async def test_browse_album_from_category(
+    hass_ws_client: WebSocketGenerator,
+    soco: MockSoCo,
+    category: str,
+    sonos_queue: list[DidlMusicTrack],
+) -> None:
+    """Browse an album via its album artist after navigating a category."""
+    tracks = [
+        track for track in sonos_queue if getattr(track, "album", None) == "Abbey Road"
+    ]
+    browse = soco.music_library.browse_by_idstring
+    albums = list_from_json_fixture("music_library_albums.json")
+    browse.side_effect = lambda search_type, idstring, **kwargs: {
+        "A:ALBUMARTIST/Beatles/Abbey Road": tracks,
+        "A:ALBUMARTIST/Beatles": albums,
+    }[idstring]
+    client = await hass_ws_client()
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+            "media_content_type": "album",
+            "media_content_id": f"{category}/Beatles/Abbey%20Road",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"]["title"] == "Abbey Road"
+    assert [item["title"] for item in response["result"]["children"]] == [
+        track.title for track in tracks
+    ]
+    assert browse.call_args_list[0].args == (
+        "albums",
+        "A:ALBUMARTIST/Beatles/Abbey Road",
+    )
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_browse_local_audio(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
+) -> None:
+    """Offer local audio and exclude video files from the Sonos browser."""
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    for filename in ("track.mp3", "video.mp4"):
+        await hass.async_add_executor_job((tmp_path / filename).touch)
+    assert await async_setup_component(hass, "media_source", {})
+    client = await hass_ws_client()
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    local = next(
+        child
+        for child in response["result"]["children"]
+        if child["media_content_id"].startswith("media-source://media_source")
+    )
+    await client.send_json(
+        {
+            "id": 2,
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+            "media_content_type": local["media_content_type"],
+            "media_content_id": local["media_content_id"],
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert [child["title"] for child in response["result"]["children"]] == ["track.mp3"]
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_browse_root_plex(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Offer Plex in the browser when configured."""
+    hass.config.components.add("plex")
+    client = await hass_ws_client()
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert any(
+        child["media_content_type"] == "plex"
+        for child in response["result"]["children"]
     )
