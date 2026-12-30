@@ -1,8 +1,9 @@
-"""Tests for the Thread LLM tools."""
+"""Tests for the Thread LLM API."""
 
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from pytest_homeassistant.common import MockUser
 from syrupy.assertion import SnapshotAssertion
 from zeroconf import DNSCache, ServiceInfo
@@ -14,7 +15,7 @@ from homeassistant.components.thread.border_router import (
 )
 from homeassistant.components.thread.const import DOMAIN
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
@@ -78,14 +79,13 @@ def _mock_border_router(**overrides: Any) -> AsyncMock:
 
 
 async def _async_get_api(
-    hass: HomeAssistant, hass_admin_user: MockUser, api_id: str
+    hass: HomeAssistant, user: MockUser, api_id: str = DOMAIN
 ) -> llm.APIInstance:
     """Return an LLM API."""
-    assert await async_setup_component(hass, "llm", {})
     assert await async_setup_component(hass, DOMAIN, {})
     llm_context = llm.LLMContext(
         platform="test",
-        context=Context(user_id=hass_admin_user.id),
+        context=Context(user_id=user.id),
         language="*",
         assistant="conversation",
         device_id=None,
@@ -96,19 +96,19 @@ async def _async_get_api(
 async def _async_call_tool(
     hass: HomeAssistant, hass_admin_user: MockUser, name: str
 ) -> Any:
-    """Call a tool of the Home Assistant API."""
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    """Call a tool of the Thread API."""
+    llm_api = await _async_get_api(hass, hass_admin_user)
     result = await llm_api.async_call_tool(llm.ToolInput(tool_name=name, tool_args={}))
     return result.data
 
 
-async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> None:
-    """Test the tools are only exposed on the Home Assistant API."""
-    assist_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_ASSIST)
-    assert all(tool.integration != DOMAIN for tool in assist_api.tools)
-
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
-    tools = [tool for tool in llm_api.tools if tool.integration == DOMAIN]
+async def test_api(
+    hass: HomeAssistant, hass_admin_user: MockUser, hass_read_only_user: MockUser
+) -> None:
+    """Test the API has the tools, and only for admin users."""
+    llm_api = await _async_get_api(hass, hass_admin_user)
+    assert llm_api.api.name == "Thread"
+    tools = llm_api.tools
     assert [tool.name for tool in tools] == [
         LIST_NETWORKS_TOOL,
         LIST_BORDER_ROUTERS_TOOL,
@@ -120,6 +120,18 @@ async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> 
         )
         for tool in tools
     )
+
+    with pytest.raises(Unauthorized):
+        await _async_get_api(hass, hass_read_only_user)
+
+
+async def test_not_in_home_assistant_api(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the tools are not in the Home Assistant API."""
+    assert await async_setup_component(hass, "llm", {})
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    assert all(tool.integration != DOMAIN for tool in llm_api.tools)
 
 
 async def test_list_networks(
