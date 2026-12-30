@@ -51,6 +51,9 @@
     "column": {
       "name": "Column {column}"
     },
+    "phase": {
+      "name": "Phase {number}"
+    },
     "position_bottom": {
       "name": "Bottom"
     },
@@ -95,6 +98,9 @@
     },
     "row_column": {
       "name": "Row {row}, column {column}"
+    },
+    "total": {
+      "name": "Total"
     }
   },
   "entity": {

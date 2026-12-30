@@ -39,9 +39,7 @@ rules:
   test-before-setup:
     status: todo
     comment: This integration raises ConfigEntryNotReady for authentication errors instead of ConfigEntryAuthFailed.
-  unique-config-entry:
-    status: todo
-    comment: This integration replaces the existing entry instead of aborting when the same router is set up again.
+  unique-config-entry: done
 
   # Silver
   action-exceptions:

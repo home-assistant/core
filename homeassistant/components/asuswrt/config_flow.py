@@ -267,6 +267,7 @@ class AsusWrtFlowHandler(ConfigFlow, domain=DOMAIN):
 
         if unique_id:
             await self.async_set_unique_id(unique_id)
+            self._abort_if_unique_id_configured()
         # we allow to configure a single instance without unique id
         elif self._async_current_entries():
             return self.async_abort(reason="invalid_unique_id")

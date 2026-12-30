@@ -1226,6 +1226,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     # Setup energy devices with models, versions, and listeners
     for energysite in energysites:
         async_setup_energy_device(hass, entry, energysite, device_registry)
+        current_devices |= _async_local_battery_unit_devices(
+            entry, energysite, device_registry
+        )
 
     # Remove devices that are no longer present
     for device_entry in dr.async_entries_for_config_entry(
@@ -1649,6 +1652,36 @@ def create_handle_vehicle_stream(
             coordinator.async_set_updated_data(coordinator.data)
 
     return handle_vehicle_stream
+
+
+def _async_local_battery_unit_devices(
+    entry: TeslemetryConfigEntry,
+    energysite: TeslemetryEnergyData,
+    device_registry: dr.DeviceRegistry,
+) -> set[tuple[str, str]]:
+    """Return the device identifiers of the battery units of a paired site."""
+    if energysite.subentry_id is None:
+        return set()
+    prefix = f"{energysite.id}-"
+    if (
+        energysite.local_components_coordinator is not None
+        and (units := energysite.match_battery_units()) is not None
+    ):
+        # An expansion without a capacity reading is not matched, but its serial
+        # number shows that it is still installed.
+        serials = {
+            serial for serial, _ in energysite.local_battery_rows or () if serial
+        }
+        return {(DOMAIN, f"{prefix}{unit_id}") for unit_id in units.keys() | serials}
+    # A paired site keeps its battery units while they cannot be read.
+    return {
+        identifier
+        for device_entry in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        )
+        for identifier in device_entry.identifiers
+        if identifier[1].startswith(prefix)
+    }
 
 
 def async_setup_energy_device(

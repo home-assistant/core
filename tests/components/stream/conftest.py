@@ -70,6 +70,10 @@ def stream_worker_sync() -> Generator[WorkerSync]:
         autospec=True,
     ):
         yield sync
+        # A test that fails before it resumes the worker leaves the thread
+        # blocked, and pytest can then never exit.
+        if sync._event:
+            sync.resume()
 
 
 class HLSSync:
