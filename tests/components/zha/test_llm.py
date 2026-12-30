@@ -16,6 +16,7 @@ import zigpy.zdo.types as zdo_types
 
 from homeassistant.components.zha.const import DOMAIN
 from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -321,6 +322,19 @@ async def test_get_device_errors(
     """Test a device that does not exist and arguments that do not fit."""
     with pytest.raises(HomeAssistantError, match=error):
         await _async_call_tool(hass, hass_admin_user, GET_DEVICE_TOOL, args)
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize("tool", [GET_NETWORK_TOOL, LIST_DEVICES_TOOL])
+async def test_setup_failed(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str
+) -> None:
+    """Test the tools when the gateway is left from a failed setup."""
+    config_entry = get_zha_gateway_proxy(hass).config_entry
+    config_entry.mock_state(hass, ConfigEntryState.SETUP_ERROR)
+
+    with pytest.raises(HomeAssistantError, match="not loaded"):
+        await _async_call_tool(hass, hass_admin_user, tool)
 
 
 @pytest.mark.parametrize("tool", [GET_NETWORK_TOOL, LIST_DEVICES_TOOL])
