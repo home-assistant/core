@@ -1,12 +1,14 @@
 """Tests for the ONVIF integration __init__ module."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from onvif.exceptions import ONVIFTimeoutError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.onvif.const import CONF_SNAPSHOT_AUTH, DOMAIN
+from homeassistant.components.onvif.device import get_mac_address
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -16,7 +18,7 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import (
     HOST,
@@ -183,3 +185,97 @@ async def test_setup_entry_snapshot_probe_timeout(hass: HomeAssistant) -> None:
     ] == [10, 10]
     # nothing learned about the snapshot auth, so setup will probe again next time
     assert CONF_SNAPSHOT_AUTH not in entry.data
+
+
+@pytest.mark.parametrize(
+    ("interfaces", "preferred_mac", "expected_mac"),
+    [
+        (
+            [
+                (True, "7C:AA:DE:01:02:03"),
+                (True, "C6:E8:35:04:05:06"),
+            ],
+            None,
+            "C6:E8:35:04:05:06",
+        ),
+        (
+            [
+                (True, "7C:AA:DE:01:02:03"),
+                (True, "C6:E8:35:04:05:06"),
+            ],
+            "7c:aa:de:01:02:03",
+            "7C:AA:DE:01:02:03",
+        ),
+        (
+            [
+                (False, "7C:AA:DE:01:02:03"),
+                (True, "C6:E8:35:04:05:06"),
+            ],
+            "7C:AA:DE:01:02:03",
+            "C6:E8:35:04:05:06",
+        ),
+        (
+            [
+                (True, "7C:AA:DE:01:02:03"),
+                (True, "C6:E8:35:04:05:06"),
+            ],
+            "SERIAL123",
+            "C6:E8:35:04:05:06",
+        ),
+    ],
+)
+def test_get_mac_address_prefers_existing_enabled_mac(
+    interfaces: list[tuple[bool, str]],
+    preferred_mac: str | None,
+    expected_mac: str,
+) -> None:
+    """Test get_mac_address preserves a matching enabled MAC regardless of order."""
+    network_interfaces = [
+        SimpleNamespace(Enabled=enabled, Info=SimpleNamespace(HwAddress=mac))
+        for enabled, mac in interfaces
+    ]
+    assert get_mac_address(network_interfaces, preferred_mac) == expected_mac
+
+
+async def test_setup_entry_preserves_mac_when_interface_order_changes(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test setup keeps the config entry MAC when enabled interfaces reorder."""
+    other_mac = "c6:e8:35:04:05:06"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        unique_id=MAC,
+        data={
+            CONF_NAME: NAME,
+            CONF_HOST: HOST,
+            CONF_PORT: PORT,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    iface_existing = SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=MAC))
+    iface_other = SimpleNamespace(
+        Enabled=True, Info=SimpleNamespace(HwAddress=other_mac)
+    )
+
+    with patch(
+        "homeassistant.components.onvif.device.ONVIFCamera"
+    ) as mock_onvif_camera_cls:
+        setup_mock_onvif_camera(mock_onvif_camera_cls, with_full_setup=True)
+        devicemgmt = mock_onvif_camera_cls.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(
+            return_value=[iface_existing, iface_other]
+        )
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.info.mac == MAC
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert len(devices) == 1
+    assert (DOMAIN, MAC) in devices[0].identifiers

@@ -23,6 +23,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -347,7 +348,7 @@ class ONVIFDevice:
         mac = None
         try:
             network_interfaces = await device_mgmt.GetNetworkInterfaces()
-            mac = get_mac_address(network_interfaces)
+            mac = get_mac_address(network_interfaces, self.config_entry.unique_id)
         except Fault as fault:
             if "not implemented" not in fault.message:
                 raise
@@ -701,14 +702,30 @@ def get_device(
     )
 
 
-def get_mac_address(network_interfaces: list[Any]) -> str | None:
-    """Get the MAC address of the last enabled network interface.
+def get_mac_address(
+    network_interfaces: list[Any],
+    preferred_mac: str | None = None,
+) -> str | None:
+    """Get the MAC address of an enabled network interface.
 
-    Existing entries and entities are keyed on the last one. Some cameras also
-    list a dummy interface first that has the same MAC address on every unit.
+    If preferred_mac matches an enabled interface (after normalization), return
+    it so cameras returning multiple enabled interfaces in a non-deterministic
+    order keep the same identifier across reloads. Otherwise fall back to the
+    last enabled interface, which existing entries and entities are keyed on
+    and avoids dummy interfaces listed first.
     """
+    normalized_preferred = (
+        dr.format_mac(preferred_mac) if preferred_mac is not None else None
+    )
     mac = None
     for interface in network_interfaces:
         if interface.Enabled:
-            mac = interface.Info.HwAddress
+            hw_address = interface.Info.HwAddress
+            if (
+                normalized_preferred is not None
+                and hw_address is not None
+                and dr.format_mac(hw_address) == normalized_preferred
+            ):
+                return hw_address
+            mac = hw_address
     return mac

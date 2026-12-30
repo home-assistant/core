@@ -1279,6 +1279,41 @@ async def test_reconfigure_flow_different_device(hass: HomeAssistant) -> None:
     assert entry.data[CONF_HOST] == HOST
 
 
+async def test_reconfigure_flow_preserves_mac_with_reordered_interfaces(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfigure succeeds when a multi-interface camera reorders interfaces."""
+    entry, _, _ = await setup_onvif_integration(hass)
+
+    iface_existing = MagicMock(Enabled=True)
+    iface_existing.Info.HwAddress = MAC
+    iface_other = MagicMock(Enabled=True)
+    iface_other.Info.HwAddress = "c6:e8:35:04:05:06"
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        patch(
+            "homeassistant.components.onvif.config_flow.get_device"
+        ) as mock_onvif_camera,
+        patch("homeassistant.components.onvif.ONVIFDevice") as mock_device,
+    ):
+        setup_mock_onvif_camera(mock_onvif_camera, two_profiles=True)
+        devicemgmt = mock_onvif_camera.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(
+            return_value=[iface_existing, iface_other]
+        )
+        setup_mock_device(mock_device)
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == RECONFIGURE_INPUT[CONF_HOST]
+
+
 @pytest.mark.parametrize(
     ("camera_kwargs", "errors"),
     [
