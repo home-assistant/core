@@ -331,7 +331,6 @@ class NotifyAuthModule(MultiFactorAuthModule):
         raises if there are none.
         """
         sent_service: str | None = None
-        sent_entity_ids = await self.async_notify_entities(code, entity_ids or [])
         if notify_service is not None:
             try:
                 await self.async_notify(code, notify_service, target)
@@ -339,6 +338,7 @@ class NotifyAuthModule(MultiFactorAuthModule):
                 _LOGGER.warning("Notify service %s not found", notify_service)
             else:
                 sent_service = notify_service
+        sent_entity_ids = await self.async_notify_entities(code, entity_ids or [])
         if sent_service is None and not sent_entity_ids:
             raise HomeAssistantError("Failed to send one-time password")
         return sent_service, sent_entity_ids

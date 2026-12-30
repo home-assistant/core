@@ -828,6 +828,32 @@ async def test_notify_entities_slow_entity(hass: HomeAssistant) -> None:
     assert delivered == [NOTIFY_ENTITY_ID_2, NOTIFY_ENTITY_ID]
 
 
+async def test_notify_service_not_delayed_by_slow_entity(hass: HomeAssistant) -> None:
+    """Test the notify service is called without waiting for the entities."""
+    delivered: list[str] = []
+    service_called = asyncio.Event()
+
+    async def notify_service(call: ServiceCall) -> None:
+        delivered.append("notify.test1")
+        service_called.set()
+
+    async def send_message(call: ServiceCall) -> None:
+        await service_called.wait()
+        delivered.append(call.data["entity_id"])
+
+    hass.services.async_register("notify", "test1", notify_service)
+    hass.services.async_register("notify", "send_message", send_message)
+    hass.states.async_set(NOTIFY_ENTITY_ID, STATE_UNKNOWN)
+    notify_auth_module = await auth_mfa_module_from_config(hass, {"type": "notify"})
+
+    flow = await notify_auth_module.async_setup_flow("test-user")
+    with patch("homeassistant.auth.mfa_modules.notify.NOTIFY_TIMEOUT", 1):
+        await flow.async_step_init(
+            {"notify_service": "test1", "entity_ids": [NOTIFY_ENTITY_ID]}
+        )
+    assert delivered == ["notify.test1", NOTIFY_ENTITY_ID]
+
+
 async def test_notify_entity_renamed(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
