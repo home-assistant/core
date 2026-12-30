@@ -30,6 +30,7 @@ from roborock.data import (
     NamedRoomMapping,
     NetworkInfo,
     RoborockBase,
+    RoborockDockDustCollectionModeCode,
     RoborockDyadStateCode,
     ValleyElectricityTimer,
     WorkStatusMapping,
@@ -515,7 +516,7 @@ def create_v1_properties(network_info: NetworkInfo) -> AsyncMock:
     v1_properties.status = make_mock_status_trait()
     v1_properties.device_features = make_device_features()
     _fan_speed_mapping = {m.code: m.value for m in VacuumModes}
-    _water_mode_mapping = {m.code: m.value for m in WaterModes}
+    _water_mode_mapping = {m.code: m.display_name for m in WaterModes}
     _mop_route_mapping = {m.code: m.display_name for m in CleanRoutes}
     v1_properties.status.fan_speed_options = list(VacuumModes)
     v1_properties.status.fan_speed_mapping = _fan_speed_mapping
@@ -563,6 +564,12 @@ def create_v1_properties(network_info: NetworkInfo) -> AsyncMock:
     v1_properties.dust_collection_mode = make_mock_trait(
         trait_spec=DustCollectionModeTrait
     )
+    v1_properties.dust_collection_mode.dust_collection_mode_options = [
+        RoborockDockDustCollectionModeCode.smart,
+        RoborockDockDustCollectionModeCode.light,
+        RoborockDockDustCollectionModeCode.balanced,
+        RoborockDockDustCollectionModeCode.max,
+    ]
     v1_properties.wash_towel_mode = make_mock_trait(trait_spec=WashTowelModeTrait)
     v1_properties.smart_wash_params = make_mock_trait(trait_spec=SmartWashParamsTrait)
     v1_properties.home = make_home_trait(

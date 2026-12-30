@@ -7,9 +7,9 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import number
-from homeassistant.components.number import ATTR_VALUE, SERVICE_SET_VALUE
+from homeassistant.components.number import NumberService, NumberServiceArgument
 from homeassistant.components.tailwind.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -38,10 +38,10 @@ async def test_number_entities(
     assert len(mock_tailwind.status_led.mock_calls) == 0
     await hass.services.async_call(
         number.DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: state.entity_id,
-            ATTR_VALUE: 42,
+            TargetKey.ENTITY_ID: state.entity_id,
+            NumberServiceArgument.VALUE: 42,
         },
         blocking=True,
     )
@@ -55,10 +55,10 @@ async def test_number_entities(
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: state.entity_id,
-                ATTR_VALUE: 42,
+                TargetKey.ENTITY_ID: state.entity_id,
+                NumberServiceArgument.VALUE: 42,
             },
             blocking=True,
         )

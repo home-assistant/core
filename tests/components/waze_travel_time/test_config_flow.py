@@ -9,6 +9,7 @@ from homeassistant import config_entries
 from homeassistant.components.waze_travel_time.config_flow import WazeConfigFlow
 from homeassistant.components.waze_travel_time.const import (
     CONF_AVOID_FERRIES,
+    CONF_AVOID_HIGHWAYS,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
     CONF_BASE_COORDINATES,
@@ -121,6 +122,7 @@ async def test_options(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_AVOID_FERRIES: True,
+            CONF_AVOID_HIGHWAYS: True,
             CONF_AVOID_SUBSCRIPTION_ROADS: True,
             CONF_AVOID_TOLL_ROADS: True,
             CONF_BASE_COORDINATES: {
@@ -139,6 +141,7 @@ async def test_options(hass: HomeAssistant) -> None:
     assert result["title"] == ""
     assert result["data"] == {
         CONF_AVOID_FERRIES: True,
+        CONF_AVOID_HIGHWAYS: True,
         CONF_AVOID_SUBSCRIPTION_ROADS: True,
         CONF_AVOID_TOLL_ROADS: True,
         CONF_BASE_COORDINATES: {
@@ -155,6 +158,7 @@ async def test_options(hass: HomeAssistant) -> None:
 
     assert entry.options == {
         CONF_AVOID_FERRIES: True,
+        CONF_AVOID_HIGHWAYS: True,
         CONF_AVOID_SUBSCRIPTION_ROADS: True,
         CONF_AVOID_TOLL_ROADS: True,
         CONF_BASE_COORDINATES: {
@@ -237,7 +241,7 @@ async def test_invalid_config_entry(
 
 @pytest.mark.usefixtures("mock_update")
 async def test_reset_filters(hass: HomeAssistant) -> None:
-    """Test resetting inclusive and exclusive filters to empty string."""
+    """Test resetting inclusive and exclusive filters to an empty list."""
     options = {**DEFAULT_OPTIONS}
     options[CONF_INCL_FILTER] = ["test"]
     options[CONF_EXCL_FILTER] = ["test"]
@@ -261,6 +265,7 @@ async def test_reset_filters(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_AVOID_FERRIES: True,
+            CONF_AVOID_HIGHWAYS: True,
             CONF_AVOID_SUBSCRIPTION_ROADS: True,
             CONF_AVOID_TOLL_ROADS: True,
             CONF_REALTIME: False,
@@ -271,10 +276,11 @@ async def test_reset_filters(hass: HomeAssistant) -> None:
 
     assert config_entry.options == {
         CONF_AVOID_FERRIES: True,
+        CONF_AVOID_HIGHWAYS: True,
         CONF_AVOID_SUBSCRIPTION_ROADS: True,
         CONF_AVOID_TOLL_ROADS: True,
-        CONF_EXCL_FILTER: [""],
-        CONF_INCL_FILTER: [""],
+        CONF_EXCL_FILTER: [],
+        CONF_INCL_FILTER: [],
         CONF_REALTIME: False,
         CONF_TIME_DELTA: {"minutes": 0},
         CONF_UNITS: IMPERIAL_UNITS,
@@ -301,6 +307,7 @@ async def test_reset_base_coordinates(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_AVOID_FERRIES: False,
+            CONF_AVOID_HIGHWAYS: False,
             CONF_AVOID_SUBSCRIPTION_ROADS: False,
             CONF_AVOID_TOLL_ROADS: False,
             CONF_REALTIME: True,

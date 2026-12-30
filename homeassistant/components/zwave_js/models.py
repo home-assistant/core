@@ -1,7 +1,7 @@
 """Provide models for the Z-Wave integration."""
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, override
@@ -17,7 +17,7 @@ from zwave_js_server.model.value import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.const import Platform
 from homeassistant.helpers.entity import EntityDescription
 
 if TYPE_CHECKING:
@@ -36,6 +36,8 @@ class ZwaveJSData:
     old_server_log_level: LogLevel | None = None
     # Serializes routing table reads, which require the radio to be off
     network_neighbors_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # IDs of the nodes whose update entity also offers beta firmware
+    beta_firmware_node_ids: set[int] = field(default_factory=set)
 
 
 type ZwaveJSConfigEntry = ConfigEntry[ZwaveJSData]
@@ -113,22 +115,6 @@ class PlatformZwaveDiscoveryInfo:
 
 
 @dataclass
-class ZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
-    """Info discovered from (primary) ZWave Value to create entity."""
-
-    # helper data to use in platform setup
-    platform_data: Any = None
-    # data template to use in platform logic
-    platform_data_template: BaseDiscoverySchemaDataTemplate | None = None
-    # hint for the platform about this discovered entity
-    platform_hint: str | None = ""
-    # bool to specify whether entity should be enabled by default
-    entity_registry_enabled_default: bool = True
-    # the entity category for the discovered entity
-    entity_category: EntityCategory | None = None
-
-
-@dataclass
 class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
     """Z-Wave Value discovery schema.
 
@@ -159,10 +145,14 @@ class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
     any_available_states: set[tuple[int, str]] | None = None
     # [optional] the value's states map must include ANY of these keys
     any_available_states_keys: set[int] | None = None
+    # [optional] the value's states map must NOT include ANY of these keys
+    not_available_states_keys: set[int] | None = None
     # [optional] the value's cc specific map must include ALL of these key/value pairs
     all_available_cc_specific: set[tuple[Any, Any]] | None = None
     # [optional] the value's cc specific map must include ANY of these key/value pairs
     any_available_cc_specific: set[tuple[Any, Any]] | None = None
+    # [optional] the value's cc specific map must NOT include ANY of these key/value pairs
+    not_any_available_cc_specific: set[tuple[Any, Any]] | None = None
     # [optional] the value's value must match this value
     value: Any | None = None
     # [optional] the value's metadata_stateful must match this value
@@ -170,7 +160,7 @@ class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
 
 
 @dataclass
-class NewZWaveDiscoverySchema:
+class ZWaveDiscoverySchema:
     """Z-Wave discovery schema.
 
     The Z-Wave node and it's (primary) value for an entity must match these conditions.
@@ -196,10 +186,6 @@ class NewZWaveDiscoverySchema:
     product_type: set[int] | None = None
     # [optional] the node's firmware_version must be within this range
     firmware_version_range: FirmwareVersionRange | None = None
-    # [optional] the node's firmware_version must match ANY of these values
-    firmware_version: set[str] | None = None
-    # [optional] the node's basic device class must match ANY of these values
-    device_class_basic: set[str | int] | None = None
     # [optional] the node's generic device class must match ANY of these values
     device_class_generic: set[str | int] | None = None
     # [optional] the node's or endpoint's generic device class must NOT match ANY of these values
@@ -212,12 +198,18 @@ class NewZWaveDiscoverySchema:
     # [optional] additional values that MAY NOT be present
     # on the node for this scheme to pass
     absent_values: list[ZWaveValueDiscoverySchema] | None = None
+    # [optional] the primary value must pass this filter, for conditions
+    # that the value schema can't express
+    primary_value_filter: Callable[[ZwaveValue], bool] | None = None
     # [optional] bool to specify if this primary value may be discovered
     # by multiple platforms
     allow_multi: bool = False
     # [optional] bool to specify whether state is assumed
     # and events should be fired on value update
     assumed_state: bool = False
+    # [optional] if True, a value matching this schema is consumed but produces no
+    # entity (used to suppress redundant endpoint values while blocking fallthrough)
+    discovery_suppressed: bool = False
 
 
 @dataclass

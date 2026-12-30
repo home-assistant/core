@@ -12,23 +12,16 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_MEDIUM,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.gree.const import UPDATE_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -206,9 +199,13 @@ async def test_real_device_controls_after_dependency_upgrade(
             state = hass.states.get(ENTITY_ID_1)
             assert state is not None
             assert state.state == HVACMode.COOL
-            assert state.attributes[ATTR_TEMPERATURE] == 25
-            assert state.attributes[ATTR_FAN_MODE] == fan_mode
-            assert state.attributes[ATTR_SWING_MODE] == swing_mode
+            assert (
+                state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25
+            )
+            assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == fan_mode
+            assert (
+                state.attributes[ClimateEntityStateAttribute.SWING_MODE] == swing_mode
+            )
             assert hass.states.get(panel_light).state == switch_state
             assert hass.states.get(xfan).state == switch_state
 
@@ -224,7 +221,12 @@ async def test_real_device_controls_after_dependency_upgrade(
             assert commands[-1]["SetTem"] == 24
             assert commands[-1]["TemUn"] == 0
             assert commands[-1]["TemRec"] == 0
-            assert hass.states.get(ENTITY_ID_1).attributes[ATTR_TEMPERATURE] == 24
+            assert (
+                hass.states.get(ENTITY_ID_1).attributes[
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE
+                ]
+                == 24
+            )
 
             await hass.services.async_call(
                 SWITCH_DOMAIN,

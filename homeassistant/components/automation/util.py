@@ -17,7 +17,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import condition as condition_helper, issue_registry as ir
 from homeassistant.helpers.entity_component import EntityComponent
-from homeassistant.helpers.script import CONF_MAX, CONF_MAX_EXCEEDED, Script
+from homeassistant.helpers.script import (
+    CONF_MAX,
+    CONF_MAX_EXCEEDED,
+    Script,
+    is_same_config,
+)
 from homeassistant.helpers.script_variables import ScriptVariables
 from homeassistant.helpers.typing import ConfigType
 
@@ -180,7 +185,9 @@ async def async_process_config(
         automation: BaseAutomationEntity, config: AutomationEntityConfig
     ) -> bool:
         name = _automation_name(config)
-        return automation.name == name and automation.raw_config == config.raw_config
+        return automation.name == name and is_same_config(
+            automation.raw_config, config.raw_config
+        )
 
     def find_matches(
         automations: list[BaseAutomationEntity],
@@ -275,9 +282,15 @@ async def _async_replace_automations(
         DOMAIN,
         issue_ids=[automation.repair_issue_id for automation in broken_automations],
     ):
-        await asyncio.gather(
-            *(automation.async_remove() for automation in old_automations)
+        results = await asyncio.gather(
+            *(automation.async_remove() for automation in old_automations),
+            return_exceptions=True,
         )
+        for automation, result in zip(old_automations, results, strict=True):
+            if isinstance(result, Exception):
+                LOGGER.error(
+                    "Error unloading %s", automation.entity_id, exc_info=result
+                )
         entities = await _create_automation_entities(hass, automation_configs)
         await component.async_add_entities(entities)
 
@@ -291,7 +304,9 @@ def _automation_matches_config(
     if not config:
         return False
     name = _automation_name(config)
-    return automation.name == name and automation.raw_config == config.raw_config
+    return automation.name == name and is_same_config(
+        automation.raw_config, config.raw_config
+    )
 
 
 async def async_process_single_config(

@@ -8,7 +8,6 @@ from typing import cast
 import urllib.parse
 
 from soco.data_structures import DidlContainer, DidlObject
-from soco.ms_data_structures import MusicServiceItem
 from soco.music_library import MusicLibrary
 
 from homeassistant.components import media_source
@@ -84,7 +83,7 @@ def get_thumbnail_url_full(
     media_content_type: str,
     media_content_id: str,
     media_image_id: str | None = None,
-    item: MusicServiceItem | None = None,
+    item: DidlObject | None = None,
 ) -> str | None:
     """Get thumbnail URL."""
     if is_internal:
@@ -96,12 +95,11 @@ def get_thumbnail_url_full(
             )
         return fix_image_url(getattr(item, "album_art_uri", ""))
 
-    return urllib.parse.unquote(
-        get_browse_image_url(
-            media_content_type,
-            media_content_id,
-            media_image_id,
-        )
+    # The content id must stay percent-encoded; aiohttp decodes the path once.
+    return get_browse_image_url(
+        media_content_type,
+        media_content_id,
+        media_image_id,
     )
 
 
@@ -353,6 +351,12 @@ def build_item_response(
         children=children,
         can_play=playable,
         can_expand=can_expand(payload["search_type"]),
+        # A search sent from a top-level category such as A:ALBUM carries this
+        # page's media type, which async_search_media maps to that category.
+        # Folders (S:) are left out: Sonos treats a share search term as a path.
+        can_search=(
+            payload["idstring"].startswith("A:") and "/" not in payload["idstring"]
+        ),
     )
 
 
@@ -635,7 +639,7 @@ def get_content_id(item: DidlObject) -> str:
 
 def get_media(
     media_library: MusicLibrary, item_id: str, search_type: str
-) -> MusicServiceItem | None:
+) -> DidlObject | None:
     """Fetch a single media/album."""
     _LOGGER.debug("get_media item_id [%s], search_type [%s]", item_id, search_type)
     search_type = MEDIA_TYPES_TO_SONOS.get(search_type, search_type)
@@ -682,8 +686,7 @@ def get_media(
                 ):
                     matches = [result]
     elif search_type == SONOS_SHARE:
-        # In order to get the MusicServiceItem, we browse the parent folder
-        # and find one that matches on item_id.
+        # Browse the parent folder to find the item by ID.
         parts = item_id.rstrip("/").split("/")
         parent_folder = "/".join(parts[:-1])
         matches = media_library.browse_by_idstring(

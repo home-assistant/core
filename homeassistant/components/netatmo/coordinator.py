@@ -34,6 +34,7 @@ from .const import (
     CAMERA_CONNECTION_WEBHOOKS,
     DOMAIN,
     MANUFACTURER,
+    NETATMO_CREATE_BOILER_BINARY_SENSOR,
     NETATMO_CREATE_BUTTON,
     NETATMO_CREATE_CAMERA,
     NETATMO_CREATE_CAMERA_LIGHT,
@@ -410,7 +411,11 @@ class NetatmoDataHandler:
         self, signal_name: str, update_callback: CALLBACK_TYPE | None
     ) -> None:
         """Unsubscribe from publisher."""
-        if update_callback not in self.publisher[signal_name].subscriptions:
+        # The publisher is dropped for all its subscribers if its first fetch fails
+        if (
+            signal_name not in self.publisher
+            or update_callback not in self.publisher[signal_name].subscriptions
+        ):
             return
 
         self.publisher[signal_name].subscriptions.remove(update_callback)
@@ -436,7 +441,6 @@ class NetatmoDataHandler:
             signal_home = f"{HOME}-{home.entity_id}"
 
             await self.subscribe(HOME, signal_home, None, home_id=home.entity_id)
-            await self.subscribe(EVENT, signal_home, None, home_id=home.entity_id)
 
             self.setup_climate_schedule_select(home, signal_home)
             self.setup_rooms(home, signal_home)
@@ -552,16 +556,20 @@ class NetatmoDataHandler:
 
                 for module in room.modules.values():
                     if module.device_category is NetatmoDeviceCategory.climate:
-                        async_dispatcher_send(
-                            self.hass,
+                        for signal in (
                             NETATMO_CREATE_CLIMATE_BATTERY_SENSOR,
-                            NetatmoDevice(
-                                self,
-                                module,
-                                room.entity_id,
-                                signal_home,
-                            ),
-                        )
+                            NETATMO_CREATE_BOILER_BINARY_SENSOR,
+                        ):
+                            async_dispatcher_send(
+                                self.hass,
+                                signal,
+                                NetatmoDevice(
+                                    self,
+                                    module,
+                                    room.entity_id,
+                                    signal_home,
+                                ),
+                            )
 
                 if "humidity" in room.features:
                     async_dispatcher_send(

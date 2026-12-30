@@ -6,6 +6,7 @@ from functools import partial
 from http import HTTPStatus
 from itertools import chain, repeat
 import logging
+import socket
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock, patch
 
@@ -27,6 +28,7 @@ from homeassistant.components.sonos.const import (
 from homeassistant.components.sonos.exception import SonosUpdateError
 from homeassistant.components.sonos.speaker import RESUB_COOLDOWN_SECONDS
 from homeassistant.components.ssdp import SsdpChange
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -534,6 +536,52 @@ async def test_discovery_unknown_uid_on_known_speaker_ip(
     assert soco.zoneGroupTopology.subscribe.await_count == expected_subscribes
 
 
+@pytest.mark.usefixtures("freezer")
+@pytest.mark.parametrize(
+    ("speaker_changes", "boot_seqnum", "expected_subscribes", "expected_unavailable"),
+    [
+        pytest.param([], 68, 1, False, id="rebooted_while_available"),
+        pytest.param([SsdpChange.BYEBYE], 68, 1, False, id="rebooted_during_cooldown"),
+        pytest.param([SsdpChange.BYEBYE], 67, 0, True, id="cooldown_without_reboot"),
+    ],
+)
+async def test_rebooted_speaker_reconnects(
+    hass: HomeAssistant,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    soco: MockSoCo,
+    discover: MagicMock,
+    speaker_changes: list[SsdpChange],
+    boot_seqnum: int,
+    expected_subscribes: int,
+    expected_unavailable: bool,
+) -> None:
+    """Test a new boot number reconnects a speaker despite the resubscribe cooldown."""
+    soco.boot_seqnum = 67
+    await async_setup_sonos()
+
+    ssdp_callback = discover.call_args.args[1]
+    discovery_info = SsdpServiceInfo(
+        ssdp_location=f"http://{soco.ip_address}:1400/",
+        ssdp_st=UPNP_ST,
+        ssdp_usn=f"uuid:{soco.uid}::{UPNP_ST}",
+        upnp={ATTR_UPNP_UDN: f"uuid:{soco.uid}"},
+        ssdp_headers={"X-RINCON-BOOTSEQ": str(boot_seqnum)},
+    )
+    for change in speaker_changes:
+        ssdp_callback(discovery_info, change)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for service in _speaker_services(soco):
+        service.subscribe.reset_mock()
+
+    ssdp_callback(discovery_info, SsdpChange.ALIVE)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("media_player.zone_a")
+    assert (state.state == STATE_UNAVAILABLE) is expected_unavailable
+    for service in _speaker_services(soco):
+        assert service.subscribe.await_count == expected_subscribes
+
+
 async def test_async_poll_manual_hosts_warnings(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -727,6 +775,44 @@ async def test_async_poll_manual_hosts_uid_http_error(
     assert "media_player.living_room" not in entity_registry.entities
 
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_async_poll_manual_hosts_lookup_error(
+    hass: HomeAssistant,
+    soco_factory: SoCoMockFactory,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a host that can not be resolved does not stop the manual polling."""
+    soco_factory.cache_mock(MockSoCo(), "10.10.10.1", "Living Room")
+    soco_factory.cache_mock(MockSoCo(), "10.10.10.2", "Bedroom")
+    dns_down = True
+
+    def gethostbyname(host: str) -> str:
+        if dns_down and host == "10.10.10.1":
+            raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure")
+        return host
+
+    with patch("socket.gethostbyname", side_effect=gethostbyname):
+        await _setup_hass(hass)
+        assert "media_player.bedroom" in entity_registry.entities
+        assert "media_player.living_room" not in entity_registry.entities
+
+        # Still failing, so not logged as a warning again
+        caplog.clear()
+        async_fire_time_changed(hass, dt_util.utcnow() + DISCOVERY_INTERVAL)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert [
+            rec.levelname
+            for rec in caplog.records
+            if "Could not resolve Sonos host" in rec.message
+        ] == ["DEBUG", "DEBUG"]
+
+        # The next poll still runs and picks the speaker up
+        dns_down = False
+        async_fire_time_changed(hass, dt_util.utcnow() + 2 * DISCOVERY_INTERVAL)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert "media_player.living_room" in entity_registry.entities
 
 
 async def test_async_poll_manual_hosts_2(

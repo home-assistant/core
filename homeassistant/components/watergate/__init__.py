@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from functools import partial
 from http import HTTPStatus
 import logging
 
@@ -72,6 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatergateConfigEntry) ->
     async_register(
         hass, DOMAIN, "Watergate", webhook_id, get_webhook_handler(coordinator)
     )
+    entry.async_on_unload(partial(async_unregister, hass, webhook_id))
 
     _LOGGER.debug("Registered webhook: %s", webhook_id)
 
@@ -86,8 +88,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatergateConfigEntry) ->
 
 async def async_unload_entry(hass: HomeAssistant, entry: WatergateConfigEntry) -> None:
     """Unload a config entry."""
-    webhook_id = entry.data[CONF_WEBHOOK_ID]
-    async_unregister(hass, webhook_id)
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     # Best effort: an unreachable device must not block the unload.
     try:
@@ -122,27 +122,26 @@ def get_webhook_handler(
             await coordinator.async_request_refresh()
             return HomeAssistantView.json(result="OK", status_code=HTTPStatus.OK)
 
-        if not (coordinator_data := coordinator.data):
-            pass
-        elif isinstance(data, ValveEventData):
+        if (coordinator_data := coordinator.data_or_none) is None:
+            return HomeAssistantView.json(result="OK", status_code=HTTPStatus.OK)
+
+        if isinstance(data, ValveEventData):
             coordinator_data.state.valve_state = data.state
         elif isinstance(data, TelemetryEventData):
-            errors = data.errors or []
-            coordinator_data.telemetry.flow = (
-                data.flow if "flow" not in errors else None
-            )
-            coordinator_data.telemetry.pressure = (
-                data.pressure if "pressure" not in errors else None
-            )
-            coordinator_data.telemetry.water_temperature = (
-                data.temperature if "temperature" not in errors else None
-            )
+            if (telemetry := coordinator_data.telemetry) is not None:
+                errors = data.errors or []
+                telemetry.flow = data.flow if "flow" not in errors else None
+                telemetry.pressure = data.pressure if "pressure" not in errors else None
+                telemetry.water_temperature = (
+                    data.temperature if "temperature" not in errors else None
+                )
         elif isinstance(data, WifiChangedEventData):
-            coordinator_data.networking.ip = data.ip
-            coordinator_data.networking.gateway = data.gateway
-            coordinator_data.networking.subnet = data.subnet
-            coordinator_data.networking.ssid = data.ssid
-            coordinator_data.networking.rssi = data.rssi
+            if (networking := coordinator_data.networking) is not None:
+                networking.ip = data.ip
+                networking.gateway = data.gateway
+                networking.subnet = data.subnet
+                networking.ssid = data.ssid
+                networking.rssi = data.rssi
         elif isinstance(data, PowerSupplyChangedEventData):
             coordinator_data.state.power_supply = data.supply
         elif isinstance(data, AutoShutOffReportData):

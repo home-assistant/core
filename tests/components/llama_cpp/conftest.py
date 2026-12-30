@@ -51,7 +51,7 @@ async def mock_setup_integration(
 ) -> AsyncGenerator[None]:
     """Set up the integration."""
     with patch(f"homeassistant.components.{DOMAIN}.PLATFORMS", platforms):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         yield
 
@@ -89,6 +89,13 @@ def mock_config_entry_fixture(
                 data={**config_entry_options},
                 subentry_type="conversation",
                 title=DEFAULT_CONVERSATION_NAME,
+                unique_id=None,
+            ),
+            ConfigSubentryData(
+                data={},
+                subentry_id="ai_task_subentry_id",
+                subentry_type="ai_task_data",
+                title="Gpt 3.5 Turbo AI task",
                 unique_id=None,
             ),
         ],
@@ -134,7 +141,6 @@ class MockChatLog(conversation.ChatLog):
 @pytest.fixture
 def mock_chat_log(hass: HomeAssistant) -> Generator[conversation.ChatLog]:
     """Return mock chat logs."""
-    # pylint: disable-next=contextmanager-generator-missing-cleanup
     with (
         patch(
             "homeassistant.components.conversation.chat_log.ChatLog",

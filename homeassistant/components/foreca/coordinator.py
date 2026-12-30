@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import Literal, override
 
 from pyforeca import (
+    AirQualityForecast,
     CurrentWeather,
     DailyForecast,
     ForecaApiClient,
@@ -23,7 +24,14 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DAILY_PERIODS, DOMAIN, HOURLY_PERIODS, UPDATE_INTERVAL
+from .const import (
+    CONF_STATION,
+    DAILY_PERIODS,
+    DOMAIN,
+    HOURLY_PERIODS,
+    STATION_CHOICES,
+    UPDATE_INTERVAL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,12 +98,16 @@ class ForecaUpdateCoordinator(ForecaCoordinator[ForecaWeatherData]):
     async def _async_update_data(self) -> ForecaWeatherData:
         """Fetch data from the Foreca API."""
         try:
-            current = await self.client.current(self.location)
+            current = await self.client.current(self.location, rounding=0)
             hourly = await self.client.forecast_hourly(
-                self.location, periods=HOURLY_PERIODS, dataset="full"
+                self.location, periods=HOURLY_PERIODS, dataset="full", rounding=0
             )
             daily = await self.client.forecast_daily(
-                self.location, periods=DAILY_PERIODS, dataset="full", ensemble=True
+                self.location,
+                periods=DAILY_PERIODS,
+                dataset="full",
+                rounding=0,
+                ensemble=True,
             )
         except (ForecaAuthError, ForecaProductUnavailableError) as err:
             raise ConfigEntryAuthFailed(
@@ -112,6 +124,9 @@ class ForecaUpdateCoordinator(ForecaCoordinator[ForecaWeatherData]):
 class ForecaObservationCoordinator(ForecaCoordinator[Observation | None]):
     """Class to manage fetching the nearest station's observation for one location."""
 
+    _name_suffix = "observation"
+    _precipitation: Literal["hourly", "latest"] = "hourly"
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -121,18 +136,81 @@ class ForecaObservationCoordinator(ForecaCoordinator[Observation | None]):
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
-            hass, entry, subentry, client, f"{DOMAIN} {subentry.title} observation"
+            hass,
+            entry,
+            subentry,
+            client,
+            f"{DOMAIN} {subentry.title} {self._name_suffix}",
         )
+        self.station: str | None = subentry.data.get(CONF_STATION)
 
     @override
     async def _async_update_data(self) -> Observation | None:
-        """Fetch the latest observation, or None where no station reports nearby."""
+        """Fetch the latest observation, or None where no station reports nearby.
+
+        Without a chosen station, the API's closest pick is used.
+        """
         try:
-            return await self.client.observation_latest(self.location)
+            if self.station is None:
+                return await self.client.observation_latest(
+                    self.location, precipitation=self._precipitation, rounding=0
+                )
+            observations = await self.client.observations_latest(
+                self.location,
+                stations=STATION_CHOICES,
+                precipitation=self._precipitation,
+                rounding=0,
+            )
         except ForecaError as err:
             raise UpdateFailed(
                 f"Error communicating with the Foreca API: {err}"
             ) from err
+        for observation in observations:
+            if observation.station == self.station:
+                return observation
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="station_not_reporting",
+            translation_placeholders={"station": self.station},
+        )
+
+
+class ForecaPrecipitationTotalsCoordinator(ForecaObservationCoordinator):
+    """Class to manage fetching the nearest station's own precipitation totals."""
+
+    _name_suffix = "precipitation totals"
+    _precipitation = "latest"
+
+
+class ForecaAirQualityCoordinator(ForecaCoordinator[AirQualityForecast | None]):
+    """Class to manage fetching the current air quality for one location."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ForecaConfigEntry,
+        subentry: ConfigSubentry,
+        client: ForecaApiClient,
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass, entry, subentry, client, f"{DOMAIN} {subentry.title} air quality"
+        )
+
+    @override
+    async def _async_update_data(self) -> AirQualityForecast | None:
+        """Fetch the air quality for the hour in progress.
+
+        The first step of the hourly air quality forecast is the current hour.
+        """
+        try:
+            hours = await self.client.air_quality_hourly(self.location, periods=1)
+        except ForecaError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="air_quality_update_error",
+            ) from err
+        return hours[0] if hours else None
 
 
 @dataclass(slots=True)
@@ -141,3 +219,5 @@ class ForecaLocationCoordinators:
 
     weather: ForecaUpdateCoordinator
     observation: ForecaObservationCoordinator
+    air_quality: ForecaAirQualityCoordinator
+    precipitation_totals: ForecaPrecipitationTotalsCoordinator

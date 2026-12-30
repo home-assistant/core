@@ -8,11 +8,10 @@ from pyHomee.const import AttributeType, NodeProfile
 from pyHomee.model import HomeeAttribute, HomeeNode
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -26,9 +25,12 @@ _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 0
 
 COVER_DEVICE_PROFILES = {
+    NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH: None,
+    NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH_WITHOUT_SLAT_POSITION: None,
     NodeProfile.GARAGE_DOOR_OPERATOR: CoverDeviceClass.GARAGE,
     NodeProfile.ENTRANCE_GATE_OPERATOR: CoverDeviceClass.GATE,
     NodeProfile.SHUTTER_POSITION_SWITCH: CoverDeviceClass.SHUTTER,
+    NodeProfile.WINDOW_MOTOR_SWITCH: CoverDeviceClass.WINDOW,
 }
 IS_CLOSED_ATTRIBUTES = [
     AttributeType.OPEN_CLOSE,
@@ -140,13 +142,7 @@ async def async_setup_entry(
 
 def is_cover_node(node: HomeeNode) -> bool:
     """Determine if a node is controllable as a homee cover."""
-    return node.profile in [
-        NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH,
-        NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH_WITHOUT_SLAT_POSITION,
-        NodeProfile.ENTRANCE_GATE_OPERATOR,
-        NodeProfile.GARAGE_DOOR_OPERATOR,
-        NodeProfile.SHUTTER_POSITION_SWITCH,
-    ]
+    return node.profile in COVER_DEVICE_PROFILES
 
 
 class HomeeCover(HomeeNodeEntity, CoverEntity):
@@ -182,6 +178,9 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
             homee_max = attribute.maximum
             homee_position = attribute.current_value
             position = ((homee_position - homee_min) / (homee_max - homee_min)) * 100
+
+            if self.device_class == CoverDeviceClass.WINDOW:
+                return int(position)
 
             return int(100 - position)
 
@@ -239,7 +238,12 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
         if (
             attribute := self._node.get_attribute_by_type(AttributeType.POSITION)
         ) is not None:
-            return attribute.get_value() == attribute.maximum
+            closed_value = (
+                attribute.minimum
+                if self.device_class == CoverDeviceClass.WINDOW
+                else attribute.maximum
+            )
+            return attribute.get_value() == closed_value
 
         if self._open_close_attribute is not None:
             if not self._open_close_attribute.is_reversed:
@@ -288,7 +292,7 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         if CoverEntityFeature.SET_POSITION in self.supported_features:
-            position = 100 - cast(int, kwargs[ATTR_POSITION])
+            position = 100 - cast(int, kwargs[CoverServiceArgument.POSITION])
 
             # Convert position to range of our entity.
             if (
@@ -297,6 +301,8 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
                 homee_min = attribute.minimum
                 homee_max = attribute.maximum
                 homee_position = (position / 100) * (homee_max - homee_min) + homee_min
+                if self.device_class == CoverDeviceClass.WINDOW:
+                    homee_position = homee_min + homee_max - homee_position
 
                 await self.async_set_homee_value(attribute, homee_position)
 
@@ -348,7 +354,7 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
         if CoverEntityFeature.SET_TILT_POSITION in self.supported_features:
-            position = 100 - cast(int, kwargs[ATTR_TILT_POSITION])
+            position = 100 - cast(int, kwargs[CoverServiceArgument.TILT_POSITION])
 
             # Convert position to range of our entity.
             if (

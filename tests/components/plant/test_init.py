@@ -1,6 +1,6 @@
 """Unit tests for platform/plant.py."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
@@ -9,16 +9,17 @@ from homeassistant.components.plant.const import ATTR_MAX_BRIGHTNESS_HISTORY
 from homeassistant.components.plant.entity import DailyHistory
 from homeassistant.components.recorder import Recorder
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     LIGHT_LUX,
     STATE_OK,
     STATE_PROBLEM,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     UnitOfConductivity,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 GOOD_DATA = {
     "moisture": 50,
@@ -85,7 +86,9 @@ async def test_initial_states(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         5,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     plant_name = "some_plant"
     assert await async_setup_component(
@@ -108,7 +111,9 @@ async def test_update_states(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         5,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -149,7 +154,9 @@ async def test_unavailable_state(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         STATE_UNAVAILABLE,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -169,7 +176,9 @@ async def test_state_problem_if_unavailable(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         42,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -178,7 +187,9 @@ async def test_state_problem_if_unavailable(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         STATE_UNAVAILABLE,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -195,7 +206,7 @@ async def test_load_from_db(recorder_mock: Recorder, hass: HomeAssistant) -> Non
     plant_name = "wise_plant"
     for value in (20, 30, 10):
         hass.states.async_set(
-            BRIGHTNESS_ENTITY, value, {ATTR_UNIT_OF_MEASUREMENT: "Lux"}
+            BRIGHTNESS_ENTITY, value, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "Lux"}
         )
         await hass.async_block_till_done()
     # wait for the recorder to really store the data
@@ -218,17 +229,23 @@ async def test_brightness_history(hass: HomeAssistant) -> None:
     assert await async_setup_component(
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
     )
-    hass.states.async_set(BRIGHTNESS_ENTITY, 100, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 100, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_PROBLEM
 
-    hass.states.async_set(BRIGHTNESS_ENTITY, 600, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 600, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_OK
 
-    hass.states.async_set(BRIGHTNESS_ENTITY, 100, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 100, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_OK
@@ -254,7 +271,7 @@ def test_daily_history_one_day(hass: HomeAssistant) -> None:
 def test_daily_history_multiple_days(hass: HomeAssistant) -> None:
     """Test storing data for different days."""
     dh = DailyHistory(3)
-    today = datetime.now()  # pylint: disable=home-assistant-enforce-naive-now
+    today = dt_util.now()
     today_minus_1 = today - timedelta(days=1)
     today_minus_2 = today_minus_1 - timedelta(days=1)
     today_minus_3 = today_minus_2 - timedelta(days=1)
@@ -265,3 +282,22 @@ def test_daily_history_multiple_days(hass: HomeAssistant) -> None:
     for i, value in enumerate(days):
         dh.add_measurement(values[i], value)
         assert max_values[i] == dh.max
+
+
+async def test_daily_history_timezone_date_boundaries(hass: HomeAssistant) -> None:
+    """Test UTC timestamps are grouped by local date."""
+    await hass.config.async_set_time_zone("America/New_York")
+    dh = DailyHistory(2)
+
+    dh.add_measurement(10, datetime(2026, 1, 1, 23, 0, tzinfo=UTC))
+    dh.add_measurement(25, datetime(2026, 1, 2, 3, 0, tzinfo=UTC))
+    assert len(dh._days) == 1
+    assert dh.max == 25
+
+    dh.add_measurement(15, datetime(2026, 1, 2, 6, 0, tzinfo=UTC))
+    assert len(dh._days) == 2
+    assert dh.max == 25
+
+    dh.add_measurement(12, datetime(2026, 1, 3, 6, 0, tzinfo=UTC))
+    assert len(dh._days) == 2
+    assert dh.max == 15

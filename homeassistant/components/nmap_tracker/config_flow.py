@@ -9,7 +9,6 @@ import probatio
 from homeassistant.components import network
 from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.network import MDNS_TARGET_IP
@@ -23,11 +22,12 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 from homeassistant.helpers.typing import VolDictType
 
-from . import NmapTrackerConfigEntry
+from . import NmapTrackerConfigEntry, _without_blank
 from .const import (
     CONF_HOME_INTERVAL,
     CONF_HOSTS_EXCLUDE,
     CONF_HOSTS_LIST,
+    CONF_INTERVAL_SECONDS,
     CONF_MAC_EXCLUDE,
     CONF_OPTIONS,
     DEFAULT_OPTIONS,
@@ -58,7 +58,7 @@ def _normalize_ips_and_network(hosts: list[str]) -> list[str] | None:
     """Check if a list of hosts are all ips or ip networks."""
     normalized_hosts = []
 
-    for host in sorted(hosts):
+    for host in sorted(_without_blank(hosts)):
         try:
             start, end = host.split("-", 1)
             if "." not in end:
@@ -100,7 +100,7 @@ def _normalize_mac_addresses(mac_addresses: list[str]) -> list[str] | None:
     """Check if a list of mac addresses are all valid."""
     normalized_mac_addresses = []
 
-    for mac_address in sorted(mac_addresses):
+    for mac_address in sorted(_without_blank(mac_addresses)):
         mac_address = mac_address.replace(":", "").replace("-", "").upper().strip()
         if not _is_valid_mac(mac_address):
             return None
@@ -152,12 +152,16 @@ async def _async_build_schema_with_user_input(
         probatio.Required(
             CONF_HOME_INTERVAL, default=user_input.get(CONF_HOME_INTERVAL, 0)
         ): int,
-        probatio.Optional(CONF_HOSTS_EXCLUDE, default=ip_exclude): TextSelector(
-            TextSelectorConfig(multiple=True)
-        ),
-        probatio.Optional(CONF_MAC_EXCLUDE, default=mac_exclude): TextSelector(
-            TextSelectorConfig(multiple=True)
-        ),
+        probatio.Optional(
+            CONF_HOSTS_EXCLUDE,
+            default=[],
+            description={"suggested_value": ip_exclude},
+        ): TextSelector(TextSelectorConfig(multiple=True)),
+        probatio.Optional(
+            CONF_MAC_EXCLUDE,
+            default=[],
+            description={"suggested_value": mac_exclude},
+        ): TextSelector(TextSelectorConfig(multiple=True)),
         probatio.Optional(
             CONF_OPTIONS, default=user_input.get(CONF_OPTIONS, DEFAULT_OPTIONS)
         ): str,
@@ -168,8 +172,10 @@ async def _async_build_schema_with_user_input(
                 # Approved exemption: nmap scan interval is user-configurable
                 # pylint: disable-next=home-assistant-config-flow-polling-field
                 probatio.Optional(
-                    CONF_SCAN_INTERVAL,
-                    default=user_input.get(CONF_SCAN_INTERVAL, TRACKER_SCAN_INTERVAL),
+                    CONF_INTERVAL_SECONDS,
+                    default=user_input.get(
+                        CONF_INTERVAL_SECONDS, TRACKER_SCAN_INTERVAL
+                    ),
                 ): probatio.All(
                     probatio.Coerce(int), probatio.Range(min=10, max=MAX_SCAN_INTERVAL)
                 ),

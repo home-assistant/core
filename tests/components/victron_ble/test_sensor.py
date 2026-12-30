@@ -1,5 +1,6 @@
 """Test updating sensors in the victron_ble integration."""
 
+from collections.abc import Callable
 import json
 import time
 
@@ -12,9 +13,13 @@ from pytest_homeassistant.components.bluetooth import (
     inject_advertisement_with_time_and_source_connectable,
     inject_bluetooth_service_info,
 )
+from sensor_state_data import SensorUpdate
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth.passive_update_processor import (
+    PassiveBluetoothDataProcessor,
+    PassiveBluetoothEntityKey,
+    PassiveBluetoothProcessorCoordinator,
     serialize_entity_description,
 )
 from homeassistant.components.victron_ble.const import (
@@ -26,6 +31,7 @@ from homeassistant.components.victron_ble.sensor import SENSOR_DESCRIPTIONS
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import EntityDescription
 
 from .fixtures import (
     VICTRON_AC_CHARGER_SERVICE_INFO,
@@ -34,9 +40,9 @@ from .fixtures import (
     VICTRON_BATTERY_MONITOR_TOKEN,
     VICTRON_BATTERY_SENSE_SERVICE_INFO,
     VICTRON_BATTERY_SENSE_TOKEN,
+    VICTRON_DC_DC_CONVERTER_COMBINED_OFF_REASON_SERVICE_INFO,
     VICTRON_DC_DC_CONVERTER_SERVICE_INFO,
     VICTRON_DC_DC_CONVERTER_TOKEN,
-    VICTRON_DC_DC_CONVERTER_UNKNOWN_OFF_REASON_SERVICE_INFO,
     VICTRON_DC_ENERGY_METER_SERVICE_INFO,
     VICTRON_DC_ENERGY_METER_TOKEN,
     VICTRON_INVERTER_SERVICE_INFO,
@@ -277,32 +283,81 @@ async def test_reauth_triggered_only_once(
 
 
 @pytest.mark.usefixtures("enable_bluetooth")
-async def test_reauth_not_triggered_on_unknown_enum_value(
+async def test_combined_off_reason(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test reauth is NOT triggered when a valid key yields a sparse update.
-
-    Some devices report bitmask combinations for OffReason or AlarmReason that
-    are not in the enum (e.g. NO_INPUT_POWER|ENGINE_SHUTDOWN = 0x81 on a DC-DC
-    converter that stopped due to both conditions simultaneously). The parser
-    raises ValueError, producing a sparse update (signal strength only).
-    This must not be mistaken for a wrong encryption key.
+    """Test a combined off reason is reported without triggering reauth.
 
     Regression test for https://github.com/home-assistant/core/issues/167105
     """
+    original_async_register_processor = (
+        PassiveBluetoothProcessorCoordinator.async_register_processor
+    )
+
+    def async_register_processor(
+        coordinator: PassiveBluetoothProcessorCoordinator[SensorUpdate],
+        processor: PassiveBluetoothDataProcessor[
+            float | int | str | None, SensorUpdate
+        ],
+        entity_description_class: type[EntityDescription] | None = None,
+    ) -> Callable[[], None]:
+        """Restore an old off-reason description before registering."""
+        description = serialize_entity_description(SENSOR_DESCRIPTIONS["off_reason"])
+        description["options"] = [
+            option
+            for option in description["options"]
+            if option
+            not in {
+                "switched_off_user",
+                "engine_shutdown_and_remote_input",
+                "engine_shutdown_and_no_input_power",
+                "engine_shutdown_remote_input_and_no_input_power",
+            }
+        ]
+        assert processor.restore_key is not None
+        coordinator.restore_data[processor.restore_key] = {
+            "devices": {},
+            "entity_descriptions": {
+                PassiveBluetoothEntityKey("off_reason", None).to_string(): description
+            },
+            "entity_names": {},
+            "entity_data": {},
+        }
+        return original_async_register_processor(
+            coordinator, processor, entity_description_class
+        )
+
+    monkeypatch.setattr(
+        PassiveBluetoothProcessorCoordinator,
+        "async_register_processor",
+        async_register_processor,
+    )
+
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
-            "address": VICTRON_DC_DC_CONVERTER_UNKNOWN_OFF_REASON_SERVICE_INFO.address,
+            "address": VICTRON_DC_DC_CONVERTER_COMBINED_OFF_REASON_SERVICE_INFO.address,
             CONF_ACCESS_TOKEN: VICTRON_DC_DC_CONVERTER_TOKEN,
         },
-        unique_id=VICTRON_DC_DC_CONVERTER_UNKNOWN_OFF_REASON_SERVICE_INFO.address,
+        unique_id=VICTRON_DC_DC_CONVERTER_COMBINED_OFF_REASON_SERVICE_INFO.address,
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    service_info = VICTRON_DC_DC_CONVERTER_UNKNOWN_OFF_REASON_SERVICE_INFO
+    service_info = VICTRON_DC_DC_CONVERTER_COMBINED_OFF_REASON_SERVICE_INFO
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{service_info.address}-off_reason",
+    )
+    assert entity_id is not None
+    restored_state = hass.states.get(entity_id)
+    assert restored_state is not None
+    assert "engine_shutdown_and_no_input_power" in restored_state.attributes["options"]
+
     for idx in range(REAUTH_AFTER_FAILURES + 1):
         inject_bluetooth_service_info(
             hass,
@@ -320,6 +375,10 @@ async def test_reauth_not_triggered_on_unknown_enum_value(
 
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert len(flows) == 0
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "engine_shutdown_and_no_input_power"
 
 
 @pytest.mark.usefixtures("enable_bluetooth")

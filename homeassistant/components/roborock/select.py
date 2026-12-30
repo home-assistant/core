@@ -154,7 +154,7 @@ SELECT_DESCRIPTIONS: list[RoborockSelectDescription] = [
         value_fn=lambda api: api.status.water_mode_name,
         entity_category=EntityCategory.CONFIG,
         options_lambda=lambda api: (
-            [mode.value for mode in api.status.water_mode_options]
+            [mode.display_name for mode in api.status.water_mode_options]
             if api.status.water_mode_options
             else None
         ),
@@ -186,7 +186,10 @@ SELECT_DESCRIPTIONS: list[RoborockSelectDescription] = [
         ),
         entity_category=EntityCategory.CONFIG,
         options_lambda=lambda api: (
-            RoborockDockDustCollectionModeCode.keys()
+            [
+                mode.name
+                for mode in api.dust_collection_mode.dust_collection_mode_options
+            ]
             if api.dust_collection_mode is not None
             else None
         ),

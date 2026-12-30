@@ -8,6 +8,7 @@ from aioshelly.exceptions import DeviceConnectionError, InvalidAuthError, RpcCal
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, mock_restore_cache
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.shelly.const import (
     BLU_TRV_UPDATE_CHECK_INTERVAL,
@@ -17,21 +18,17 @@ from homeassistant.components.shelly.const import (
     GEN2_RELEASE_URL,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
     UpdateEntityFeature,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -75,13 +72,14 @@ async def test_block_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.0.0"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
-        == UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
+        UpdateEntityFeature.INSTALL
+        | UpdateEntityFeature.PROGRESS
+        | UpdateEntityFeature.RELEASE_NOTES
     )
 
     await hass.services.async_call(
@@ -94,21 +92,21 @@ async def test_block_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.0.0"
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_RELEASE_URL] == GEN1_RELEASE_URL
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == GEN1_RELEASE_URL
 
     monkeypatch.setitem(mock_block_device.status["update"], "old_version", "2.0.0")
     await mock_rest_update(hass, freezer)
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.0.0"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-fwupdate"
@@ -132,10 +130,10 @@ async def test_block_beta_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     monkeypatch.setitem(
         mock_block_device.status["update"], "beta_version", "2.0.0-beta"
@@ -144,11 +142,11 @@ async def test_block_beta_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.0.0-beta"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_RELEASE_URL] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.0.0-beta"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -160,20 +158,22 @@ async def test_block_beta_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.0.0-beta"
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.0.0-beta"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     monkeypatch.setitem(mock_block_device.status["update"], "old_version", "2.0.0-beta")
     await mock_rest_update(hass, freezer)
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2.0.0-beta"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.0.0-beta"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2.0.0-beta"
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.0.0-beta"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-fwupdate_beta"
@@ -271,13 +271,13 @@ async def test_block_version_compare(
 
     assert (state := hass.states.get(entity_id_latest))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == STABLE
-    assert state.attributes[ATTR_LATEST_VERSION] == STABLE
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == STABLE
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == STABLE
 
     assert (state := hass.states.get(entity_id_beta))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == STABLE
-    assert state.attributes[ATTR_LATEST_VERSION] == BETA
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == STABLE
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == BETA
 
     monkeypatch.setitem(mock_block_device.status["update"], "old_version", BETA)
     monkeypatch.setitem(mock_block_device.status["update"], "new_version", STABLE)
@@ -286,13 +286,128 @@ async def test_block_version_compare(
 
     assert (state := hass.states.get(entity_id_latest))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == BETA
-    assert state.attributes[ATTR_LATEST_VERSION] == STABLE
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == BETA
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == STABLE
 
     assert (state := hass.states.get(entity_id_beta))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == BETA
-    assert state.attributes[ATTR_LATEST_VERSION] == BETA
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == BETA
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == BETA
+
+
+DO_NOT_INTERRUPT_MESSAGE = {
+    "severity": "warning",
+    "message": (
+        "Do not restart, remove power from, or otherwise interrupt the device "
+        "while the update is in progress."
+    ),
+}
+MULTI_STEP_UPDATE_MESSAGE = {
+    "severity": "warning",
+    "message": (
+        "This update reorganizes the device memory and can run in two steps. "
+        "The device installs the update and restarts, and may come back still "
+        "reporting the previous firmware version. About a minute and a half later, "
+        "it downloads the update again and restarts once more on the new version. "
+        "Do not restart, remove power from, or otherwise interrupt the device until "
+        "it reports the new firmware version. If the device comes back on the "
+        "previous version and the second step does not start within a few minutes, "
+        "start the update again."
+    ),
+}
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_block_update_release_notes_messages(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_block_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the release notes messages shown before a block device update."""
+    monkeypatch.setitem(mock_block_device.status["update"], "old_version", "1.0.0")
+    monkeypatch.setitem(mock_block_device.status["update"], "new_version", "2.0.0")
+    await init_integration(hass, 1)
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "update/release_notes", "entity_id": "update.test_name_firmware"}
+    )
+    result = await client.receive_json()
+
+    assert result["success"]
+    assert result["result"] == {
+        "release_notes": None,
+        "messages": [DO_NOT_INTERRUPT_MESSAGE],
+    }
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "available_updates", "expected_message"),
+    [
+        pytest.param(
+            "update.test_name_firmware",
+            {"stable": {"version": "2.2.0"}},
+            DO_NOT_INTERRUPT_MESSAGE,
+            id="stable",
+        ),
+        pytest.param(
+            "update.test_name_firmware",
+            {"stable": {"version": "2.2.0", "nsteps": 1}},
+            MULTI_STEP_UPDATE_MESSAGE,
+            id="stable_multi_step_first",
+        ),
+        pytest.param(
+            "update.test_name_firmware",
+            {"stable": {"version": "2.2.0", "nsteps": 0}},
+            MULTI_STEP_UPDATE_MESSAGE,
+            id="stable_multi_step_last",
+        ),
+        pytest.param(
+            "update.test_name_firmware",
+            {
+                "stable": {"version": "2.2.0"},
+                "beta": {"version": "2.3.0-beta1", "nsteps": 1},
+            },
+            DO_NOT_INTERRUPT_MESSAGE,
+            id="stable_beta_multi_step",
+        ),
+        pytest.param(
+            "update.test_name_beta_firmware",
+            {"beta": {"version": "2.3.0-beta1", "nsteps": 1}},
+            MULTI_STEP_UPDATE_MESSAGE,
+            id="beta_multi_step",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_rpc_update_release_notes_messages(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    entity_id: str,
+    available_updates: dict[str, dict[str, str | int]],
+    expected_message: dict[str, str],
+) -> None:
+    """Test the release notes messages shown before a RPC device update."""
+    monkeypatch.setitem(mock_rpc_device.shelly, "ver", "2.1.1")
+    monkeypatch.setitem(
+        mock_rpc_device.status["sys"], "available_updates", available_updates
+    )
+    await init_integration(hass, 2)
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "update/release_notes", "entity_id": entity_id}
+    )
+    result = await client.receive_json()
+
+    assert result["success"]
+    assert result["result"] == {
+        "release_notes": None,
+        "messages": [expected_message],
+    }
 
 
 async def test_rpc_update(
@@ -315,12 +430,16 @@ async def test_rpc_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    supported_feat = state.attributes[ATTR_SUPPORTED_FEATURES]
-    assert supported_feat == UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    supported_feat = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    assert supported_feat == (
+        UpdateEntityFeature.INSTALL
+        | UpdateEntityFeature.PROGRESS
+        | UpdateEntityFeature.RELEASE_NOTES
+    )
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -333,11 +452,11 @@ async def test_rpc_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_RELEASE_URL] == GEN2_RELEASE_URL
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == GEN2_RELEASE_URL
 
     inject_rpc_device_event(
         monkeypatch,
@@ -355,8 +474,8 @@ async def test_rpc_update(
     )
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 0
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 0
 
     inject_rpc_device_event(
         monkeypatch,
@@ -375,8 +494,8 @@ async def test_rpc_update(
     )
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 50
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 50
 
     inject_rpc_device_event(
         monkeypatch,
@@ -397,10 +516,10 @@ async def test_rpc_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-sys-fwupdate"
@@ -447,8 +566,8 @@ async def test_rpc_update_device_reconnect_without_final_ota_event(
     )
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 96
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 96
 
     # Device reboots and rolls back without sending ota_success or ota_error
     mock_rpc_device.mock_disconnected()
@@ -458,10 +577,10 @@ async def test_rpc_update_device_reconnect_without_final_ota_event(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 async def test_rpc_lora_update(
@@ -486,12 +605,12 @@ async def test_rpc_lora_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_RELEASE_URL] is None
-    supported_feat = state.attributes[ATTR_SUPPORTED_FEATURES]
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None
+    supported_feat = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_feat == UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
 
     assert (entry := entity_registry.async_get(entity_id))
@@ -517,8 +636,8 @@ async def test_rpc_lora_update_no_update_available(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1"
 
 
 async def test_rpc_lora_update_in_progress(
@@ -558,8 +677,8 @@ async def test_rpc_lora_update_in_progress(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 50
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 50
 
 
 async def test_rpc_lora_update_success(
@@ -583,8 +702,8 @@ async def test_rpc_lora_update_success(
     await init_integration(hass, 2)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 90
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 90
 
     monkeypatch.setitem(
         mock_rpc_device.status,
@@ -601,10 +720,10 @@ async def test_rpc_lora_update_success(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 @pytest.mark.parametrize(
@@ -733,23 +852,27 @@ async def test_rpc_sleeping_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == UpdateEntityFeature(0)
-    assert state.attributes[ATTR_RELEASE_URL] == GEN2_RELEASE_URL
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ] == UpdateEntityFeature(0)
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == GEN2_RELEASE_URL
 
     monkeypatch.setitem(mock_rpc_device.shelly, "ver", "2")
     mock_rpc_device.mock_update()
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == UpdateEntityFeature(0)
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ] == UpdateEntityFeature(0)
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-sys-fwupdate"
@@ -773,7 +896,10 @@ async def test_rpc_restored_sleeping_update(
         device_id=device.id,
     )
 
-    attr = {ATTR_INSTALLED_VERSION: "1", ATTR_LATEST_VERSION: "2"}
+    attr = {
+        UpdateEntityStateAttribute.INSTALLED_VERSION: "1",
+        UpdateEntityStateAttribute.LATEST_VERSION: "2",
+    }
     mock_restore_cache(hass, [State(entity_id, STATE_ON, attributes=attr)])
     monkeypatch.setitem(mock_rpc_device.shelly, "ver", "2")
     monkeypatch.setitem(mock_rpc_device.status["sys"], "available_updates", {})
@@ -784,11 +910,13 @@ async def test_rpc_restored_sleeping_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == UpdateEntityFeature(0)
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ] == UpdateEntityFeature(0)
 
     # Make device online
     monkeypatch.setattr(mock_rpc_device, "initialized", True)
@@ -801,11 +929,13 @@ async def test_rpc_restored_sleeping_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == UpdateEntityFeature(0)
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ] == UpdateEntityFeature(0)
 
 
 async def test_rpc_restored_sleeping_update_no_last_state(
@@ -852,11 +982,13 @@ async def test_rpc_restored_sleeping_update_no_last_state(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == UpdateEntityFeature(0)
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ] == UpdateEntityFeature(0)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -882,10 +1014,10 @@ async def test_rpc_beta_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     monkeypatch.setitem(
         mock_rpc_device.status["sys"],
@@ -899,10 +1031,13 @@ async def test_rpc_beta_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2b"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_RELEASE_URL] == GEN2_BETA_RELEASE_URL
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2b"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert (
+        state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
+        == GEN2_BETA_RELEASE_URL
+    )
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -929,10 +1064,10 @@ async def test_rpc_beta_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2b"
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 0
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2b"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 0
 
     inject_rpc_device_event(
         monkeypatch,
@@ -951,8 +1086,8 @@ async def test_rpc_beta_update(
     )
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 40
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 40
 
     inject_rpc_device_event(
         monkeypatch,
@@ -973,10 +1108,10 @@ async def test_rpc_beta_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2b"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2b"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2b"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2b"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-sys-fwupdate_beta"
@@ -1092,10 +1227,10 @@ async def test_blu_trv_update(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v1.2.10"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v1.2.10"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
     )
 
@@ -1159,8 +1294,8 @@ async def test_blu_trv_update_progress(
     await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     progress: list[tuple[bool, int | None]] = []
 
@@ -1170,8 +1305,8 @@ async def test_blu_trv_update_progress(
         assert (state := hass.states.get(entity_id))
         progress.append(
             (
-                state.attributes[ATTR_IN_PROGRESS],
-                state.attributes[ATTR_UPDATE_PERCENTAGE],
+                state.attributes[UpdateEntityStateAttribute.IN_PROGRESS],
+                state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE],
             )
         )
         for event in ota_events:
@@ -1181,8 +1316,8 @@ async def test_blu_trv_update_progress(
             assert (state := hass.states.get(entity_id))
             progress.append(
                 (
-                    state.attributes[ATTR_IN_PROGRESS],
-                    state.attributes[ATTR_UPDATE_PERCENTAGE],
+                    state.attributes[UpdateEntityStateAttribute.IN_PROGRESS],
+                    state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE],
                 )
             )
 
@@ -1207,8 +1342,8 @@ async def test_blu_trv_update_progress(
     ]
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 async def test_blu_trv_update_refreshes_installed_version(
@@ -1223,8 +1358,8 @@ async def test_blu_trv_update_refreshes_installed_version(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v1.2.10"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v1.2.10"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
 
     async def _get_dynamic_components() -> None:
         """Report the new firmware version like the gateway does."""
@@ -1243,9 +1378,9 @@ async def test_blu_trv_update_refreshes_installed_version(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v1.3.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 @pytest.mark.parametrize("exc", [DeviceConnectionError, RpcCallError(-1, "error")])
@@ -1272,8 +1407,8 @@ async def test_blu_trv_update_refresh_errors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v1.2.10"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v1.2.10"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 async def test_blu_trv_update_shared_firmware_check(
@@ -1289,7 +1424,7 @@ async def test_blu_trv_update_shared_firmware_check(
     for entity_id in ("update.trv_name_firmware", "update.trv_201_firmware"):
         assert (state := hass.states.get(entity_id))
         assert state.state == STATE_ON
-        assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
+        assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
 
 
 @pytest.mark.parametrize("fw_id", ["20241224-101010/v1.2.10@aabbccdd", "1.11.0"])
@@ -1308,8 +1443,8 @@ async def test_blu_trv_update_no_update_available(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v1.2.10"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.2.10"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v1.2.10"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.2.10"
 
     mock_blu_trv.blu_trv_check_for_updates.return_value = (
         MOCK_BLU_TRV_AVAILABLE_FIRMWARE
@@ -1321,7 +1456,7 @@ async def test_blu_trv_update_no_update_available(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
 
 
 @pytest.mark.parametrize("exc", [DeviceConnectionError, RpcCallError(-1, "error")])
@@ -1341,7 +1476,7 @@ async def test_blu_trv_update_check_errors(
     # No firmware check has succeeded yet, so the installed version is reported
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.2.10"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.2.10"
 
     mock_blu_trv.blu_trv_check_for_updates.side_effect = None
 
@@ -1351,7 +1486,7 @@ async def test_blu_trv_update_check_errors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
 
     mock_blu_trv.blu_trv_check_for_updates.side_effect = exc
 
@@ -1361,8 +1496,8 @@ async def test_blu_trv_update_check_errors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v1.2.10"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v1.2.10"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
 
 
 async def test_blu_trv_update_check_device_disconnected(
@@ -1386,7 +1521,7 @@ async def test_blu_trv_update_check_device_disconnected(
     mock_blu_trv.blu_trv_check_for_updates.assert_not_called()
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_LATEST_VERSION] == "v1.3.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.3.0"
 
 
 async def test_blu_trv_update_check_auth_error(
@@ -1450,7 +1585,7 @@ async def test_blu_trv_update_install_errors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 async def test_blu_trv_update_install_auth_error(

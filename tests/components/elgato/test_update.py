@@ -26,24 +26,22 @@ from homeassistant.components.elgato.const import (
 from homeassistant.components.elgato.update import REBOOT_TIMEOUT
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_LATEST_VERSION,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_MAC,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -132,7 +130,7 @@ async def test_install(
         """Stand in for fetching the image off Elgato's servers."""
         nonlocal in_progress_while_downloading
         in_progress_while_downloading = hass.states.get(ENTITY_ID).attributes[
-            ATTR_IN_PROGRESS
+            UpdateEntityStateAttribute.IN_PROGRESS
         ]
         return FirmwareImage(
             board_type=board_type,
@@ -151,7 +149,9 @@ async def test_install(
         for sent in (4096, 8192):
             on_progress(sent, len(image.data))
             reported.append(
-                hass.states.get(ENTITY_ID).attributes[ATTR_UPDATE_PERCENTAGE]
+                hass.states.get(ENTITY_ID).attributes[
+                    UpdateEntityStateAttribute.UPDATE_PERCENTAGE
+                ]
             )
 
     mock_firmware_catalog.download.side_effect = download
@@ -174,7 +174,7 @@ async def test_install(
 
     # Still installing: the device took the firmware and is restarting.
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     # It comes back on the build it was given.
     mock_elgato.info.return_value.firmware_build_number = 222
@@ -183,8 +183,8 @@ async def test_install(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
     assert state.state == STATE_OFF
 
 
@@ -206,14 +206,14 @@ async def test_install_that_never_comes_back(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     freezer.tick(timedelta(seconds=REBOOT_TIMEOUT + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 async def test_install_on_a_device_that_stays_away(
@@ -294,8 +294,10 @@ async def test_catalog_refresh_during_an_install(
         await hass.async_block_till_done()
 
         assert (state := hass.states.get(ENTITY_ID))
-        assert state.attributes[ATTR_LATEST_VERSION] == "1.0.5.230"
-        assert state.attributes[ATTR_IN_PROGRESS] is True
+        assert (
+            state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.5.230"
+        )
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     mock_elgato.update_firmware.side_effect = install
 
@@ -409,7 +411,7 @@ async def test_install_error(
         )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 @pytest.mark.parametrize(
@@ -526,8 +528,8 @@ async def test_install_keeps_the_device_to_itself(
         request = hass.async_create_task(
             hass.services.async_call(
                 HA_DOMAIN,
-                SERVICE_UPDATE_ENTITY,
-                {ATTR_ENTITY_ID: "light.frenck"},
+                HomeAssistantService.UPDATE_ENTITY,
+                {CommonServiceArgument.ENTITY_ID: "light.frenck"},
                 blocking=True,
             )
         )
@@ -569,8 +571,8 @@ async def test_manual_update_check(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 

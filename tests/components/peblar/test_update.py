@@ -16,8 +16,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.peblar.const import DOMAIN
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import Platform, TargetKey
@@ -467,14 +467,14 @@ async def test_the_install_runs_on_until_the_new_versions_are_in(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     let_the_read_finish.set()
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 @pytest.mark.parametrize("init_integration", [Platform.UPDATE], indirect=True)
@@ -501,7 +501,7 @@ async def test_a_second_install_is_refused_while_one_runs(
     )
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     # Once the charger is back, it can be asked again.
     meter = mock_peblar.rest_api.return_value.meter
@@ -513,7 +513,7 @@ async def test_a_second_install_is_refused_while_one_runs(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 @pytest.mark.parametrize("init_integration", [Platform.UPDATE], indirect=True)
@@ -545,4 +545,4 @@ async def test_the_button_returns_for_a_charger_that_never_came_back(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False

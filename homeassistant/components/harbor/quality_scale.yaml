@@ -23,9 +23,7 @@ rules:
   docs-triggers:
     status: exempt
     comment: This integration does not have any triggers.
-  entity-event-setup:
-    status: exempt
-    comment: Entities receive updates via the coordinator and do not subscribe to events directly.
+  entity-event-setup: done
   entity-unique-id: done
   has-entity-name: done
   runtime-data: done
@@ -34,7 +32,7 @@ rules:
   unique-config-entry: done
   # Silver
   action-exceptions: todo
-  config-entry-unloading: todo
+  config-entry-unloading: done
   docs-configuration-parameters: todo
 
   docs-installation-parameters: todo
@@ -45,7 +43,7 @@ rules:
   reauthentication-flow: todo
   test-coverage: todo
   # Gold
-  devices: todo
+  devices: done
   diagnostics: todo
   discovery-update-info: done
   discovery: done

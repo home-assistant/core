@@ -1,13 +1,13 @@
 """Test the Control4 integration setup."""
 
-from json import JSONDecodeError
+import logging
 from unittest.mock import MagicMock
 
-from pyControl4.error_handling import BadCredentials, C4Exception
+from pyControl4.error_handling import BadCredentials, C4CorruptResponse, C4Exception
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
@@ -25,7 +25,7 @@ async def test_setup_bad_credentials(
     mock_config_entry: MockConfigEntry,
     mock_c4_account: MagicMock,
 ) -> None:
-    """Test setup fails with invalid credentials."""
+    """Test setup fails with invalid credentials and starts a reauth flow."""
     mock_c4_account.get_account_bearer_token.side_effect = BadCredentials(
         "Invalid credentials"
     )
@@ -37,6 +37,11 @@ async def test_setup_bad_credentials(
         "Error authenticating with the Control4 account API, incorrect username or"
         " password"
     )
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "reauth_confirm"
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
 
 
 @pytest.mark.usefixtures("mock_c4_account")
@@ -45,7 +50,9 @@ async def test_setup_bad_credentials(
     [
         pytest.param(C4Exception("director unavailable"), id="api_error"),
         pytest.param(TimeoutError(), id="timeout"),
-        pytest.param(JSONDecodeError("Expecting value", "", 0), id="invalid_json"),
+        pytest.param(
+            C4CorruptResponse("Could not parse JSON response"), id="corrupt_response"
+        ),
     ],
 )
 async def test_setup_retries_when_first_poll_fails(
@@ -61,6 +68,34 @@ async def test_setup_retries_when_first_poll_fails(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert hass.states.async_all() == []
+
+
+@pytest.mark.usefixtures("mock_c4_account")
+async def test_corrupt_response_body_not_logged(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the body of an unparsable response stays out of the log.
+
+    Only the opt-in debug traceback still carries the original exception.
+    """
+    mock_c4_director.get_all_item_variable_value.side_effect = C4CorruptResponse(
+        "Could not parse JSON response (Expecting value): <html>secret-body</html>"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert "Could not parse the response from the Control4 director" in caplog.text
+    logged = [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.INFO and record.name.startswith("homeassistant")
+    ]
+    assert not any("secret-body" in record.getMessage() for record in logged)
+    assert not any(record.exc_info for record in logged)
 
 
 @pytest.mark.usefixtures("mock_c4_account", "mock_room_variables")

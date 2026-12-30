@@ -10,17 +10,15 @@ from pywizlight.exceptions import WizLightConnectionError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
 from homeassistant.components.wiz.fan import PRESET_MODE_BREEZE
-from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -29,6 +27,7 @@ from . import (
     FAKE_DIMMABLE_FAN,
     FAKE_DIMMABLE_FAN_2,
     FAKE_MAC,
+    _mocked_wizlight,
     async_push_update,
     async_setup_integration,
 )
@@ -127,7 +126,7 @@ async def test_turn_on_off(hass: HomeAssistant) -> None:
     device.fan_turn_on.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_MODE_BREEZE
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == PRESET_MODE_BREEZE
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -143,8 +142,8 @@ async def test_turn_on_off(hass: HomeAssistant) -> None:
     device.fan_turn_on.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
 
     await hass.services.async_call(
         FAN_DOMAIN, FanService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
@@ -180,7 +179,7 @@ async def test_fan_set_preset_mode(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_MODE_BREEZE
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == PRESET_MODE_BREEZE
 
 
 async def test_fan_set_percentage(hass: HomeAssistant) -> None:
@@ -203,7 +202,7 @@ async def test_fan_set_percentage(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -217,7 +216,7 @@ async def test_fan_set_percentage(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_fan_set_direction(hass: HomeAssistant) -> None:
@@ -243,7 +242,7 @@ async def test_fan_set_direction(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert state.attributes[FanEntityStateAttribute.DIRECTION] == DIRECTION_REVERSE
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -262,4 +261,13 @@ async def test_fan_set_direction(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert state.attributes[FanEntityStateAttribute.DIRECTION] == DIRECTION_FORWARD
+
+
+async def test_fan_without_state(hass: HomeAssistant) -> None:
+    """Test a fan that has not reported its state yet."""
+    bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_FAN)
+    bulb.state = []
+    await async_setup_integration(hass, wizlight=bulb, bulb_type=FAKE_DIMMABLE_FAN)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN

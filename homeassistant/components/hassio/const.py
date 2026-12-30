@@ -20,6 +20,8 @@ if TYPE_CHECKING:
         SupervisorInfo,
     )
 
+    from homeassistant.core import CALLBACK_TYPE
+
     from .auto_update import AutoUpdateManager
     from .coordinator import (
         HassioAddOnDataUpdateCoordinator,
@@ -42,17 +44,18 @@ ATTR_SESSION_DATA_USER_ID = "user_id"
 ATTR_DISCOVERY = "discovery"
 ATTR_ENABLE = "enable"
 ATTR_ENDPOINT = "endpoint"
-ATTR_FOLDERS = "folders"
 ATTR_HEALTHY = "healthy"
-ATTR_HOMEASSISTANT_EXCLUDE_DATABASE = "homeassistant_exclude_database"
 ATTR_ISSUES = "issues"
 ATTR_MESSAGE = "message"
 ATTR_METHOD = "method"
+ATTR_NAME = "name"
 ATTR_PANELS = "panels"
 ATTR_PARAMS = "params"
 ATTR_PASSWORD = "password"
 ATTR_RESULT = "result"
+ATTR_SERVICE = "service"
 ATTR_STARTUP = "startup"
+ATTR_STATE = "state"
 ATTR_SUGGESTIONS = "suggestions"
 ATTR_SUPPORTED = "supported"
 ATTR_TIMEOUT = "timeout"
@@ -67,6 +70,8 @@ ATTR_UUID = "uuid"
 ATTR_WS_EVENT = "event"
 
 X_AUTH_TOKEN = "X-Supervisor-Token"
+X_FORWARDED_PREFIX = "X-Forwarded-Prefix"
+# Deprecated in favor of X-Forwarded-Prefix, will be removed in Home Assistant 2027.12
 X_INGRESS_PATH = "X-Ingress-Path"
 X_HASS_SOURCE = "X-Hass-Source"
 
@@ -107,6 +112,10 @@ JOBS_COORDINATOR: HassKey[SupervisorJobsCoordinator] = HassKey(
     "hassio_jobs_coordinator"
 )
 DATA_AUTO_UPDATE: HassKey[AutoUpdateManager] = HassKey("hassio_auto_update")
+# The queued Core update: the cancel of its expiry, the version, and the backup setting
+DATA_QUEUED_CORE_UPDATE: HassKey[tuple[CALLBACK_TYPE, str | None, bool]] = HassKey(
+    "hassio_queued_core_update"
+)
 
 
 DATA_CORE_INFO: HassKey[HomeAssistantInfo] = HassKey("hassio_core_info")
@@ -197,6 +206,7 @@ ISSUE_KEY_SYSTEM_DOCKER_CONFIG = "issue_system_docker_config"
 ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING = "issue_addon_detached_addon_missing"
 ISSUE_KEY_ADDON_DETACHED_ADDON_REMOVED = "issue_addon_detached_addon_removed"
 ISSUE_KEY_ADDON_PWNED = "issue_addon_pwned"
+ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST = "issue_core_deprecated_tcp_api_request"
 ISSUE_KEY_SYSTEM_FREE_SPACE = "issue_system_free_space"
 ISSUE_KEY_SYSTEM_REBOOT_REQUIRED = "issue_system_reboot_required"
 ISSUE_KEY_ADDON_DEPRECATED = "issue_addon_deprecated_addon"
@@ -231,6 +241,19 @@ EXTRA_PLACEHOLDERS = {
     },
     ISSUE_KEY_ADDON_DEPRECATED: APP_REMOVE_URLS,
     ISSUE_KEY_ADDON_DEPRECATED_ARCH: APP_REMOVE_URLS,
+    ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST: {
+        "supervisor_token": ENV_SUPERVISOR_TOKEN,
+        "command_line_url": "https://www.home-assistant.io/integrations/command_line/",
+        "shell_command_url": "https://www.home-assistant.io/integrations/shell_command/",
+    },
+}
+
+ISSUE_LEARN_MORE_URLS = {
+    ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST: "https://www.home-assistant.io/more-info/supervisor-token",
+}
+
+ISSUE_BREAKS_IN_HA_VERSION = {
+    ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST: "2027.6.0",
 }
 
 

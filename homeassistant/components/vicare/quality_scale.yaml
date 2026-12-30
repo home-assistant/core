@@ -49,7 +49,7 @@ rules:
   devices: done
   diagnostics: done
   discovery-update-info: todo
-  discovery: todo
+  discovery: done
   docs-data-update: todo
   docs-examples: todo
   docs-known-limitations: todo
@@ -68,7 +68,7 @@ rules:
   repair-issues:
     status: exempt
     comment: This integration does not raise any repairable issues.
-  stale-devices: todo
+  stale-devices: done
 
   # Platinum
   async-dependency: todo

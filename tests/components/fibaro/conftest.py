@@ -55,6 +55,7 @@ def mock_power_sensor() -> Mock:
     sensor = Mock()
     sensor.fibaro_id = 1
     sensor.parent_fibaro_id = 0
+    sensor.has_endpoint_id = False
     sensor.name = "Test sensor"
     sensor.room_id = 1
     sensor.visible = True
@@ -74,6 +75,7 @@ def mock_power_sensor() -> Mock:
         "name": "Test sensor",
         "properties": {"power": 6.6, "password": "mysecret"},
     }
+    sensor.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = False
     value_mock.is_bool_value = False
@@ -87,6 +89,7 @@ def mock_positionable_cover() -> Mock:
     cover = Mock()
     cover.fibaro_id = 2
     cover.parent_fibaro_id = 0
+    cover.has_endpoint_id = False
     cover.name = "Test cover"
     cover.room_id = 1
     cover.dead = False
@@ -97,6 +100,7 @@ def mock_positionable_cover() -> Mock:
     cover.properties = {"manufacturer": ""}
     cover.actions = {"open": 0, "close": 0}
     cover.supported_features = {}
+    cover.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = 20
@@ -117,6 +121,7 @@ def mock_cover() -> Mock:
     cover = Mock()
     cover.fibaro_id = 4
     cover.parent_fibaro_id = 0
+    cover.has_endpoint_id = False
     cover.name = "Test cover"
     cover.room_id = 1
     cover.dead = False
@@ -134,6 +139,7 @@ def mock_cover() -> Mock:
         "stopSlats": 0,
     }
     cover.supported_features = {}
+    cover.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = False
     cover.value = value_mock
@@ -153,6 +159,7 @@ def mock_light() -> Mock:
     light = Mock()
     light.fibaro_id = 3
     light.parent_fibaro_id = 0
+    light.has_endpoint_id = False
     light.name = "Test light"
     light.room_id = 1
     light.dead = False
@@ -164,6 +171,7 @@ def mock_light() -> Mock:
     light.actions = {"setValue": 1, "on": 0, "off": 0}
     light.supported_features = {}
     light.raw_data = {"fibaro_id": 3, "name": "Test light", "properties": {"value": 20}}
+    light.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = 20
@@ -177,6 +185,7 @@ def mock_fgd212_light() -> Mock:
     light = Mock()
     light.fibaro_id = 116
     light.parent_fibaro_id = 113
+    light.has_endpoint_id = False
     light.name = "8 Spots"
     light.room_id = 1
     light.dead = False
@@ -198,6 +207,7 @@ def mock_fgd212_light() -> Mock:
         "interfaces": ["levelChange", "light"],
         "properties": {"value": 50},
     }
+    light.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = 50
@@ -211,6 +221,7 @@ def mock_multilevel_base_type_light() -> Mock:
     light = Mock()
     light.fibaro_id = 42
     light.parent_fibaro_id = 0
+    light.has_endpoint_id = False
     light.name = "Base type dimmer"
     light.room_id = 1
     light.dead = False
@@ -227,6 +238,7 @@ def mock_multilevel_base_type_light() -> Mock:
         "name": "Base type dimmer",
         "properties": {"value": 20},
     }
+    light.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = 20
@@ -240,6 +252,7 @@ def mock_zigbee_light() -> Mock:
     light = Mock()
     light.fibaro_id = 12
     light.parent_fibaro_id = 0
+    light.has_endpoint_id = False
     light.name = "Test light"
     light.room_id = 1
     light.dead = False
@@ -260,6 +273,7 @@ def mock_zigbee_light() -> Mock:
         "name": "Test light",
         "properties": {"value": 20},
     }
+    light.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = 20
@@ -273,6 +287,7 @@ def mock_thermostat() -> Mock:
     climate = Mock()
     climate.fibaro_id = 13
     climate.parent_fibaro_id = 0
+    climate.has_endpoint_id = False
     climate.name = "Test climate"
     climate.room_id = 1
     climate.dead = False
@@ -288,6 +303,7 @@ def mock_thermostat() -> Mock:
     climate.has_operating_mode = False
     climate.has_thermostat_mode = True
     climate.thermostat_mode = "CustomerSpecific"
+    climate.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = 20
@@ -301,6 +317,7 @@ def mock_thermostat_parent() -> Mock:
     climate = Mock()
     climate.fibaro_id = 5
     climate.parent_fibaro_id = 0
+    climate.has_endpoint_id = False
     climate.name = "Test climate"
     climate.room_id = 1
     climate.dead = False
@@ -310,6 +327,8 @@ def mock_thermostat_parent() -> Mock:
     climate.base_type = "com.fibaro.device"
     climate.properties = {"manufacturer": ""}
     climate.actions = []
+    climate.has_battery_level = True
+    climate.battery_level = 80
     return climate
 
 
@@ -318,6 +337,7 @@ def mock_thermostat_with_operating_mode() -> Mock:
     """Fixture for a thermostat."""
     climate = Mock()
     climate.fibaro_id = 6
+    climate.has_endpoint_id = True
     climate.endpoint_id = 1
     climate.parent_fibaro_id = 5
     climate.name = "Test climate"
@@ -341,6 +361,8 @@ def mock_thermostat_with_operating_mode() -> Mock:
     climate.has_heating_thermostat_setpoint = False
     climate.has_heating_thermostat_setpoint_future = False
     climate.target_level = 23
+    climate.has_battery_level = True
+    climate.battery_level = 80
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.float_value.return_value = 20
@@ -373,6 +395,7 @@ def mock_thermostat_quickapp_1() -> Mock:
     climate.has_unit = False
     climate.has_heating_thermostat_setpoint = False
     climate.has_heating_thermostat_setpoint_future = False
+    climate.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = False
     climate.value = value_mock
@@ -404,6 +427,7 @@ def mock_thermostat_quickapp_2() -> Mock:
     climate.has_unit = False
     climate.has_heating_thermostat_setpoint = False
     climate.has_heating_thermostat_setpoint_future = False
+    climate.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = False
     climate.value = value_mock
@@ -415,6 +439,7 @@ def mock_fan_device() -> Mock:
     """Fixture for a fan endpoint of a thermostat device."""
     climate = Mock()
     climate.fibaro_id = 7
+    climate.has_endpoint_id = True
     climate.endpoint_id = 1
     climate.parent_fibaro_id = 5
     climate.name = "Test fan"
@@ -428,14 +453,16 @@ def mock_fan_device() -> Mock:
     climate.actions = {"setFanMode": 1}
     climate.supported_modes = [0, 1, 2]
     climate.mode = 1
+    climate.has_battery_level = False
     return climate
 
 
 @pytest.fixture
 def mock_hvac_system() -> Mock:
-    """Fixture for an HC3 fan coil thermostat with a cooling setpoint."""
+    """Fixture for an HC3 fan coil thermostat with fan modes and cooling."""
     climate = Mock()
     climate.fibaro_id = 8
+    climate.has_endpoint_id = True
     climate.endpoint_id = 1
     climate.parent_fibaro_id = 5
     climate.name = "Test climate"
@@ -449,11 +476,14 @@ def mock_hvac_system() -> Mock:
         "manufacturer": "",
         "coolingThermostatSetpoint": 25,
         "coolingThermostatSetpointFuture": 24,
+        "supportedThermostatFanModes": ["Low", "High", "Medium", "Auto Low"],
+        "thermostatFanMode": "Low",
     }
     climate.actions = {
         "setThermostatMode": 1,
         "setHeatingThermostatSetpoint": 1,
         "setCoolingThermostatSetpoint": 1,
+        "setThermostatFanMode": 1,
     }
     climate.supported_features = {}
     climate.has_supported_thermostat_modes = True
@@ -472,6 +502,8 @@ def mock_hvac_system() -> Mock:
     climate.cooling_thermostat_setpoint = 25.0
     climate.has_cooling_thermostat_setpoint_future = True
     climate.cooling_thermostat_setpoint_future = 24.0
+    climate.thermostat_fan_mode = "Low"
+    climate.supported_thermostat_fan_modes = ["Low", "High", "Medium", "Auto Low"]
     value_mock = Mock()
     value_mock.has_value = False
     climate.value = value_mock
@@ -484,6 +516,7 @@ def mock_button_device() -> Mock:
     climate = Mock()
     climate.fibaro_id = 8
     climate.parent_fibaro_id = 0
+    climate.has_endpoint_id = False
     climate.name = "Test button"
     climate.room_id = 1
     climate.dead = False
@@ -495,6 +528,7 @@ def mock_button_device() -> Mock:
     climate.central_scene_event = [SceneEvent(1, "Pressed")]
     climate.actions = {}
     climate.interfaces = ["zwaveCentralScene"]
+    climate.has_battery_level = True
     climate.battery_level = 100
     climate.armed = False
     return climate
@@ -506,6 +540,7 @@ def mock_switch() -> Mock:
     switch = Mock()
     switch.fibaro_id = 9
     switch.parent_fibaro_id = 0
+    switch.has_endpoint_id = False
     switch.name = "Test switch"
     switch.room_id = 1
     switch.dead = False
@@ -521,9 +556,10 @@ def mock_switch() -> Mock:
         "name": "Test button",
         "properties": {"value": True},
     }
+    switch.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
-    value_mock.int_value.return_value = True
+    value_mock.bool_value.return_value = True
     switch.value = value_mock
     return switch
 
@@ -534,6 +570,7 @@ def mock_binary_sensor() -> Mock:
     sensor = Mock()
     sensor.fibaro_id = 10
     sensor.parent_fibaro_id = 0
+    sensor.has_endpoint_id = False
     sensor.name = "Test motion sensor"
     sensor.room_id = 1
     sensor.dead = False
@@ -549,6 +586,7 @@ def mock_binary_sensor() -> Mock:
         "name": "Test motion sensor",
         "properties": {"value": True},
     }
+    sensor.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = True
@@ -562,6 +600,7 @@ def mock_lock() -> Mock:
     lock = Mock()
     lock.fibaro_id = 11
     lock.parent_fibaro_id = 0
+    lock.has_endpoint_id = False
     lock.name = "Test lock"
     lock.room_id = 1
     lock.dead = False
@@ -577,6 +616,7 @@ def mock_lock() -> Mock:
         "name": "Test lock",
         "properties": {"value": False},
     }
+    lock.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.int_value.return_value = False
@@ -590,6 +630,7 @@ def mock_multilevel_sensor() -> Mock:
     sensor = Mock()
     sensor.fibaro_id = 12
     sensor.parent_fibaro_id = 0
+    sensor.has_endpoint_id = False
     sensor.name = "Test multilevel sensor"
     sensor.room_id = 1
     sensor.unit = "V"
@@ -605,6 +646,7 @@ def mock_multilevel_sensor() -> Mock:
         "name": "Test multilevel sensor",
         "properties": {"unit": "V", "value": "230.1"},
     }
+    sensor.has_battery_level = False
     value_mock = Mock()
     value_mock.has_value = True
     value_mock.float_value.return_value = 230.1
@@ -623,6 +665,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
             CONF_PASSWORD: TEST_PASSWORD,
             CONF_IMPORT_PLUGINS: True,
         },
+        version=2,
     )
     mock_config_entry.add_to_hass(hass)
     return mock_config_entry

@@ -1,10 +1,13 @@
 """Test the Model Context Protocol config flow."""
 
 import asyncio
+from collections.abc import Callable
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 import httpx2
 from mcp import MCPError
 import pytest
@@ -27,11 +30,13 @@ from homeassistant.const import CONF_API_TOKEN, CONF_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .conftest import (
     AUTH_DOMAIN,
     CLIENT_ID,
+    CLIENT_SECRET,
     MCP_SERVER_URL,
     OAUTH_AUTHORIZE_URL,
     OAUTH_TOKEN_URL,
@@ -106,6 +111,28 @@ def encode_state(hass: HomeAssistant, flow_id: str) -> str:
     )
 
 
+async def test_form_uses_server_title(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_mcp_client: Mock
+) -> None:
+    """Test the entry title is the display title the server reports."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    response = Mock()
+    response.server_info.name = "memory"
+    response.server_info.title = TEST_API_NAME
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: MCP_SERVER_URL}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TEST_API_NAME
+    assert result["result"].unique_id is None
+
+
 async def test_form(
     hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_mcp_client: Mock
 ) -> None:
@@ -118,6 +145,7 @@ async def test_form(
 
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(
@@ -140,10 +168,50 @@ async def test_form(
     mock_mcp_client.return_value.initialize.assert_called_once()
 
 
+async def test_form_mcp_client_initialization_timeout(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+) -> None:
+    """Test the config flow times out when MCP initialization stalls."""
+
+    async def stalled_initialize() -> None:
+        await asyncio.Event().wait()
+
+    mock_mcp_client.return_value.initialize.side_effect = stalled_initialize
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with patch("homeassistant.components.mcp.config_flow.TIMEOUT", 0.01):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_URL: MCP_SERVER_URL}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "timeout_connect"}
+
+    # Reset the error and make sure the config flow can resume successfully.
+    mock_mcp_client.return_value.initialize.side_effect = None
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: MCP_SERVER_URL}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TEST_API_NAME
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
 @pytest.mark.parametrize(
     ("side_effect", "expected_error"),
     [
         (httpx2.TimeoutException("Some timeout"), "timeout_connect"),
+        (TimeoutError("Overall timeout"), "timeout_connect"),
         (
             httpx2.HTTPStatusError("", request=None, response=httpx2.Response(500)),
             "cannot_connect",
@@ -179,6 +247,7 @@ async def test_form_mcp_client_error(
     mock_mcp_client.side_effect = None
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(
@@ -223,6 +292,7 @@ async def test_input_form_validation_error(
     # Reset the error and make sure the config flow can resume successfully.
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(
@@ -258,6 +328,7 @@ async def test_unique_url(hass: HomeAssistant, mock_mcp_client: Mock) -> None:
 
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(
@@ -281,6 +352,7 @@ async def test_server_missing_capbilities(
     )
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     response.capabilities.tools = None
     mock_mcp_client.return_value.initialize.return_value = response
 
@@ -334,6 +406,7 @@ async def perform_oauth_flow(
     authorize_url: str = OAUTH_AUTHORIZE_URL,
     token_url: str = OAUTH_TOKEN_URL,
     scopes: list[str] | None = None,
+    resource: str = MCP_SERVER_URL,
 ) -> config_entries.ConfigFlowResult:
     """Perform the common steps of the OAuth flow.
 
@@ -346,16 +419,25 @@ async def perform_oauth_flow(
             "redirect_uri": OAUTH_CALLBACK_URL,
         },
     )
-    scope_param = ""
-    if scopes:
-        scope_param = "&scope=" + "+".join(scopes)
-    assert result["url"] == (
-        f"{authorize_url}?response_type=code&client_id={CLIENT_ID}"
-        f"&redirect_uri={OAUTH_CALLBACK_URL}"
-        f"&state={state}"
+    parsed_url = URL(result["url"])
+    assert str(parsed_url.with_query(None)) == authorize_url
+    query = dict(parsed_url.query)
+    code_challenge = query.pop("code_challenge")
+    assert code_challenge
+    expected_query = {
+        "response_type": "code",
+        "client_id": CLIENT_ID,
+        "redirect_uri": OAUTH_CALLBACK_URL,
+        "state": state,
+        "code_challenge_method": "S256",
+        "resource": resource,
         # Asked for so the server hands back a refresh token
-        f"&access_type=offline&prompt=consent{scope_param}"
-    )
+        "access_type": "offline",
+        "prompt": "consent",
+    }
+    if scopes:
+        expected_query["scope"] = " ".join(scopes)
+    assert query == expected_query
 
     client = await hass_client_no_auth()
     resp = await client.get(f"{CALLBACK_PATH}?code={OAUTH_CODE}&state={state}")
@@ -368,6 +450,93 @@ async def perform_oauth_flow(
     )
 
     return result
+
+
+@pytest.mark.usefixtures(
+    "credential",
+    "current_request_with_host",
+    "disable_mock_zeroconf_resolver",
+    "mock_async_zeroconf",
+)
+@respx.mock
+async def test_oauth_token_requests_do_not_send_cookies(
+    hass: HomeAssistant,
+    mock_mcp_client: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    aiohttp_server: Callable[[], TestServer],
+) -> None:
+    """Verify both MCP token grants reach the endpoint without cookies."""
+    requests: list[tuple[str, str | None]] = []
+
+    async def token_endpoint(request: web.Request) -> web.Response:
+        form = await request.post()
+        requests.append((str(form["grant_type"]), request.headers.get("Cookie")))
+        response = web.json_response(OAUTH_TOKEN_PAYLOAD)
+        response.set_cookie("session", "from-token-endpoint")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/token", token_endpoint)
+    server = await aiohttp_server(app)
+    token_url = server.make_url("/token").with_host("localhost")
+    ordinary_session = async_get_clientsession(hass)
+    ordinary_session.cookie_jar.update_cookies({"session": "existing"}, token_url)
+    respx.get(OAUTH_DISCOVERY_ENDPOINT).mock(
+        return_value=httpx2.Response(
+            200,
+            json={
+                "authorization_endpoint": OAUTH_AUTHORIZE_URL,
+                "token_endpoint": str(token_url),
+            },
+        )
+    )
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required", request=None, response=httpx2.Response(401)
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: MCP_SERVER_URL}
+    )
+    assert result["step_id"] == "credentials_choice"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "pick_implementation"}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    state = URL(result["url"]).query["state"]
+    client = await hass_client_no_auth()
+    async with client.get(
+        f"{CALLBACK_PATH}?code={OAUTH_CODE}&state={state}"
+    ) as response:
+        assert response.status == 200
+
+    mock_mcp_client.side_effect = None
+    session = mock_mcp_client.return_value
+    session.initialize.return_value.server_info.name = TEST_API_NAME
+    session.initialize.return_value.server_info.title = None
+    session.list_tools.return_value.tools = []
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_TOKEN: {**entry.data[CONF_TOKEN], "expires_at": 0}},
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+
+    async with ordinary_session.post(
+        token_url, data={"grant_type": "ordinary"}
+    ) as response:
+        assert response.status == 200
+
+    assert requests == [
+        ("authorization_code", None),
+        ("refresh_token", None),
+        ("ordinary", "session=existing"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -450,6 +619,7 @@ async def test_authentication_flow(
         },
     )
     assert result["type"] is FlowResultType.EXTERNAL_STEP
+    code_challenge = URL(result["url"]).query["code_challenge"]
     result = await perform_oauth_flow(
         hass,
         aioclient_mock,
@@ -464,6 +634,7 @@ async def test_authentication_flow(
     mock_mcp_client.side_effect = None
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -482,6 +653,24 @@ async def test_authentication_flow(
     assert token
     token.pop("expires_at")
     assert token == OAUTH_TOKEN_PAYLOAD
+
+    assert len(aioclient_mock.mock_calls) == 1
+    token_request_data = aioclient_mock.mock_calls[0][2]
+    assert (
+        config_entry_oauth2_flow.LocalOAuth2ImplementationWithPkce.compute_code_challenge(
+            token_request_data["code_verifier"]
+        )
+        == code_challenge
+    )
+    assert token_request_data == {
+        "grant_type": "authorization_code",
+        "code": OAUTH_CODE,
+        "redirect_uri": OAUTH_CALLBACK_URL,
+        "code_verifier": token_request_data["code_verifier"],
+        "resource": MCP_SERVER_URL,
+        "client_id": CLIENT_ID,
+        "client_secret": CLIENT_SECRET,
+    }
 
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -585,6 +774,7 @@ async def test_authentication_discovery_via_header(
     mock_mcp_client.side_effect = None
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -631,11 +821,38 @@ async def test_authentication_discovery_via_header(
             "scopes_supported": SCOPES_SUPPORTED,
             "bearer_methods_supported": ["header"],
         },
+        {
+            "resource": "http://[::1",
+            "authorization_servers": [
+                AUTHORIZATION_SERVER,
+            ],
+            "scopes_supported": SCOPES_SUPPORTED,
+            "bearer_methods_supported": ["header"],
+        },
+        {
+            "resource": f"{MCP_SERVER_URL}#fragment",
+            "authorization_servers": [
+                AUTHORIZATION_SERVER,
+            ],
+            "scopes_supported": SCOPES_SUPPORTED,
+            "bearer_methods_supported": ["header"],
+        },
+        {
+            "resource": "/mcp",
+            "authorization_servers": [
+                AUTHORIZATION_SERVER,
+            ],
+            "scopes_supported": SCOPES_SUPPORTED,
+            "bearer_methods_supported": ["header"],
+        },
     ],
     ids=[
         "missing_resource",
         "mismatched_resource",
         "no_authorization_servers",
+        "invalid_resource_url",
+        "resource_with_fragment",
+        "relative_resource",
     ],
 )
 async def test_invalid_protected_resource_metadata(
@@ -868,6 +1085,7 @@ async def test_authentication_flow_server_missing_tool_capabilities(
 
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     response.capabilities.tools = None
     mock_mcp_client.return_value.initialize.return_value = response
 
@@ -905,6 +1123,7 @@ async def test_reauth_flow(
     # Verify we can connect to the server
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -996,6 +1215,7 @@ async def test_reauth_flow_upgrade_to_oauth(
     # Verify we can connect to the server now with the token
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     # Return success for validation in async_oauth_create_entry
     mock_mcp_client.return_value.initialize.return_value = response
 
@@ -1119,6 +1339,7 @@ async def test_reauth_flow_missing_implementation(
 
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -1175,6 +1396,7 @@ async def test_hassio_discovery_flow(
 
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
@@ -1465,6 +1687,7 @@ async def test_hassio_discovery_missing_capabilities(
     )
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     response.capabilities.tools = None
     mock_mcp_client.return_value.initialize.return_value = response
 
@@ -1559,6 +1782,7 @@ async def test_hassio_discovery_authentication_flow(
     mock_mcp_client.side_effect = None
     response = Mock()
     response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -1779,3 +2003,93 @@ async def test_resource_metadata_unexpected_fetch_result(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
     assert "Unexpected fetch result: CancelledError" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "metadata_resource", "canonical_url"),
+    [
+        pytest.param(
+            "https://user:secret@Example.COM:443/mcp#fragment",
+            "https://example.com/mcp",
+            "https://example.com/mcp",
+            id="userinfo_and_fragment",
+        ),
+        pytest.param(
+            "https://example.com:443/mcp",
+            "https://example.com:443/mcp",
+            "https://example.com/mcp",
+            id="explicit_default_port",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("current_request_with_host", "credential", "mock_setup_entry")
+@respx.mock
+async def test_authentication_flow_canonicalizes_resource_uri(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+    raw_url: str,
+    metadata_resource: str,
+    canonical_url: str,
+) -> None:
+    """Test resource URI strips userinfo and fragments and normalizes host/port."""
+    header_url = "https://example.com/custom-discovery"
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required",
+        request=None,
+        response=httpx2.Response(
+            401,
+            headers={"WWW-Authenticate": f'Bearer resource_metadata="{header_url}"'},
+        ),
+    )
+    respx.get(header_url).mock(
+        return_value=httpx2.Response(
+            status_code=200,
+            json={
+                "resource": metadata_resource,
+                "authorization_servers": [AUTHORIZATION_SERVER],
+                "scopes_supported": SCOPES_SUPPORTED,
+            },
+        )
+    )
+    respx.get(OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT).mock(
+        return_value=OAUTH_SERVER_METADATA_RESPONSE
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: raw_url},
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "pick_implementation"},
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "secret" not in result["url"]
+    result = await perform_oauth_flow(
+        hass,
+        aioclient_mock,
+        hass_client_no_auth,
+        result,
+        scopes=SCOPES_SUPPORTED,
+        resource=canonical_url,
+    )
+
+    mock_mcp_client.side_effect = None
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert len(aioclient_mock.mock_calls) == 1
+    assert aioclient_mock.mock_calls[0][2]["resource"] == canonical_url

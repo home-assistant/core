@@ -6,13 +6,13 @@ from dataclasses import dataclass
 import logging
 import math
 import queue
+import re
 import threading
 import time
 from typing import Any, override
 
-from influxdb import InfluxDBClient, exceptions
 from influxdb_client import InfluxDBClient as InfluxDBClientV2
-from influxdb_client.client.write_api import ASYNCHRONOUS, SYNCHRONOUS
+from influxdb_client.client.write_api import SYNCHRONOUS
 from influxdb_client.rest import ApiException
 import probatio
 import requests.exceptions
@@ -37,6 +37,7 @@ from homeassistant.const import (
     CONF_URL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    EVENT_HOMEASSISTANT_STOP,
     EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -91,7 +92,6 @@ from .const import (
     QUERY_ERROR,
     QUEUE_BACKLOG_SECONDS,
     RE_DECIMAL,
-    RE_DIGIT_TAIL,
     RESUMED_MESSAGE,
     RETRY_DELAY,
     TEST_QUERY_V1,
@@ -104,6 +104,20 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 type InfluxDBConfigEntry = ConfigEntry[InfluxThread]
+
+
+RE_DIGIT_PAIR = re.compile(r"\d\d")
+RE_DIGIT_DOT_DIGIT = re.compile(r"\d\.\d")
+
+
+def _has_digit_tail(value: str) -> bool:
+    """Return True if the value holds a number with at most one decimal point."""
+    dots = value.count(".")
+    if dots == 0:
+        return RE_DIGIT_PAIR.search(value) is not None
+    if dots == 1:
+        return RE_DIGIT_DOT_DIGIT.search(value) is not None
+    return False
 
 
 def create_influx_url(conf: dict) -> dict:
@@ -336,7 +350,7 @@ def _generate_event_to_json(conf: dict) -> Callable[[Event], dict[str, Any] | No
                     new_value = _single_line(str(value))
                     json[INFLUX_CONF_FIELDS][new_key] = new_value
 
-                    if RE_DIGIT_TAIL.match(new_value):
+                    if _has_digit_tail(new_value):
                         json[INFLUX_CONF_FIELDS][key] = float(
                             RE_DECIMAL.sub("", new_value)
                         )
@@ -391,8 +405,8 @@ def get_influx_connection(  # noqa: C901
         bucket = conf.get(CONF_BUCKET)
         influx = InfluxDBClientV2(**kwargs)
         query_api = influx.query_api()
-        initial_write_mode = SYNCHRONOUS if test_write else ASYNCHRONOUS
-        write_api = influx.write_api(write_options=initial_write_mode)
+        # Asynchronous writes hide errors from the retry logic of InfluxThread
+        write_api = influx.write_api(write_options=SYNCHRONOUS)
 
         def write_v2(json):
             """Write data to V2 influx."""
@@ -401,14 +415,32 @@ def get_influx_connection(  # noqa: C901
             if precision is not None:
                 data["write_precision"] = precision
 
-            try:
-                write_api.write(**data)
-            except (urllib3.exceptions.HTTPError, OSError) as exc:
-                raise ConnectionError(CONNECTION_ERROR % exc) from exc
-            except ApiException as exc:
-                if exc.status == CODE_INVALID_INPUTS:
-                    raise ValueError(WRITE_ERROR % (json, exc)) from exc
-                raise ConnectionError(CLIENT_ERROR_V2 % exc) from exc
+            for attempt in range(2):
+                try:
+                    write_api.write(**data)
+                except (
+                    urllib3.exceptions.ProtocolError,
+                    ConnectionResetError,
+                    BrokenPipeError,
+                ) as exc:
+                    if attempt:
+                        raise ConnectionError(CONNECTION_ERROR % exc) from exc
+                    # The server closed an idle keep-alive connection just as
+                    # the pooled connection was reused. Retry once on a fresh
+                    # connection; the points are identical (their time is
+                    # event.time_fired), so replaying is safe.
+                    _LOGGER.debug(
+                        "InfluxDB v2 write hit a closed connection, retrying once: %s",
+                        exc,
+                    )
+                except (urllib3.exceptions.HTTPError, OSError) as exc:
+                    raise ConnectionError(CONNECTION_ERROR % exc) from exc
+                except ApiException as exc:
+                    if exc.status == CODE_INVALID_INPUTS:
+                        raise ValueError(WRITE_ERROR % (json, exc)) from exc
+                    raise ConnectionError(CLIENT_ERROR_V2 % exc) from exc
+                else:
+                    return
 
         def query_v2(query, _=None):
             """Query V2 influx."""
@@ -431,7 +463,6 @@ def get_influx_connection(  # noqa: C901
             # Then invalid inputs is returned. Anything else is a broken config
             with suppress(ValueError):
                 write_v2(b"")
-            write_api = influx.write_api(write_options=ASYNCHRONOUS)
 
         if test_read:
             tables = query_v2(TEST_QUERY_V2)
@@ -442,7 +473,10 @@ def get_influx_connection(  # noqa: C901
 
         return InfluxClient(buckets, write_v2, query_v2, close_v2)
 
-    # Else it's a V1 client
+    # Else it's a V1 client. Imported here because the influxdb package loads
+    # pandas (~40 MB), which V2 setups would otherwise pay for.
+    from influxdb import InfluxDBClient, exceptions  # noqa: PLC0415
+
     if (cert := conf.get(CONF_SSL_CA_CERT)) is not None and conf[CONF_VERIFY_SSL]:
         kwargs[CONF_VERIFY_SSL] = cert
     else:
@@ -560,6 +594,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: InfluxDBConfigEntry) -> 
 
     entry.runtime_data = influx_thread
 
+    # Config entries are not unloaded when Home Assistant stops
+    async def _async_shutdown(event: Event) -> None:
+        await hass.async_add_executor_job(influx_thread.shutdown)
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown)
+    )
+
 
 async def async_unload_entry(hass: HomeAssistant, entry: InfluxDBConfigEntry) -> None:
     """Unload a config entry."""
@@ -617,6 +659,7 @@ class InfluxThread(threading.Thread):
 
         count = 0
         json = []
+        done_events: list[threading.Event] = []
 
         dropped = 0
 
@@ -638,12 +681,12 @@ class InfluxThread(threading.Thread):
                     else:
                         dropped += 1
                 elif isinstance(item, threading.Event):
-                    item.set()
+                    done_events.append(item)
 
         if dropped:
             _LOGGER.warning(CATCHING_UP_MESSAGE, dropped)
 
-        return count, json
+        return count, json, done_events
 
     def write_to_influxdb(self, json):
         """Write preprocessed events to influxdb, with retry."""
@@ -672,9 +715,14 @@ class InfluxThread(threading.Thread):
     def run(self):
         """Process incoming events."""
         while not self._shutdown:
-            _, json = self.get_events_json()
-            if json:
-                self.write_to_influxdb(json)
+            _, json, done_events = self.get_events_json()
+            try:
+                if json:
+                    self.write_to_influxdb(json)
+            finally:
+                # Set the events of block_till_done only after the batch is written
+                for done_event in done_events:
+                    done_event.set()
 
     def block_till_done(self):
         """Block till all events processed.

@@ -554,6 +554,40 @@ async def test_browse_media_title_of_unknown_collection_item(
     assert len(root_media_source.children) == 0
 
 
+async def test_browse_media_person_without_name(
+    hass: HomeAssistant,
+    mock_immich: Mock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test browse_media shows people without a name with an empty title."""
+    assert await async_setup_component(hass, "media_source", {})
+
+    with patch("homeassistant.components.immich.PLATFORMS", []):
+        await setup_integration(hass, mock_config_entry)
+
+    person = mock_immich.people.async_get_person_by_id.return_value
+    person.name = None
+    mock_immich.people.async_get_all_people.return_value = [person]
+
+    source = await async_get_media_source(hass)
+
+    item = MediaSourceItem(hass, DOMAIN, f"{mock_config_entry.unique_id}|people", None)
+    root_media_source = await source.async_browse_media(item)
+
+    assert len(root_media_source.children) == 1
+    assert root_media_source.children[0].title == ""
+
+    item = MediaSourceItem(
+        hass,
+        DOMAIN,
+        f"{mock_config_entry.unique_id}|people|{person.person_id}",
+        None,
+    )
+    root_media_source = await source.async_browse_media(item)
+
+    assert root_media_source.title == ""
+
+
 async def test_media_view(
     hass: HomeAssistant,
     tmp_path: Path,
@@ -580,6 +614,15 @@ async def test_media_view(
             "e7ef5713-9dab-4bd4-b899-715b0ca4379e",
             "2e94c203-50aa-4ad2-8e29-56dd74e0eff4/thumbnail",
         )
+
+    # invalid asset size
+    with pytest.raises(web.HTTPNotFound):
+        await view.get(
+            request,
+            "e7ef5713-9dab-4bd4-b899-715b0ca4379e",
+            "2e94c203-50aa-4ad2-8e29-56dd74e0eff4/invalid/image/jpeg",
+        )
+    mock_immich.assets.async_view_asset.assert_not_called()
 
     # exception in async_view_asset()
     mock_immich.assets.async_view_asset.side_effect = ImmichError(

@@ -124,6 +124,7 @@
     'capabilities': dict({
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 80,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 25,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
@@ -163,6 +164,7 @@
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 80,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 25,
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <HumidifierEntityFeature: 0>,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'context': <ANY>,
     'entity_id': 'humidifier.dehumidifer',
@@ -181,6 +183,7 @@
     'capabilities': dict({
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 70,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 35,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
@@ -222,6 +225,7 @@
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 70,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 35,
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <HumidifierEntityFeature: 0>,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'context': <ANY>,
     'entity_id': 'humidifier.dehumidifier',
@@ -240,6 +244,7 @@
     'capabilities': dict({
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 80,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 30,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
@@ -281,6 +286,7 @@
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 80,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 30,
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <HumidifierEntityFeature: 0>,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'context': <ANY>,
     'entity_id': 'humidifier.deshumidificateur_silencieux_omnidry_20l_avec_mode_linge',
@@ -356,6 +362,7 @@
     'capabilities': dict({
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 80,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 25,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
@@ -397,6 +404,7 @@
       <HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 'max_humidity'>: 80,
       <HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 'min_humidity'>: 25,
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <HumidifierEntityFeature: 0>,
+      <HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP: 'target_humidity_step'>: 5.0,
     }),
     'context': <ANY>,
     'entity_id': 'humidifier.living_room_dehumidifier',

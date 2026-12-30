@@ -14,12 +14,10 @@ from samsung_exlink import MODELS, CommandRejected, InputSource, SamsungTVError,
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -30,10 +28,10 @@ from homeassistant.components.samsung_exlink.media_player import (
     SOURCE_ART_MODE,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -126,7 +124,9 @@ async def test_state_unknown_when_not_queried(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+    )
 
 
 async def test_power_controls(
@@ -154,7 +154,12 @@ async def test_volume_controls(
     hass: HomeAssistant, mock_samsung_tv: MockSamsungTV
 ) -> None:
     """Test volume state and controls."""
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
+        == 0.2
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -186,7 +191,12 @@ async def test_mute_controls(
     hass: HomeAssistant, mock_samsung_tv: MockSamsungTV
 ) -> None:
     """Test mute state and controls."""
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
+        is False
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -219,7 +229,9 @@ async def test_volume_features_depend_on_reported_state(
     A powered-off TV does not answer status queries, so volume and mute are
     unknown; their controls and attributes are withheld until known.
     """
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.VOLUME_SET
     assert features & MediaPlayerEntityFeature.VOLUME_STEP
     assert features & MediaPlayerEntityFeature.VOLUME_MUTE
@@ -231,15 +243,21 @@ async def test_volume_features_depend_on_reported_state(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(ENTITY_ID)
-    features = entity_state.attributes[ATTR_SUPPORTED_FEATURES]
+    features = entity_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert not features & MediaPlayerEntityFeature.VOLUME_SET
     assert not features & MediaPlayerEntityFeature.VOLUME_STEP
     assert not features & MediaPlayerEntityFeature.VOLUME_MUTE
     assert features & MediaPlayerEntityFeature.SELECT_SOURCE
 
     # The volume attributes are dropped along with the controls.
-    assert ATTR_MEDIA_VOLUME_LEVEL not in entity_state.attributes
-    assert ATTR_MEDIA_VOLUME_MUTED not in entity_state.attributes
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        not in entity_state.attributes
+    )
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        not in entity_state.attributes
+    )
 
 
 async def test_no_source_or_volume_controls_when_off(
@@ -256,7 +274,7 @@ async def test_no_source_or_volume_controls_when_off(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(ENTITY_ID)
-    features = entity_state.attributes[ATTR_SUPPORTED_FEATURES]
+    features = entity_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert features & MediaPlayerEntityFeature.TURN_ON
     assert features & MediaPlayerEntityFeature.TURN_OFF
     assert not features & MediaPlayerEntityFeature.SELECT_SOURCE
@@ -265,9 +283,15 @@ async def test_no_source_or_volume_controls_when_off(
     assert not features & MediaPlayerEntityFeature.VOLUME_MUTE
 
     # Stale source/volume/mute attributes are cleared while off.
-    assert ATTR_INPUT_SOURCE not in entity_state.attributes
-    assert ATTR_MEDIA_VOLUME_LEVEL not in entity_state.attributes
-    assert ATTR_MEDIA_VOLUME_MUTED not in entity_state.attributes
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in entity_state.attributes
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        not in entity_state.attributes
+    )
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        not in entity_state.attributes
+    )
 
 
 async def test_source_state_and_controls(
@@ -275,9 +299,13 @@ async def test_source_state_and_controls(
 ) -> None:
     """Test source state and selection."""
     entity_state = hass.states.get(ENTITY_ID)
-    assert entity_state.attributes[ATTR_INPUT_SOURCE] == "hdmi1"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi1"
+    )
 
-    source_list = entity_state.attributes[ATTR_INPUT_SOURCE_LIST]
+    source_list = entity_state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert "hdmi1" in source_list
     assert "tv" in source_list
     assert source_list == sorted(source_list)
@@ -287,7 +315,12 @@ async def test_source_state_and_controls(
     mock_samsung_tv.mock_state(state)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE] == "hdmi2"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == "hdmi2"
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -302,7 +335,12 @@ async def test_art_mode_source(
     hass: HomeAssistant, mock_samsung_tv: MockSamsungTV
 ) -> None:
     """Test Art Mode is exposed as a source on a Frame TV."""
-    assert "art_mode" in hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    assert (
+        "art_mode"
+        in hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+        ]
+    )
 
     # The TV keeps reporting the last input source while in Art Mode.
     state = _default_state()
@@ -310,7 +348,12 @@ async def test_art_mode_source(
     mock_samsung_tv.mock_state(state)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE] == "art_mode"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == "art_mode"
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -332,7 +375,10 @@ async def test_art_mode_source(
 async def test_no_art_mode_source_without_art_mode_model(hass: HomeAssistant) -> None:
     """Test Art Mode is not offered as a source on TVs without Art Mode."""
     assert (
-        "art_mode" not in hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+        "art_mode"
+        not in hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+        ]
     )
 
 

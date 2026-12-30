@@ -9,42 +9,39 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from govee_local_api import GoveeDevice, GoveeLightCapabilities
+from govee_local_api import GoveeLightCapabilities
 from govee_local_api.light_capabilities import COMMON_FEATURES, ON_OFF_CAPABILITIES
 from govee_local_api.message import DevStatusResponse
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.govee_light_local.const import (
+    CLEANUP_TIMEOUT,
     DEVICE_TIMEOUT,
     DOMAIN,
     REBIND_INTERVAL,
     SCAN_INTERVAL,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
-    DEFAULT_CAPABILITIES,
-    DISABLED_NETWORK_ADAPTERS,
     EXPECTED_LISTENING_ADDRESSES,
     SCENE_CAPABILITIES,
+    answer_scans,
+    create_device,
+    create_entry,
+    scan_reply,
     setup_light,
 )
 
@@ -60,7 +57,7 @@ async def test_light_known_device(
     light = hass.states.get("light.H615A")
     assert light is not None
 
-    color_modes = light.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = light.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert set(color_modes) == {ColorMode.COLOR_TEMP, ColorMode.RGB}
 
     # Remove
@@ -87,7 +84,21 @@ async def test_light_unknown_device(
     light = hass.states.get("light.XYZK")
     assert light is not None
 
-    assert light.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
+    assert light.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id},
+        blocking=True,
+    )
+
+    light = hass.states.get("light.XYZK")
+    assert light is not None
+    assert light.state == STATE_ON
+    assert light.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.ONOFF
 
 
 @pytest.mark.parametrize(
@@ -115,8 +126,14 @@ async def test_light_color_temperature_range(
 
     light = hass.states.get("light.H615A")
     assert light is not None
-    assert light.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == expected_min
-    assert light.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == expected_max
+    assert (
+        light.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN]
+        == expected_min
+    )
+    assert (
+        light.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN]
+        == expected_max
+    )
 
 
 async def test_light_remove(hass: HomeAssistant, mock_govee_api: AsyncMock) -> None:
@@ -134,19 +151,21 @@ async def test_light_remove(hass: HomeAssistant, mock_govee_api: AsyncMock) -> N
 async def test_light_setup_retry(
     hass: HomeAssistant, mock_govee_api: AsyncMock
 ) -> None:
-    """Test setup retry."""
+    """Test setup is retried while the lamp does not answer."""
 
-    mock_govee_api.devices = []
+    entry = create_entry(hass, create_device(mock_govee_api))
 
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
-
-    with patch(
-        "homeassistant.components.govee_light_local.DISCOVERY_TIMEOUT",
-        0,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
+    await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == "The light did not respond"
+    mock_govee_api.add_device_to_discovery_queue.assert_called_once_with(
+        "192.168.1.100"
+    )
+    mock_govee_api.remove_device_from_discovery_queue.assert_called_once_with(
+        "192.168.1.100"
+    )
+    # Nothing else uses the controller, so the port is released.
+    mock_govee_api.cleanup.assert_called_once_with(timeout=CLEANUP_TIMEOUT)
 
 
 @pytest.mark.parametrize(
@@ -176,18 +195,9 @@ async def test_light_setup_retry_when_no_address_binds(
     """Test setup is retried whenever the controller binds no address at all."""
 
     mock_govee_api.start.side_effect = OSError(bind_errno, os.strerror(bind_errno))
-    mock_govee_api.devices = [
-        GoveeDevice(
-            controller=mock_govee_api,
-            ip="192.168.1.100",
-            fingerprint="asdawdqwdqwd",
-            sku="H615A",
-            capabilities=DEFAULT_CAPABILITIES,
-        )
-    ]
-
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
+    device = create_device(mock_govee_api)
+    answer_scans(mock_govee_api, device)
+    entry = create_entry(hass, device)
 
     await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
@@ -218,9 +228,7 @@ async def test_light_setup_error_when_bind_fails_permanently(
     """Test setup fails without retrying when the bind error cannot clear on its own."""
 
     mock_govee_api.start.side_effect = OSError(bind_errno, os.strerror(bind_errno))
-
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
+    entry = create_entry(hass, create_device(mock_govee_api))
 
     await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_ERROR
@@ -269,20 +277,20 @@ async def test_light_on_off(hass: HomeAssistant, mock_govee_api: AsyncMock) -> N
     ("attribute", "value", "mock_call", "mock_call_args", "mock_call_kwargs"),
     [
         (
-            ATTR_RGB_COLOR,
+            LightServiceArgument.RGB_COLOR,
             [100, 255, 50],
             "set_color",
             [],
             {"temperature": None, "rgb": (100, 255, 50)},
         ),
         (
-            ATTR_COLOR_TEMP_KELVIN,
+            LightServiceArgument.COLOR_TEMP_KELVIN,
             4400,
             "set_color",
             [],
             {"temperature": 4400, "rgb": None},
         ),
-        (ATTR_EFFECT, "sunrise", "set_scene", ["sunrise"], {}),
+        (LightServiceArgument.EFFECT, "sunrise", "set_scene", ["sunrise"], {}),
     ],
 )
 async def test_turn_on_call_order(
@@ -346,7 +354,7 @@ async def test_light_brightness(hass: HomeAssistant, mock_govee_api: AsyncMock) 
     assert light is not None
     assert light.state == "on"
     mock_govee_api.set_brightness.assert_awaited_with(device, 50)
-    assert light.attributes[ATTR_BRIGHTNESS] == 127
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 127
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -359,7 +367,7 @@ async def test_light_brightness(hass: HomeAssistant, mock_govee_api: AsyncMock) 
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.set_brightness.assert_awaited_with(device, 100)
 
     await hass.services.async_call(
@@ -373,7 +381,7 @@ async def test_light_brightness(hass: HomeAssistant, mock_govee_api: AsyncMock) 
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.set_brightness.assert_awaited_with(device, 100)
 
 
@@ -398,8 +406,8 @@ async def test_light_color(hass: HomeAssistant, mock_govee_api: AsyncMock) -> No
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_RGB_COLOR] == (100, 255, 50)
-    assert light.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == (100, 255, 50)
+    assert light.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
 
     mock_govee_api.set_color.assert_awaited_with(
         device, rgb=(100, 255, 50), temperature=None
@@ -416,8 +424,10 @@ async def test_light_color(hass: HomeAssistant, mock_govee_api: AsyncMock) -> No
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_COLOR_TEMP_KELVIN] == 4400
-    assert light.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert light.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4400
+    assert (
+        light.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
     mock_govee_api.set_color.assert_awaited_with(device, rgb=None, temperature=4400)
 
@@ -443,7 +453,7 @@ async def test_scene_on(hass: HomeAssistant, mock_govee_api: AsyncMock) -> None:
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] == "sunrise"
+    assert light.attributes[LightEntityStateAttribute.EFFECT] == "sunrise"
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
 
@@ -479,8 +489,8 @@ async def test_scene_restore_rgb(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_RGB_COLOR] == initial_color
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == initial_color
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Activate scene
@@ -495,7 +505,7 @@ async def test_scene_restore_rgb(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] == "sunrise"
+    assert light.attributes[LightEntityStateAttribute.EFFECT] == "sunrise"
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Deactivate scene
@@ -510,9 +520,9 @@ async def test_scene_restore_rgb(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] is None
-    assert light.attributes[ATTR_RGB_COLOR] == initial_color
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.EFFECT] is None
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == initial_color
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
 
 
 async def test_scene_restore_temperature(
@@ -543,7 +553,9 @@ async def test_scene_restore_temperature(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_COLOR_TEMP_KELVIN] == initial_color
+    assert (
+        light.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == initial_color
+    )
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Activate scene
@@ -558,7 +570,7 @@ async def test_scene_restore_temperature(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] == "sunrise"
+    assert light.attributes[LightEntityStateAttribute.EFFECT] == "sunrise"
     mock_govee_api.set_scene.assert_awaited_with(device, "sunrise")
 
     # Deactivate scene
@@ -573,8 +585,10 @@ async def test_scene_restore_temperature(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] is None
-    assert light.attributes[ATTR_COLOR_TEMP_KELVIN] == initial_color
+    assert light.attributes[LightEntityStateAttribute.EFFECT] is None
+    assert (
+        light.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == initial_color
+    )
 
 
 async def test_update_callback_registered_and_triggers_state_update(
@@ -643,8 +657,8 @@ async def test_scene_none(hass: HomeAssistant, mock_govee_api: AsyncMock) -> Non
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_RGB_COLOR] == initial_color
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == initial_color
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Activate scene
@@ -658,7 +672,7 @@ async def test_scene_none(hass: HomeAssistant, mock_govee_api: AsyncMock) -> Non
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] is None
+    assert light.attributes[LightEntityStateAttribute.EFFECT] is None
     mock_govee_api.set_scene.assert_not_called()
 
 
@@ -733,33 +747,98 @@ async def test_device_availability(
     assert state.state == STATE_OFF
 
 
+async def test_light_unavailable_when_update_fails(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the light is unavailable while the status request fails."""
+    await setup_light(hass, mock_govee_api)
+
+    mock_govee_api.send_update_message.side_effect = OSError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+
+    state = hass.states.get("light.H615A")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    mock_govee_api.send_update_message.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+
+    state = hass.states.get("light.H615A")
+    assert state is not None
+    assert state.state == STATE_OFF
+
+
+async def test_status_reply_recovers_failed_update(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a status reply makes the light available before the next poll."""
+    _, device = await setup_light(hass, mock_govee_api)
+
+    mock_govee_api.send_update_message.side_effect = OSError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("light.H615A").state == STATE_UNAVAILABLE
+
+    device.update(_status_response(is_on=True, brightness=50))
+    await hass.async_block_till_done()
+
+    assert hass.states.get("light.H615A").state == STATE_ON
+
+
+async def test_lights_recover_without_polling(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a light recovers from the last failed poll once nothing polls."""
+    disabled_entry, device = await setup_light(hass, mock_govee_api)
+    hass.config_entries.async_update_entry(disabled_entry, pref_disable_polling=True)
+    polling_entry, _ = await setup_light(
+        hass, mock_govee_api, ip="192.168.1.101", fingerprint="polling", sku="H615B"
+    )
+
+    mock_govee_api.send_update_message.side_effect = OSError
+    assert await hass.config_entries.async_unload(polling_entry.entry_id)
+    # The refresh that was already scheduled fails, and none follows it.
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("light.H615A").state == STATE_UNAVAILABLE
+
+    mock_govee_api.send_update_message.reset_mock()
+    device.update(_status_response(is_on=True, brightness=50))
+    await hass.async_block_till_done()
+
+    assert hass.states.get("light.H615A").state == STATE_ON
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    mock_govee_api.send_update_message.assert_not_called()
+
+
 async def test_one_silent_device_does_not_affect_others(
     hass: HomeAssistant,
     mock_govee_api: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test that one silent device does not pull the others unavailable."""
-    silent = GoveeDevice(
-        controller=mock_govee_api,
-        ip="192.168.1.100",
-        fingerprint="silent_device",
-        sku="H615A",
-        capabilities=DEFAULT_CAPABILITIES,
-    )
-    chatty = GoveeDevice(
-        controller=mock_govee_api,
+    await setup_light(hass, mock_govee_api, fingerprint="silent_device")
+    _, chatty = await setup_light(
+        hass,
+        mock_govee_api,
         ip="192.168.1.101",
         fingerprint="chatty_device",
         sku="H615B",
-        capabilities=DEFAULT_CAPABILITIES,
     )
-    mock_govee_api.devices = [silent, chatty]
-
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
-
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
 
     # Tick past the timeout, but have the chatty device reply along the way.
     freezer.tick(SCAN_INTERVAL)
@@ -782,7 +861,7 @@ async def test_one_silent_device_does_not_affect_others(
 async def test_single_controller_for_all_adapters(
     hass: HomeAssistant, mock_govee_api: AsyncMock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test a single controller listens on every enabled adapter address."""
+    """Test a single controller serves every lamp on every enabled adapter address."""
 
     caplog.set_level(logging.DEBUG, logger="homeassistant.components.govee_light_local")
 
@@ -791,6 +870,9 @@ async def test_single_controller_for_all_adapters(
         return_value=mock_govee_api,
     ) as mock_controller:
         await setup_light(hass, mock_govee_api)
+        await setup_light(
+            hass, mock_govee_api, ip="192.168.1.101", fingerprint="other", sku="H615B"
+        )
 
     assert mock_controller.call_count == 1
     assert (
@@ -941,7 +1023,7 @@ async def test_unload_waits_for_in_flight_rebind(
         return []
 
     mock_govee_api.rebind_failed.side_effect = rebind_failed
-    mock_govee_api.cleanup.side_effect = lambda: (
+    mock_govee_api.cleanup.side_effect = lambda **_: (
         events.append("cleanup") or mock_govee_api.cleanup.return_value
     )
 
@@ -982,10 +1064,13 @@ async def test_reload_when_all_endpoints_lost(
     caplog: pytest.LogCaptureFixture,
     bind_failures: list[tuple[str, OSError]],
 ) -> None:
-    """Test the entry is reloaded once the controller has no live endpoint left."""
+    """Test the entries are reloaded once the controller has no live endpoint left."""
 
     mock_govee_api.bind_failures = bind_failures
     entry, _ = await setup_light(hass, mock_govee_api)
+    other_entry, _ = await setup_light(
+        hass, mock_govee_api, ip="192.168.1.101", fingerprint="other", sku="H615B"
+    )
     assert mock_govee_api.start.await_count == 1
 
     async def start(**kwargs: Any) -> None:
@@ -1002,25 +1087,90 @@ async def test_reload_when_all_endpoints_lost(
 
     assert "Lost every network listener, reloading" in caplog.text
     mock_govee_api.rebind_failed.assert_not_awaited()
+    # Both entries moved to the one controller that replaced the dead one.
     assert mock_govee_api.start.await_count == 2
+    assert mock_govee_api.cleanup.call_count == 1
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.runtime_data.last_update_success
+    assert other_entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.coordinator is other_entry.runtime_data.coordinator
+    assert entry.runtime_data.coordinator.last_update_success
 
 
-async def test_light_setup_retry_without_listening_addresses(
-    hass: HomeAssistant, mock_govee_api: AsyncMock
+async def test_lost_endpoints_reload_only_served_entries(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test setup is retried when no enabled adapter has an IPv4 address."""
+    """Test only the entries of the coordinator that lost its endpoints reload."""
 
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
+    entry, _ = await setup_light(hass, mock_govee_api)
+    # Loaded, but not served by this coordinator, like one that finished
+    # setting up on a coordinator that replaced it.
+    unrelated_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="unrelated", state=ConfigEntryState.LOADED
+    )
+    unrelated_entry.add_to_hass(hass)
 
-    with patch(
-        "homeassistant.components.network.async_get_adapters",
-        return_value=DISABLED_NETWORK_ADAPTERS,
+    mock_govee_api.protocols = []
+    mock_govee_api.send_update_message.reset_mock()
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        # The dead coordinator no longer polls, so it does not reload them again.
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+    mock_schedule_reload.assert_called_once_with(entry.entry_id)
+    mock_govee_api.send_update_message.assert_not_called()
+
+
+async def test_lost_endpoints_reload_entry_set_up_late(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entry that finishes setting up on a dead coordinator reloads too."""
+
+    entry, _ = await setup_light(hass, mock_govee_api)
+    late_device = create_device(
+        mock_govee_api, ip="192.168.1.101", fingerprint="late", sku="H615B"
+    )
+    late_entry = create_entry(hass, late_device)
+    scan_sent = asyncio.Event()
+    mock_govee_api.send_discovery_message.side_effect = scan_sent.set
+
+    with (
+        # Longer than a poll, so the lamp is still awaited when the poll fails.
+        patch(
+            "homeassistant.components.govee_light_local.coordinator.DISCOVERY_TIMEOUT",
+            SCAN_INTERVAL.total_seconds() * 2,
+        ),
+        patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as mock_schedule_reload,
     ):
-        await hass.config_entries.async_setup(entry.entry_id)
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(late_entry.entry_id)
+        )
+        await scan_sent.wait()
 
-    assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert entry.reason == "No enabled network adapter has an IPv4 address to listen on"
-    mock_govee_api.start.assert_not_awaited()
+        mock_govee_api.protocols = []
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        # async_block_till_done would wait for the setup still awaiting its lamp.
+        for _ in range(20):
+            await asyncio.sleep(0)
+        mock_schedule_reload.assert_called_once_with(entry.entry_id)
+
+        scan_reply(mock_govee_api, late_device)
+        assert await setup_task
+
+    assert late_entry.state is ConfigEntryState.LOADED
+    assert mock_schedule_reload.call_args_list == [
+        call(entry.entry_id),
+        call(late_entry.entry_id),
+    ]

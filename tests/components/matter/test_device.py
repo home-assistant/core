@@ -32,6 +32,8 @@ from .common import snapshot_matter_devices
         # Bridges: bridged devices are separate HA devices linked via via_device.
         "mock_composed_bridge",
         "fritz_bridge",
+        # A bridged 3-phase meter whose total and phases are split into child devices.
+        "shelly_pro_3em",
         # Nested composed devices (appliances): part endpoints collapse onto their
         # compose parent's device.
         "silabs_refrigerator",
@@ -41,6 +43,7 @@ from .common import snapshot_matter_devices
         "aqara_light_switch_h2_us_4099",
         "aqara_light_switch_h2_us_4100",
         "aqara_light_switch_h2_us_4101",
+        "aqara_light_switch_h2_eu_4105",
         "cync_keypad_dimmer",
         "dewenwils_3_zone_transformer",
         "ductech_smartwings_levitate",
