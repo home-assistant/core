@@ -44,7 +44,7 @@ from .models import (
 
 
 @dataclass(kw_only=True)
-class NewZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
+class ZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
     """Info discovered from (primary) ZWave Value to create entity."""
 
     entity_class: type[ZWaveBaseEntity]
@@ -61,13 +61,13 @@ class ZWaveBaseEntity(Entity):
 
     _attr_should_poll = False
     _attr_has_entity_name = True
-    info: NewZwaveDiscoveryInfo
+    info: ZwaveDiscoveryInfo
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a generic Z-Wave device entity."""
         self.config_entry = config_entry

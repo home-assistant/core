@@ -36,10 +36,10 @@ from .const import (
     SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -56,7 +56,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_number(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_number(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave number entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -78,7 +78,7 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -134,7 +134,7 @@ class ZWaveValveControlNumberEntity(ZwaveNumberEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveValveControlNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -150,7 +150,7 @@ class ZWaveConfigParameterNumberEntity(ZwaveNumberEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveConfigParameterNumber entity."""
         super().__init__(config_entry, driver, info)
@@ -182,7 +182,7 @@ class ZwaveVolumeNumberEntity(ZWaveBaseEntity, NumberEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveVolumeNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -232,7 +232,7 @@ class ZWaveWakeUpIntervalNumberEntity(ZWaveBaseEntity, NumberEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveWakeUpIntervalNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -300,9 +300,9 @@ def _is_numeric_config_parameter(value: Value) -> bool:
     )
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Indicator CC (exclude property keys 3-5)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.INDICATOR},
@@ -319,7 +319,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZwaveNumberEntity,
     ),
     # Sound Switch CC default volume
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SOUND_SWITCH},
@@ -331,7 +331,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZwaveVolumeNumberEntity,
     ),
     # Wake Up CC interval
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.WAKE_UP},
@@ -350,7 +350,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveWakeUpIntervalNumberEntity,
     ),
     # Configuration CC parameters
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
         primary_value_filter=_is_numeric_config_parameter,
@@ -364,9 +364,9 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
 ]
 
 # Tried after the schemas of all platforms.
-GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Valve control for thermostats
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         device_class_generic={"Thermostat"},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
