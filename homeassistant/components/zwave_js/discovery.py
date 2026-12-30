@@ -135,12 +135,6 @@ def async_discover_node_entities(
                 schema.is_controller_node is not None
                 and schema.is_controller_node is not node.is_controller_node
             )
-            or (
-                schema.command_class is not None
-                and not any(
-                    cc.id in schema.command_class for cc in node.command_classes
-                )
-            )
             or (schema.node_filter is not None and not schema.node_filter(driver, node))
         ):
             continue

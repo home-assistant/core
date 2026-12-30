@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, override
 
 from awesomeversion import AwesomeVersion
-from zwave_js_server.const import CommandClass, LogLevel
+from zwave_js_server.const import LogLevel
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.endpoint import Endpoint
 from zwave_js_server.model.node import EndpointGroup, Node as ZwaveNode
@@ -231,8 +231,6 @@ class ZWaveNodeDiscoverySchema:
     is_controller_node: bool | None = None
     # [optional] platform-specific entity description
     entity_description: EntityDescription | None = None
-    # [optional] the node must support ANY of these command classes
-    command_class: set[CommandClass] | None = None
     # [optional] the node must pass this filter, for conditions
     # that the other fields can't express
     node_filter: Callable[[Driver, ZwaveNode], bool] | None = None
