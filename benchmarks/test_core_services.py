@@ -15,7 +15,7 @@ import probatio
 import pytest
 from pytest_codspeed import BenchmarkFixture
 
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import Context, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
 
@@ -65,10 +65,14 @@ def test_service_call_blocking(
 
     hass.services.async_register("benchmark", "service", _handler, schema=schema)
     data = {"entity_id": "light.benchmark", "brightness": 128}
+    # Callers like scripts and automations pass their own context.
+    context = Context()
 
     benchmark(
         lambda: _run_without_suspending(
-            hass.services.async_call("benchmark", "service", data, blocking=True)
+            hass.services.async_call(
+                "benchmark", "service", data, blocking=True, context=context
+            )
         )
     )
 
