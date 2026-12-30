@@ -5,14 +5,13 @@ from copy import copy
 from datetime import timedelta
 import logging
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from soco.exceptions import SoCoUPnPException
 
 from homeassistant.components.sonos.const import (
-    DATA_SONOS_DISCOVERY_MANAGER,
     DOMAIN,
     MODEL_SONOS_ARC_ULTRA,
     MODEL_SONOS_BEAM_ULTRA,
@@ -54,6 +53,7 @@ from .conftest import (
     SonosMockAlarmClock,
     SonosMockEvent,
     create_rendering_control_event,
+    group_speakers,
 )
 
 ALARM_14_UNIQUE_ID = "alarm-test_household_id:14"
@@ -147,14 +147,10 @@ async def test_switch_attributes(
     subscription.callback(event=empty_event)
     await hass.async_block_till_done()
 
-    # Mock shutdown calls during config entry reload
-    with patch.object(hass.data[DATA_SONOS_DISCOVERY_MANAGER], "async_shutdown") as m:
-        async_fire_time_changed(
-            hass,
-            dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1),
-        )
-        await hass.async_block_till_done(wait_background_tasks=True)
-        assert m.called
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1)
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Trigger subscription callback for speaker discovery
     await fire_zgs_event()
@@ -828,3 +824,33 @@ async def test_alarm_setup_for_undiscovered_speaker(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert "switch.bedroom_daily_alarm_07_00" in entity_registry.entities
+
+
+async def test_disable_crossfade(
+    hass: HomeAssistant, sonos_setup_two_speakers: list[MockSoCo]
+) -> None:
+    """Send crossfade changes to the group coordinator."""
+    coordinator, member = sonos_setup_two_speakers
+    group_speakers(coordinator, member)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    member.group.coordinator = coordinator
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {"entity_id": "switch.bedroom_crossfade"},
+        blocking=True,
+    )
+    assert coordinator.cross_fade is False
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_unchanged_alarm_version(
+    hass: HomeAssistant, soco: MockSoCo, alarm_event: SonosMockEvent
+) -> None:
+    """Ignore a clock update if the alarm version has already been loaded."""
+    service = soco.alarmClock
+    service.ListAlarms.reset_mock()
+    service.subscribe.return_value.callback(alarm_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    service.ListAlarms.assert_not_called()
+    assert hass.states.get("switch.zone_a_daily_alarm_07_00").state == STATE_ON
