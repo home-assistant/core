@@ -15,7 +15,6 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.components.vesync.fryer import mode_settings
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -228,7 +227,7 @@ async def test_set_fryer_time_rounds_to_step(
     coordinator = config_entry.runtime_data
     fryer = coordinator.manager.devices.air_fryers[0]
     # Dry: 30 minute steps from 30 minutes
-    coordinator.set_fryer_cook_settings(fryer, 1, mode_settings(fryer, "dry"))
+    coordinator.set_fryer_recipe(fryer, 1, fryer.get_mode_recipe("dry"))
     await hass.async_block_till_done()
 
     entity_id = "number.dual_air_fryer_basket_1_cooking_time"
@@ -295,7 +294,7 @@ async def test_set_fryer_temp_in_fahrenheit(
 
     coordinator = config_entry.runtime_data
     fryer = coordinator.manager.devices.air_fryers[0]
-    assert coordinator.fryer_cook_settings(fryer, 1).temperature == fahrenheit
+    assert coordinator.fryer_recipe(fryer, 1).target_temp == fahrenheit
 
 
 @pytest.mark.parametrize(

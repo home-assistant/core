@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from pyvesync.base_devices import VeSyncBaseDevice
 from pyvesync.base_devices.fryer_base import VeSyncFryer
@@ -17,7 +17,14 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import is_air_fryer, is_humidifier, is_outlet, is_purifier, rgetattr
+from .common import (
+    fryer_chambers,
+    is_air_fryer,
+    is_humidifier,
+    is_outlet,
+    is_purifier,
+    rgetattr,
+)
 from .const import (
     DOMAIN,
     HUMIDIFIER_NIGHT_LIGHT_LEVEL_BRIGHT,
@@ -33,7 +40,6 @@ from .const import (
 )
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity, VeSyncFryerBasketEntity
-from .fryer import fryer_chambers, mode_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -264,19 +270,23 @@ class VeSyncFryerCookModeSelectEntity(SelectEntity, VeSyncFryerBasketEntity):
     ) -> None:
         """Initialize the select."""
         super().__init__(device, coordinator, "cook_mode", "cook_mode", chamber)
-        self._attr_options = [str(mode) for mode in device.cook_modes]
+        # A recipe holds the name the fryer uses for the mode
+        self._modes = {
+            mode.api_mode: str(key) for key, mode in device.cook_modes.items()
+        }
+        self._attr_options = list(self._modes.values())
 
     @property
     @override
     def current_option(self) -> str:
         """Return the selected cooking mode."""
-        return self.coordinator.fryer_cook_settings(
-            self.device, self._chamber
-        ).cook_mode
+        recipe = self.coordinator.fryer_recipe(self.device, self._chamber)
+        return self._modes[recipe.cook_mode]
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Select a cooking mode with its default temperature and time."""
-        self.coordinator.set_fryer_cook_settings(
-            self.device, self._chamber, mode_settings(self.device, option)
-        )
+        recipe = self.device.get_mode_recipe(option)
+        if TYPE_CHECKING:
+            assert recipe is not None
+        self.coordinator.set_fryer_recipe(self.device, self._chamber, recipe)

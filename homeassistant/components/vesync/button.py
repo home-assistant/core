@@ -18,11 +18,10 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import is_air_fryer, is_purifier
+from .common import fryer_chambers, is_air_fryer, is_purifier
 from .const import DOMAIN, VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity, VeSyncFryerBasketEntity
-from .fryer import cook_recipe, fryer_chambers
 
 PARALLEL_UPDATES = 1
 
@@ -213,7 +212,7 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
 
     async def _async_send_cook(self) -> None:
         """Send the cook if the basket is free."""
-        settings = self.coordinator.fryer_cook_settings(self.device, self._chamber)
+        recipe = self.coordinator.fryer_recipe(self.device, self._chamber)
         # The last poll can be up to a minute old; check the basket as it is now
         try:
             cook_status = await self._async_reported_status()
@@ -221,7 +220,7 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             # The other entities of the fryer show the state that was just read,
             # or the last one again if the update failed
             self.coordinator.async_update_device_listeners(self.device)
-        if settings.temp_unit != self.device.temp_unit:
+        if recipe.temp_unit != self.device.temp_unit.code:
             # The fryer changed its unit, so the shown settings started over
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_unit_changed"
@@ -237,9 +236,7 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
         # ready_start: the fryer shows the cook and waits for its start button
         await self._async_send_command(
             self.device.set_mode_from_recipe(
-                cook_recipe(self.device, settings),
-                chamber=self._chamber,
-                ready_start=True,
+                recipe, chamber=self._chamber, ready_start=True
             )
         )
 
