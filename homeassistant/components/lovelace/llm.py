@@ -18,15 +18,18 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
+from . import _validate_url_slug
 from .const import (
     CONF_REQUIRE_ADMIN,
     CONF_SHOW_IN_SIDEBAR,
     CONF_TITLE,
+    CONF_URL_PATH,
     DOMAIN,
     LOVELACE_DATA,
+    MODE_STORAGE,
     ConfigNotFound,
 )
-from .dashboard import LovelaceConfig
+from .dashboard import DashboardsCollection, LovelaceConfig
 
 
 def _get_dashboard(hass: HomeAssistant, url_path: str) -> LovelaceConfig:
@@ -38,6 +41,25 @@ def _get_dashboard(hass: HomeAssistant, url_path: str) -> LovelaceConfig:
     if url_path == DOMAIN:
         return dashboards[None]
     raise HomeAssistantError(f"Dashboard '{url_path}' not found.")
+
+
+def _get_collection(hass: HomeAssistant) -> DashboardsCollection:
+    """Return the collection of the dashboards that can be changed."""
+    if (collection := hass.data[LOVELACE_DATA].dashboards_collection) is None:
+        raise HomeAssistantError("Dashboards cannot be changed in recovery mode.")
+    return collection
+
+
+def _get_dashboard_id(hass: HomeAssistant, url_path: str) -> str:
+    """Return the ID of a dashboard that can be changed or deleted."""
+    dashboard = _get_dashboard(hass, url_path)
+    # The built-in dashboard has no entry to change
+    if dashboard.mode != MODE_STORAGE or not dashboard.config:
+        raise HomeAssistantError(
+            f"Dashboard '{url_path}' cannot be changed or deleted."
+        )
+    dashboard_id: str = dashboard.config[CONF_ID]
+    return dashboard_id
 
 
 def _dashboard_summary(dashboard: LovelaceConfig) -> JsonObjectType:
@@ -184,6 +206,153 @@ class GetDashboardConfigTool(Tool):
         return ToolResult(data=result)
 
 
+class CreateDashboardTool(Tool):
+    """LLM Tool to create a dashboard."""
+
+    name = "lovelace__create_dashboard"
+    title = "Create dashboard"
+    description = (
+        "Create a new dashboard. 'url_path' is the path of the dashboard in "
+        "the address: lowercase letters, digits and hyphens, with at least "
+        "one hyphen, for example 'energy-overview'. It cannot be changed "
+        "later, and it must not be in use. The new dashboard has no "
+        "configuration: Home Assistant generates what it shows until it "
+        "gets views. Only create a dashboard when the user asks for one."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                CONF_URL_PATH, description="The URL path of the new dashboard"
+            ): probatio.All(str, _validate_url_slug),
+            probatio.Required(
+                CONF_TITLE, description="The name of the dashboard in the sidebar"
+            ): str,
+            probatio.Optional(
+                CONF_ICON,
+                description="The icon in the sidebar, for example 'mdi:flash'",
+            ): str,
+            probatio.Optional(
+                CONF_SHOW_IN_SIDEBAR,
+                description="Show the dashboard in the sidebar. Default: true",
+            ): bool,
+            probatio.Optional(
+                CONF_REQUIRE_ADMIN,
+                description=(
+                    "Only administrators can open the dashboard. Default: false"
+                ),
+            ): bool,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=False, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Create a dashboard."""
+        args = self.parameters(tool_input.tool_args)
+        await _get_collection(hass).async_create_item(args)
+        return ToolResult(
+            data=_dashboard_summary(_get_dashboard(hass, args[CONF_URL_PATH]))
+        )
+
+
+class UpdateDashboardTool(Tool):
+    """LLM Tool to change the settings of a dashboard."""
+
+    name = "lovelace__update_dashboard"
+    title = "Update dashboard"
+    description = (
+        "Change the settings of a dashboard, by the URL path from "
+        "lovelace__list_dashboards: its title, its icon, whether the sidebar "
+        "shows it and whether only administrators can open it. Only the "
+        "given settings change. This does not change what the dashboard "
+        "shows, and the URL path cannot be changed. Only dashboards with the "
+        "mode 'storage' and an 'id' can be changed."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                CONF_URL_PATH, description="The URL path of the dashboard"
+            ): str,
+            probatio.Optional(
+                CONF_TITLE, description="The new name of the dashboard"
+            ): str,
+            probatio.Optional(
+                CONF_ICON,
+                description=(
+                    "The new icon, for example 'mdi:flash'. An empty string "
+                    "removes the icon"
+                ),
+            ): str,
+            probatio.Optional(
+                CONF_SHOW_IN_SIDEBAR, description="Show the dashboard in the sidebar"
+            ): bool,
+            probatio.Optional(
+                CONF_REQUIRE_ADMIN,
+                description="Only administrators can open the dashboard",
+            ): bool,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Change the settings of a dashboard."""
+        args = self.parameters(tool_input.tool_args)
+        url_path = args.pop(CONF_URL_PATH)
+        if not args:
+            raise HomeAssistantError("Give at least one setting to change.")
+        if args.get(CONF_ICON) == "":
+            args[CONF_ICON] = None
+        collection = _get_collection(hass)
+        await collection.async_update_item(_get_dashboard_id(hass, url_path), args)
+        return ToolResult(data=_dashboard_summary(_get_dashboard(hass, url_path)))
+
+
+class DeleteDashboardTool(Tool):
+    """LLM Tool to delete a dashboard."""
+
+    name = "lovelace__delete_dashboard"
+    title = "Delete dashboard"
+    description = (
+        "Delete a dashboard, by the URL path from lovelace__list_dashboards. "
+        "This also deletes all its views and cards, and it cannot be undone. "
+        "Only dashboards with the mode 'storage' and an 'id' can be deleted. "
+        "Only delete a dashboard when the user asks for it."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                CONF_URL_PATH, description="The URL path of the dashboard"
+            ): str,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Delete a dashboard with its configuration."""
+        args = self.parameters(tool_input.tool_args)
+        url_path = args[CONF_URL_PATH]
+        collection = _get_collection(hass)
+        await collection.async_delete_item(_get_dashboard_id(hass, url_path))
+        return ToolResult(data={"url_path": url_path})
+
+
 class ListResourcesTool(Tool):
     """LLM Tool to list the dashboard resources."""
 
@@ -236,5 +405,12 @@ def async_get_tools(
         return None
 
     return LLMTools(
-        tools=[ListDashboardsTool(), GetDashboardConfigTool(), ListResourcesTool()]
+        tools=[
+            ListDashboardsTool(),
+            GetDashboardConfigTool(),
+            CreateDashboardTool(),
+            UpdateDashboardTool(),
+            DeleteDashboardTool(),
+            ListResourcesTool(),
+        ]
     )
