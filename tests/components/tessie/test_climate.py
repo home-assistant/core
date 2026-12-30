@@ -21,7 +21,6 @@ from homeassistant.helpers import entity_registry as er
 
 from .common import (
     ERROR_CONNECTION,
-    ERROR_UNKNOWN,
     TEST_RESPONSE,
     TEST_RESPONSE_ERROR,
     assert_entities,
@@ -296,7 +295,7 @@ async def test_climate_cop_errors(
     with (
         patch(
             "tesla_fleet_api.tessie.Vehicle.tessie_set_cabin_overheat_protection",
-            side_effect=ERROR_UNKNOWN,
+            side_effect=ERROR_CONNECTION,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
     ):
@@ -310,7 +309,8 @@ async def test_climate_cop_errors(
             blocking=True,
         )
     mock_set.assert_awaited_once_with(on=False)
-    assert error.value.__cause__ == ERROR_UNKNOWN
+    assert error.value.__cause__ == ERROR_CONNECTION
+    assert error.value.translation_key == "cannot_connect"
 
     with (
         patch(
