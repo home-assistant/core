@@ -28,7 +28,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MAC, CONF_MODEL, CONF_TOKEN
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import UnknownFlow
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -341,7 +341,9 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                     return self.async_abort(reason="unknown")
                 if not errors:
                     result = await self._async_set_up_qr_device(devices)
-                    self._qr_finished = True
+                    # When the flow ends here instead, it can still be interrupted
+                    # while the entry is added, and has to stay usable
+                    self._qr_finished = result["type"] is FlowResultType.FORM
                     return result
 
         if self._qr_code is None:
@@ -349,15 +351,16 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
             login = QrLogin(session)
             try:
                 code = await login.get_code()
-                if self._removed:
-                    return self.async_abort(reason="unknown")
-                self._qr_session = session
+                if not self._removed:
+                    self._qr_session = session
             except XiaomiCloudError:
                 return await self.async_step_qr_unavailable()
             finally:
                 # Also when cancelled, unless the flow took over the session
                 if self._qr_session is not session:
                     session.detach()
+            if self._removed:
+                return self.async_abort(reason="unknown")
             self._qr_code = code
             self._qr_task = self.hass.async_create_background_task(
                 login.wait(), "xiaomi_miio QR code login"
