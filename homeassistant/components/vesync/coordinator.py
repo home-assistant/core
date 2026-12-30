@@ -1,6 +1,7 @@
 """Class to manage VeSync data updates."""
 
 import asyncio
+from collections import defaultdict
 from datetime import timedelta
 import logging
 import time
@@ -16,6 +17,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .common import device_id
 from .const import (
     DOMAIN,
     UPDATE_INTERVAL,
@@ -33,13 +35,6 @@ COMMAND_GRACE_PERIOD = 200
 MAX_COMMAND_HOLD = 600
 
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
-
-
-def _device_key(device: VeSyncBaseDevice) -> str:
-    """Return a key identifying a device, including its sub device number."""
-    if isinstance(device.sub_device_no, int):
-        return f"{device.cid}{device.sub_device_no!s}"
-    return device.cid
 
 
 async def async_add_new_devices(
@@ -93,6 +88,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         self._held_until: dict[str, float] = {}
         self._polled_at: dict[str, float] = {}
         self._failing: set[str] = set()
+        self._device_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
         self.device_list_lock = asyncio.Lock()
@@ -112,10 +108,14 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
 
         return time.time() - self.update_time >= UPDATE_INTERVAL_ENERGY
 
+    def device_lock(self, device: VeSyncBaseDevice) -> asyncio.Lock:
+        """Return the lock that keeps polls and commands of a device apart."""
+        return self._device_locks[device_id(device)]
+
     @callback
     def async_mark_command(self, device: VeSyncBaseDevice) -> None:
         """Hold a device out of polling after a command and refresh its entities."""
-        key = _device_key(device)
+        key = device_id(device)
         now = time.monotonic()
         self._held_until[key] = min(
             now + COMMAND_GRACE_PERIOD,
@@ -125,7 +125,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
 
     def _is_held(self, device: VeSyncBaseDevice) -> bool:
         """Return True if the device was changed from HA too recently to poll."""
-        key = _device_key(device)
+        key = device_id(device)
         until = self._held_until.get(key)
         if until is None:
             return False
@@ -133,6 +133,15 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
             del self._held_until[key]
             return False
         return True
+
+    async def _async_poll_device(self, device: VeSyncBaseDevice) -> bool:
+        """Update a device and return False if a recent command holds it."""
+        async with self.device_lock(device):
+            if self._is_held(device):
+                return False
+            self._polled_at[device_id(device)] = time.monotonic()
+            await device.update()
+            return True
 
     def should_check_firmware(self) -> bool:
         """Test if the firmware check interval has been exceeded."""
@@ -144,14 +153,17 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         try:
             all_devices = list(self.manager.devices)
             devices = [device for device in all_devices if not self._is_held(device)]
-            now = time.monotonic()
-            for device in devices:
-                self._polled_at[_device_key(device)] = now
             results = await asyncio.gather(
-                *(device.update() for device in devices), return_exceptions=True
+                *(self._async_poll_device(device) for device in devices),
+                return_exceptions=True,
             )
+            # Rejected credentials affect every device, so they need a reauth
+            if login_error := next(
+                (r for r in results if isinstance(r, VeSyncLoginError)), None
+            ):
+                raise login_error
             for device, result in zip(devices, results, strict=True):
-                key = _device_key(device)
+                key = device_id(device)
                 if isinstance(result, VeSyncError):
                     if key not in self._failing:
                         self._failing.add(key)
@@ -160,14 +172,9 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
                         )
                 elif isinstance(result, BaseException):
                     raise result
-                elif key in self._failing:
+                elif result and key in self._failing:
                     self._failing.remove(key)
                     _LOGGER.info("Device %s is updating again", device.device_name)
-            # Rejected credentials affect every device, so they need a reauth
-            if login_error := next(
-                (r for r in results if isinstance(r, VeSyncLoginError)), None
-            ):
-                raise login_error
             errors = [r for r in results if isinstance(r, VeSyncError)]
             if errors and len(errors) == len(all_devices):
                 raise errors[0]

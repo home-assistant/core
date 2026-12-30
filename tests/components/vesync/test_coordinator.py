@@ -1,5 +1,6 @@
 """Tests for the VeSync coordinator."""
 
+import asyncio
 from datetime import timedelta
 import time
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -20,6 +21,7 @@ from homeassistant.components.vesync.coordinator import (
     MAX_COMMAND_HOLD,
     VeSyncDataCoordinator,
 )
+from homeassistant.components.vesync.entity import VeSyncBaseEntity
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -72,6 +74,79 @@ async def test_command_holds_device_out_of_polling(
     await coordinator._async_update_data()
     held.update.assert_called_once()
     assert other.update.call_count == 2
+
+
+async def test_running_poll_does_not_overwrite_command(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+) -> None:
+    """Test a command waits for a running poll, so its state is applied last."""
+    poll_started = asyncio.Event()
+    finish_poll = asyncio.Event()
+    device = MagicMock(cid="device", sub_device_no=None)
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([device])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+    entity = VeSyncBaseEntity(device, coordinator)
+
+    async def update() -> None:
+        poll_started.set()
+        await finish_poll.wait()
+        device.state.mode = "stale"
+
+    async def command() -> bool:
+        device.state.mode = "commanded"
+        return True
+
+    device.update = AsyncMock(side_effect=update)
+
+    poll = hass.async_create_task(coordinator._async_update_data())
+    await poll_started.wait()
+    send = hass.async_create_task(entity._async_send_command(command()))
+    await asyncio.sleep(0)
+    finish_poll.set()
+    await asyncio.gather(poll, send)
+
+    assert device.state.mode == "commanded"
+    await coordinator._async_update_data()
+    device.update.assert_called_once()
+
+
+async def test_poll_waiting_for_command_is_skipped(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a poll waiting for a command neither runs nor counts as a recovery."""
+    command_started = asyncio.Event()
+    finish_command = asyncio.Event()
+    device = MagicMock(cid="device", sub_device_no=None, update=AsyncMock())
+    other = MagicMock(cid="other", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([device, other])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+    entity = VeSyncBaseEntity(device, coordinator)
+
+    async def command() -> bool:
+        command_started.set()
+        await finish_command.wait()
+        return True
+
+    device.update.side_effect = VeSyncError("offline")
+    await coordinator._async_update_data()
+    device.update.reset_mock(side_effect=True)
+
+    send = hass.async_create_task(entity._async_send_command(command()))
+    await command_started.wait()
+    poll = hass.async_create_task(coordinator._async_update_data())
+    await asyncio.sleep(0)
+    finish_command.set()
+    await asyncio.gather(send, poll)
+
+    device.update.assert_not_called()
+    assert "is updating again" not in caplog.text
 
 
 async def test_repeated_commands_do_not_stop_polling(
@@ -130,12 +205,14 @@ async def test_update_fails_only_when_every_device_fails(
 
 
 @pytest.mark.parametrize(
-    "first_error", [None, VeSyncError("offline")], ids=["other_ok", "other_offline"]
+    "first_error",
+    [None, VeSyncError("offline"), RuntimeError("bug")],
+    ids=["other_ok", "other_offline", "other_unexpected"],
 )
 async def test_login_error_from_one_device_fails_auth(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
-    first_error: VeSyncError | None,
+    first_error: Exception | None,
 ) -> None:
     """Test a login error from any device raises an auth failure."""
     first = MagicMock(

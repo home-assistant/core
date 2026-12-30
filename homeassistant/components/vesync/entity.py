@@ -57,20 +57,23 @@ class VeSyncBaseEntity[T: VeSyncBaseDevice[Any]](
         self, command: Awaitable[bool], *, hold: bool = True
     ) -> None:
         """Await a device command and raise if it fails."""
-        # Drop the previous call's response so a stale message is never shown
-        self.device.last_response = None
-        try:
-            success = await command
-        except VeSyncError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="api_response_error"
-            ) from err
-        if success:
-            if hold:
-                self.coordinator.async_mark_command(self.device)
-            return
+        # A poll running at the same time could overwrite the new state
+        async with self.coordinator.device_lock(self.device):
+            # Drop the previous call's response so a stale message is never shown
+            self.device.last_response = None
+            try:
+                success = await command
+            except VeSyncError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="api_response_error"
+                ) from err
+            if success:
+                if hold:
+                    self.coordinator.async_mark_command(self.device)
+                return
+            response = self.device.last_response
         # The VeSync message is untranslated, but often explains the failure
-        if (response := self.device.last_response) is not None:
+        if response is not None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_failed",
