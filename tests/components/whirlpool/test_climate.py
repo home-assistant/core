@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from syrupy.assertion import SnapshotAssertion
 import whirlpool
+from whirlpool.types import CommandResult, CommandStatus
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -279,7 +280,9 @@ async def test_service_request_failure(
     await init_integration(hass)
     entity_id, mock_fixture = multiple_climate_entities
     mock_instance = request.getfixturevalue(mock_fixture)
-    getattr(mock_instance, request_method).return_value = False
+    getattr(mock_instance, request_method).return_value = CommandResult(
+        CommandStatus.REFUSED
+    )
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(

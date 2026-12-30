@@ -17,12 +17,11 @@ from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -190,6 +189,6 @@ async def test_price_period_counts(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert ATTR_STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes

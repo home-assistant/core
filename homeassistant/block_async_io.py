@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import glob
 from http.client import HTTPConnection
 import importlib
+from importlib.util import resolve_name
 import os
 from pathlib import Path
 from ssl import SSLContext
@@ -25,7 +26,16 @@ ALLOWED_FILE_PREFIXES = ("/proc",)
 
 def _check_import_call_allowed(mapped_args: dict[str, Any]) -> bool:
     # If the module is already imported, we can ignore it.
-    return bool((args := mapped_args.get("args")) and args[0] in sys.modules)
+    if not (args := mapped_args.get("args")):
+        return False
+    if args[0] in sys.modules:
+        return True
+    # sys.modules holds a relative name like ".submodule" under its
+    # absolute name. Leave an invalid name or package to import_module.
+    package = args[1] if len(args) > 1 else mapped_args["kwargs"].get("package")
+    with suppress(AttributeError, ImportError, TypeError):
+        return resolve_name(args[0], package) in sys.modules
+    return False
 
 
 def _check_file_allowed(mapped_args: dict[str, Any]) -> bool:

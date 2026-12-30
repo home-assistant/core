@@ -4,9 +4,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
@@ -92,7 +92,9 @@ async def test_light_service_calls(hass: HomeAssistant) -> None:
     assert hass.states.get("switch.decorative_lights").state == STATE_ON
     assert hass.states.get("light.decorative_lights").state == STATE_ON
     assert (
-        hass.states.get("light.decorative_lights").attributes.get(ATTR_COLOR_MODE)
+        hass.states.get("light.decorative_lights").attributes.get(
+            LightEntityStateAttribute.COLOR_MODE
+        )
         == ColorMode.ONOFF
     )
 
@@ -197,7 +199,9 @@ async def test_light_service_calls_inverted(hass: HomeAssistant) -> None:
     assert hass.states.get("switch.decorative_lights").state == STATE_ON
     assert hass.states.get("light.decorative_lights").state == STATE_ON
     assert (
-        hass.states.get("light.decorative_lights").attributes.get(ATTR_COLOR_MODE)
+        hass.states.get("light.decorative_lights").attributes.get(
+            LightEntityStateAttribute.COLOR_MODE
+        )
         == ColorMode.ONOFF
     )
 

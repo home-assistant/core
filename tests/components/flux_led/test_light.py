@@ -39,14 +39,10 @@ from homeassistant.components.flux_led.const import (
 )
 from homeassistant.components.flux_led.services import FluxLedServiceArgument
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightServiceArgument,
 )
 from homeassistant.const import (
@@ -139,8 +135,11 @@ async def test_effect_labels_preserve_effect_values(
     entity_id = "light.bulb_rgbcw_ddeeff"
     assert entity_registry.async_get(entity_id).translation_key == "light"
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_EFFECT_LIST] == [effect, "device_specific_effect"]
-    assert state.attributes[ATTR_EFFECT] == effect
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
+        effect,
+        "device_specific_effect",
+    ]
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == effect
 
     translations = await async_get_translations(hass, "en", "entity", {DOMAIN})
     assert (
@@ -832,10 +831,13 @@ async def test_rgb_cct_light(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "color_temp"
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "rgb"]
-    assert attributes[ATTR_COLOR_TEMP_KELVIN] == 5000
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "rgb",
+    ]
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 5000
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1401,8 +1403,8 @@ async def test_rgbcw_light(
     await async_mock_device_turn_on(hass, bulb)
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBWW
-    assert state.attributes[ATTR_BRIGHTNESS] == 1
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBWW
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 1
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1559,7 +1561,7 @@ async def test_rgb_light_custom_effects(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == "custom"
+    assert attributes[LightEntityStateAttribute.EFFECT] == "custom"
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1581,7 +1583,7 @@ async def test_rgb_light_custom_effects(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == "custom"
+    assert attributes[LightEntityStateAttribute.EFFECT] == "custom"
 
 
 @pytest.mark.parametrize(

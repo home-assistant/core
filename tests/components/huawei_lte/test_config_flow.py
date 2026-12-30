@@ -20,6 +20,7 @@ from homeassistant.components.huawei_lte.const import (
     DOMAIN,
 )
 from homeassistant.const import (
+    CONF_MAC,
     CONF_NAME,
     CONF_PASSWORD,
     CONF_RECIPIENT,
@@ -53,7 +54,7 @@ FIXTURE_USER_INPUT: dict[str, Any] = {
 
 FIXTURE_USER_INPUT_OPTIONS = {
     CONF_NAME: DOMAIN,
-    CONF_RECIPIENT: "+15555551234",
+    CONF_RECIPIENT: ["+15555551234"],
 }
 
 
@@ -228,6 +229,20 @@ def _mock_login_requests(requests_mock: requests_mock.Mocker) -> requests_mock.M
             f"{url}api/user/logout",
             text="<response>OK</response>",
         )
+        for endpoint in (
+            "device/information",
+            "device/basic_information",
+            "wlan/multi-basic-settings",
+        ):
+            requests_mock.request(
+                ANY,
+                f"{url}api/{endpoint}",
+                text=(
+                    "<error><code>"
+                    f"{ResponseCodeEnum.ERROR_SYSTEM_NO_SUPPORT}"
+                    "</code><message/></error>"
+                ),
+            )
     return requests_mock
 
 
@@ -394,6 +409,85 @@ async def test_success(hass: HomeAssistant, login_requests_mock, scheme: str) ->
 
 
 @pytest.mark.parametrize(
+    "request_outcome",
+    [
+        pytest.param(
+            {
+                "text": (
+                    "<error><code>"
+                    f"{ResponseCodeEnum.ERROR_SYSTEM_NO_SUPPORT}"
+                    "</code><message/></error>"
+                )
+            },
+            id="response_error",
+        ),
+        pytest.param({"exc": ConnectionError}, id="connection_error"),
+        pytest.param({"text": "<response>"}, id="malformed_xml"),
+        pytest.param({"text": "{"}, id="malformed_json"),
+    ],
+)
+async def test_device_information_fallback(
+    hass: HomeAssistant,
+    login_requests_mock: requests_mock.Mocker,
+    request_outcome: dict[str, Any],
+) -> None:
+    """Test basic information is used if device information cannot be fetched."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
+    )
+    login_requests_mock.request(ANY, f"{url}api/device/information", **request_outcome)
+    login_requests_mock.request(
+        ANY,
+        f"{url}api/device/basic_information",
+        text="<response><devicename>Mock device</devicename></response>",
+    )
+    with (
+        patch("homeassistant.components.huawei_lte.async_setup"),
+        patch("homeassistant.components.huawei_lte.async_setup_entry"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_USER),
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input=FIXTURE_USER_INPUT,
+        )
+        await hass.async_block_till_done()
+
+    # Without a serial number there is no unique ID to check
+    # pylint: disable-next=home-assistant-tests-config-flow-unique-id
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Mock device"
+
+
+async def test_unexpected_device_information_error(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
+) -> None:
+    """Test an unexpected error is not swallowed and the session is logged out."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
+    )
+    login_requests_mock.request(
+        ANY, f"{url}api/device/information", exc=RuntimeError("Unexpected")
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_USER),
+    )
+
+    with pytest.raises(RuntimeError):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input=FIXTURE_USER_INPUT,
+        )
+
+    assert login_requests_mock.request_history[-1].url == f"{url}api/user/logout"
+
+
+@pytest.mark.parametrize(
     (
         "requests_mock_request_kwargs",
         "upnp_data",
@@ -544,9 +638,14 @@ async def test_reauth(
     expected_entry_data,
 ) -> None:
     """Test reauth."""
-    mock_entry_data = {**FIXTURE_USER_INPUT, CONF_PASSWORD: "invalid-password"}
+    mock_entry_data = {
+        **FIXTURE_USER_INPUT,
+        CONF_PASSWORD: "invalid-password",
+        CONF_MAC: [],
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
         unique_id=FIXTURE_UNIQUE_ID,
         data=mock_entry_data,
         title="Reauth canary",
@@ -587,7 +686,10 @@ async def test_options(hass: HomeAssistant) -> None:
     """Test options produce expected data."""
 
     config_entry = MockConfigEntry(
-        domain=DOMAIN, data=FIXTURE_USER_INPUT, options=FIXTURE_USER_INPUT_OPTIONS
+        domain=DOMAIN,
+        version=3,
+        data={**FIXTURE_USER_INPUT, CONF_MAC: []},
+        options=FIXTURE_USER_INPUT_OPTIONS,
     )
     config_entry.add_to_hass(hass)
 

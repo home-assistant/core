@@ -165,7 +165,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'binary_sensor',
     'entity_category': None,
     'entity_id': 'binary_sensor.mockbrand1_mockmodel1_online',

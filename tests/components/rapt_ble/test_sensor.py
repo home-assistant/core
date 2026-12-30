@@ -6,12 +6,11 @@ from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_i
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.rapt_ble.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNKNOWN,
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
 )
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
@@ -82,11 +81,17 @@ async def test_specific_gravity_velocity_sensor(
     assert velocity_sensor is not None
     assert velocity_sensor.state == expected_state
     assert (
-        velocity_sensor.attributes[ATTR_FRIENDLY_NAME]
+        velocity_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME]
         == "RAPT Pill 0666 Specific Gravity Velocity"
     )
-    assert velocity_sensor.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert velocity_sensor.attributes[ATTR_UNIT_OF_MEASUREMENT] == "SG points/day"
+    assert (
+        velocity_sensor.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert (
+        velocity_sensor.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == "SG points/day"
+    )
 
     entity_entry = entity_registry.async_get(VELOCITY_ENTITY_ID)
     assert entity_entry is not None

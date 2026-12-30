@@ -9,18 +9,15 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
     STATE_UNAVAILABLE,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -86,11 +83,14 @@ async def test_volume(
     """Test the LaMetric volume controls."""
     state = hass.states.get("number.frenck_s_lametric_volume")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Frenck's LaMetric Volume"
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_MIN) == 0
-    assert state.attributes.get(ATTR_STEP) == 1
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Frenck's LaMetric Volume"
+    )
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1
     assert state.state == "100"
 
     entry = entity_registry.async_get(state.entity_id)
@@ -195,5 +195,5 @@ async def test_computer_powered_devices(
     state = hass.states.get("number.time_brightness")
     assert state
     assert state.state == "75"
-    assert state.attributes[ATTR_MIN] == 2
-    assert state.attributes[ATTR_MAX] == 76
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 2
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 76

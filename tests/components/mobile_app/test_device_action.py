@@ -81,6 +81,31 @@ async def test_action(hass: HomeAssistant, push_registration) -> None:
     }
 
 
+async def test_get_actions_no_push(
+    hass: HomeAssistant, create_registrations: tuple[dict[str, Any], dict[str, Any]]
+) -> None:
+    """Test no actions are returned for a mobile_app without push support."""
+    webhook_id = create_registrations[1]["webhook_id"]
+    device_id = hass.data[DOMAIN][DATA_DEVICES][webhook_id].id
+
+    assert (
+        await async_get_device_automations(
+            hass, device_automation.DeviceAutomationType.ACTION, device_id
+        )
+        == []
+    )
+
+
+async def test_get_action_capabilities_unknown_type(hass: HomeAssistant) -> None:
+    """Test no capabilities are returned for an unknown action type."""
+    assert (
+        await device_action.async_get_action_capabilities(
+            hass, {"domain": DOMAIN, "device_id": "abcd", "type": "unknown"}
+        )
+        == {}
+    )
+
+
 async def _async_call_notify_action(
     hass: HomeAssistant, device_id: str, message: str
 ) -> None:

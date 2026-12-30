@@ -12,3 +12,7 @@ CONF_HAS_VANE: Final = "has_vane"
 
 TYPE_SERIAL: Final = "serial"
 TYPE_TCP: Final = "tcp"
+
+# Repair issues that continue in the reconfigure flow of the entry
+ISSUE_DEVICE_IN_USE: Final = "device_in_use"
+ISSUE_WRONG_MODEL: Final = "wrong_model"

@@ -8,17 +8,11 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.forecast_solar.const import DOMAIN
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfPower,
-)
+from homeassistant.const import EntityStateAttribute, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -128,9 +122,16 @@ async def test_enabling_disable_by_default(
     assert entry.unique_id == f"{entry_id}_{key}"
     assert state.state == value
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME) == f"Solar production forecast {name}"
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == f"Solar production forecast {name}"
     )
-    assert state.attributes.get(ATTR_STATE_CLASS) is None
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.WATT
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.POWER
-    assert ATTR_ICON not in state.attributes
+    assert state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS) is None
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.POWER
+    )
+    assert EntityStateAttribute.ICON not in state.attributes

@@ -3,7 +3,12 @@
 from onvif_parsers.model import EventEntity
 
 from homeassistant.components.onvif.models import Capabilities, Event
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, EntityCategory
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    EntityCategory,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -35,7 +40,7 @@ async def test_motion_alarm_event(hass: HomeAssistant) -> None:
     state = hass.states.get("binary_sensor.testcamera_motion_alarm")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 async def test_motion_alarm_event_off(hass: HomeAssistant) -> None:

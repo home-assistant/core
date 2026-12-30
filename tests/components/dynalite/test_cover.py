@@ -10,8 +10,8 @@ from pytest_homeassistant.common import mock_restore_cache, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     CoverDeviceClass,
+    CoverEntityStateAttribute,
     CoverServiceArgument,
     CoverState,
 )
@@ -137,7 +137,13 @@ async def test_cover_restore_state(hass: HomeAssistant, mock_device: Mock) -> No
     """Test restore from cache."""
     mock_restore_cache(
         hass,
-        [State("cover.name", CoverState.OPEN, attributes={ATTR_CURRENT_POSITION: 77})],
+        [
+            State(
+                "cover.name",
+                CoverState.OPEN,
+                attributes={CoverEntityStateAttribute.CURRENT_POSITION: 77},
+            )
+        ],
     )
     await create_entity_from_device(hass, mock_device)
     mock_device.init_level.assert_called_once_with(77)

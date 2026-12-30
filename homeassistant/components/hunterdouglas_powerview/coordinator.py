@@ -65,7 +65,7 @@ class PowerviewShadeUpdateCoordinator(DataUpdateCoordinator[PowerviewShadeData])
                 f"Powerview Hub {self.hub.hub_address} did not return any data: {error}"
             ) from error
 
-        if not shade_entries:
+        if not shade_entries or not shade_entries.processed:
             raise UpdateFailed("No new shade data was returned")
 
         # only update if shade_entries is valid
