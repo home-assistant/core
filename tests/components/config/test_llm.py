@@ -2487,7 +2487,7 @@ async def test_delete_refresh_tokens_refused(
 
     assert all(
         hass.auth.async_get_refresh_token(token_id)
-        for token_id in (*refresh_tokens, owner_token.id)
+        for token_id in (*refresh_tokens, owner_token.id, ids["system"])
     )
 
 
