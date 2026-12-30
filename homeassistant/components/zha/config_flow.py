@@ -1157,8 +1157,9 @@ class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
             options=self.config_entry.options,
         )
 
-        # Reload ZHA after we finish
-        await self.hass.config_entries.async_setup(self.config_entry.entry_id)
+        # Unlike `async_setup`, a reload also works if ZHA was still being set up when
+        # the flow started and could not be unloaded then
+        await self.hass.config_entries.async_reload(self.config_entry.entry_id)
         self._setup_attempted = True
 
         return self.async_abort(reason="reconfigure_successful")
