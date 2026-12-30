@@ -855,16 +855,16 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
         return super().available or self.native_value is not None
 
     @override
-    async def async_update(self, now: datetime | None = None) -> None:
+    async def async_update(self) -> None:
         """Update the state of the sensor."""
         await self._async_update_and_schedule()
-        self.async_write_ha_state()
+
+    async def _async_scheduled_update(self, now: datetime) -> None:
+        """Update the sensor, unless an update is already in progress."""
+        await self.async_update_ha_state(force_refresh=True)
 
     async def _async_update_and_schedule(self) -> None:
         """Update the state of the sensor."""
-        if self._stop_update is not None:
-            self._stop_update()
-            self._stop_update = None
         local_now = dt_util.now()
         next_update = local_now + self.entity_description.update_interval
         if (
@@ -916,7 +916,7 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                 self._stop_update()
             self._stop_update = async_track_point_in_time(
                 self.coordinator.hass,
-                self.async_update,
+                self._async_scheduled_update,
                 next_update,
             )
 

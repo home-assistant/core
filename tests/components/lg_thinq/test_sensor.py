@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, time, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -186,133 +187,125 @@ async def test_energy_today_last_reset_advances_on_new_day_fetch(
     assert state.attributes.get("last_reset") == "2024-10-10T00:00:00+00:00"
 
 
+@pytest.fixture
+async def energy_api(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_thinq_api: AsyncMock,
+) -> AsyncMock:
+    """Set up the integration and return the energy usage API mock."""
+    await hass.config.async_set_time_zone("UTC")
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    await setup_integration(hass, mock_config_entry)
+    mock_thinq_api.async_get_device_energy_usage.reset_mock()
+    return mock_thinq_api.async_get_device_energy_usage
+
+
+class HeldEnergyApi:
+    """Hold energy usage responses until released."""
+
+    def __init__(self, energy_api: AsyncMock) -> None:
+        """Hold the responses of the energy usage API mock."""
+        self._started = asyncio.Semaphore(0)
+        self._release = asyncio.Event()
+        self._response = energy_api.return_value
+        energy_api.side_effect = self._respond
+
+    async def _respond(self, *args: str) -> dict[str, Any]:
+        self._started.release()
+        await self._release.wait()
+        return self._response
+
+    async def wait_for_request(self) -> None:
+        """Wait until the next request is in progress."""
+        await asyncio.wait_for(self._started.acquire(), timeout=1)
+
+    def release(self) -> None:
+        """Let all requests finish."""
+        self._release.set()
+
+
+@pytest.fixture
+def held_energy_api(energy_api: AsyncMock) -> HeldEnergyApi:
+    """Return the energy usage API mock with its responses held."""
+    return HeldEnergyApi(energy_api)
+
+
+async def _update_energy_today(hass: HomeAssistant) -> None:
+    """Manually update the energy today sensor."""
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {
+            CommonServiceArgument.ENTITY_ID: "sensor.test_air_conditioner_energy_today",
+        },
+        blocking=True,
+    )
+
+
 @pytest.mark.parametrize("device_fixture", ["air_conditioner"])
-@pytest.mark.usefixtures("devices")
 @pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
 async def test_energy_manual_update_does_not_stack_timers(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_thinq_api: AsyncMock,
+    energy_api: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test manual updates replace the scheduled energy update instead of adding one."""
-    await hass.config.async_set_time_zone("UTC")
-    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
-    await setup_integration(hass, mock_config_entry)
-
-    entity_id = "sensor.test_air_conditioner_energy_today"
+    """Test manual updates replace the scheduled energy update."""
     for _ in range(3):
-        await hass.services.async_call(
-            HOMEASSISTANT_DOMAIN,
-            HomeAssistantService.UPDATE_ENTITY,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-    mock_thinq_api.async_get_device_energy_usage.reset_mock()
+        await _update_energy_today(hass)
+    energy_api.reset_mock()
 
     freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    mock_thinq_api.async_get_device_energy_usage.assert_called_once()
+    energy_api.assert_called_once()
 
 
 @pytest.mark.parametrize("device_fixture", ["air_conditioner"])
-@pytest.mark.usefixtures("devices")
 @pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
-async def test_energy_scheduled_update_cancelled_during_manual_update(
+async def test_energy_scheduled_update_skipped_during_manual_update(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_thinq_api: AsyncMock,
+    energy_api: AsyncMock,
+    held_energy_api: HeldEnergyApi,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the scheduled energy update does not run while a manual update is pending."""
-    await hass.config.async_set_time_zone("UTC")
-    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
-    await setup_integration(hass, mock_config_entry)
-
-    entity_id = "sensor.test_air_conditioner_energy_today"
-    energy_usage = mock_thinq_api.async_get_device_energy_usage
-    release = asyncio.Event()
-    original_side_effect = energy_usage.side_effect
-    original_return_value = energy_usage.return_value
-
-    async def _slow_energy_usage(*args, **kwargs):
-        await release.wait()
-        return original_return_value
-
-    energy_usage.reset_mock()
-    energy_usage.side_effect = _slow_energy_usage
-    manual_update = hass.async_create_task(
-        hass.services.async_call(
-            HOMEASSISTANT_DOMAIN,
-            HomeAssistantService.UPDATE_ENTITY,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-    )
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    assert energy_usage.call_count == 1
+    """Test the scheduled energy update does not run during a manual update."""
+    manual_update = hass.async_create_task(_update_energy_today(hass))
+    await held_energy_api.wait_for_request()
 
     freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
     async_fire_time_changed(hass)
-    await asyncio.sleep(0)
-    assert energy_usage.call_count == 1
-
-    release.set()
-    energy_usage.side_effect = original_side_effect
+    held_energy_api.release()
     await manual_update
     await hass.async_block_till_done()
-    assert energy_usage.call_count == 1
+
+    energy_api.assert_called_once()
 
 
 @pytest.mark.parametrize("device_fixture", ["air_conditioner"])
-@pytest.mark.usefixtures("devices")
 @pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
-async def test_energy_manual_update_during_scheduled_update(
+async def test_energy_manual_update_skipped_during_scheduled_update(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_thinq_api: AsyncMock,
+    energy_api: AsyncMock,
+    held_energy_api: HeldEnergyApi,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a manual update overlapping a scheduled one leaves a single timer."""
-    await hass.config.async_set_time_zone("UTC")
-    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
-    await setup_integration(hass, mock_config_entry)
-
-    entity_id = "sensor.test_air_conditioner_energy_today"
-    energy_usage = mock_thinq_api.async_get_device_energy_usage
-    release = asyncio.Event()
-    original_side_effect = energy_usage.side_effect
-    original_return_value = energy_usage.return_value
-
-    async def _slow_energy_usage(*args, **kwargs):
-        await release.wait()
-        return original_return_value
-
-    energy_usage.reset_mock()
-    energy_usage.side_effect = _slow_energy_usage
+    """Test the manual energy update does not run during a scheduled update."""
     freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
     async_fire_time_changed(hass)
-    manual_update = hass.async_create_task(
-        hass.services.async_call(
-            HOMEASSISTANT_DOMAIN,
-            HomeAssistantService.UPDATE_ENTITY,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-    )
-    while energy_usage.call_count < 2:
-        await asyncio.sleep(0)
-    release.set()
+    await held_energy_api.wait_for_request()
+
+    manual_update = hass.async_create_task(_update_energy_today(hass))
+    held_energy_api.release()
     await manual_update
     await hass.async_block_till_done()
-    energy_usage.side_effect = original_side_effect
-    energy_usage.reset_mock()
+    energy_api.assert_called_once()
+    energy_api.reset_mock()
 
     freezer.move_to(datetime(2024, 10, 9, 12, 0, tzinfo=UTC))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    energy_usage.assert_called_once()
+    energy_api.assert_called_once()
