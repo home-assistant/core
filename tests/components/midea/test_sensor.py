@@ -383,6 +383,39 @@ async def test_sensor_state_update(
     assert state.state == "unknown"
 
 
+async def test_e1_wash_progress(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    set_device_attribute: SetDeviceAttribute,
+) -> None:
+    """The dishwasher reports progress even if the first reading arrives later."""
+    device = DummyDevice(DeviceType.E1, attributes={E1Attributes.progress: None})
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, config_entry, device)
+
+    entity_id = entity_entries(hass, config_entry)[
+        f"{TEST_DEVICE_ID}_progress"
+    ].entity_id
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "unknown"
+    assert state.attributes["options"] == [
+        "idle",
+        "pre_wash",
+        "wash",
+        "rinse",
+        "dry",
+        "complete",
+    ]
+
+    await set_device_attribute(device, E1Attributes.progress, "complete")
+    assert hass.states.is_state(entity_id, "complete")
+
+    await set_device_attribute(device, E1Attributes.progress, None)
+    assert hass.states.is_state(entity_id, "unknown")
+
+
 async def test_db_sensor_with_invalid_dehydration_speed(
     hass: HomeAssistant,
     set_device_attribute: SetDeviceAttribute,
