@@ -59,6 +59,9 @@
       "ch_valve_connection": {
         "name": "Heating valve connection"
       },
+      "controller_connection": {
+        "name": "Controller connection"
+      },
       "gateway_connection": {
         "name": "Gateway connection"
       },

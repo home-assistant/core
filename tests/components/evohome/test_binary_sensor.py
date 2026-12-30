@@ -1,6 +1,6 @@
 """The tests for the binary sensor platform of evohome."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from copy import deepcopy
 from functools import partial
 from typing import Any
@@ -13,7 +13,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.evohome.const import DOMAIN, SCAN_INTERVAL_DEFAULT
-from homeassistant.const import STATE_OFF, STATE_ON, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -27,15 +27,25 @@ async def _poll_with_faults(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     install: str,
-    get_status: Callable[[dict[str, Any]], dict[str, Any]],
-    *fault_types: str,
+    faults: dict[str, str],
 ) -> dict[str, str]:
     """Poll the location with these faults, and return the sensors' states."""
 
     status: dict[str, Any] = deepcopy(location_status_fixture(install))
-    get_status(status["gateways"][0])["activeFaults"] = [
-        {"faultType": f, "since": "2024-07-10T11:00:00"} for f in fault_types
-    ]
+    gwy = status["gateways"][0]
+    tcs = gwy["temperatureControlSystems"][0]
+    devices = {
+        "gateway": gwy,
+        "controller": tcs,
+        "zone": tcs["zones"][1],
+        "dhw": tcs["dhw"],
+    }
+    for device in devices.values():
+        device["activeFaults"] = []
+    for name, fault_type in faults.items():
+        devices[name]["activeFaults"] = [
+            {"faultType": fault_type, "since": "2024-07-10T11:00:00"}
+        ]
 
     with patch(
         "tests.components.evohome.conftest.location_status_fixture",
@@ -59,7 +69,6 @@ def binary_sensor_only() -> Generator[None]:
 
 
 @pytest.mark.parametrize("install", ["sys_006"])
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_setup_platform(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -73,109 +82,140 @@ async def test_setup_platform(
 
 @pytest.mark.parametrize("install", ["default"])
 @pytest.mark.parametrize(
-    ("get_status", "fault_type", "expected"),
+    ("device", "fault_type", "expected"),
     [
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["zones"][1],
+            "zone",
             "TempZoneActuatorLowBattery",
             {"3432576_actuator_battery": STATE_ON},
             id="zone_actuator",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["zones"][1],
+            "zone",
             "TempZoneSensorLowBattery",
             {"3432576_sensor_battery": STATE_ON},
             id="zone_sensor",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["zones"][1],
+            "zone",
             "TempZoneActuatorCommunicationLost",
             {"3432576_actuator_connection": STATE_OFF},
             id="zone_actuator_connection",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["zones"][1],
+            "zone",
             "TempZoneSensorCommunicationLost",
             {"3432576_sensor_connection": STATE_OFF},
             id="zone_sensor_connection",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["dhw"],
+            "dhw",
             "DHWActuatorCommunicationLost",
             {"3933910_actuator_connection": STATE_OFF},
             id="dhw_actuator_connection",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["dhw"],
+            "dhw",
             "DHWSensorCommunicationLost",
             {"3933910_sensor_connection": STATE_OFF},
             id="dhw_sensor_connection",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0],
+            "controller",
             "BoilerCommunicationLost",
             {"3432522_boiler_connection": STATE_OFF},
             id="boiler_connection",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0],
+            "controller",
             "ChValveCommunicationLost",
             {"3432522_ch_valve_connection": STATE_OFF},
             id="ch_valve_connection",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["dhw"],
+            "dhw",
             "DHWSensorFailure",
             {},
             id="other_fault",
         ),
         pytest.param(
-            lambda gwy: gwy["temperatureControlSystems"][0]["dhw"],
+            "dhw",
             "DHWSensorLowBattery",
             {"3933910_sensor_battery": STATE_ON},
             id="dhw_sensor",
         ),
     ],
 )
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_binary_sensors_follow_faults(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     install: str,
-    get_status: Callable[[dict[str, Any]], dict[str, Any]],
+    device: str,
     fault_type: str,
     expected: dict[str, str],
 ) -> None:
     """Test only the sensor of a fault changes, and only while there is the fault."""
 
-    poll = partial(
-        _poll_with_faults, hass, entity_registry, freezer, install, get_status
-    )
+    poll = partial(_poll_with_faults, hass, entity_registry, freezer, install)
 
-    normal = await poll()
-    faulty = await poll(fault_type)
+    normal = await poll({})
+    faulty = await poll({device: fault_type})
     assert {k: v for k, v in faulty.items() if v != normal[k]} == expected
-    assert await poll() == normal
+    assert await poll({}) == normal
 
 
 @pytest.mark.parametrize("install", ["default"])
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_gateway_offline(
+@pytest.mark.parametrize(
+    ("faults", "expected"),
+    [
+        pytest.param(
+            {"gateway": "GatewayCommunicationLost"},
+            {"3432522_gateway_connection": STATE_OFF},
+            id="gateway",
+        ),
+        pytest.param(
+            {"controller": "TempControlSystemCommunicationLost"},
+            {
+                "3432522_gateway_connection": STATE_ON,
+                "3432522_controller_connection": STATE_OFF,
+            },
+            id="controller",
+        ),
+        pytest.param(
+            {
+                "gateway": "GatewayCommunicationLost",
+                "controller": "TempControlSystemCommunicationLost",
+            },
+            {"3432522_gateway_connection": STATE_OFF},
+            id="gateway_and_controller",
+        ),
+        pytest.param(
+            {
+                "controller": "TempControlSystemCommunicationLost",
+                "zone": "TempZoneActuatorLowBattery",
+            },
+            {
+                "3432522_gateway_connection": STATE_ON,
+                "3432522_controller_connection": STATE_OFF,
+            },
+            id="controller_and_zone",
+        ),
+    ],
+)
+async def test_children_of_lost_parent(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     install: str,
+    faults: dict[str, str],
+    expected: dict[str, str],
 ) -> None:
-    """Test every connection is lost if the gateway's is, but no battery changes."""
+    """Test every sensor below a lost gateway/controller is unknown."""
 
-    poll = partial(
-        _poll_with_faults, hass, entity_registry, freezer, install, lambda gwy: gwy
-    )
+    poll = partial(_poll_with_faults, hass, entity_registry, freezer, install)
 
-    normal = await poll()
-    offline = await poll("GatewayCommunicationLost")
-
-    changed = {k: v for k, v in offline.items() if v != normal[k]}
-    assert changed == {k: STATE_OFF for k in normal if k.endswith("_connection")}
-    assert await poll() == normal
+    normal = await poll({})
+    assert STATE_UNKNOWN not in normal.values()
+    assert await poll(faults) == dict.fromkeys(normal, STATE_UNKNOWN) | expected
+    assert await poll({}) == normal

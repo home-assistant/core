@@ -28,6 +28,10 @@ class EvoBinarySensorDescription(BinarySensorEntityDescription):
     """Describes a binary sensor that follows a fault of an evohome device."""
 
     fault_type: FaultType
+    # the state is unknown while there is any of these
+    parent_faults: frozenset[FaultType] = frozenset(
+        {FaultType.GWY_X_CL, FaultType.TCS_X_CL}
+    )
 
 
 # there is no known low battery fault for a controller
@@ -37,20 +41,25 @@ CONTROLLER_SENSORS: Final = (
         translation_key="gateway_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         fault_type=FaultType.GWY_X_CL,
+        parent_faults=frozenset(),
     ),
-    # not every system has these, and the vendor's API doesn't say which do
+    EvoBinarySensorDescription(
+        key="controller_connection",
+        translation_key="controller_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        fault_type=FaultType.TCS_X_CL,
+        parent_faults=frozenset({FaultType.GWY_X_CL}),
+    ),
     EvoBinarySensorDescription(
         key="boiler_connection",
         translation_key="boiler_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
-        entity_registry_enabled_default=False,
         fault_type=FaultType.SYS_B_CL,
     ),
     EvoBinarySensorDescription(
         key="ch_valve_connection",
         translation_key="ch_valve_connection",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
-        entity_registry_enabled_default=False,
         fault_type=FaultType.SYS_C_CL,
     ),
 )
@@ -163,21 +172,20 @@ class EvoBinarySensor(CoordinatorEntity[EvoLocationCoordinator], BinarySensorEnt
 
     @property
     @override
-    def is_on(self) -> bool:
-        """Return True if the fault is active (or, if a connection, if it is not)."""
-        faults = {f[SZ_FAULT_TYPE] for f in self._evo_device.active_faults}
+    def is_on(self) -> bool | None:
+        """Return the state of the battery/connection, or None if it can't be known."""
+        tcs = self.coordinator.tcs
+        faults = {
+            fault[SZ_FAULT_TYPE]
+            for device in (tcs.gateway, tcs, self._evo_device)
+            for fault in device.active_faults
+        }
 
-        if self.device_class is not BinarySensorDeviceClass.CONNECTIVITY:
-            return self.entity_description.fault_type in faults
+        # the vendor's API keeps serving the last known faults of the children
+        if not self.entity_description.parent_faults.isdisjoint(faults):
+            return None
 
-        # if the gateway is offline, then so is everything behind it
-        tcs = (
-            self._evo_device
-            if isinstance(self._evo_device, evo.ControlSystem)
-            else self._evo_device.tcs
-        )
-        faults |= {f[SZ_FAULT_TYPE] for f in tcs.gateway.active_faults}
-
-        return faults.isdisjoint(
-            {self.entity_description.fault_type, FaultType.GWY_X_CL}
-        )
+        has_fault = self.entity_description.fault_type in faults
+        if self.device_class is BinarySensorDeviceClass.CONNECTIVITY:
+            return not has_fault
+        return has_fault
