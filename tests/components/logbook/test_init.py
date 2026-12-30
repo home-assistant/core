@@ -1064,7 +1064,7 @@ async def test_logbook_entity_context_id(
         {
             "domain": "light",
             "service": "turn_off",
-            ATTR_ENTITY_ID: "light.switch",
+            "service_data": {TargetKey.ENTITY_ID: "light.switch"},
         },
         context=light_turn_off_service_context,
     )
@@ -1316,7 +1316,7 @@ async def test_logbook_entity_context_parent_id(
         {
             "domain": "light",
             "service": "turn_off",
-            ATTR_ENTITY_ID: "light.switch",
+            "service_data": {TargetKey.ENTITY_ID: "light.switch"},
         },
         context=light_turn_off_service_context,
     )
@@ -2903,7 +2903,7 @@ async def test_logbook_select_entities_context_id(
         {
             "domain": "light",
             "service": "turn_off",
-            ATTR_ENTITY_ID: "light.switch",
+            "service_data": {TargetKey.ENTITY_ID: "light.switch"},
         },
         context=light_turn_off_service_context,
     )
