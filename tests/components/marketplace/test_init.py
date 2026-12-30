@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from aiogithubapi import (
     GitHubAuthenticationException,
+    GitHubConnectionException,
     GitHubException,
     GitHubRatelimitException,
 )
@@ -330,6 +332,93 @@ async def test_unload_stops_a_refresh_an_install_waits_for(
         # Asked for by the user, it still ran before the unload was done
         assert installing.done()
         install.assert_called_once()
+
+
+async def test_a_stopped_refresh_asks_github_nothing_more(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the API client's own error for a cancelled request ends the refresh."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    requested = asyncio.Event()
+
+    async def request(*_: Any, **__: Any) -> None:
+        requested.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as err:
+            raise GitHubConnectionException("Request exception") from err
+
+    # Both ways a refresh calls GitHub: the repository itself, and all else
+    for call in (
+        repository.async_get_repository_object,
+        partial(marketplace.async_github_api_method, request, raise_exception=False),
+    ):
+        requested.clear()
+        with patch.object(marketplace.githubapi.repos, "get", request):
+            run = hass.async_create_task(call())
+            await requested.wait()
+            run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run
+
+
+async def test_no_refresh_starts_while_unloading_and_a_failed_unload_resumes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an unload that waits starts no checks, and one that fails does again."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    release = asyncio.Event()
+
+    async def install(ref: str | None) -> None:
+        await release.wait()
+
+    with (
+        patch.object(repository, "_async_install_repository", install),
+        patch.object(repository, "update_repository") as refresh,
+        patch.object(
+            type(marketplace.repositories),
+            "list_installed",
+            new_callable=PropertyMock,
+            return_value=[repository],
+        ),
+        patch.object(marketplace.repositories, "is_default", return_value=False),
+        patch.object(hass.config_entries, "async_unload_platforms", return_value=False),
+    ):
+        # One check is queued, with a task that waits for it to end
+        await marketplace.async_update_installed_custom_repositories()
+        assert marketplace.queue.pending_tasks == 1
+        waiting = set(marketplace.refreshes)
+        assert waiting
+
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        unloading = hass.async_create_task(
+            hass.config_entries.async_unload(mock_config_entry.entry_id)
+        )
+        while not all(run.done() for run in waiting):
+            await asyncio.sleep(0)
+        assert not marketplace.queue.has_pending_tasks
+
+        # The interval comes round while the unload waits for the install
+        await marketplace.async_update_installed_custom_repositories()
+        assert not marketplace.queue.has_pending_tasks
+        assert marketplace.refreshes <= waiting
+
+        release.set()
+        await installing
+        assert not await unloading
+
+        async with asyncio.timeout(5):
+            while not marketplace.queue.has_pending_tasks:
+                await asyncio.sleep(0)
+        await marketplace.queue.execute()
+        refresh.assert_called_once()
 
 
 async def test_unload_stops_the_startup_tasks(

@@ -93,6 +93,7 @@ from .repositories.base import (
     RepositoryManifest,
     valid_string_list,
 )
+from .utils.api import async_call_api
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
 from .utils.forge import (
@@ -459,7 +460,8 @@ class MarketplaceManager:
         self.unreachable_feeds: set[str] = set()
         self.recurring_tasks: list[Callable[[], None]] = []
         self.recurring_runs: set[asyncio.Task[None]] = set()
-        self.forge_refreshes: set[asyncio.Task[None]] = set()
+        self.refreshes: set[asyncio.Task[None]] = set()
+        self.refreshes_paused = False
         self.startup_task: asyncio.Task[None] | None = None
         self.repositories = Repositories()
         self.status = MarketplaceStatus()
@@ -712,7 +714,7 @@ class MarketplaceManager:
         _exception = None
 
         try:
-            return await method(*args, **kwargs)
+            return await async_call_api(method, *args, **kwargs)
         except GitHubAuthenticationException as exception:
             if self.github_connected:
                 self.disable(DisabledReason.INVALID_TOKEN)
@@ -1483,24 +1485,40 @@ class MarketplaceManager:
     @callback
     def async_refresh_forge_repositories(self, repositories: list[Repository]) -> None:
         """Check repositories on forges for updates in the background."""
-        run = self._async_track_run(
-            self._async_update_forge_repositories(repositories),
-            "marketplace update forge repositories",
+        self._async_track_refresh(
+            self._async_track_run(
+                self._async_update_forge_repositories(repositories),
+                "marketplace update forge repositories",
+            )
         )
-        self.forge_refreshes.add(run)
-        run.add_done_callback(self.forge_refreshes.discard)
+
+    @callback
+    def _async_track_refresh(self, run: asyncio.Task[None]) -> None:
+        """Keep a part of a check for updates, to stop it with the others."""
+        self.refreshes.add(run)
+        run.add_done_callback(self.refreshes.discard)
 
     async def async_stop_refreshes(self) -> None:
-        """Stop the checks for updates, the next interval starts them again.
+        """Stop the checks for updates, and start no new ones until resumed.
 
         Only the checks: what processes the queue can also be the startup
         tasks, or be removing a critical repository.
         """
+        self.refreshes_paused = True
         await self.queue.async_stop()
-        refreshes = list(self.forge_refreshes)
+        refreshes = list(self.refreshes)
         for run in refreshes:
             run.cancel()
         await asyncio.gather(*refreshes, return_exceptions=True)
+
+    @callback
+    def async_resume_refreshes(self) -> None:
+        """Check for updates again, also for what was stopped or left out."""
+        self.refreshes_paused = False
+        self._async_track_run(
+            self.async_update_installed_custom_repositories(),
+            "marketplace resume checks for updates",
+        )
 
     async def _async_update_forge_repositories(
         self, repositories: list[Repository]
@@ -1636,7 +1654,7 @@ class MarketplaceManager:
         """
         # The reasons the Marketplace is disabled are GitHub's (its rate limit,
         # its token), except a removal: only that stops the forge checks
-        if self.system.removed:
+        if self.system.removed or self.refreshes_paused:
             return
         custom = [
             repository
@@ -1681,8 +1699,11 @@ class MarketplaceManager:
             for coordinator in self.coordinators.values():
                 coordinator.async_update_listeners()
 
-        self.configuration.config_entry.async_create_background_task(
-            self.hass, update_coordinators(), "update_coordinators"
+        # Stopped with the checks it waits for, those cleared never end
+        self._async_track_refresh(
+            self.configuration.config_entry.async_create_background_task(
+                self.hass, update_coordinators(), "update_coordinators"
+            )
         )
 
         LOGGER.debug("Recurring background task for installed custom repositories done")

@@ -332,15 +332,23 @@ async def async_unload_entry(
     """Unload the Marketplace, once the installs that run are done."""
     marketplace = config_entry.runtime_data
 
-    # An install can be waiting for one of these, and an answer can take long
-    await marketplace.async_stop_refreshes()
+    try:
+        # An install can be waiting for one of these, and an answer can take long
+        await marketplace.async_stop_refreshes()
 
-    # An install writes on its own, a new setup would restore its backup under it.
-    # It also adds entities, and an uninstall has more to store once it is done
-    await marketplace.async_wait_for_installs()
+        # An install writes on its own, a new setup would restore its backup under
+        # it. It also adds entities, and an uninstall has more to store once it is
+        # done
+        await marketplace.async_wait_for_installs()
 
-    # Nothing else stops before this, a failed unload leaves the Marketplace running
-    await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
+        # Nothing else stops before this, a failed unload leaves the Marketplace
+        # running
+        await hass.config_entries.async_unload_platforms_or_raise(
+            config_entry, PLATFORMS
+        )
+    except BaseException:
+        marketplace.async_resume_refreshes()
+        raise
 
     # Cancelled first, the startup tasks add the recurring ones
     if (startup_task := marketplace.startup_task) is not None:
