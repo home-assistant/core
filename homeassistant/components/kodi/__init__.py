@@ -79,7 +79,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: KodiConfigEntry) -> None
 
     await manager.async_setup()
     # A WebSocket that is not connected means that Kodi is most likely off
-    if conn.connected and await manager.async_credentials_rejected():
+    if (
+        conn.connected
+        and await manager.async_credentials_rejected()
+        and not hass.is_stopping
+    ):
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="login_failed",

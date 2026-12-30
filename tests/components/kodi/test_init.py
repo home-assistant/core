@@ -172,14 +172,44 @@ async def test_setup_skips_credentials_of_unreachable_kodi(
     mock_http_kodi.ping.assert_not_awaited()
 
 
-@websocket
+@pytest.mark.parametrize(
+    "can_subscribe",
+    [pytest.param(True, id="websocket"), pytest.param(False, id="http")],
+)
 @pytest.mark.usefixtures("mock_kodi", "mock_connection")
-async def test_reauth_after_rejected_credentials(
+async def test_setup_rejected_credentials_while_stopping(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_http_kodi: MagicMock,
 ) -> None:
+    """Test setup starts no reauth when Home Assistant stops during its ping."""
+
+    async def ping() -> bool:
+        hass.set_state(CoreState.stopping)
+        raise InvalidAuthError
+
+    mock_http_kodi.ping.side_effect = ping
+
+    await setup_integration(hass, mock_config_entry)
+
+    mock_http_kodi.ping.assert_awaited_once()
+    assert not hass.config_entries.flow.async_progress()
+
+
+@websocket
+@pytest.mark.usefixtures("mock_kodi")
+async def test_reauth_after_rejected_credentials(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_http_kodi: MagicMock,
+) -> None:
     """Test the entry loads again once reauth gets credentials that work."""
+
+    async def connect() -> None:
+        mock_connection.connected = True
+
+    mock_connection.connect.side_effect = connect
     mock_http_kodi.ping.side_effect = InvalidAuthError
     await setup_integration(hass, mock_config_entry)
     flow = hass.config_entries.flow.async_progress()[0]
@@ -201,6 +231,7 @@ async def test_reauth_after_rejected_credentials(
     assert result["reason"] == "reauth_successful"
     assert mock_config_entry.data[CONF_PASSWORD] == "new"
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_http_kodi.ping.await_count == 2
 
 
 @websocket

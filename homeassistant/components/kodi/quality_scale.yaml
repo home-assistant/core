@@ -26,7 +26,9 @@ rules:
   has-entity-name: done
   runtime-data: done
   test-before-configure: done
-  test-before-setup: done
+  test-before-setup:
+    status: todo
+    comment: An unreachable Kodi loads the entry with its media player off, not unavailable.
   unique-config-entry: done
 
   # Silver
@@ -48,7 +50,7 @@ rules:
   parallel-updates:
     status: todo
     comment: The media_player and notify platforms do not set PARALLEL_UPDATES.
-  reauthentication-flow: todo
+  reauthentication-flow: done
   test-coverage:
     status: todo
     comment: The tests cover browse_media.py, media_player.py and notify.py for less than 95 percent.
