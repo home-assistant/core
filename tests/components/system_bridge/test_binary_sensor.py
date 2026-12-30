@@ -136,6 +136,38 @@ async def test_session_lock(
 
 
 @pytest.mark.parametrize(
+    "entity_id",
+    [
+        "binary_sensor.hostname_camera_in_use",
+        "binary_sensor.hostname_pending_reboot",
+        "binary_sensor.hostname_session_lock",
+        "binary_sensor.hostname_update",
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
+async def test_system_data_missing(
+    hass: HomeAssistant,
+    mock_websocket_client: MagicMock,
+    entity_id: str,
+) -> None:
+    """Test system binary sensors are unavailable while system data is missing."""
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    assert (state := hass.states.get(entity_id))
+    expected_state = state.state
+    assert expected_state != STATE_UNAVAILABLE
+
+    await callback(Module.SYSTEM, None)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNAVAILABLE
+
+    await callback(Module.SYSTEM, FIXTURE_SYSTEM)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_id))
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
     ("services", "expected_state"),
     [
         pytest.param(

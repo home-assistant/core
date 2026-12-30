@@ -29,6 +29,11 @@ class SystemBridgeBinarySensorEntityDescription(BinarySensorEntityDescription):
     available_fn: Callable[[SystemBridgeData], bool] = lambda _: True
 
 
+def system_available(data: SystemBridgeData) -> bool:
+    """Return if there is system data to read."""
+    return data.system is not None
+
+
 def camera_in_use(data: SystemBridgeData) -> bool | None:
     """Return if any camera is in use."""
     if data.system is not None and data.system.camera_usage is not None:
@@ -60,6 +65,7 @@ BASE_BINARY_SENSOR_TYPES: tuple[SystemBridgeBinarySensorEntityDescription, ...] 
         key="camera_in_use",
         translation_key="camera_in_use",
         value_fn=camera_in_use,
+        available_fn=system_available,
     ),
     SystemBridgeBinarySensorEntityDescription(
         key="locked",
@@ -71,11 +77,13 @@ BASE_BINARY_SENSOR_TYPES: tuple[SystemBridgeBinarySensorEntityDescription, ...] 
             if data.system is None or data.system.locked is None
             else not data.system.locked
         ),
+        available_fn=system_available,
     ),
     SystemBridgeBinarySensorEntityDescription(
         key="pending_reboot",
         translation_key="pending_reboot",
         value_fn=lambda data: data.system.pending_reboot if data.system else None,
+        available_fn=system_available,
     ),
     SystemBridgeBinarySensorEntityDescription(
         key="version_available",
@@ -84,6 +92,7 @@ BASE_BINARY_SENSOR_TYPES: tuple[SystemBridgeBinarySensorEntityDescription, ...] 
         value_fn=lambda data: (
             data.system.version_newer_available if data.system else None
         ),
+        available_fn=system_available,
     ),
 )
 
