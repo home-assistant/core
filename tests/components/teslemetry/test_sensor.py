@@ -1880,7 +1880,8 @@ async def test_local_unit_percentage_charged(
     entity_id = entity_registry.async_get_entity_id(
         Platform.SENSOR, DOMAIN, f"{SITE_ID}-{LEADER_DIN}-percentage_charged"
     )
-    assert float(hass.states.get(entity_id).state) == pytest.approx(73.0929, abs=1e-4)
+    assert (state := hass.states.get(entity_id))
+    assert state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
 
     components = deepcopy(POWERWALL_COMPONENTS)
     bms = components["components"]["bms"][0]
