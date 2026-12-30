@@ -21,6 +21,7 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    label_registry as lr,
 )
 
 from .common import (
@@ -1741,6 +1742,158 @@ async def test_composed_bridged_device_endpoint_removed(
     fire_endpoint_event(matter_client, EventType.ENDPOINT_REMOVED, matter_node, 2)
     await hass.async_block_till_done()
     assert device_registry.async_get_device_by_identifier(identifier, entry_id) is None
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])
+async def test_bridged_device_gone_while_unloaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test a bridged device removed while not loaded is removed on setup."""
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    bridge_identifier = identifier_for(matter_client, matter_node, 0)
+    identifier = identifier_for(matter_client, matter_node, 2)
+    device = device_registry.async_get_device_by_identifier(identifier, entry_id)
+    assert device is not None
+    assert er.async_entries_for_device(entity_registry, device.id)
+
+    assert await hass.config_entries.async_unload(entry_id)
+    matter_node._remove_endpoint(2)
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(identifier, entry_id) is None
+    assert not er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    )
+    assert device_registry.async_get_device_by_identifier(bridge_identifier, entry_id)
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])
+async def test_bridged_device_gone_from_unavailable_node(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test a gone bridged device is kept until its bridge is available."""
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    identifier = identifier_for(matter_client, matter_node, 2)
+
+    assert await hass.config_entries.async_unload(entry_id)
+    matter_node._remove_endpoint(2)
+    matter_node.node_data.available = False
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    assert device_registry.async_get_device_by_identifier(identifier, entry_id)
+
+    matter_node.node_data.available = True
+    fire_node_updated_event(matter_client, matter_node)
+    await hass.async_block_till_done()
+    assert device_registry.async_get_device_by_identifier(identifier, entry_id) is None
+
+
+async def test_shared_bridged_device_gone_from_one_bridge_while_unloaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+) -> None:
+    """Test a device exposed by two bridges stays when one stops exposing it."""
+    node = create_node_from_fixture("mock_composed_bridge")
+    other_node = create_node_from_fixture("mock_composed_bridge", {"0/40/15": "other"})
+    other_node.node_data.node_id = 9999
+    matter_client.get_nodes.return_value = [node, other_node]
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "ws://localhost:5580/ws"}
+    )
+    config_entry.add_to_hass(hass)
+    entry_id = config_entry.entry_id
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    identifier = identifier_for(matter_client, node, 2)
+    other_identifier = identifier_for(matter_client, other_node, 2)
+    device = device_registry.async_get_device_by_identifier(identifier, entry_id)
+    assert device is not None
+    assert other_identifier in device.identifiers
+    node_prefix = f"{get_device_id(matter_client.server_info, node.endpoints[2])}-"
+    entity_ids = {
+        entry.entity_id
+        for entry in er.async_entries_for_device(entity_registry, device.id)
+        if entry.unique_id.startswith(node_prefix)
+    }
+    assert entity_ids
+
+    assert await hass.config_entries.async_unload(entry_id)
+    other_node._remove_endpoint(2)
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    updated_device = device_registry.async_get(device.id)
+    assert updated_device is not None
+    assert updated_device.identifiers == device.identifiers - {other_identifier}
+    assert {
+        entry.entity_id
+        for entry in er.async_entries_for_device(entity_registry, device.id)
+    } == entity_ids
+
+
+async def test_bridged_device_endpoint_changed_while_unloaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    label_registry: lr.LabelRegistry,
+    matter_client: MagicMock,
+) -> None:
+    """Test a bridged device that got a new endpoint ID keeps its device entry.
+
+    It is recognized by its serial number, so its customizations are kept.
+    """
+    node = create_node_from_fixture("atios_knx_bridge", {"29/57/15": "bridged"})
+    matter_client.get_nodes.return_value = [node]
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "ws://localhost:5580/ws"}
+    )
+    config_entry.add_to_hass(hass)
+    entry_id = config_entry.entry_id
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = "sensor.electricity_monitor_ac_power"
+    assert hass.states.get(entity_id)
+    identifier = identifier_for(matter_client, node, 29)
+    device = device_registry.async_get_device_by_identifier(identifier, entry_id)
+    assert device is not None
+    label = label_registry.async_create("Meter")
+    device_registry.async_update_device(device.id, labels={label.label_id})
+
+    assert await hass.config_entries.async_unload(entry_id)
+    node.node_data.attributes = {
+        f"129/{path.removeprefix('29/')}" if path.startswith("29/") else path: value
+        for path, value in node.node_data.attributes.items()
+    }
+    for parts_list_path in ("0/29/3", "1/29/3"):
+        node.node_data.attributes[parts_list_path] = [
+            129 if endpoint_id == 29 else endpoint_id
+            for endpoint_id in node.node_data.attributes[parts_list_path]
+        ]
+    new_node = MatterNode(node.node_data)
+    matter_client.get_nodes.return_value = [new_node]
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    updated_device = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, new_node, 129), entry_id
+    )
+    assert updated_device is not None
+    assert updated_device.id == device.id
+    assert updated_device.labels == {label.label_id}
+    assert identifier not in updated_device.identifiers
+    assert hass.states.get(entity_id)
+    assert hass.states.get(f"{entity_id}_2") is None
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])

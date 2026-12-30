@@ -28,6 +28,7 @@ from .helpers import (
     get_entity_unique_id,
     get_legacy_device_id,
     get_node_device_identifier,
+    get_operational_instance_id,
     get_power_topology_endpoint_id,
 )
 from .util import get_clean_name
@@ -330,6 +331,7 @@ class MatterAdapter:
             node_id == node.node_id for node_id, _ in self.discovered_entities
         )
         try:
+            self._remove_gone_bridged_devices(node)
             # Prune first, so the entities of a removed child device are
             # rediscovered right away.
             self._prune_node_child_devices(node, node_was_set_up)
@@ -348,6 +350,57 @@ class MatterAdapter:
                 node.node_id,
                 err,
             )
+
+    def _remove_gone_bridged_devices(self, node: MatterNode) -> None:
+        """Remove the devices of bridged endpoints that are gone from the node.
+
+        An endpoint removed while the config entry isn't loaded is never announced
+        with an ENDPOINT_REMOVED event.
+        """
+        # The endpoints of an unavailable node can be outdated. The node is set up
+        # again once it is available.
+        if not node.available:
+            return
+        server_info = cast(ServerInfoMessage, self.matter_client.server_info)
+        device_registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
+        node_prefix = (
+            f"{ID_TYPE_DEVICE_ID}_{get_operational_instance_id(server_info, node)}-"
+        )
+        for device in dr.async_entries_for_config_entry(
+            device_registry, self.config_entry.entry_id
+        ):
+            gone_identifiers = {
+                (domain, value)
+                for domain, value in device.identifiers
+                if domain == DOMAIN
+                and value.startswith(node_prefix)
+                and (endpoint_id := value.removeprefix(node_prefix)).isdigit()
+                and int(endpoint_id) not in node.endpoints
+            }
+            if not gone_identifiers:
+                continue
+            unique_id_prefixes = tuple(
+                f"{value.removeprefix(f'{ID_TYPE_DEVICE_ID}_')}-"
+                for _, value in gone_identifiers
+            )
+            for entity_entry in er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            ):
+                if entity_entry.unique_id.startswith(unique_id_prefixes):
+                    entity_registry.async_remove(entity_entry.entity_id)
+            remaining_identifiers = device.identifiers - gone_identifiers
+            # Endpoints that report the same serial number share a device, e.g. a
+            # device exposed by two bridges.
+            if any(
+                value.startswith(f"{ID_TYPE_DEVICE_ID}_")
+                for _, value in remaining_identifiers
+            ):
+                device_registry.async_update_device(
+                    device.id, new_identifiers=remaining_identifiers
+                )
+            else:
+                device_registry.async_remove_device(device.id)
 
     def _prune_node_child_devices(
         self, node: MatterNode, node_was_set_up: bool
