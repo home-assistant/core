@@ -499,7 +499,7 @@ aioswitcher==6.9.0
 aiosyncthing==0.8.0
 
 # homeassistant.components.tankerkoenig
-aiotankerkoenig==0.5.5
+aiotankerkoenig==0.5.6
 
 # homeassistant.components.tedee
 aiotedee==0.3.3
