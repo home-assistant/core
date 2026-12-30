@@ -201,6 +201,26 @@ async def test_unavailable_after_rejected_login(
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("status")
+async def test_overlapping_poll_keeps_tracker_unavailable(
+    hass: HomeAssistant,
+    icloud_service: MagicMock,
+    setup_entry: Callable[[Platform], Awaitable[None]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a poll already running does not undo a newer login request."""
+    await setup_entry(Platform.DEVICE_TRACKER)
+
+    def request_code_from_another_poll(locate: bool) -> None:
+        icloud_service.requires_2fa = True
+        hass.services.call(DOMAIN, "update", blocking=True)
+
+    icloud_service.devices.refresh = request_code_from_another_poll
+    await next_fetch(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
 async def test_recent_cached_location_kept(
     hass: HomeAssistant,
     status: dict,

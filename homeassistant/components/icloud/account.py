@@ -612,6 +612,8 @@ class IcloudAccount:
             self._schedule_next_fetch()
             return
 
+        self.requires_verification_code = False
+
         if locate:
             # Since pyicloud 2.3.0 device reads are cache-only and the library
             # requests an active locate from Apple only at service creation, so
@@ -729,7 +731,6 @@ class IcloudAccount:
             self._fetch_interval = self._determine_interval()
             self._retried_fetch = False
 
-        self.requires_verification_code = False
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
