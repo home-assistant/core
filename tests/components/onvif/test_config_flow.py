@@ -1286,6 +1286,11 @@ async def test_reconfigure_flow_different_device(hass: HomeAssistant) -> None:
         pytest.param({"wrong_port": True}, {CONF_PORT: "no_onvif_service"}, id="port"),
         pytest.param({"update_xaddrs_fail": True}, {"base": "onvif_error"}, id="onvif"),
         pytest.param(
+            {"interfaces_transient_failure": True},
+            {"base": "onvif_error"},
+            id="interfaces",
+        ),
+        pytest.param(
             {"profiles_transient_failure": True},
             {"base": "onvif_error"},
             id="profiles",
