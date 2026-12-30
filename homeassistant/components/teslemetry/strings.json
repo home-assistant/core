@@ -634,6 +634,9 @@
       "ac_charging_energy_in": {
         "name": "AC charging energy in"
       },
+      "battery_connection_status": {
+        "name": "Battery connection status"
+      },
       "battery_energy_exported": {
         "name": "Battery exported"
       },
@@ -1051,6 +1054,12 @@
       },
       "hvac_right_temperature_request": {
         "name": "Right temperature request"
+      },
+      "hvp_firmware": {
+        "name": "HVP firmware"
+      },
+      "hvp_state": {
+        "name": "HVP state"
       },
       "island_status": {
         "name": "Island status",
