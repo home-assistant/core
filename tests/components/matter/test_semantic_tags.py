@@ -1,11 +1,10 @@
 """Test the Matter child device names from semantic tags and vendor labels."""
 
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Types import NullValue
-from matter_server.client.models.device_types import OnOffLight, OnOffPlugInUnit
 import pytest
 
 from homeassistant.components.matter.helpers import get_child_device_names
@@ -273,73 +272,6 @@ def test_position_tags_before_vendor_labels() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("specification_version", "expected"),
-    [
-        pytest.param(
-            0,
-            {1: _key("position_top"), 2: _key("position_bottom")},
-            id="unknown_version",
-        ),
-        pytest.param(
-            0x01020000,
-            {1: _key("position_top"), 2: _key("position_bottom")},
-            id="matter_1_2",
-        ),
-        pytest.param(0x01030000, {1: _channel("1"), 2: _channel("2")}, id="matter_1_3"),
-        pytest.param(
-            0x01040200, {1: _channel("1"), 2: _channel("2")}, id="matter_1_4_2"
-        ),
-    ],
-)
-def test_vendor_labels_before_matter_1_3(
-    specification_version: int, expected: dict[int, ChildDeviceName]
-) -> None:
-    """Test curated vendor labels are only used before Matter 1.3.
-
-    Before 1.3 they win over Common Number tags; from 1.3 they are ignored.
-    """
-    node = create_node_from_fixture(
-        NODE_FIXTURE,
-        {
-            **TP_LINK_DUAL_OUTDOOR_PLUG,
-            "0/40/21": specification_version,
-            "1/29/4": _number(1),
-            "2/29/4": _number(2),
-            "1/64/0": _fixed_label("Position", "Top"),
-            "2/64/0": _fixed_label("Position", "Bottom"),
-        },
-    )
-    assert get_child_device_names(node) == expected
-
-
-@pytest.mark.parametrize(
-    ("specification_version", "expected"),
-    [
-        pytest.param(
-            0x01020000,
-            {1: _channel("1"), 2: _channel("2")},
-            id="matter_1_2",
-        ),
-        pytest.param(0x01030000, {}, id="matter_1_3"),
-    ],
-)
-def test_vendor_labels_ignored_without_tags_from_matter_1_3(
-    specification_version: int, expected: dict[int, ChildDeviceName]
-) -> None:
-    """Test a Matter 1.3 device with only vendor labels doesn't split."""
-    node = create_node_from_fixture(
-        NODE_FIXTURE,
-        {
-            **TP_LINK_DUAL_OUTDOOR_PLUG,
-            "0/40/21": specification_version,
-            "1/64/0": _fixed_label("Position", "1"),
-            "2/64/0": _fixed_label("Position", "2"),
-        },
-    )
-    assert get_child_device_names(node) == expected
-
-
 def test_position_and_row_not_combined() -> None:
     """Test positions and rows are not combined to name a grid."""
     node = create_node_from_fixture(
@@ -483,21 +415,6 @@ def test_vendor_label_falls_through_blank_label() -> None:
     }
 
 
-def test_vendor_label_disabled_for_product() -> None:
-    """Test no labels are used for a product listed without label names."""
-    node = create_node_from_fixture(
-        NODE_FIXTURE,
-        {
-            # Inovelli VTM36 is listed with None.
-            "0/40/2": 4961,
-            "0/40/4": 4,
-            "1/64/0": _fixed_label("label", "1"),
-            "2/64/0": _fixed_label("label", "2"),
-        },
-    )
-    assert get_child_device_names(node) == {}
-
-
 def test_user_label_not_used() -> None:
     """Test UserLabels, which are writable over Matter, don't name child devices."""
     node = create_node_from_fixture(
@@ -509,60 +426,6 @@ def test_user_label_not_used() -> None:
         },
     )
     assert get_child_device_names(node) == {}
-
-
-@pytest.mark.parametrize(
-    ("tags_lights", "expected"),
-    [
-        pytest.param(
-            [_number(1), _number(2), _number(3)],
-            {},
-            id="colliding_groups",
-        ),
-        pytest.param(
-            [_number(4), _number(5), _number(6)],
-            {e: _channel(str(e)) for e in range(1, 7)},
-            id="distinct_groups",
-        ),
-        pytest.param(
-            [_position(TOP), _position(MIDDLE), _position(BOTTOM)],
-            {
-                1: _channel("1"),
-                2: _channel("2"),
-                3: _channel("3"),
-                4: _key("position_top"),
-                5: _key("position_middle"),
-                6: _key("position_bottom"),
-            },
-            id="different_sources",
-        ),
-    ],
-)
-def test_names_distinct_across_groups(
-    tags_lights: list[list[dict[str, Any]]], expected: dict[int, ChildDeviceName]
-) -> None:
-    """Test groups whose names collide with another group's don't split."""
-    node = create_node_from_fixture(
-        "tapo_smart_wi_fi_power_strip",
-        {
-            "1/29/4": _number(1),
-            "2/29/4": _number(2),
-            "3/29/4": _number(3),
-            **{
-                f"{endpoint_id}/29/0": [{"0": OnOffLight.device_type, "1": 1}]
-                for endpoint_id in (4, 5, 6)
-            },
-            **{
-                f"{endpoint_id}/29/4": tags
-                for endpoint_id, tags in zip((4, 5, 6), tags_lights, strict=True)
-            },
-        },
-    )
-    with patch(
-        "homeassistant.components.matter.helpers.CHILD_DEVICE_TYPES",
-        {OnOffPlugInUnit, OnOffLight},
-    ):
-        assert get_child_device_names(node) == expected
 
 
 def test_literal_name_collides_with_translated_name() -> None:
