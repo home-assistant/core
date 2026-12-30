@@ -11,7 +11,11 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import async_get_platforms
 
 from .const import DOMAIN
-from .entity import TeslemetryVehicleCommandEntity, TeslemetryVehicleStreamEntity
+from .entity import (
+    TeslemetryChargingHistoryEntity,
+    TeslemetryVehicleCommandEntity,
+    TeslemetryVehicleStreamEntity,
+)
 from .models import TeslemetryConfigEntry, TeslemetryVehicleData
 
 VEHICLE_REDACT = [
@@ -45,6 +49,7 @@ ENERGY_INFO_REDACT = ["id", "installation_date", "din", "serial_number"]
 SOURCE_POLLING = "polling"
 SOURCE_STREAMING = "streaming"
 SOURCE_COMMAND = "command"
+SOURCE_CHARGING_HISTORY = "charging_history"
 SOURCE_ENABLED = "enabled"
 
 
@@ -82,6 +87,8 @@ def _async_vehicle_entity_sources(
             sources[entry.entity_id] = SOURCE_STREAMING
         elif isinstance(entity, TeslemetryVehicleCommandEntity):
             sources[entry.entity_id] = SOURCE_COMMAND
+        elif isinstance(entity, TeslemetryChargingHistoryEntity):
+            sources[entry.entity_id] = SOURCE_CHARGING_HISTORY
         else:
             sources[entry.entity_id] = SOURCE_ENABLED
     return dict(sorted(sources.items()))

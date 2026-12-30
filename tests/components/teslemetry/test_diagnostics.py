@@ -17,6 +17,7 @@ from homeassistant.components.teslemetry.const import (
 )
 from homeassistant.components.teslemetry.coordinator import VEHICLE_INTERVAL
 from homeassistant.components.teslemetry.diagnostics import (
+    SOURCE_CHARGING_HISTORY,
     SOURCE_COMMAND,
     SOURCE_ENABLED,
     SOURCE_POLLING,
@@ -81,7 +82,11 @@ async def test_diagnostics_streaming_vehicle(
 
     entities = diag["vehicles"][0]["entities"]
     assert entities
-    assert set(entities.values()) == {SOURCE_STREAMING, SOURCE_COMMAND}
+    assert set(entities.values()) == {
+        SOURCE_STREAMING,
+        SOURCE_COMMAND,
+        SOURCE_CHARGING_HISTORY,
+    }
 
     mock_vehicle_data.reset_mock()
     freezer.tick(VEHICLE_INTERVAL)
@@ -141,10 +146,18 @@ async def test_diagnostics_streaming_and_polling_vehicles(
     assert SOURCE_POLLING in sources[POLLED_NAME]
     # ...while the streaming vehicle reports no polling, so neither vehicle's
     # source leaks into the other's diagnostics.
-    assert sources[STREAM_NAME] == {SOURCE_STREAMING, SOURCE_COMMAND}
+    assert sources[STREAM_NAME] == {
+        SOURCE_STREAMING,
+        SOURCE_COMMAND,
+        SOURCE_CHARGING_HISTORY,
+    }
     # No entity that reads state falls back to enabled: every one maps to a
     # live source, and the stateless command entities to neither.
-    assert sources[POLLED_NAME] <= {SOURCE_POLLING, SOURCE_COMMAND}
+    assert sources[POLLED_NAME] <= {
+        SOURCE_POLLING,
+        SOURCE_COMMAND,
+        SOURCE_CHARGING_HISTORY,
+    }
 
 
 @pytest.mark.parametrize(

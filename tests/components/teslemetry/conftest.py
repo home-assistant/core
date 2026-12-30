@@ -81,6 +81,16 @@ def mock_products():
 
 
 @pytest.fixture(autouse=True)
+def mock_charging_history() -> Generator[AsyncMock]:
+    """Mock Tesla Fleet API charging history method, for an account without sessions."""
+    with patch(
+        "tesla_fleet_api.tesla.charging.Charging.history",
+        return_value={"data": None, "totalResults": 0},
+    ) as mock_history:
+        yield mock_history
+
+
+@pytest.fixture(autouse=True)
 def mock_vehicle_data() -> Generator[AsyncMock]:
     """Mock Tesla Fleet API Vehicle Specific vehicle_data method."""
     with patch(
