@@ -51,6 +51,7 @@ from .common import (
 
 THERMOSTAT_ENTITY_ID = "climate.longan_link_hvac"
 ROOM_AC_ENTITY_ID = "climate.room_airconditioner"
+MOCK_THERMOSTAT_ENTITY_ID = "climate.mock_thermostat"
 EVE_THERMO_ENTITY_ID = "climate.eve_thermo_20ecd1701"
 THERMOSTAT_CLUSTER_ID = 513
 PRESETS_ATTRIBUTE_ID = 80
@@ -178,6 +179,34 @@ def _thermostat_on_endpoint_2() -> dict[str, Any]:
     overrides["0/29/3"] = [1, 2]
     overrides["2/513/72"] = TWO_OCCUPIED_PRESET_TYPES
     return overrides
+
+
+SCHEDULE_ATTRIBUTES = {
+    "1/513/73": [{"0": 4, "1": 2, "2": 14}, {"0": 1, "1": 1, "2": 3}],
+    "1/513/75": 3,
+    "1/513/76": 28,
+    "1/513/77": None,
+    "1/513/79": "AQ==",
+    "1/513/81": [
+        {
+            "0": "AQ==",
+            "1": 4,
+            "2": "Work week",
+            "4": [{"0": 62, "1": 390, "5": 2050}, {"0": 65, "1": 0, "3": 0}],
+            "5": False,
+        },
+        {
+            "0": "Ag==",
+            "1": 1,
+            "3": "AQ==",
+            "4": [
+                {"0": 127, "1": 65, "2": "Ag=="},
+                {"0": 129, "1": 1335, "3": 3, "4": 2425},
+            ],
+            "5": None,
+        },
+    ],
+}
 
 
 @pytest.fixture
@@ -3708,3 +3737,242 @@ async def test_newer_presets_report_during_write_is_kept(
     state = hass.states.get(EVE_THERMO_ENTITY_ID)
     assert state
     assert state.attributes["preset_modes"] == expected_modes
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "attributes", "entity_id"),
+    [
+        pytest.param(
+            "ikea_liljebagge_radiator_thermostat",
+            {},
+            "climate.liljebagge_radiator_thermostat",
+            id="empty",
+        ),
+        pytest.param(
+            "mock_thermostat",
+            SCHEDULE_ATTRIBUTES,
+            MOCK_THERMOSTAT_ENTITY_ID,
+            id="active",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_get_thermostat_schedules(
+    hass: HomeAssistant, entity_id: str, snapshot: SnapshotAssertion
+) -> None:
+    """Test the schedules and limits returned for each thermostat."""
+    response = await hass.services.async_call(
+        DOMAIN,
+        MatterService.GET_THERMOSTAT_SCHEDULES,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+        return_response=True,
+    )
+    assert response == snapshot
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "attributes", "entity_id", "translation_key"),
+    [
+        pytest.param(
+            "eve_thermo_v5",
+            {},
+            EVE_THERMO_ENTITY_ID,
+            "thermostat_schedules_not_supported",
+            id="unsupported",
+        ),
+        pytest.param(
+            "mock_thermostat",
+            {},
+            MOCK_THERMOSTAT_ENTITY_ID,
+            "thermostat_schedule_data_missing",
+            id="missing-attributes",
+        ),
+        pytest.param(
+            "mock_thermostat",
+            {"1/513/75": 1, "1/513/76": 56, "1/513/77": 8, "1/513/81": []},
+            MOCK_THERMOSTAT_ENTITY_ID,
+            "thermostat_schedule_data_missing",
+            id="missing-active-schedule-handle",
+        ),
+        pytest.param(
+            "mock_thermostat",
+            {"1/513/75": 1, "1/513/76": 56, "1/513/79": None, "1/513/81": []},
+            MOCK_THERMOSTAT_ENTITY_ID,
+            "thermostat_schedule_data_missing",
+            id="missing-daily-limit",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_get_thermostat_schedules_unavailable(
+    hass: HomeAssistant, entity_id: str, translation_key: str
+) -> None:
+    """Test unsupported or incomplete schedule data is not reported as an empty list."""
+    with pytest.raises(HomeAssistantError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.GET_THERMOSTAT_SCHEDULES,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == translation_key
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+@pytest.mark.parametrize(
+    ("attributes", "selection", "handle"),
+    [
+        pytest.param(
+            SCHEDULE_ATTRIBUTES, {"schedule_name": "Work week"}, b"\x01", id="name"
+        ),
+        pytest.param(
+            SCHEDULE_ATTRIBUTES, {"schedule_handle": "Ag=="}, b"\x02", id="handle"
+        ),
+        pytest.param(
+            {"1/513/81": [{"0": "Aw==", "1": 4, "2": "2", "4": [], "5": False}]},
+            {"schedule_name": 2},
+            b"\x03",
+            id="numeric-name",
+        ),
+    ],
+)
+async def test_set_thermostat_active_schedule(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    selection: dict[str, str | int],
+    handle: bytes,
+) -> None:
+    """Test selecting a named or unnamed schedule."""
+    await hass.services.async_call(
+        DOMAIN,
+        MatterService.SET_THERMOSTAT_ACTIVE_SCHEDULE,
+        {TargetKey.ENTITY_ID: MOCK_THERMOSTAT_ENTITY_ID, **selection},
+        blocking=True,
+    )
+    matter_client.send_device_command.assert_awaited_once_with(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.Thermostat.Commands.SetActiveScheduleRequest(
+            scheduleHandle=handle
+        ),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+@pytest.mark.parametrize("attributes", [SCHEDULE_ATTRIBUTES])
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_schedule_activation_failed(
+    hass: HomeAssistant, matter_client: MagicMock
+) -> None:
+    """Test the action reports a rejected activation to the automation."""
+    matter_client.send_device_command.side_effect = MatterError("Activation failed")
+    with pytest.raises(HomeAssistantError, match="Activation failed"):
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_ACTIVE_SCHEDULE,
+            {TargetKey.ENTITY_ID: MOCK_THERMOSTAT_ENTITY_ID, "schedule_handle": "Ag=="},
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+@pytest.mark.parametrize(
+    "selection",
+    [
+        pytest.param({"schedule_name": "Work week"}, id="name"),
+        pytest.param({"schedule_handle": "AQ=="}, id="handle"),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_schedule_activation_data_missing(
+    hass: HomeAssistant, matter_client: MagicMock, selection: dict[str, str]
+) -> None:
+    """Test unreported schedules are not mistaken for an unknown selection."""
+    with pytest.raises(HomeAssistantError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_ACTIVE_SCHEDULE,
+            {TargetKey.ENTITY_ID: MOCK_THERMOSTAT_ENTITY_ID, **selection},
+            blocking=True,
+        )
+    assert exc.value.translation_key == "thermostat_schedule_data_missing"
+    matter_client.send_device_command.assert_not_awaited()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {
+            "1/513/81": [
+                {"0": "AQ==", "1": 4, "2": "Home", "4": [], "5": True},
+                {"0": "Ag==", "1": 4, "2": "Home", "4": [], "5": False},
+            ]
+        }
+    ],
+)
+@pytest.mark.parametrize(
+    ("selection", "translation_key"),
+    [
+        pytest.param(
+            {"schedule_name": "Away"},
+            "thermostat_schedule_not_found",
+            id="unknown-name",
+        ),
+        pytest.param(
+            {"schedule_handle": "Aw=="},
+            "thermostat_schedule_not_found",
+            id="unknown-handle",
+        ),
+        pytest.param(
+            {"schedule_name": "Home"},
+            "thermostat_schedule_name_ambiguous",
+            id="duplicate-name",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_schedule_selection_error(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    selection: dict[str, str],
+    translation_key: str,
+) -> None:
+    """Test the thermostat is not sent an unknown or ambiguous schedule."""
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_ACTIVE_SCHEDULE,
+            {TargetKey.ENTITY_ID: MOCK_THERMOSTAT_ENTITY_ID, **selection},
+            blocking=True,
+        )
+    assert exc.value.translation_key == translation_key
+    matter_client.send_device_command.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param({}, id="no-schedule"),
+        pytest.param(
+            {"schedule_name": "Work", "schedule_handle": "AQ=="},
+            id="both-selectors",
+        ),
+        pytest.param({"schedule_handle": "***"}, id="bad-base64"),
+    ],
+)
+@pytest.mark.usefixtures("integration")
+async def test_invalid_thermostat_schedule_selection(
+    hass: HomeAssistant, data: dict[str, str]
+) -> None:
+    """Test invalid schedule selectors."""
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_ACTIVE_SCHEDULE,
+            {TargetKey.ENTITY_ID: THERMOSTAT_ENTITY_ID, **data},
+            blocking=True,
+        )

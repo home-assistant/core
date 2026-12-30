@@ -143,6 +143,15 @@
       "device_uplink_mac": {
         "name": "Uplink MAC"
       },
+      "device_uplink_mlo_links": {
+        "name": "Uplink MLO links"
+      },
+      "device_uplink_rx_rate": {
+        "name": "Uplink RX rate"
+      },
+      "device_uplink_tx_rate": {
+        "name": "Uplink TX rate"
+      },
       "firewall_policy_schedule_status": {
         "name": "Schedule status",
         "state": {

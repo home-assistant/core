@@ -4,7 +4,7 @@ All evohome systems have controllers and at least one zone.
 """
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 import logging
 from unittest.mock import patch
 
@@ -416,6 +416,47 @@ async def test_zone_set_temperature(
         results.append(mock_fcn.await_args.kwargs)
 
     assert results == snapshot
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("now", "expected_until"),
+    [
+        pytest.param(
+            "2022-03-07T18:59:00Z",
+            datetime(2022, 3, 7, 19, 0, tzinfo=UTC),  # the end of the override
+            id="active",
+        ),
+        pytest.param(
+            "2022-03-07T19:00:00Z",
+            datetime(2022, 3, 7, 22, 10, tzinfo=UTC),  # the next switchpoint
+            id="expired",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("evohome")
+async def test_zone_set_temperature_during_override(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    now: str,
+    expected_until: datetime,
+) -> None:
+    """Test a temporary override keeps its end time, unless it has already passed."""
+
+    freezer.move_to(now)
+
+    with patch("evohomeasync2.zone.Zone.set_temperature") as mock_fcn:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: "climate.front_room",
+                ClimateServiceArgument.TEMPERATURE: 19.1,
+            },
+            blocking=True,
+        )
+
+    mock_fcn.assert_awaited_once_with(19.1, until=expected_until)
 
 
 @pytest.mark.parametrize("install", TEST_INSTALLS)

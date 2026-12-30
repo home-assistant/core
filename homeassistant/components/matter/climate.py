@@ -35,18 +35,27 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import DOMAIN, PRESET_SCENARIO_REVERSE_MAP, MatterServiceArgument
+from .const import (
+    DOMAIN,
+    PRESET_SCENARIO_REVERSE_MAP,
+    TEMPERATURE_SCALING_FACTOR,
+    MatterServiceArgument,
+)
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
 from .thermostat_helpers import (
+    GetThermostatSchedulesResult,
+    get_thermostat_schedules,
     read_presets,
     remove_thermostat_preset,
+    resolve_thermostat_schedule_handle,
     set_thermostat_preset,
+    system_mode_to_hvac_mode,
+    temperature_in_degrees,
 )
 
 HUMIDITY_SCALING_FACTOR = 100
-TEMPERATURE_SCALING_FACTOR = 100
 HVAC_SYSTEM_MODE_MAP = {
     HVACMode.OFF: 0,
     HVACMode.HEAT_COOL: 1,
@@ -412,7 +421,6 @@ SUPPORT_FAN_MODE_DEVICES: set[tuple[int, int]] = {
     (0x138C, 0x3601),
 }
 
-SystemModeEnum = clusters.Thermostat.Enums.SystemModeEnum
 ThermostatFeature = clusters.Thermostat.Bitmaps.Feature
 
 
@@ -826,6 +834,23 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                 ),
             )
 
+    async def async_get_thermostat_schedules(self) -> GetThermostatSchedulesResult:
+        """Get the schedules stored on the thermostat."""
+        return get_thermostat_schedules(self._endpoint)
+
+    async def async_set_thermostat_active_schedule(
+        self, *, schedule_handle: str | None = None, schedule_name: str | None = None
+    ) -> None:
+        """Activate a stored thermostat schedule."""
+        handle = resolve_thermostat_schedule_handle(
+            self._endpoint,
+            schedule_handle=schedule_handle,
+            schedule_name=schedule_name,
+        )
+        await self.send_device_command(
+            clusters.Thermostat.Commands.SetActiveScheduleRequest(scheduleHandle=handle)
+        )
+
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -1028,21 +1053,9 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
     @callback
     def _get_system_hvac_mode(self) -> HVACMode:
         """Return the selected HVAC mode independently of dedicated power."""
-        match int(
+        return system_mode_to_hvac_mode(
             self.get_matter_attribute_value(clusters.Thermostat.Attributes.SystemMode)
-        ):
-            case SystemModeEnum.kAuto:
-                return HVACMode.HEAT_COOL
-            case SystemModeEnum.kDry:
-                return HVACMode.DRY
-            case SystemModeEnum.kFanOnly:
-                return HVACMode.FAN_ONLY
-            case SystemModeEnum.kCool | SystemModeEnum.kPrecooling:
-                return HVACMode.COOL
-            case SystemModeEnum.kHeat | SystemModeEnum.kEmergencyHeat:
-                return HVACMode.HEAT
-            case _:
-                return HVACMode.OFF
+        )
 
     @callback
     def _update_target_temperatures(self) -> None:
@@ -1191,9 +1204,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self, attribute: type[clusters.ClusterAttributeDescriptor]
     ) -> float | None:
         """Return the scaled temperature value for the given attribute."""
-        if (value := self.get_matter_attribute_value(attribute)) is not None:
-            return float(value) / TEMPERATURE_SCALING_FACTOR
-        return None
+        return temperature_in_degrees(self.get_matter_attribute_value(attribute))
 
 
 # Discovery schema(s) to map Matter Attributes to HA entities
