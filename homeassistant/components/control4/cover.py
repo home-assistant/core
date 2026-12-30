@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import Control4ConfigEntry
 from .const import (
+    CONTROL4_CATEGORY_COVERS,
     CONTROL4_CLOSING,
     CONTROL4_FULLY_CLOSED,
     CONTROL4_LEVEL,
@@ -24,8 +25,6 @@ from .const import (
 from .entity import Control4Entity, iter_proxies
 
 _LOGGER = logging.getLogger(__name__)
-
-CONTROL4_CATEGORY = "blinds_shades"
 
 
 async def async_setup_entry(
@@ -39,7 +38,7 @@ async def async_setup_entry(
     coordinator = runtime_data.cover_coordinator
 
     entity_list = []
-    for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY):
+    for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY_COVERS):
         if proxy.idx not in coordinator.data:
             _LOGGER.warning(
                 "Couldn't get cover state data for %s (ID: %s), skipping setup",

@@ -98,6 +98,70 @@ async def init_integration(
 
 
 @pytest.mark.usefixtures("mock_c4_account", "mock_cover_update_variables")
+@pytest.mark.parametrize(
+    ("parent_name", "proxy_name", "device_name", "friendly_name"),
+    [
+        ("Living Room", "Shade", "Living Room", "Living Room Shade"),
+        (None, "Blind", "Living Room", "Living Room Blind"),
+        ("QSWS2-1BRLI", "Blinds", "Living Room", "Living Room Blinds"),
+        ("Curtain", "Curtain", "Living Room", "Living Room Curtain"),
+        ("Living Room", "West Shade", "West Shade", "West Shade"),
+        ("West Window", "Shade", "West Window", "West Window Shade"),
+    ],
+)
+async def test_cover_names(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_c4_director: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    parent_name: str | None,
+    proxy_name: str,
+    device_name: str,
+    friendly_name: str,
+) -> None:
+    """Retain room context for generic covers without replacing configured names."""
+    items = mock_c4_director.get_all_item_info.return_value
+    next(item for item in items if item["id"] == 234)["name"] = proxy_name
+    parent = next(item for item in items if item["id"] == 567)
+    parent["categories"] = ["blinds_shades"]
+    if parent_name is not None:
+        parent["name"] = parent_name
+
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "567"), mock_config_entry.entry_id
+    )
+    assert device and device.name == device_name
+    assert [state.name for state in hass.states.async_all(Platform.COVER)] == [
+        friendly_name
+    ]
+
+
+@pytest.mark.usefixtures("mock_c4_account")
+async def test_shared_cover_names(
+    hass: HomeAssistant,
+    mock_c4_director: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Keep a shared controller's name and separate cover labels."""
+    items = mock_c4_director.get_all_item_info.return_value
+    next(item for item in items if item["id"] == 567)["name"] = "Window Panel"
+    shade = next(item for item in items if item["id"] == 234)
+    shade["name"] = "Shade"
+    items.append({**shade, "id": 235, "name": "Curtain"})
+    data = _make_cover_data()
+    mock_director_variables(mock_c4_director, {234: data[234], 235: data[234]})
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert {state.name for state in hass.states.async_all(Platform.COVER)} == {
+        "Window Panel Shade",
+        "Window Panel Curtain",
+    }
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_cover_update_variables")
 @pytest.mark.parametrize("area_name", ["Living Room", "Living Room Upstairs"])
 async def test_cover_area(
     hass: HomeAssistant,

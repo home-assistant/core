@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from . import Control4RuntimeData
 from .const import (
     CONTROL4_CATEGORY_COMFORT,
+    CONTROL4_CATEGORY_COVERS,
     CONTROL4_CATEGORY_LIGHTS,
     CONTROL4_ENTITY_TYPE,
     DOMAIN,
@@ -21,6 +22,8 @@ from .const import (
 from .coordinator import Control4DataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+_GENERIC_COVER_NAMES = {"blind", "blinds", "curtain", "curtains", "shade", "shades"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +125,18 @@ def iter_proxies(
             elif category == CONTROL4_CATEGORY_LIGHTS:
                 device_name = _light_device_name(device_name, name, model, room)
                 name = None
+            elif (
+                category == CONTROL4_CATEGORY_COVERS
+                and room
+                and name
+                and name.strip().casefold() in _GENERIC_COVER_NAMES
+                and (
+                    not device_name
+                    or device_name in (model, room)
+                    or device_name.strip().casefold() in _GENERIC_COVER_NAMES
+                )
+            ):
+                device_name = room
             elif name and (not device_name or device_name in (model, room)):
                 device_name = name
             if device_name == name:
