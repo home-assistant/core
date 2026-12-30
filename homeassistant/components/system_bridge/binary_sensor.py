@@ -44,12 +44,14 @@ def services_busy(data: SystemBridgeData) -> bool:
 
 
 def services_busy_available(data: SystemBridgeData) -> bool:
-    """Return if every services provider could be read."""
-    # A failed provider keeps its last busy state, so it can't be trusted
+    """Return if the services data is enough to tell whether any is busy."""
+    # A failed provider keeps its last busy state, so it can't be trusted.
+    # Other errors can mean a busy item was left out, so they only rule out off.
     return (
         data.services is not None
         and bool(data.services.providers)
         and all(provider.error is None for provider in data.services.providers)
+        and (not data.services.errors or services_busy(data))
     )
 
 

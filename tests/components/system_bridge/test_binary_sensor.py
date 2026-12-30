@@ -151,8 +151,17 @@ async def test_session_lock(
         pytest.param(IDLE_SERVICES, STATE_OFF, id="idle"),
         pytest.param(
             replace(IDLE_SERVICES, errors=FIXTURE_SERVICES.errors),
-            STATE_OFF,
-            id="partial_error",
+            STATE_UNAVAILABLE,
+            id="idle_partial_error",
+        ),
+        pytest.param(
+            replace(
+                IDLE_SERVICES,
+                busy=FIXTURE_SERVICES.busy,
+                errors=FIXTURE_SERVICES.errors,
+            ),
+            STATE_ON,
+            id="busy_partial_error",
         ),
         pytest.param(FIXTURE_SERVICES, STATE_UNAVAILABLE, id="busy_provider_error"),
         pytest.param(
