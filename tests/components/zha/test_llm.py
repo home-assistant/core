@@ -232,6 +232,48 @@ async def test_list_devices(
 
 
 @pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [
+        pytest.param(
+            0,
+            {
+                "names": [
+                    "Coffee machine",
+                    "Coordinator Manufacturer Coordinator Model",
+                ],
+                "total": 3,
+                "next_offset": 2,
+            },
+            id="first_page",
+        ),
+        pytest.param(
+            2,
+            {"names": ["Example Wall switch"], "total": 3, "next_offset": None},
+            id="last_page",
+        ),
+    ],
+)
+async def test_list_devices_paging(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    offset: int,
+    expected: dict[str, Any],
+) -> None:
+    """Test a long list is returned in pages."""
+    with patch("homeassistant.components.zha.llm._MAX_DEVICES", 2):
+        result = await _async_call_tool(
+            hass, hass_admin_user, LIST_DEVICES_TOOL, {"offset": offset}
+        )
+
+    assert {
+        "names": [device["name"] for device in result["devices"]],
+        "total": result["total"],
+        "next_offset": result.get("next_offset"),
+    } == expected
+
+
+@pytest.mark.usefixtures("zha_devices")
 async def test_list_devices_fields(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
@@ -248,7 +290,9 @@ async def test_list_devices_fields(
 
 
 @pytest.mark.usefixtures("zha_devices")
-@pytest.mark.parametrize("key", ["ieee", "device_id"])
+@pytest.mark.parametrize(
+    "key", ["ieee", "ieee_upper_case", "device_id", "child_device_id"]
+)
 async def test_get_device(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
@@ -258,11 +302,19 @@ async def test_get_device(
 ) -> None:
     """Test the details of a device by its address and by its device ID."""
     device_id = _plug_device_id(hass, device_registry)
-    ids = {"ieee": IEEE_PLUG, "device_id": device_id}
-
-    result = await _async_call_tool(
-        hass, hass_admin_user, GET_DEVICE_TOOL, {key: ids[key]}
+    child_device = device_registry.async_get_or_create_child(
+        config_entry_id=get_zha_gateway_proxy(hass).config_entry.entry_id,
+        identifiers={(DOMAIN, f"{IEEE_PLUG}-1")},
+        parent_device_id=device_id,
     )
+    args = {
+        "ieee": {"ieee": IEEE_PLUG},
+        "ieee_upper_case": {"ieee": IEEE_PLUG.upper()},
+        "device_id": {"device_id": device_id},
+        "child_device_id": {"device_id": child_device.id},
+    }
+
+    result = await _async_call_tool(hass, hass_admin_user, GET_DEVICE_TOOL, args[key])
 
     assert result.pop("device_id") == device_id
     assert result.pop("last_seen") is not None
@@ -314,6 +366,7 @@ async def test_routes_match_devices(
             {"ieee": "00:00:00:00:00:00:00:01"}, "not found", id="unknown_ieee"
         ),
         pytest.param({"device_id": "unknown"}, "not found", id="unknown_device_id"),
+        pytest.param({"ieee": "plug"}, "not a valid Zigbee address", id="invalid_ieee"),
     ],
 )
 async def test_get_device_errors(

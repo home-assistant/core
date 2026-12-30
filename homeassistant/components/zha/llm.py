@@ -4,11 +4,13 @@ from collections import Counter
 from typing import Any, override
 
 import probatio
+from zigpy.types import EUI64
 
 from homeassistant.components.llm import LLMTools
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -41,9 +43,13 @@ from .helpers import (
     AREA_ID,
     DEVICE_REG_ID,
     USER_GIVEN_NAME,
+    ZHADeviceProxy,
     ZHAGatewayProxy,
+    async_get_zha_main_device_entry,
     get_zha_gateway_proxy,
 )
+
+_MAX_DEVICES = 50
 
 
 def _get_gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:
@@ -56,6 +62,36 @@ def _get_gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:
     if gateway_proxy.config_entry.state is not ConfigEntryState.LOADED:
         raise HomeAssistantError("The Zigbee network is not loaded.")
     return gateway_proxy
+
+
+def _get_device_proxy(hass: HomeAssistant, args: dict[str, Any]) -> ZHADeviceProxy:
+    """Return the Zigbee device with the given address or device ID."""
+    if len(args) != 1:
+        raise HomeAssistantError("Give exactly one of 'ieee' and 'device_id'.")
+    proxies = _get_gateway_proxy(hass).device_proxies
+    proxy: ZHADeviceProxy | None = None
+    if (value := args.get("ieee")) is not None:
+        try:
+            ieee = EUI64.convert(value)
+        except ValueError as err:
+            raise HomeAssistantError(
+                f"'{value}' is not a valid Zigbee address."
+            ) from err
+        proxy = proxies.get(ieee)
+    else:
+        value = args["device_id"]
+        if entry := async_get_zha_main_device_entry(dr.async_get(hass), value):
+            proxy = next(
+                (
+                    device_proxy
+                    for device_proxy in proxies.values()
+                    if device_proxy.device_id == entry.id
+                ),
+                None,
+            )
+    if proxy is None:
+        raise HomeAssistantError(f"Zigbee device '{value}' not found.")
+    return proxy
 
 
 def _device_summary(info: dict[str, Any], last_seen: float | None) -> JsonObjectType:
@@ -91,7 +127,7 @@ class GetNetworkTool(Tool):
         "Read the state of the Zigbee network of the Zigbee Home Automation "
         "integration: the radio type, the channel, the PAN IDs, the "
         "coordinator, and how many devices the network has by type and by "
-        "availability. A 'Router' is a device on mains power that passes "
+        "availability. The counts leave out the coordinator. A 'Router' is a device on mains power that passes "
         "messages on, and an 'EndDevice' is mostly a battery device that "
         "talks through one router. Use this for a first look at a Zigbee "
         "problem, then zha__list_devices for the devices."
@@ -155,7 +191,10 @@ class ListDevicesTool(Tool):
         "Home Assistant has no message from the device. A battery "
         "device can be silent for hours and still be fine. Set "
         "'unavailable_only' to list only the devices that are not "
-        "available. Use zha__get_device for the neighbors and routes of one "
+        "available. "
+        f"Returns at most {_MAX_DEVICES} devices of 'total'. When there are "
+        "more, 'next_offset' is set: pass it as 'offset' to get the next "
+        "devices. Use zha__get_device for the neighbors and routes of one "
         "device."
     )
     parameters = probatio.Schema(
@@ -164,6 +203,9 @@ class ListDevicesTool(Tool):
                 "unavailable_only",
                 description="Only list the devices that are not available",
             ): bool,
+            probatio.Optional(
+                "offset", default=0, description="The number of devices to skip"
+            ): probatio.All(int, probatio.Range(min=0)),
         }
     )
     annotations = ToolAnnotations(
@@ -188,7 +230,14 @@ class ListDevicesTool(Tool):
         devices.sort(
             key=lambda device: (str(device["name"]).casefold(), str(device["ieee"]))
         )
-        return ToolResult(data={"devices": list[JsonValueType](devices)})
+        offset: int = args["offset"]
+        result: JsonObjectType = {
+            "devices": list[JsonValueType](devices[offset : offset + _MAX_DEVICES]),
+            "total": len(devices),
+        }
+        if (next_offset := offset + _MAX_DEVICES) < len(devices):
+            result["next_offset"] = next_offset
+        return ToolResult(data=result)
 
 
 class GetDeviceTool(Tool):
@@ -208,7 +257,8 @@ class GetDeviceTool(Tool):
         "addresses of devices from zha__list_devices. Both tables are "
         "stored from the last scan of the routers and the coordinator, and "
         "can be empty when no scan data is available. Give exactly one of "
-        "the two."
+        "the two. The 'device_id' of a part of a device, such as one gang of "
+        "a switch, returns the Zigbee device it belongs to."
     )
     parameters = probatio.Schema(
         {
@@ -231,16 +281,8 @@ class GetDeviceTool(Tool):
     ) -> ToolResult:
         """Return the details of one device."""
         args = self.parameters(tool_input.tool_args)
-        if len(args) != 1:
-            raise HomeAssistantError("Give exactly one of 'ieee' and 'device_id'.")
-        key, value = next(iter(args.items()))
-        key = ATTR_IEEE if key == "ieee" else DEVICE_REG_ID
-        for proxy in _get_gateway_proxy(hass).device_proxies.values():
-            if (info := proxy.zha_device_info).get(key) == value:
-                break
-        else:
-            raise HomeAssistantError(f"Zigbee device '{value}' not found.")
-
+        proxy = _get_device_proxy(hass, args)
+        info = proxy.zha_device_info
         return ToolResult(
             data={
                 **_device_summary(info, proxy.device.last_seen),
