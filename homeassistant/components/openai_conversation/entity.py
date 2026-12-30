@@ -107,6 +107,7 @@ from .const import (
     RECOMMENDED_STT_MODEL,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_TOP_P,
+    RECOMMENDED_TTS_MODEL,
     RECOMMENDED_VERBOSITY,
     RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
     RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
@@ -503,16 +504,17 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
 
 def get_device_info(subentry: ConfigSubentry) -> dr.DeviceInfo:
     """Return the device of a subentry."""
+    if subentry.subentry_type == "stt":
+        default_model = RECOMMENDED_STT_MODEL
+    elif subentry.subentry_type == "tts":
+        default_model = RECOMMENDED_TTS_MODEL
+    else:
+        default_model = RECOMMENDED_CHAT_MODEL
     return dr.DeviceInfo(
         identifiers={(DOMAIN, subentry.subentry_id)},
         name=subentry.title,
         manufacturer="OpenAI",
-        model=subentry.data.get(
-            CONF_CHAT_MODEL,
-            RECOMMENDED_CHAT_MODEL
-            if subentry.subentry_type != "stt"
-            else RECOMMENDED_STT_MODEL,
-        ),
+        model=subentry.data.get(CONF_CHAT_MODEL, default_model),
         entry_type=dr.DeviceEntryType.SERVICE,
     )
 

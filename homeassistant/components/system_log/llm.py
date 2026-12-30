@@ -22,6 +22,8 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    mask_secrets_in_text,
+    parse_datetime_as_utc,
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType
@@ -55,35 +57,6 @@ _RECORD_START = re.compile(
 )
 _RECORD_LEVEL = re.compile(r"(DEBUG|INFO|WARNING|ERROR|CRITICAL) ")
 _LEVEL_NUMBERS = logging.getLevelNamesMapping()
-# Best effort, as logs can hold credentials that an LLM does not need. The
-# patterns only start at a word boundary, so they take linear time.
-_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
-# A key is a whole word before : or =, possessive so it is never rescanned
-_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
-_SEPARATOR_VALUE = re.compile(
-    r"[\"']?\s*+[:=]\s*+"
-    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|[\"']?[^\s\"',;&}?=]++)"
-)
-_SECRET_KEY = re.compile(r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE)
-
-
-def _mask_secrets(line: str) -> str:
-    """Mask the values of authorization schemes and keys that name a secret."""
-    line = _AUTHORIZATION.sub(r"\1***", line)
-    parts: list[str] = []
-    position = 0
-    for key in _KEY.finditer(line):
-        # Keys inside a masked value were masked with it
-        if key.start() < position or not _SECRET_KEY.search(key[0]):
-            continue
-        if not (value := _SEPARATOR_VALUE.match(line, key.end())):
-            continue
-        quote = value[1][0] if value[1][0] in "\"'" else ""
-        end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
-        parts.append(f"{line[position : value.start(1)]}{quote}***{end_quote}")
-        position = value.end()
-    parts.append(line[position:])
-    return "".join(parts)
 
 
 def _filter_log_entries(
@@ -228,7 +201,7 @@ def _parse_log_records(lines: list[str]) -> list[_LogRecord]:
     records: list[_LogRecord] = []
     record: _LogRecord | None = None
     for line in lines:
-        line = _mask_secrets(line)
+        line = mask_secrets_in_text(line)
         if match := _RECORD_START.match(line):
             time = datetime.fromisoformat(match[1])
             if time.tzinfo is None:
@@ -281,15 +254,6 @@ def _shorten(message: str) -> str:
         f"… {left_out} characters left out …\n"
         f"{message[-_LOG_QUERY_RECORD_END_CHARACTERS:]}"
     )
-
-
-def _parse_time(value: str) -> datetime | None:
-    """Parse a datetime string, assuming local time when no offset is given."""
-    try:
-        parsed = dt_util.parse_datetime(value, raise_on_error=True)
-    except ValueError:
-        return None
-    return dt_util.as_utc(parsed)
 
 
 class SystemLogGetLogsTool(Tool):
@@ -400,12 +364,14 @@ class SystemLogGetLogsTool(Tool):
         args = self.parameters(tool_input.tool_args)
 
         end_time = (
-            _parse_time(args["end_time"]) if "end_time" in args else dt_util.utcnow()
+            parse_datetime_as_utc(args["end_time"])
+            if "end_time" in args
+            else dt_util.utcnow()
         )
         if end_time is None:
             return ToolResult(data={"error": "Invalid end_time"}, error=True)
         start_time = (
-            _parse_time(args["start_time"])
+            parse_datetime_as_utc(args["start_time"])
             if "start_time" in args
             else end_time - _LOG_QUERY_DEFAULT_SPAN
         )

@@ -18,6 +18,8 @@ from homeassistant.util import dt as dt_util
 from .const import CONF_GIID, DOMAIN
 from .coordinator import VerisureConfigEntry, VerisureDataUpdateCoordinator
 
+SECURE_MODE_STATES = {"ACTIVE": True, "INACTIVE": False}
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -32,6 +34,12 @@ async def async_setup_entry(
     sensors.extend(
         VerisureDoorWindowSensor(coordinator, serial_number)
         for serial_number in coordinator.data["door_window"]
+    )
+
+    sensors.extend(
+        VerisureLockSecureMode(coordinator, serial_number)
+        for serial_number, lock in coordinator.data["locks"].items()
+        if lock.get("secureMode") not in (None, "NOT_APPLICABLE")
     )
 
     async_add_entities(sensors)
@@ -92,6 +100,52 @@ class VerisureDoorWindowSensor(
                 self.coordinator.data["door_window"][self.serial_number]["reportTime"]
             )
         }
+
+
+class VerisureLockSecureMode(
+    CoordinatorEntity[VerisureDataUpdateCoordinator], BinarySensorEntity
+):
+    """Representation of the secure mode of a Verisure lock."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "secure_mode"
+
+    def __init__(
+        self, coordinator: VerisureDataUpdateCoordinator, serial_number: str
+    ) -> None:
+        """Initialize the Verisure lock secure mode sensor."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{serial_number}_secure_mode"
+        self.serial_number = serial_number
+        area = coordinator.data["locks"][serial_number]["device"]["area"]
+        self._attr_device_info = DeviceInfo(
+            name=area,
+            manufacturer="Verisure",
+            model="Lockguard Smartlock",
+            identifiers={(DOMAIN, serial_number)},
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, coordinator.config_entry.data[CONF_GIID]),
+                config_entry_id=coordinator.config_entry.entry_id,
+            ),
+            configuration_url="https://mypages.verisure.com",
+        )
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return True if secure mode is active."""
+        return SECURE_MODE_STATES.get(
+            self.coordinator.data["locks"][self.serial_number].get("secureMode")
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if entity is available."""
+        return (
+            super().available and self.serial_number in self.coordinator.data["locks"]
+        )
 
 
 class VerisureEthernetStatus(

@@ -1309,10 +1309,16 @@ async def test_flow_preview(
             "name": "My template",
             "state": "{{ 'cleaning' }}",
             "start": [],
+            "fan_speed_options": {
+                "fan_speed": "{{ 'high' }}",
+                "fan_speeds": ["low", "high"],
+                "set_fan_speed": [],
+            },
         },
     )
 
     assert state["state"] == VacuumActivity.CLEANING
+    assert state["attributes"]["fan_speed"] == "high"
 
 
 @pytest.mark.parametrize(

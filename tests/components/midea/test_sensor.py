@@ -383,6 +383,64 @@ async def test_sensor_state_update(
     assert state.state == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("attribute", "name", "value"),
+    [
+        pytest.param(
+            ACAttributes.outdoor_temperature, "Outdoor temperature", 1.0, id="outdoor"
+        ),
+        pytest.param(
+            ACAttributes.outdoor_ambient_temperature,
+            "Outdoor ambient temperature",
+            2.0,
+            id="ambient",
+        ),
+        pytest.param(
+            ACAttributes.outdoor_coil_temperature,
+            "Outdoor coil temperature",
+            -3.0,
+            id="coil",
+        ),
+    ],
+)
+async def test_outdoor_temperature_sensors(
+    hass: HomeAssistant,
+    set_device_attribute: SetDeviceAttribute,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    attribute: str,
+    name: str,
+    value: float,
+) -> None:
+    """Test distinct outdoor temperature sensors and their updates."""
+    device = DummyDevice(
+        DeviceType.AC,
+        attributes={
+            ACAttributes.outdoor_temperature: 1.0,
+            ACAttributes.outdoor_ambient_temperature: 2.0,
+            ACAttributes.outdoor_coil_temperature: -3.0,
+        },
+    )
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, config_entry, device)
+
+    entries = entity_entries(hass, config_entry)
+    assert len(entries) == 3
+    entity_entry = entries[f"{TEST_DEVICE_ID}_{attribute}"]
+    assert entity_entry.translation_key == attribute
+    assert entity_entry.original_name == name
+
+    state = hass.states.get(entity_entry.entity_id)
+    assert state is not None
+    assert state.state == str(value)
+
+    await set_device_attribute(device, attribute, 5.5)
+
+    state = hass.states.get(entity_entry.entity_id)
+    assert state is not None
+    assert state.state == "5.5"
+
+
 async def test_db_sensor_with_invalid_dehydration_speed(
     hass: HomeAssistant,
     set_device_attribute: SetDeviceAttribute,

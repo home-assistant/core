@@ -37,6 +37,8 @@ STORAGE_VERSION = 1
 CONNECTION_SENSORS_KEYS = {
     "bandwidth_down",
     "bandwidth_up",
+    "bytes_down",
+    "bytes_up",
     "media",
     "rate_down",
     "rate_up",

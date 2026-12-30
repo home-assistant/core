@@ -31,7 +31,13 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util, language as language_util
 from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, MAX_ARCHIVE_MEMBERS, MAX_DOWNLOAD_SIZE, RELEASE_LIMIT
+from ..const import (
+    DATA_PENDING_RESTART,
+    DOMAIN,
+    MAX_ARCHIVE_MEMBERS,
+    MAX_DOWNLOAD_SIZE,
+    RELEASE_LIMIT,
+)
 from ..enums import DisabledReason, MarketplaceSignal, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
@@ -524,8 +530,6 @@ class Repository:
         self.repository_manifest = RepositoryManifest.from_dict({})
         self.validate = Validate()
         self.releases = RepositoryReleases()
-        self.pending_restart = False
-        self.installed_before = False
         # The last request for the repository on GitHub could not reach it
         self.unreachable = False
         self.tree: list[GitHubGitTreeEntryModel] = []
@@ -576,6 +580,22 @@ class Repository:
     def _content_name(self) -> str | None:
         """Return the name the installed content gives itself, if any."""
         return None
+
+    @property
+    def pending_restart(self) -> bool:
+        """Return if the repository waits for a restart of Home Assistant."""
+        return self.data.id in self.marketplace.hass.data.get(
+            DATA_PENDING_RESTART, set()
+        )
+
+    @pending_restart.setter
+    def pending_restart(self, pending: bool) -> None:
+        """Set if the repository waits for a restart of Home Assistant."""
+        waiting = self.marketplace.hass.data.setdefault(DATA_PENDING_RESTART, set())
+        if pending:
+            waiting.add(self.data.id)
+        else:
+            waiting.discard(self.data.id)
 
     @property
     def display_status(self) -> str:
@@ -1290,7 +1310,6 @@ class Repository:
         """Run the install steps around writing the content."""
         self._async_dispatch_install_progress(30)
         self.logger.info("%s Running installation steps", self.string)
-        self.installed_before = self.data.installed
         await install_repository()
         self._async_dispatch_install_progress(90)
         self.logger.info("%s Installation steps completed", self.string)
@@ -1353,13 +1372,6 @@ class Repository:
         self.additional_info = ""
         self.updated_info = False
         self._translated_readmes = None
-
-    @property
-    def restart_issue_translation_key(self) -> str:
-        """Return the translation of the repair asking to restart after the install."""
-        return (
-            "restart_required_update" if self.installed_before else "restart_required"
-        )
 
     async def async_post_installation(self) -> None:
         """Run post install steps."""
