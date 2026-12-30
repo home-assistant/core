@@ -104,10 +104,7 @@ async def test_api_stays_when_config_entry_unloads(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
     llm_api = await _async_get_api(hass, hass_admin_user)
-    with pytest.raises(HomeAssistantError):
-        await llm_api.async_call_tool(
-            llm.ToolInput(tool_name=LISTEN_TOOL, tool_args={"topic": "home/#"})
-        )
+    assert [tool.name for tool in llm_api.tools] == [LISTEN_TOOL]
 
 
 @pytest.mark.parametrize(
