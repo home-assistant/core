@@ -1352,7 +1352,9 @@ async def test_start_conversation(
         )
 
     with (
-        patch.object(satellite, "_resolve_announcement_media_id") as resolve,
+        patch.object(
+            satellite, "_play_greeting", wraps=satellite._play_greeting
+        ) as play_greeting,
         patch(
             "homeassistant.components.voip.assist_satellite.VoipAssistSatellite._send_tts",
             new=_send_tts,
@@ -1383,7 +1385,7 @@ async def test_start_conversation(
             # Wait for Conversation end
             await conversation_task
 
-        resolve.assert_not_awaited()
+        play_greeting.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("socket_enabled")
