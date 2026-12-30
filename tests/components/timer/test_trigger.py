@@ -10,16 +10,9 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.components.common import (
     TargetSupport,
-    TriggerStateDescription,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
-    assert_trigger_options_supported,
-    assert_triggers_target_support,
-    parametrize_target_entities,
     parametrize_trigger_states,
-    target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components.timer import DOMAIN, TimerEntityStateAttribute
 from homeassistant.components.timer.const import (
@@ -39,293 +32,105 @@ from homeassistant.helpers.typing import TemplateVarsType
 from homeassistant.util import dt as dt_util
 
 
-@pytest.fixture
-async def target_timers(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple timer entities associated with different targets."""
-    return await target_entities(hass, DOMAIN)
+class TestTimerTriggers(EntityTriggerTests):
+    """Test the timer triggers."""
 
-
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "cancelled": TargetSupport.STANDARD,
-    "finished": TargetSupport.STANDARD,
-    "paused": TargetSupport.STANDARD,
-    "restarted": TargetSupport.STANDARD,
-    "started": TargetSupport.STANDARD,
-    "remaining_time_reached": TargetSupport.CUSTOM,
-}
-
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "cancelled": TargetSupport.STANDARD,
+        "finished": TargetSupport.STANDARD,
+        "paused": TargetSupport.STANDARD,
+        "restarted": TargetSupport.STANDARD,
+        "started": TargetSupport.STANDARD,
+        "remaining_time_reached": TargetSupport.CUSTOM,
+    }
+    TRIGGER_OPTIONS = [
         ("timer.cancelled", {}, True, True),
         ("timer.finished", {}, True, True),
         ("timer.paused", {}, True, True),
         ("timer.restarted", {}, True, True),
         ("timer.started", {}, True, True),
         ("timer.remaining_time_reached", {"remaining": {"hours": 1}}, False, False),
-    ],
-)
-async def test_timer_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that timer triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities(DOMAIN),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="timer.cancelled",
-            target_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.finished",
-            target_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "finished"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.paused",
-            target_states=[
-                (STATUS_PAUSED, {TimerEntityStateAttribute.LAST_TRANSITION: "paused"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.restarted",
-            target_states=[
-                (
-                    STATUS_ACTIVE,
-                    {TimerEntityStateAttribute.LAST_TRANSITION: "restarted"},
-                )
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.started",
-            target_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-            other_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"})
-            ],
-        ),
-    ],
-)
-async def test_timer_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_timers: dict[str, list[str]],
-    trigger_target_config: dict[str, Any],
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test timer trigger fires on any timer last_transition change."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_timers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities(DOMAIN),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="timer.cancelled",
-            target_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.finished",
-            target_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "finished"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.paused",
-            target_states=[
-                (STATUS_PAUSED, {TimerEntityStateAttribute.LAST_TRANSITION: "paused"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.restarted",
-            target_states=[
-                (
-                    STATUS_ACTIVE,
-                    {TimerEntityStateAttribute.LAST_TRANSITION: "restarted"},
-                )
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.started",
-            target_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-            other_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"})
-            ],
-        ),
-    ],
-)
-async def test_timer_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_timers: dict[str, list[str]],
-    trigger_target_config: dict[str, Any],
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test timer trigger fires on first timer last_transition change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_timers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities(DOMAIN),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="timer.cancelled",
-            target_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.finished",
-            target_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "finished"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.paused",
-            target_states=[
-                (STATUS_PAUSED, {TimerEntityStateAttribute.LAST_TRANSITION: "paused"})
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.restarted",
-            target_states=[
-                (
-                    STATUS_ACTIVE,
-                    {TimerEntityStateAttribute.LAST_TRANSITION: "restarted"},
-                )
-            ],
-            other_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="timer.started",
-            target_states=[
-                (STATUS_ACTIVE, {TimerEntityStateAttribute.LAST_TRANSITION: "started"})
-            ],
-            other_states=[
-                (STATUS_IDLE, {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"})
-            ],
-        ),
-    ],
-)
-async def test_timer_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_timers: dict[str, list[str]],
-    trigger_target_config: dict[str, Any],
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test timer trigger fires when all timers have transitioned."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_timers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+    ]
+    TRIGGER_STATES = {
+        DOMAIN: [
+            *parametrize_trigger_states(
+                trigger="timer.cancelled",
+                target_states=[
+                    (
+                        STATUS_IDLE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"},
+                    )
+                ],
+                other_states=[
+                    (
+                        STATUS_ACTIVE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "started"},
+                    )
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="timer.finished",
+                target_states=[
+                    (
+                        STATUS_IDLE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "finished"},
+                    )
+                ],
+                other_states=[
+                    (
+                        STATUS_ACTIVE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "started"},
+                    )
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="timer.paused",
+                target_states=[
+                    (
+                        STATUS_PAUSED,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "paused"},
+                    )
+                ],
+                other_states=[
+                    (
+                        STATUS_ACTIVE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "started"},
+                    )
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="timer.restarted",
+                target_states=[
+                    (
+                        STATUS_ACTIVE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "restarted"},
+                    )
+                ],
+                other_states=[
+                    (
+                        STATUS_ACTIVE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "started"},
+                    )
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="timer.started",
+                target_states=[
+                    (
+                        STATUS_ACTIVE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "started"},
+                    )
+                ],
+                other_states=[
+                    (
+                        STATUS_IDLE,
+                        {TimerEntityStateAttribute.LAST_TRANSITION: "cancelled"},
+                    )
+                ],
+            ),
+        ],
+    }
 
 
 # --- time_remaining trigger tests ---

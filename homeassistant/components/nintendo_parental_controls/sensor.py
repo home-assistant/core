@@ -114,23 +114,26 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensor platform."""
     coordinator = entry.runtime_data
-    devices = list(coordinator.api.devices.values())
-    async_add_entities(
-        NintendoParentalControlsDeviceSensorEntity(coordinator, device, sensor)
-        for device in devices
-        for sensor in DEVICE_SENSOR_DESCRIPTIONS
-    )
+    known_devices: set[str] = set()
     known_players: set[tuple[str, str]] = set()
 
     @callback
-    def _async_add_player_sensors() -> None:
-        """Add sensors for players not seen before.
+    def _check_devices_and_players() -> None:
+        """Add sensors for devices and players not seen before.
 
         A console whose first update failed has no players yet, so its player
         sensors are added once an update succeeds.
         """
-        entities: list[NintendoParentalControlsPlayerSensorEntity] = []
-        for device in devices:
+        entities: list[NintendoDevice] = []
+        for device in coordinator.api.devices.values():
+            if device.device_id not in known_devices:
+                known_devices.add(device.device_id)
+                entities.extend(
+                    NintendoParentalControlsDeviceSensorEntity(
+                        coordinator, device, sensor
+                    )
+                    for sensor in DEVICE_SENSOR_DESCRIPTIONS
+                )
             for player in device.players:
                 if (device.device_id, player.player_id) in known_players:
                     continue
@@ -144,8 +147,8 @@ async def async_setup_entry(
         if entities:
             async_add_entities(entities)
 
-    _async_add_player_sensors()
-    entry.async_on_unload(coordinator.async_add_listener(_async_add_player_sensors))
+    _check_devices_and_players()
+    entry.async_on_unload(coordinator.async_add_listener(_check_devices_and_players))
 
 
 class NintendoParentalControlsDeviceSensorEntity(NintendoDevice, SensorEntity):

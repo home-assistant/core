@@ -9,7 +9,7 @@ from collections.abc import (
     Generator,
 )
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 import inspect
 from io import BytesIO, StringIO
 import json
@@ -371,7 +371,7 @@ async def test_async_create_backup(
         pytest.param(
             True,
             False,
-            datetime(2025, 1, 30, 13, 42, 12, tzinfo=UTC),
+            "2025-01-30T05:42:12-08:00",
             1024,
             id="manual_with_homeassistant",
         ),
@@ -382,9 +382,10 @@ async def test_async_create_backup(
 async def test_create_backup_last_manual_backup(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
     include_homeassistant: bool,
     with_automatic_settings: bool,
-    expected_time: datetime | None,
+    expected_time: str | None,
     expected_size: int | None,
 ) -> None:
     """Test a manual backup that holds Home Assistant is stored as the last one."""
@@ -422,10 +423,13 @@ async def test_create_backup_last_manual_backup(
             with_automatic_settings=with_automatic_settings,
         )
 
-    config = manager.config.data
-    assert config.last_attempted_manual_backup == expected_time
-    assert config.last_completed_manual_backup == expected_time
-    assert config.last_completed_manual_backup_size == expected_size
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    config = hass_storage[DOMAIN]["data"]["config"]
+    assert config["last_attempted_manual_backup"] == expected_time
+    assert config["last_completed_manual_backup"] == expected_time
+    assert config["last_completed_manual_backup_size"] == expected_size
 
 
 async def test_create_backup_when_busy(
@@ -1445,6 +1449,7 @@ async def test_create_backup_failure_raises_issue(
         assert issue.translation_placeholders == issue_data["translation_placeholders"]
 
 
+@pytest.mark.usefixtures("freezer")
 @pytest.mark.parametrize(
     "exception", [BackupReaderWriterError("Boom!"), BaseException("Boom!")]
 )
@@ -1454,7 +1459,6 @@ async def test_initiate_backup_non_agent_upload_error(
     generate_backup_id: MagicMock,
     hass_storage: dict[str, Any],
     exception: Exception,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test an unknown or writer upload error during backup generation."""
     agent_ids = [LOCAL_AGENT_ID, "test.remote"]
