@@ -248,6 +248,11 @@ def set_pyav_logging(enable: bool) -> None:
     av.logging.set_level(av.logging.VERBOSE if enable else av.logging.FATAL)
 
 
+def _sync_pyav_logging() -> None:
+    """Match PyAV logging to the current level of the stream logger."""
+    set_pyav_logging(_LOGGER.isEnabledFor(logging.DEBUG))
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up stream."""
     debug_enabled = _LOGGER.isEnabledFor(logging.DEBUG)
@@ -259,9 +264,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if (new_debug_enabled := _LOGGER.isEnabledFor(logging.DEBUG)) == debug_enabled:
             return
         debug_enabled = new_debug_enabled
-        # Before PyAV is loaded, the worker sets the level when it imports av
+        # Before PyAV is loaded, the worker sets the level when it imports av.
+        # av is in sys.modules while its import is still running, so set the
+        # level in the executor instead of waiting for that import on the loop.
         if "av" in sys.modules:
-            set_pyav_logging(new_debug_enabled)
+            hass.async_add_executor_job(_sync_pyav_logging)
 
     # Only pass through PyAV log messages if stream logging is above DEBUG
     cancel_logging_listener = hass.bus.async_listen(

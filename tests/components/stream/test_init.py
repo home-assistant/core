@@ -3,6 +3,7 @@
 import asyncio
 import io
 import logging
+import sys
 import threading
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -66,7 +67,7 @@ async def test_log_levels(
 
     logging.getLogger(stream_name).setLevel(logging.INFO)
     hass.bus.async_fire(EVENT_LOGGING_CHANGED)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Since logging is at INFO, these should not pass
     for namespace in namespaces_to_toggle:
@@ -74,7 +75,7 @@ async def test_log_levels(
 
     logging.getLogger(stream_name).setLevel(logging.DEBUG)
     hass.bus.async_fire(EVENT_LOGGING_CHANGED)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Since logging is now at DEBUG, these should now pass
     for namespace in namespaces_to_toggle:
@@ -86,6 +87,36 @@ async def test_log_levels(
 
     assert "SHOULD PASS" in caplog.text
     assert "SHOULD NOT PASS" not in caplog.text
+
+
+async def test_log_level_change_sets_pyav_logging_in_executor(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a log level change only sets PyAV logging off the event loop."""
+    await async_setup_component(hass, DOMAIN, {"stream": {}})
+    calls: list[tuple[bool, int]] = []
+
+    def _set_pyav_logging(enable: bool) -> None:
+        calls.append((enable, threading.get_ident()))
+
+    monkeypatch.setattr(
+        "homeassistant.components.stream.set_pyav_logging", _set_pyav_logging
+    )
+
+    # Before av is imported, the worker sets the level when it loads
+    with patch.dict(sys.modules):
+        del sys.modules["av"]
+        logging.getLogger(stream_name).setLevel(logging.DEBUG)
+        hass.bus.async_fire(EVENT_LOGGING_CHANGED)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert calls == []
+
+    logging.getLogger(stream_name).setLevel(logging.INFO)
+    hass.bus.async_fire(EVENT_LOGGING_CHANGED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(calls) == 1
+    assert calls[0][0] is False
+    assert calls[0][1] != hass.loop_thread_id
 
 
 async def test_check_open_stream_params(hass: HomeAssistant) -> None:
