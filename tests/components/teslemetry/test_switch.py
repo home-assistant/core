@@ -8,6 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.const import Seat
 from tesla_fleet_api.exceptions import InvalidCommand, InvalidRequest, TeslaFleetError
 from teslemetry_stream import Signal
 
@@ -194,6 +195,62 @@ async def test_switch_services(
         state = hass.states.get(entity_id)
         assert state.state == STATE_OFF
         call.assert_called_once()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("entity_id", "service", "seat", "auto_climate_on"),
+    [
+        (
+            "switch.test_auto_seat_climate_left",
+            SwitchService.TURN_ON,
+            Seat.FRONT_LEFT,
+            True,
+        ),
+        (
+            "switch.test_auto_seat_climate_left",
+            SwitchService.TURN_OFF,
+            Seat.FRONT_LEFT,
+            False,
+        ),
+        (
+            "switch.test_auto_seat_climate_right",
+            SwitchService.TURN_ON,
+            Seat.FRONT_RIGHT,
+            True,
+        ),
+        (
+            "switch.test_auto_seat_climate_right",
+            SwitchService.TURN_OFF,
+            Seat.FRONT_RIGHT,
+            False,
+        ),
+    ],
+)
+async def test_switch_auto_seat_climate_seat_position(
+    hass: HomeAssistant,
+    entity_id: str,
+    service: SwitchService,
+    seat: Seat,
+    auto_climate_on: bool,
+) -> None:
+    """Tests that auto seat climate sends the Seat position."""
+
+    await setup_platform(hass, [Platform.SWITCH])
+
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.remote_auto_seat_climate_request",
+        return_value=COMMAND_OK,
+    ) as call:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+        call.assert_awaited_once_with(seat, auto_climate_on)
+        assert call.call_args.args[0] is seat
+        assert call.call_args.args[1] is auto_climate_on
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
