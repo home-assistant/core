@@ -797,14 +797,14 @@ class OptionsFlowHandler(OptionsFlow):
             include_exclude_mode = MODE_INCLUDE if entities else MODE_EXCLUDE
         domains = entity_filter.get(CONF_INCLUDE_DOMAINS, [])
         if include_entities := entity_filter.get(CONF_INCLUDE_ENTITIES):
-            # A domain preselected only for missing entities would be included whole
-            domains.extend(
-                _domains_set_from_entities(
+            if homekit_mode != HOMEKIT_MODE_ACCESSORY:
+                # A domain preselected only for missing entities would be included whole
+                include_entities = [
                     entity_id
                     for entity_id in include_entities
                     if self.hass.states.get(entity_id) is not None
-                )
-            )
+                ]
+            domains.extend(_domains_set_from_entities(include_entities))
         name_to_type_map = await _async_name_to_type_map(self.hass)
         return self.async_show_form(
             step_id="init",

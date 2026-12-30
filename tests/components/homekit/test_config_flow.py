@@ -701,6 +701,63 @@ async def test_options_flow_include_mode_all_included_entities_missing(
     await hass.config_entries.async_unload(config_entry.entry_id)
 
 
+async def test_options_flow_accessory_mode_missing_accessory_entity(
+    hass: HomeAssistant,
+) -> None:
+    """Test a missing accessory entity keeps its domain to offer a replacement."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            "mode": "accessory",
+            "filter": {"include_entities": ["switch.not_exist"]},
+        },
+    )
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("switch.porch", "off")
+    hass.states.async_set("light.kitchen", "off")
+
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    defaults = result["data_schema"]({})
+    assert defaults["mode"] == "accessory"
+    assert defaults["domains"] == ["switch"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=defaults
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "accessory"
+    selector_config = next(
+        value.config
+        for key, value in result["data_schema"].schema.items()
+        if key == "entities"
+    )
+    assert selector_config["include_entities"] == ["switch.porch"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"entities": "switch.porch"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "mode": "accessory",
+        "filter": {
+            "exclude_domains": [],
+            "exclude_entities": [],
+            "include_domains": [],
+            "include_entities": ["switch.porch"],
+        },
+    }
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+
 async def test_options_flow_exclude_mode_with_non_existant_entity(
     hass: HomeAssistant,
 ) -> None:
