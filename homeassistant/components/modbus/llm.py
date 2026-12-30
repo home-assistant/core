@@ -46,7 +46,8 @@ class ListConnectionsTool(Tool):
         "null for a serial connection. 'connected' is false when the "
         "connection is down. 'used_by' has the config entries that use the "
         "connection, each with the 'unit_ids' (also called slave or device "
-        "addresses) it talks to. A hub from the YAML configuration has its "
+        "addresses) it talks to. 'domain' and 'title' are null for a config "
+        "entry that no longer exists. A hub from the YAML configuration has its "
         "'hub' name there instead of a config entry, and is always listed "
         "as a connection of its own."
     )
@@ -64,13 +65,13 @@ class ListConnectionsTool(Tool):
         for info in async_get_connection_info(hass):
             used_by: list[JsonValueType] = []
             for entry_id, unit_ids in info.units.items():
-                # A config entry gives up its units when it unloads
-                entry = hass.config_entries.async_get_known_entry(entry_id)
+                # An entry that was removed after its unload failed keeps its units
+                entry = hass.config_entries.async_get_entry(entry_id)
                 used_by.append(
                     {
                         "config_entry_id": entry_id,
-                        "domain": entry.domain,
-                        "title": entry.title,
+                        "domain": entry.domain if entry else None,
+                        "title": entry.title if entry else None,
                         "unit_ids": list[JsonValueType](unit_ids),
                     }
                 )

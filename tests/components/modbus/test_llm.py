@@ -151,6 +151,40 @@ async def test_list_connections(
     }
 
 
+async def test_list_connections_removed_entry(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a connection is listed when the entry that holds it is gone."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=False),
+        ),
+    )
+    mock_platform(hass, "test.config_flow")
+    entry = MockConfigEntry(domain="test", title="Inverter")
+    entry.add_to_hass(hass)
+    with mock_config_flow("test", MockFlow):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        async_get_unit(hass, entry, ModbusTcpParams(host="gateway.local", port=502), 1)
+        # The unload fails, so the entry does not give up its unit
+        await hass.config_entries.async_remove(entry.entry_id)
+
+    result = await _async_call_tool(hass, hass_admin_user, LIST_CONNECTIONS_TOOL)
+
+    assert result["connections"][0]["used_by"] == [
+        {
+            "config_entry_id": entry.entry_id,
+            "domain": None,
+            "title": None,
+            "unit_ids": [1],
+        }
+    ]
+
+
 async def test_list_connections_none(
     hass: HomeAssistant, hass_admin_user: MockUser
 ) -> None:
