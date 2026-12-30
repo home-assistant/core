@@ -461,10 +461,10 @@ async def test_legacy_entry_is_split_per_lamp(
     answer_scans(mock_govee_api, new_device, first, second)
 
     assert await hass.config_entries.async_setup(legacy_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     # The offline lamp's probe times out by cancelling its setup, which
     # async_block_till_done does not wait for.
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Every lamp keeps the polling preference of the entry it came from.
     assert all(
@@ -545,7 +545,7 @@ async def test_legacy_entry_keeps_its_offline_lamp(
     answer_scans(mock_govee_api, second)
 
     await hass.config_entries.async_setup(legacy_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert legacy_entry.state is config_entries.ConfigEntryState.SETUP_RETRY
     assert legacy_entry.unique_id == "offline"
@@ -580,7 +580,7 @@ async def test_legacy_split_moves_registry_entries_without_network(
         return_value=DISABLED_NETWORK_ADAPTERS,
     ):
         await hass.config_entries.async_setup(legacy_entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     second_entry = hass.config_entries.async_entry_for_domain_unique_id(
         DOMAIN, "second"
@@ -631,7 +631,7 @@ async def test_legacy_split_resumes_after_restart(
     )
 
     assert await hass.config_entries.async_reload(legacy_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     second_entry = hass.config_entries.async_entry_for_domain_unique_id(
         DOMAIN, "second"
