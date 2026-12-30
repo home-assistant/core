@@ -49,6 +49,17 @@ def _add_new_trackable(client: AsyncMock) -> None:
     client.status.trackers[NEW_TRACKER_ID] = TrackerStatus(battery_level=50)
 
 
+def _device_identifiers(
+    device_registry: dr.DeviceRegistry, entry: MockConfigEntry
+) -> set[tuple[str, str]]:
+    """Return the identifiers of the devices of the config entry."""
+    return {
+        identifier
+        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        for identifier in device.identifiers
+    }
+
+
 async def test_setup_entry(
     hass: HomeAssistant,
     mock_tractive_client: AsyncMock,
@@ -276,9 +287,10 @@ async def test_tracker_replaced_reloads_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, NEW_TRACKER_ID), mock_config_entry.entry_id
-    )
+    assert _device_identifiers(device_registry, mock_config_entry) == {
+        (DOMAIN, NEW_TRACKER_ID),
+        (DOMAIN, PET_ID),
+    }
     assert hass.states.get(BATTERY_ENTITY_ID).state == "50"
 
 
@@ -325,6 +337,7 @@ async def test_tracker_reused_by_new_pet(
     hass: HomeAssistant,
     mock_tractive_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the entry is reloaded when a new pet gets the tracker of a known pet."""
@@ -353,7 +366,11 @@ async def test_tracker_reused_by_new_pet(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(NEW_ACTIVITY_ENTITY_ID).state == "10"
-    assert hass.states.get(ACTIVITY_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert hass.states.get(ACTIVITY_ENTITY_ID) is None
+    assert _device_identifiers(device_registry, mock_config_entry) == {
+        (DOMAIN, TRACKER_ID),
+        (DOMAIN, NEW_PET_ID),
+    }
 
 
 async def test_recheck_without_changes_does_not_reload(
@@ -513,3 +530,52 @@ async def test_new_trackable_fetch_result_ignored_after_unload(
     )
     assert not hass.config_entries.flow.async_progress()
     assert "Failed to fetch new Tractive trackables" not in caplog.text
+
+
+@pytest.mark.usefixtures("mock_tractive_client")
+async def test_stale_devices_removed_on_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test devices of pets and trackers gone from the account are removed."""
+    mock_config_entry.add_to_hass(hass)
+    for identifier in (NEW_TRACKER_ID, NEW_PET_ID):
+        device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, identifier)},
+        )
+
+    await init_integration(hass, mock_config_entry)
+
+    assert _device_identifiers(device_registry, mock_config_entry) == {
+        (DOMAIN, TRACKER_ID),
+        (DOMAIN, PET_ID),
+    }
+
+
+async def test_stale_devices_removed_when_pet_is_gone(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the devices are removed when a pet is gone from the account."""
+    _add_new_trackable(mock_tractive_client)
+    await init_integration(hass, mock_config_entry)
+
+    assert hass.states.get(NEW_BATTERY_ENTITY_ID)
+
+    _reassign_trackers(mock_tractive_client, {PET_ID: TRACKER_ID})
+    freezer.tick(TRACKABLES_RECHECK_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert _device_identifiers(device_registry, mock_config_entry) == {
+        (DOMAIN, TRACKER_ID),
+        (DOMAIN, PET_ID),
+    }
+    assert hass.states.get(NEW_BATTERY_ENTITY_ID) is None
+    assert hass.states.get(BATTERY_ENTITY_ID).state == "96"

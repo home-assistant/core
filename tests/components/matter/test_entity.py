@@ -1,13 +1,16 @@
 """Test Matter entity behavior."""
 
+from collections.abc import Generator
 import copy
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from chip.clusters import Objects as clusters
 from matter_server.client.models.node import MatterNode
 from matter_server.common.models import EventType
 import pytest
 
+from homeassistant.components.matter.binary_sensor import DISCOVERY_SCHEMAS
 from homeassistant.components.matter.const import DOMAIN, ID_TYPE_DEVICE_ID
 from homeassistant.components.matter.helpers import get_device_id
 from homeassistant.const import STATE_UNAVAILABLE
@@ -1173,3 +1176,83 @@ async def test_bridged_node_without_device_info(
             entity.platform == "matter" and f"-42-{endpoint_id}-" in entity.unique_id
             for entity in entity_registry.entities.values()
         )
+
+
+THERMOSTAT_OCCUPANCY_ENTITY_ID = (
+    "binary_sensor.mock_thermostat_occupancy_remote_sensing"
+)
+
+
+@pytest.fixture
+def occupancy_needs_heating() -> Generator[None]:
+    """Make the thermostat occupancy sensor require the Occupancy and Heating features."""
+    (schema,) = [
+        schema
+        for schema in DISCOVERY_SCHEMAS
+        if schema.entity_description.key == "ThermostatRemoteSensing_Occupancy"
+    ]
+    with patch.object(
+        schema,
+        "featuremap_contains",
+        clusters.Thermostat.Bitmaps.Feature.kOccupancy
+        | clusters.Thermostat.Bitmaps.Feature.kHeating,
+    ):
+        yield
+
+
+# The fixture's FeatureMap is 423: Heating (1), Cooling (2) and Occupancy (4)
+@pytest.mark.parametrize(
+    ("feature_map", "discovered"),
+    [
+        pytest.param(423, True, id="all_features"),
+        pytest.param(422, False, id="no_heating"),
+        pytest.param(419, False, id="no_occupancy"),
+    ],
+)
+@pytest.mark.usefixtures("occupancy_needs_heating")
+async def test_featuremap_contains_requires_all_features(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    feature_map: int,
+    discovered: bool,
+) -> None:
+    """Test an entity is only discovered when the FeatureMap has all its features."""
+    await setup_integration_with_node_fixture(
+        hass, "mock_thermostat", matter_client, {"1/513/65532": feature_map}
+    )
+
+    assert (hass.states.get(THERMOSTAT_OCCUPANCY_ENTITY_ID) is not None) is discovered
+
+
+@pytest.mark.parametrize(
+    "feature_map",
+    [
+        pytest.param(422, id="heating_removed"),
+        pytest.param(419, id="occupancy_removed"),
+    ],
+)
+@pytest.mark.usefixtures("occupancy_needs_heating")
+async def test_entity_removed_when_one_feature_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    feature_map: int,
+) -> None:
+    """Test an entity is removed when one of its features leaves the FeatureMap."""
+    matter_node = await setup_integration_with_node_fixture(
+        hass, "mock_thermostat", matter_client
+    )
+    assert hass.states.get(THERMOSTAT_OCCUPANCY_ENTITY_ID) is not None
+
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=513,
+        attribute_id=65532,
+        value=feature_map,
+    )
+
+    assert entity_registry.async_get(THERMOSTAT_OCCUPANCY_ENTITY_ID) is None
+    assert hass.states.get(THERMOSTAT_OCCUPANCY_ENTITY_ID) is None

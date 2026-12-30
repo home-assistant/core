@@ -239,7 +239,9 @@ class StoredData:
         """Initialize data storage."""
         self._data: dict[str, struct_time] = {}
         self.hass = hass
-        self._store: Store[dict[str, str]] = Store(hass, STORAGE_VERSION, DOMAIN)
+        self._store: Store[dict[str, str]] = Store(
+            hass, STORAGE_VERSION, DOMAIN, owner=DOMAIN
+        )
         self.is_initialized = False
 
     async def async_setup(self) -> None:

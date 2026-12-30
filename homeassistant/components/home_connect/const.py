@@ -16,6 +16,9 @@ from .utils import bsh_key_to_translation_key
 DOMAIN = "home_connect"
 
 API_DEFAULT_RETRY_AFTER = 60
+# The API blocks all requests for 10 minutes
+# after 10 successive failed requests within 10 minutes.
+UNKNOWN_APPLIANCE_RETRY_AFTER = 600
 
 APPLIANCES_WITH_PROGRAMS = (
     ApplianceType.AIR_CONDITIONER,
@@ -51,7 +54,6 @@ BSH_EVENT_PRESENT_STATE_OFF = "BSH.Common.EnumType.EventPresentState.Off"
 
 BSH_OPERATION_STATE_INACTIVE = "BSH.Common.EnumType.OperationState.Inactive"
 BSH_OPERATION_STATE_READY = "BSH.Common.EnumType.OperationState.Ready"
-BSH_OPERATION_STATE_DELAYED_START = "BSH.Common.EnumType.OperationState.DelayedStart"
 BSH_OPERATION_STATE_RUN = "BSH.Common.EnumType.OperationState.Run"
 BSH_OPERATION_STATE_PAUSE = "BSH.Common.EnumType.OperationState.Pause"
 BSH_OPERATION_STATE_FINISHED = "BSH.Common.EnumType.OperationState.Finished"

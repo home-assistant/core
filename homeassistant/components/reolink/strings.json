@@ -953,7 +953,7 @@
       "message": "Device returned no data: {err}"
     },
     "no_mac_address": {
-      "message": "Could not get the MAC address of the device"
+      "message": "[%key:component::reolink::config::error::no_mac_address%]"
     },
     "not_supported": {
       "message": "Function not supported by this device: {err}"
@@ -1087,8 +1087,8 @@
       "description": "Takes a snapshot from a past moment in time out of the recordings of a camera and stores it in a file.",
       "fields": {
         "filename": {
-          "description": "Full path to filename.",
-          "name": "Filename"
+          "description": "[%key:component::camera::services::snapshot::fields::filename::description%]",
+          "name": "[%key:component::camera::services::snapshot::fields::filename::name%]"
         },
         "timestamp": {
           "description": "Moment in time to take the snapshot from, in the local time of Home Assistant.",

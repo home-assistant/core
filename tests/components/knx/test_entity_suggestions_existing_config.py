@@ -24,6 +24,7 @@ from homeassistant.components.knx.storage.entity_suggestions.ga_mapping import (
     derive_channel_mappings,
 )
 from homeassistant.const import Platform
+from homeassistant.helpers import entity_registry as er
 
 from . import KnxEntityGenerator, KnxSuggestionGetter
 from .conftest import KNXTestKit
@@ -459,6 +460,40 @@ async def test_suggestions_for_other_channels(
         "ga_position_set.write",
         "ga_position_state.state",
     ]
+
+
+@pytest.mark.parametrize(
+    ("device_class", "registry"),
+    [
+        pytest.param("shutter", {"device_class": "shutter"}, id="set_by_user"),
+        pytest.param(None, {}, id="not_set"),
+        pytest.param("outlet", {}, id="not_of_the_platform"),
+    ],
+)
+@pytest.mark.usefixtures("load_project")
+async def test_device_class_of_template_entity_is_suggested(
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+    entity_registry: er.EntityRegistry,
+    device_class: str | None,
+    registry: dict[str, str],
+) -> None:
+    """Test the device class the user gave an entity is offered for channels like it."""
+    await knx.setup_integration()
+    entity = await create_ui_entity(Platform.COVER, COVER_CONFIG)
+    await knx.assert_read("1/0/4", (0,))
+    entity_registry.async_update_entity(entity.entity_id, device_class=device_class)
+
+    result = await get_entity_suggestions()
+    assert {
+        suggestion["id"]: suggestion["suggestions"]["cover"]["registry"]
+        for suggestion in result["suggestions"]
+    } == {
+        "cfg_1.0.1_CH-2": registry,
+        "cfg_1.0.2_CH-1": registry,
+        "cfg_1.0.2_CH-2": registry,
+    }
 
 
 @pytest.mark.usefixtures("load_project")

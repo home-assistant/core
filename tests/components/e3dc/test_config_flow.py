@@ -11,6 +11,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.e3dc.const import DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.network import Adapter
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -130,7 +131,9 @@ async def test_user_step_success(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        pytest.param(HomeAssistantError("in use"), "cannot_connect", id="in_use"),
+        pytest.param(ModbusDeviceInUseError("in use"), "device_in_use", id="in_use"),
+        # Only the dedicated error stands for an address in use
+        pytest.param(HomeAssistantError("other"), "unknown", id="unrelated_error"),
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
     ],
 )
@@ -285,24 +288,33 @@ async def test_reconfigure_other_device(
     assert mock_config_entry.data == MOCK_ENTRY_DATA
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(ModbusTimeoutError(), "cannot_connect", id="no_answer"),
+        pytest.param(ModbusDeviceInUseError("in use"), "device_in_use", id="in_use"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_cannot_connect(
     hass: HomeAssistant,
     identified: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
+    error: Exception,
+    expected: str,
 ) -> None:
-    """Test a station that does not answer during reconfigure shows an error and the user can retry."""
+    """Test a failed connection during reconfigure shows an error and the user can retry."""
     mock_config_entry.add_to_hass(hass)
     result = await mock_config_entry.start_reconfigure_flow(hass)
     with patch(
         "homeassistant.components.e3dc.config_flow.async_get_temporary_unit",
-        side_effect=ModbusTimeoutError(),
+        side_effect=error,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "192.168.1.200", CONF_PORT: 502}
         )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": expected}
     assert mock_config_entry.data == MOCK_ENTRY_DATA
 
     with _patch_temporary_unit(identified):
@@ -378,6 +390,19 @@ async def test_zeroconf_cannot_connect(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
+
+
+async def test_zeroconf_device_in_use(hass: HomeAssistant) -> None:
+    """Test discovery of a power station in use on other link settings aborts."""
+    with patch(
+        "homeassistant.components.e3dc.config_flow.async_get_temporary_unit",
+        side_effect=ModbusDeviceInUseError("in use"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "device_in_use"
 
 
 @pytest.mark.parametrize(

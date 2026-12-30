@@ -15,6 +15,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.intesis_modbus.const import CONF_UNIT_ID, DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN, FlowType
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
@@ -23,7 +24,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
@@ -148,7 +148,7 @@ async def test_connection_in_use_issue_goes_when_the_entry_sets_up(
     """A connection in use with other settings is a repair that names them."""
     issue_id = f"device_in_use_{mock_config_entry.entry_id}"
     working = mock_get_unit.side_effect
-    mock_get_unit.side_effect = HomeAssistantError(
+    mock_get_unit.side_effect = ModbusDeviceInUseError(
         translation_domain="modbus",
         translation_key="device_in_use",
         translation_placeholders=IN_USE_PLACEHOLDERS,

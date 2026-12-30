@@ -1,16 +1,19 @@
 """Models used for the Matter integration."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Objects import Cluster, ClusterAttributeDescriptor
+from chip.clusters.Types import Nullable
 from matter_server.client.models.device_types import DeviceType
 from matter_server.client.models.node import MatterEndpoint
 
 from homeassistant.const import Platform
 
 from .entity import MatterEntityDescription
+from .semantic_tags import standard_tags
 
 type SensorValueTypes = type[
     clusters.uint | int | clusters.Nullable | clusters.float32 | float
@@ -67,6 +70,31 @@ class MatterEntityInfo:
         return self.attributes_to_watch[0]
 
 
+@dataclass(frozen=True, kw_only=True)
+class SemanticTag:
+    """A semantic tag to look for in an endpoint's Descriptor TagList."""
+
+    namespace_id: int
+    tag: int
+    # the tag's label, compared case-insensitively (None matches any label)
+    label: str | None = None
+
+    def on_endpoint(self, endpoint: MatterEndpoint) -> bool:
+        """Return True if the endpoint's TagList contains this semantic tag."""
+        return any(
+            semantic_tag.namespaceID == self.namespace_id
+            and semantic_tag.tag == self.tag
+            and self._matches_label(semantic_tag.label)
+            for semantic_tag in standard_tags(endpoint)
+        )
+
+    def _matches_label(self, label: str | Nullable | None) -> bool:
+        """Return True if the label of a semantic tag matches."""
+        if self.label is None:
+            return True
+        return isinstance(label, str) and label.casefold() == self.label.casefold()
+
+
 @dataclass
 class MatterDiscoverySchema:
     """Matter discovery schema.
@@ -121,8 +149,13 @@ class MatterDiscoverySchema:
     # are not discovered by other entities
     optional_attributes: tuple[type[ClusterAttributeDescriptor], ...] | None = None
 
+    # [optional] semantic tags that MAY NOT be present
+    # in the endpoint's Descriptor TagList for this scheme to pass
+    absent_semantic_tags: tuple[SemanticTag, ...] | None = None
+
     # [optional] the primary attribute's cluster featuremap must contain this value
-    # for example for the DoorSensor on a DoorLock Cluster
+    # for example for the DoorSensor on a DoorLock Cluster.
+    # Combine features with | to require all of them.
     featuremap_contains: int | None = None
 
     # [optional] the primary attribute's cluster ClusterRevision
@@ -162,3 +195,6 @@ class MatterDiscoverySchema:
     # [optional] the secondary (required) attribute value must NOT have this value
     # for example to filter out empty lists in list sensor values
     secondary_value_is_not: Any = UNSET
+
+    # [optional] predicate that must return True for the endpoint to match
+    endpoint_filter: Callable[[MatterEndpoint], bool] | None = None

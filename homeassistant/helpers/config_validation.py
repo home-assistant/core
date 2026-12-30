@@ -55,6 +55,8 @@ from homeassistant.const import (
     CONF_IF,
     CONF_MATCH,
     CONF_NOTE,
+    CONF_ON_COMPLETE,
+    CONF_ON_TIMEOUT,
     CONF_OPTIONS,
     CONF_PARALLEL,
     CONF_PLATFORM,
@@ -601,7 +603,7 @@ def time_period_seconds(value: float | str) -> timedelta:
     """Validate and transform seconds to a time offset."""
     try:
         return _timedelta(seconds=float(value))
-    except (ValueError, TypeError) as err:
+    except (ValueError, TypeError, OverflowError) as err:
         raise probatio.Invalid(f"Expected seconds, got {value}") from err
 
 
@@ -654,7 +656,7 @@ def slug(value: Any) -> str:
 
 def underscore_slug(value: Any) -> str:
     """Validate value is a valid slug, possibly starting with an underscore."""
-    if value.startswith("_"):
+    if isinstance(value, str) and value.startswith("_"):
         return f"_{slug(value[1:])}"
     return slug(value)
 
@@ -832,7 +834,7 @@ def datetime(value: Any) -> datetime_sys:
 
 def time_zone(value: str) -> str:
     """Validate timezone."""
-    if dt_util.get_time_zone(value) is not None:
+    if isinstance(value, str) and dt_util.get_time_zone(value) is not None:
         return value
     raise probatio.Invalid(
         "Invalid time zone passed in. Valid options can be found here: "
@@ -905,7 +907,7 @@ def url_no_path(value: Any) -> str:
 def x10_address(value: str) -> str:
     """Validate an x10 address."""
     regex = re.compile(r"([A-Pa-p]{1})(?:[2-9]|1[0-6]?)\Z")
-    if not regex.match(value):
+    if not isinstance(value, str) or not regex.match(value):
         raise probatio.Invalid("Invalid X10 Address")
     return str(value).lower()
 
@@ -992,7 +994,7 @@ def _deprecated_or_removed(
         """Check if key is in config and log warning or error."""
         if not isinstance(config, Mapping):
             # Raises the error a dict schema gives
-            return probatio.AtMostOne(key)(config)
+            return probatio.AtMostOne(key)(config)  # type: ignore[no-any-return]
         copied = False
         if key in config:
             if option_removed:
@@ -1051,7 +1053,7 @@ def _deprecated_or_removed(
                     config = copy.copy(config)
                 config[replacement_key] = value
 
-        return probatio.AtMostOne(*keys)(config)
+        return probatio.AtMostOne(*keys)(config)  # type: ignore[no-any-return]
 
     return validator
 
@@ -1771,10 +1773,7 @@ TRIGGER_CONDITION_SCHEMA = probatio.Schema(
     }
 )
 
-_CONDITION_LIST_SCHEMA = _list_of(
-    # pylint: disable-next=unnecessary-lambda
-    lambda value: CONDITION_SCHEMA(value)
-)
+_CONDITION_LIST_SCHEMA = _list_of(lambda value: CONDITION_SCHEMA(value))
 
 
 def _logical_condition_schemas(
@@ -2099,15 +2098,6 @@ _SCRIPT_DELAY_SCHEMA = probatio.Schema(
     }
 )
 
-_SCRIPT_WAIT_TEMPLATE_SCHEMA = probatio.Schema(
-    {
-        **SCRIPT_ACTION_BASE_SCHEMA,
-        probatio.Required(CONF_WAIT_TEMPLATE): template,
-        probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
-        probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
-    }
-)
-
 DEVICE_ACTION_BASE_SCHEMA = probatio.Schema(
     {
         **SCRIPT_ACTION_BASE_SCHEMA,
@@ -2168,13 +2158,50 @@ _SCRIPT_CHOOSE_SCHEMA = probatio.Schema(
     }
 )
 
-_SCRIPT_WAIT_FOR_TRIGGER_SCHEMA = probatio.Schema(
-    {
-        **SCRIPT_ACTION_BASE_SCHEMA,
-        probatio.Required(CONF_WAIT_FOR_TRIGGER): TRIGGER_SCHEMA,
-        probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
-        probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
-    }
+
+def _validate_wait_branches(value: dict[str, Any]) -> dict[str, Any]:
+    """Only allow on_complete/on_timeout when the wait can time out and continue."""
+    for key in (CONF_ON_COMPLETE, CONF_ON_TIMEOUT):
+        if key not in value:
+            continue
+        if CONF_TIMEOUT not in value:
+            raise probatio.Invalid(
+                f"{key} requires {CONF_TIMEOUT} to be set", path=[key]
+            )
+        if not value.get(CONF_CONTINUE_ON_TIMEOUT, True):
+            raise probatio.Invalid(
+                f"{key} cannot be used when {CONF_CONTINUE_ON_TIMEOUT} is false",
+                path=[key],
+            )
+    return value
+
+
+_SCRIPT_WAIT_FOR_TRIGGER_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            **SCRIPT_ACTION_BASE_SCHEMA,
+            probatio.Required(CONF_WAIT_FOR_TRIGGER): TRIGGER_SCHEMA,
+            probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
+            probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
+            probatio.Optional(CONF_ON_COMPLETE): SCRIPT_SCHEMA,
+            probatio.Optional(CONF_ON_TIMEOUT): SCRIPT_SCHEMA,
+        }
+    ),
+    _validate_wait_branches,
+)
+
+_SCRIPT_WAIT_TEMPLATE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            **SCRIPT_ACTION_BASE_SCHEMA,
+            probatio.Required(CONF_WAIT_TEMPLATE): template,
+            probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
+            probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
+            probatio.Optional(CONF_ON_COMPLETE): SCRIPT_SCHEMA,
+            probatio.Optional(CONF_ON_TIMEOUT): SCRIPT_SCHEMA,
+        }
+    ),
+    _validate_wait_branches,
 )
 
 _SCRIPT_IF_SCHEMA = probatio.Schema(

@@ -127,7 +127,7 @@ async def async_setup_platform(
     async def async_update_data() -> dict[str, Any]:
         try:
             async with timeout(PLATFORM_TIMEOUT):
-                return await hass.async_add_executor_job(api.client.get_data)
+                return await hass.async_add_executor_job(api.client.get_data)  # type: ignore[no-any-return]
         except TimeoutError as err:
             raise UpdateFailed from err
 

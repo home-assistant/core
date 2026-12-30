@@ -8,10 +8,12 @@ import zoneinfo
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from zha.application.gateway import Gateway
 from zigpy.application import ControllerApplication
+from zigpy.backups import NetworkBackup
 from zigpy.config import CONF_DEVICE, CONF_DEVICE_PATH
 from zigpy.device import ZigbeeDevice
-from zigpy.exceptions import TransientConnectionError
+from zigpy.exceptions import NetworkSettingsInconsistent, TransientConnectionError
 
 from homeassistant.components.homeassistant_hardware import (
     DOMAIN as HOMEASSISTANT_HARDWARE_DOMAIN,
@@ -20,6 +22,8 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_is_firmware_update_in_progress,
     async_register_firmware_update_in_progress,
 )
+from homeassistant.components.homeassistant_hardware.util import ApplicationType
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.usb import USBDevice
 from homeassistant.components.zha.config_flow import ZhaConfigFlowHandler
 from homeassistant.components.zha.const import (
@@ -34,6 +38,12 @@ from homeassistant.components.zha.helpers import (
     get_zha_data,
     get_zha_gateway,
 )
+from homeassistant.components.zha.repairs.network_settings_inconsistent import (
+    ISSUE_INCONSISTENT_NETWORK_SETTINGS,
+)
+from homeassistant.components.zha.repairs.wrong_silabs_firmware import (
+    ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_FINAL_WRITE,
@@ -44,6 +54,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -309,10 +320,61 @@ async def test_zha_retry_unique_ids(
     assert "does not generate unique IDs" not in caplog.text
 
 
+@patch("homeassistant.components.zha.PLATFORMS", [Platform.LIGHT])
+async def test_failed_setup_leaves_no_entities_behind(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    mock_zigpy_connect: ControllerApplication,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a setup failing after entity discovery leaves no entities behind."""
+
+    config_entry.add_to_hass(hass)
+
+    app = mock_zigpy_connect
+    light = zigpy_device_mock(LIGHT_ON_OFF)
+    app.devices[light.ieee] = light
+
+    initialize_devices = Gateway.async_initialize_devices_and_entities
+
+    async def fail_first_time(gateway: Gateway) -> None:
+        if mock_initialize.call_count == 1:
+            raise RuntimeError("Device failed to initialize")
+        await initialize_devices(gateway)
+
+    with patch.object(
+        Gateway,
+        "async_initialize_devices_and_entities",
+        autospec=True,
+        side_effect=fail_first_time,
+    ) as mock_initialize:
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert config_entry.state is ConfigEntryState.LOADED
+
+    assert "does not generate unique IDs" not in caplog.text
+
+    # The light is the one of the running gateway, not of the failed setup
+    gateway_proxy = get_zha_data(hass).gateway_proxy
+    assert gateway_proxy is not None
+    entity_ids = hass.states.async_entity_ids(LIGHT_DOMAIN)
+    assert len(entity_ids) == 1
+    entity_id = entity_ids[0]
+    entity = hass.data[LIGHT_DOMAIN].get_entity(entity_id)
+    assert entity.entity_data.device_proxy.gateway_proxy is gateway_proxy
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_shutdown_on_ha_stop(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test that the ZHA gateway is stopped when HA is shut down."""
     config_entry.add_to_hass(hass)
@@ -332,10 +394,10 @@ async def test_shutdown_on_ha_stop(
     assert len(mock_shutdown.mock_calls) == 1
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_timezone_update(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test that the ZHA gateway timezone is updated when HA timezone changes."""
     config_entry.add_to_hass(hass)
@@ -358,10 +420,10 @@ async def test_timezone_update(
     )
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_setup_no_firmware_update_in_progress(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test that ZHA setup proceeds normally when no firmware update is in progress."""
     await async_setup_component(hass, HOMEASSISTANT_HARDWARE_DOMAIN, {})
@@ -423,10 +485,10 @@ async def test_setup_firmware_update_in_progress_prevents_silabs_warning(
     assert mock_check_firmware.call_count == 0
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_device_path_migration_to_unique_path(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that device path is migrated to unique path when available."""
@@ -449,7 +511,7 @@ async def test_device_path_migration_to_unique_path(
         device="/dev/serial/by-id/coordinator-symlink",
         vid="1234",
         pid="5678",
-        serial_number="12345678",
+        serial_number="80B54EF10CA0",
         manufacturer="Test",
         description="Test Device",
     )
@@ -470,10 +532,10 @@ async def test_device_path_migration_to_unique_path(
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_device_path_migration_is_saved(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     hass_storage: dict[str, typing.Any],
 ) -> None:
     """Test that the migrated device path is saved to the config entry store."""
@@ -511,7 +573,7 @@ async def test_device_path_migration_is_saved(
         device="/dev/serial/by-id/coordinator-symlink",
         vid="1234",
         pid="5678",
-        serial_number="12345678",
+        serial_number="80B54EF10CA0",
         manufacturer="Test",
         description="Test Device",
     )
@@ -533,11 +595,10 @@ async def test_device_path_migration_is_saved(
     assert old_data[CONF_DEVICE][CONF_DEVICE_PATH] == "/dev/ttyACM1"
 
 
-@pytest.mark.usefixtures("force_usb_polling_watcher")
+@pytest.mark.usefixtures("force_usb_polling_watcher", "mock_zigpy_connect")
 async def test_device_path_follows_moved_radio(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A radio found at a new path at setup is followed there."""
@@ -758,10 +819,99 @@ async def test_setup_retried_when_radio_connected_at_new_path(
         assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == new_path
 
 
-async def test_device_path_not_changed_when_already_unique(
+@pytest.mark.parametrize(
+    ("startup_errors", "issue_id", "state_after_reconnect", "issue_remains"),
+    [
+        pytest.param(
+            [RuntimeError()],
+            ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED,
+            ConfigEntryState.LOADED,
+            False,
+            id="wrong_firmware",
+        ),
+        # The wrong firmware was replaced, the user has to act on another repair now
+        pytest.param(
+            [
+                RuntimeError(),
+                NetworkSettingsInconsistent(
+                    message="Network settings are inconsistent",
+                    new_state=NetworkBackup(),
+                    old_state=NetworkBackup(),
+                ),
+            ],
+            ISSUE_INCONSISTENT_NETWORK_SETTINGS,
+            ConfigEntryState.SETUP_ERROR,
+            True,
+            id="inconsistent_network_settings",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("force_usb_polling_watcher")
+async def test_setup_after_error_when_radio_connected_again(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     mock_zigpy_connect: ControllerApplication,
+    issue_registry: ir.IssueRegistry,
+    startup_errors: list[Exception],
+    issue_id: str,
+    state_after_reconnect: ConfigEntryState,
+    issue_remains: bool,
+) -> None:
+    """Test unplugging the radio, as the wrong firmware repair asks to, sets ZHA up."""
+    config_entry.add_to_hass(hass)
+
+    radio = USBDevice(
+        device="/dev/ttyUSB0",
+        vid="10C4",
+        pid="EA60",
+        serial_number="3c0ed67c628beb11b1cd64a0f320645d",
+        manufacturer="Nabu Casa",
+        description="Home Assistant Connect ZBT-1",
+    )
+
+    with (
+        patch("homeassistant.components.usb.async_get_usb", return_value=[]),
+        patch_scanned_serial_ports(return_value=[radio]),
+    ):
+        assert await async_setup_component(hass, "usb", {"usb": {}})
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    with (
+        patch.object(mock_zigpy_connect, "startup", side_effect=startup_errors),
+        patch(
+            "homeassistant.components.zha.repairs.wrong_silabs_firmware.probe_silabs_firmware_type",
+            return_value=ApplicationType.GECKO_BOOTLOADER,
+        ),
+    ):
+        for _ in startup_errors:
+            await hass.config_entries.async_reload(config_entry.entry_id)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    assert (DOMAIN, issue_id) in issue_registry.issues
+
+    for ports, expected_state in (
+        ([], ConfigEntryState.SETUP_ERROR),
+        ([radio], state_after_reconnect),
+    ):
+        with patch_scanned_serial_ports(return_value=ports):
+            await async_request_scan(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+            assert config_entry.state is expected_state
+
+            # Let the USB scan debouncer cool off
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert ((DOMAIN, issue_id) in issue_registry.issues) is issue_remains
+
+
+@pytest.mark.usefixtures("mock_zigpy_connect")
+async def test_device_path_not_changed_when_already_unique(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that device path is not changed when already using unique path."""
@@ -785,7 +935,7 @@ async def test_device_path_not_changed_when_already_unique(
         device=unique_path,
         vid="1234",
         pid="5678",
-        serial_number="12345678",
+        serial_number="80B54EF10CA0",
         manufacturer="Test",
         description="Test Device",
     )
@@ -805,10 +955,90 @@ async def test_device_path_not_changed_when_already_unique(
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize(
+    ("serial_number", "by_id_link"),
+    [
+        (
+            "0001",
+            "/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0",
+        ),
+        (None, "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"),
+    ],
+    ids=["non_unique_serial", "no_serial"],
+)
+@pytest.mark.parametrize(
+    ("configured_path", "link_points_here"),
+    [
+        (
+            "/dev/serial/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.3:1.0-port0",
+            True,
+        ),
+        (
+            "/dev/serial/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.3:1.0-port0",
+            False,
+        ),
+        ("/dev/zigbee", True),
+        ("/dev/zigbee", False),
+        ("/dev/ttyUSB0", True),
+    ],
+    ids=[
+        "by_path_link_here",
+        "by_path_link_elsewhere",
+        "custom_link_here",
+        "custom_link_elsewhere",
+        "device_node_link_here",
+    ],
+)
+@pytest.mark.usefixtures("mock_zigpy_connect")
+async def test_device_path_not_migrated_without_unique_serial_number(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    serial_number: str | None,
+    by_id_link: str,
+    configured_path: str,
+    link_points_here: bool,
+) -> None:
+    """Test the path of an adapter without a unique serial number is kept."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            CONF_DEVICE: {
+                **config_entry.data[CONF_DEVICE],
+                CONF_DEVICE_PATH: configured_path,
+            },
+        },
+    )
+
+    # Identical adapters share one by-id link, which may point to either of them
+    mock_usb_device = USBDevice(
+        device=by_id_link if link_points_here else "/dev/ttyUSB0",
+        resolved_device="/dev/ttyUSB0",
+        vid="10C4",
+        pid="EA60",
+        serial_number=serial_number,
+        manufacturer="Silicon Labs",
+        description="CP2102 USB to UART Bridge Controller",
+    )
+
+    with patch(
+        "homeassistant.components.zha.usb_device_from_path",
+        return_value=mock_usb_device,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert "Migrating ZHA device path from" not in caplog.text
+    assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == configured_path
+    assert config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_gateway_created_with_migrated_device_path(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that the ZHA gateway is created with the migrated unique device path."""
@@ -827,12 +1057,14 @@ async def test_gateway_created_with_migrated_device_path(
         },
     )
 
-    unique_path = "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_1234567890-if00"
+    unique_path = (
+        "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_80B54EF10CA0-if00-port0"
+    )
     mock_usb_device = USBDevice(
         device=unique_path,
         vid="10C4",
         pid="EA60",
-        serial_number="1234567890",
+        serial_number="80B54EF10CA0",
         manufacturer="Nabu Casa",
         description="SkyConnect v1.0",
     )
