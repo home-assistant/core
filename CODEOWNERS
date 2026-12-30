@@ -1816,8 +1816,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/seven_segments/ @fabaff
 /homeassistant/components/seventeentrack/ @shaiu
 /tests/components/seventeentrack/ @shaiu
-/homeassistant/components/sfr_box/ @epenet
-/tests/components/sfr_box/ @epenet
+/homeassistant/components/sfr_box/ @epenet @chpego
+/tests/components/sfr_box/ @epenet @chpego
 /homeassistant/components/sftp_storage/ @maretodoric
 /tests/components/sftp_storage/ @maretodoric
 /homeassistant/components/sharkiq/ @JeffResc @funkybunch
