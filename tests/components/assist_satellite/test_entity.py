@@ -637,6 +637,7 @@ async def test_vad_sensitivity_entity(
         assert audio_settings.silence_seconds == vad.VadSensitivity.to_seconds(
             vad.VadSensitivity.AGGRESSIVE
         )
+        assert audio_settings.vad_sensitivity is vad.VadSensitivity.AGGRESSIVE
         done.set()
 
     with patch(
@@ -663,16 +664,18 @@ async def test_audio_settings_from_satellite(
                 volume_multiplier=1.5,
                 is_vad_enabled=False,
                 silence_seconds=10.0,
+                vad_sensitivity=vad.VadSensitivity.RELAXED,
             ),
         )
 
-    # silence_seconds comes from the satellite's VAD sensitivity instead
+    # Both come from the satellite's VAD sensitivity instead, which has no choice
     assert mock_start_pipeline.call_args.kwargs["audio_settings"] == AudioSettings(
         noise_suppression_level=2,
         auto_gain_dbfs=15,
         volume_multiplier=1.5,
         is_vad_enabled=False,
         silence_seconds=vad.VadSensitivity.to_seconds(vad.VadSensitivity.DEFAULT),
+        vad_sensitivity=None,
     )
 
 
@@ -690,9 +693,11 @@ async def test_select_entities_without_state(
         await entity.async_accept_pipeline_from_satellite(object())
 
     assert mock_start_pipeline.call_args.kwargs["pipeline_id"] is None
-    assert mock_start_pipeline.call_args.kwargs[
-        "audio_settings"
-    ].silence_seconds == vad.VadSensitivity.to_seconds(vad.VadSensitivity.DEFAULT)
+    audio_settings = mock_start_pipeline.call_args.kwargs["audio_settings"]
+    assert audio_settings.silence_seconds == vad.VadSensitivity.to_seconds(
+        vad.VadSensitivity.DEFAULT
+    )
+    assert audio_settings.vad_sensitivity is None
 
 
 @pytest.mark.parametrize(

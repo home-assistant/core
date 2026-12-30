@@ -9,6 +9,7 @@ from .const import (
     AudioFormats,
     AudioSampleRates,
     SpeechResultState,
+    VadSensitivity,
 )
 
 
@@ -22,6 +23,13 @@ class SpeechMetadata:
     bit_rate: AudioBitRates
     sample_rate: AudioSampleRates
     channel: AudioChannels
+
+    vad_sensitivity: VadSensitivity | None = None
+    """How quickly the engine should detect the end of speech.
+
+    Only set for an engine that detects the end of speech itself. None if the user
+    made no choice.
+    """
 
 
 @dataclass

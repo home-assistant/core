@@ -235,10 +235,13 @@ class _AgentPipelineProcessor:
         if TYPE_CHECKING:
             assert self.intent_agent is not None
 
+        metadata_dict = asdict(metadata)
+        metadata_dict.pop("vad_sensitivity")
+
         self.host.process_event(
             PipelineEvent(
                 PipelineEventType.STT_START,
-                {"engine": self.intent_agent.id, "metadata": asdict(metadata)},
+                {"engine": self.intent_agent.id, "metadata": metadata_dict},
             )
         )
         self.host.start_debug_recording(f"01_agent_input-{self.intent_agent.id}")

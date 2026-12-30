@@ -900,6 +900,91 @@ async def test_pipeline_from_audio_stream_vad_only_when_used(
     )
 
 
+@pytest.mark.parametrize(
+    ("audio_settings", "requires_external_vad", "expected_vad_sensitivity"),
+    [
+        pytest.param(
+            assist_pipeline.AudioSettings(vad_sensitivity=stt.VadSensitivity.RELAXED),
+            False,
+            "relaxed",
+            id="engine ends the command",
+        ),
+        pytest.param(
+            assist_pipeline.AudioSettings(), False, None, id="user made no choice"
+        ),
+        pytest.param(
+            assist_pipeline.AudioSettings(vad_sensitivity=stt.VadSensitivity.RELAXED),
+            True,
+            None,
+            id="pipeline ends the command",
+        ),
+        pytest.param(
+            assist_pipeline.AudioSettings(
+                is_vad_enabled=False, vad_sensitivity=stt.VadSensitivity.RELAXED
+            ),
+            False,
+            None,
+            id="VAD off",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_components")
+async def test_pipeline_from_audio_stream_vad_sensitivity(
+    hass: HomeAssistant,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    audio_settings: assist_pipeline.AudioSettings,
+    requires_external_vad: bool,
+    expected_vad_sensitivity: str | None,
+) -> None:
+    """Test only an engine that ends the command itself gets the VAD sensitivity."""
+    events: list[assist_pipeline.PipelineEvent] = []
+
+    async def audio_data():
+        yield make_10ms_chunk(b"part1")
+
+    with (
+        patch.object(
+            mock_stt_provider_entity,
+            "async_get_audio_processing",
+            return_value=stt.SpeechAudioProcessing(
+                requires_external_vad=requires_external_vad,
+                prefers_auto_gain_enabled=False,
+                prefers_noise_reduction_enabled=False,
+            ),
+        ),
+        patch.object(
+            mock_stt_provider_entity,
+            "async_process_audio_stream",
+            return_value=stt.SpeechResult("test", stt.SpeechResultState.SUCCESS),
+        ) as mock_process_audio_stream,
+    ):
+        await assist_pipeline.async_pipeline_from_audio_stream(
+            hass,
+            context=Context(),
+            event_callback=events.append,
+            stt_metadata=stt.SpeechMetadata(
+                language="",
+                format=stt.AudioFormats.WAV,
+                codec=stt.AudioCodecs.PCM,
+                bit_rate=stt.AudioBitRates.BITRATE_16,
+                sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                channel=stt.AudioChannels.CHANNEL_MONO,
+            ),
+            stt_stream=audio_data(),
+            audio_settings=audio_settings,
+        )
+
+    metadata = mock_process_audio_stream.call_args.kwargs["metadata"]
+    assert metadata.vad_sensitivity == expected_vad_sensitivity
+
+    stt_start = next(
+        event
+        for event in events
+        if event.type == assist_pipeline.PipelineEventType.STT_START
+    )
+    assert "vad_sensitivity" not in stt_start.data["metadata"]
+
+
 @pytest.mark.usefixtures("init_components")
 async def test_pipeline_from_audio_stream_stt_timeout(
     hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity

@@ -185,6 +185,7 @@ class _DefaultPipelineProcessor:
 
         # Remove language since it doesn't apply to wake words yet
         metadata_dict.pop("language", None)
+        metadata_dict.pop("vad_sensitivity")
 
         self.host.process_event(
             PipelineEvent(
@@ -367,13 +368,19 @@ class _DefaultPipelineProcessor:
         audio_processing = self.stt_provider.async_get_audio_processing(metadata)
         is_vad_enabled = self.host.audio_settings.is_vad_enabled
         provider_vad = is_vad_enabled and not audio_processing.requires_external_vad
+        metadata.vad_sensitivity = (
+            self.host.audio_settings.vad_sensitivity if provider_vad else None
+        )
+
+        metadata_dict = asdict(metadata)
+        metadata_dict.pop("vad_sensitivity")
 
         self.host.process_event(
             PipelineEvent(
                 PipelineEventType.STT_START,
                 {
                     "engine": engine,
-                    "metadata": asdict(metadata),
+                    "metadata": metadata_dict,
                     "audio_processing": asdict(audio_processing),
                 },
             )
