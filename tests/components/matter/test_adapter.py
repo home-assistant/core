@@ -3212,6 +3212,99 @@ async def test_split_merged_node_without_attributes(
     assert other_device.id != merged_device.id
 
 
+async def test_split_off_node_without_attributes_gets_its_entities(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    merged_config_entry: MockConfigEntry,
+) -> None:
+    """Test the entities of a node move with it before it is initialized."""
+    uninitialized_node = create_node_with_id("mock_onoff_light", 2)
+    uninitialized_node.endpoints.clear()
+    matter_client.get_nodes.return_value = [
+        uninitialized_node,
+        create_node_with_id("mock_onoff_light", 30),
+    ]
+    entry_id = merged_config_entry.entry_id
+    merged_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={node_identifier(2), node_identifier(30)},
+    )
+    entity = entity_registry.async_get_or_create(
+        "light",
+        DOMAIN,
+        f"{FABRIC_ID}-{2:016X}-MatterNodeDevice-1-MatterLight-6-0",
+        config_entry=merged_config_entry,
+        device_id=merged_device.id,
+    )
+
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    split_device = device_registry.async_get_device_by_identifier(
+        node_identifier(2), entry_id
+    )
+    assert split_device is not None
+    assert split_device.id != merged_device.id
+    entity_entry = entity_registry.async_get(entity.entity_id)
+    assert entity_entry is not None
+    assert entity_entry.device_id == split_device.id
+
+
+async def test_split_merged_endpoint_missing_from_unavailable_bridge(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    merged_config_entry: MockConfigEntry,
+) -> None:
+    """Test an endpoint missing from an offline bridge is only removed once online."""
+    bridge = create_node_from_fixture("mock_bridge_rooms")
+    bridge.node_data.available = False
+    bridge._remove_endpoint(2)
+    # The bridge has the highest node ID, but the node known to exist keeps the device
+    matter_client.get_nodes.return_value = [
+        create_node_with_id("mock_onoff_light", 30),
+        bridge,
+    ]
+    entry_id = merged_config_entry.entry_id
+    bridged_identifier = (DOMAIN, f"deviceid_{FABRIC_ID}-0000000000000046-2")
+    merged_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={bridged_identifier, node_identifier(30)},
+    )
+    entity = entity_registry.async_get_or_create(
+        "light",
+        DOMAIN,
+        f"{FABRIC_ID}-0000000000000046-2-2-MatterLight-6-0",
+        config_entry=merged_config_entry,
+        device_id=merged_device.id,
+    )
+
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    node_device = device_registry.async_get(merged_device.id)
+    assert node_device is not None
+    assert node_device.identifiers == {node_identifier(30)}
+    bridged_device = device_registry.async_get_device_by_identifier(
+        bridged_identifier, entry_id
+    )
+    assert bridged_device is not None
+    entity_entry = entity_registry.async_get(entity.entity_id)
+    assert entity_entry is not None
+    assert entity_entry.device_id == bridged_device.id
+
+    bridge.node_data.available = True
+    fire_node_updated_event(matter_client, bridge)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(bridged_device.id) is None
+    assert entity_registry.async_get(entity.entity_id) is None
+    assert device_registry.async_get(merged_device.id) is not None
+
+
 async def test_split_merged_bad_node_not_crash_integration(
     hass: HomeAssistant,
     matter_client: MagicMock,

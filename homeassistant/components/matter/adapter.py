@@ -371,6 +371,7 @@ class MatterAdapter:
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         suggested_areas: dict[str, str | None] = {}
         unknown_node_prefixes: list[str] = []
+        unavailable_node_prefixes: list[str] = []
         for node in nodes:
             node_areas: dict[str, str | None] = {}
             try:
@@ -383,13 +384,24 @@ class MatterAdapter:
                 # A single bad node must not fail the setup of the others
                 LOGGER.exception("Error reading the devices of node %s", node.node_id)
                 node_areas = {}
-            if node_areas:
-                suggested_areas.update(node_areas)
-            else:
+            node_prefix = f"{get_operational_instance_id(server_info, node)}-"
+            if not node_areas:
                 # The server reports a node without attributes until it's initialized
-                unknown_node_prefixes.append(
-                    f"{get_operational_instance_id(server_info, node)}-"
-                )
+                unknown_node_prefixes.append(node_prefix)
+                continue
+            suggested_areas.update(node_areas)
+            if not node.available:
+                # Its endpoints can be outdated, so the missing ones are not gone yet
+                unavailable_node_prefixes.append(node_prefix)
+
+        existing_prefixes = (*unknown_node_prefixes, *unavailable_node_prefixes)
+
+        def owner_sort_key(device_id: str) -> tuple[bool, int, int]:
+            """Return the owner sort key, with possibly gone endpoints last."""
+            possibly_gone = device_id not in suggested_areas and device_id.startswith(
+                tuple(unavailable_node_prefixes)
+            )
+            return (possibly_gone, *_get_device_owner_sort_key(device_id))
 
         for device, device_ids in merged_devices:
             existing_device_ids = sorted(
@@ -397,9 +409,9 @@ class MatterAdapter:
                     device_id
                     for device_id in device_ids
                     if device_id in suggested_areas
-                    or device_id.startswith(tuple(unknown_node_prefixes))
+                    or device_id.startswith(existing_prefixes)
                 ),
-                key=_get_device_owner_sort_key,
+                key=owner_sort_key,
             )
             if not existing_device_ids:
                 continue
@@ -429,14 +441,23 @@ class MatterAdapter:
                     for device_id in device_ids - {owner_id}
                 },
             )
+            entity_entries = er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            )
             for device_id in split_device_ids:
-                device_registry.async_get_or_create(
+                split_device = device_registry.async_get_or_create(
                     config_entry_id=self.config_entry.entry_id,
                     identifiers={(DOMAIN, f"{ID_TYPE_DEVICE_ID}_{device_id}")},
                     name=device.name,
                     disabled_by=device.disabled_by,
                     suggested_area=suggested_areas.get(device_id),
                 )
+                # A node that isn't initialized yet has no entities to rediscover
+                for entity_entry in entity_entries:
+                    if entity_entry.unique_id.startswith(f"{device_id}-"):
+                        entity_registry.async_update_entity(
+                            entity_entry.entity_id, device_id=split_device.id
+                        )
 
     def _setup_node(self, node: MatterNode) -> None:
         """Set up an node."""
