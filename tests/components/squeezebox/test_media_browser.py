@@ -1,11 +1,12 @@
 """Test the media browser interface."""
 
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.typing import WebSocketGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -761,3 +762,55 @@ async def test_synthetic_thumbnail_item_ids(
             if thumbnail := child.get("thumbnail"):
                 assert not thumbnail.startswith("http://lms.internal")
                 assert thumbnail.startswith("/api/media_player_proxy/")
+
+
+@pytest.mark.parametrize(
+    ("child_index", "image_url"),
+    [
+        pytest.param(
+            0,
+            "http://lms.internal:9000/music/b35bb9e9/cover.jpg",
+            id="track_artwork",
+        ),
+        pytest.param(
+            1,
+            "http://lms.internal:9000/html/images/favorites.png",
+            id="synthetic_id",
+        ),
+    ],
+)
+async def test_browse_image_proxy(
+    hass_client_no_auth: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    child_index: int,
+    image_url: str,
+) -> None:
+    """Test the thumbnail of a browsed item is served through the image proxy."""
+    with patch(
+        "homeassistant.components.squeezebox.browse_media.is_internal_request",
+        return_value=False,
+    ):
+        ws_client = await hass_ws_client()
+        await ws_client.send_json_auto_id(
+            {
+                "type": "media_player/browse_media",
+                "entity_id": "media_player.test_player",
+                "media_content_id": "",
+                "media_content_type": "albums",
+            }
+        )
+        response = await ws_client.receive_json()
+    assert response["success"]
+
+    client = await hass_client_no_auth()
+    with patch(
+        "homeassistant.components.media_player.entity.async_fetch_image",
+        return_value=(b"image", "image/jpeg"),
+    ) as mock_fetch_image:
+        image = await client.get(
+            response["result"]["children"][child_index]["thumbnail"]
+        )
+
+    assert image.status == HTTPStatus.OK
+    assert await image.read() == b"image"
+    mock_fetch_image.assert_awaited_once_with(ANY, ANY, image_url)

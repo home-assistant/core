@@ -6,9 +6,13 @@ import logging
 import probatio
 
 from homeassistant.components import mqtt
-from homeassistant.components.mqtt import valid_publish_topic, valid_subscribe_topic
+from homeassistant.components.mqtt import (
+    MqttService,
+    MqttServiceArgument,
+    valid_publish_topic,
+    valid_subscribe_topic,
+)
 from homeassistant.const import (
-    ATTR_SERVICE_DATA,
     EVENT_CALL_SERVICE,
     EVENT_HOMEASSISTANT_CLOSE,
     EVENT_HOMEASSISTANT_FINAL_WRITE,
@@ -82,8 +86,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if (
             event.event_type == EVENT_CALL_SERVICE
             and event.data.get("domain") == mqtt.DOMAIN
-            and event.data.get("service") == mqtt.SERVICE_PUBLISH
-            and event.data[ATTR_SERVICE_DATA].get("topic") == pub_topic
+            and event.data.get("service") == MqttService.PUBLISH
+            and event.data["service_data"].get(MqttServiceArgument.TOPIC) == pub_topic
         ):
             return
 

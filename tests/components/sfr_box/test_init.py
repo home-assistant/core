@@ -52,13 +52,16 @@ async def test_setup_entry_exception(
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize("side_effect", [SFRBoxError, TimeoutError])
 async def test_setup_entry_auth_exception(
-    hass: HomeAssistant, config_entry_with_auth: ConfigEntry
+    hass: HomeAssistant,
+    config_entry_with_auth: ConfigEntry,
+    side_effect: type[Exception],
 ) -> None:
     """Test ConfigEntryNotReady when API raises an exception during authentication."""
     with patch(
         "homeassistant.components.sfr_box.coordinator.SFRBox.authenticate",
-        side_effect=SFRBoxError,
+        side_effect=side_effect,
     ):
         await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
         await hass.async_block_till_done()

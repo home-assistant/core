@@ -15,7 +15,13 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import AUTHORITIES, CONF_LOCATIONS, DOMAIN, INTEGRATION_TITLE
+from .const import (
+    AUTHORITIES,
+    CONF_LOCATIONS,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+    INTEGRATION_TITLE,
+)
 
 SCHEMA = probatio.Schema(
     {
@@ -34,7 +40,7 @@ SCHEMA = probatio.Schema(
 class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a London Air config flow."""
 
-    VERSION = 1
+    VERSION = CONFIG_ENTRY_VERSION
 
     async def _async_test_connection(self) -> None:
         """Verify the API is reachable, raising on failure."""
@@ -73,7 +79,11 @@ class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
         elif not user_input[CONF_LOCATIONS]:
             errors[CONF_LOCATIONS] = "required"
         else:
-            return self.async_create_entry(title=INTEGRATION_TITLE, data=user_input)
+            return self.async_create_entry(
+                title=INTEGRATION_TITLE,
+                data={},
+                options={CONF_LOCATIONS: user_input[CONF_LOCATIONS]},
+            )
 
         return self.async_show_form(
             step_id="user",
@@ -102,19 +112,19 @@ class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 self._remove_dropped_location_devices(
                     entry.entry_id,
-                    entry.data[CONF_LOCATIONS],
+                    entry.options[CONF_LOCATIONS],
                     user_input[CONF_LOCATIONS],
                 )
                 return self.async_update_reload_and_abort(
                     entry,
-                    data_updates={CONF_LOCATIONS: user_input[CONF_LOCATIONS]},
+                    options={CONF_LOCATIONS: user_input[CONF_LOCATIONS]},
                 )
 
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
                 SCHEMA,
-                {CONF_LOCATIONS: entry.data[CONF_LOCATIONS]},
+                {CONF_LOCATIONS: entry.options[CONF_LOCATIONS]},
             ),
             errors=errors,
         )
@@ -129,5 +139,6 @@ class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         return self.async_create_entry(
             title=INTEGRATION_TITLE,
-            data={CONF_LOCATIONS: list(import_config[CONF_LOCATIONS])},
+            data={},
+            options={CONF_LOCATIONS: list(import_config[CONF_LOCATIONS])},
         )

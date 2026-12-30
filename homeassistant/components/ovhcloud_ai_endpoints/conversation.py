@@ -35,6 +35,7 @@ class OVHcloudAIEndpointsConversationEntity(
     """OVHcloud AI Endpoints conversation agent."""
 
     _attr_name = None
+    _attr_supports_streaming = True
 
     def __init__(
         self,
