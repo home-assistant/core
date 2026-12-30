@@ -1,6 +1,7 @@
 """Test the Assist Satellite platform."""
 
 import asyncio
+from collections.abc import AsyncGenerator, Callable
 import io
 from typing import Any
 from unittest.mock import Mock, call, patch
@@ -220,6 +221,133 @@ async def test_incoming_greeting_invalid_audio(
             await task
         resolve.assert_awaited_once()
         send.assert_not_awaited()
+        accept.assert_awaited_once()
+
+
+async def _failed_greeting_stream() -> AsyncGenerator[bytes]:
+    yield b""
+    raise RuntimeError("TTS provider error")
+
+
+async def _stalled_greeting_stream() -> AsyncGenerator[bytes]:
+    yield b""
+    await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize(
+    "stream_result",
+    [
+        pytest.param(_failed_greeting_stream, id="provider-error"),
+        pytest.param(_stalled_greeting_stream, id="loading-timeout"),
+    ],
+)
+async def test_incoming_greeting_stream_failure(
+    hass: HomeAssistant,
+    satellite: VoipAssistSatellite,
+    stream_result: Callable[[], AsyncGenerator[bytes]],
+) -> None:
+    """A failed or stalled TTS provider must not prevent listening."""
+    await async_update_pipeline(
+        hass,
+        async_get_pipeline(hass),
+        greeting="Hello there!",
+        tts_engine="tts.test",
+        tts_language="en",
+    )
+    stream = MockResultStream(hass, "wav", b"")
+
+    async def run_pipeline(**kwargs: Any) -> None:
+        assert not satellite._tts_done.is_set()
+        satellite._tts_done.set()
+
+    with (
+        patch(
+            "homeassistant.components.voip.assist_satellite._PIPELINE_TIMEOUT_SEC",
+            0.1,
+        ),
+        patch.object(stream, "async_stream_result", side_effect=stream_result),
+        patch.object(
+            satellite,
+            "_resolve_announcement_media_id",
+            return_value=Mock(tts_token=stream.token),
+        ),
+        patch.object(satellite, "_async_send_audio") as send,
+        patch.object(
+            satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
+        ) as accept,
+    ):
+        satellite._tones = Tones(0)
+        satellite.connection_made(Mock())
+        satellite.on_chunk(b"\x00\x00")
+        task = satellite._run_pipeline_task
+        assert task is not None
+        async with asyncio.timeout(1):
+            await task
+
+        send.assert_not_awaited()
+        accept.assert_awaited_once()
+
+
+async def test_incoming_greeting_playback_exceeds_synthesis_timeout(
+    hass: HomeAssistant, satellite: VoipAssistSatellite
+) -> None:
+    """Wait for playback to finish even after the synthesis deadline."""
+    await async_update_pipeline(
+        hass,
+        async_get_pipeline(hass),
+        greeting="Hello there!",
+        tts_engine="tts.test",
+        tts_language="en",
+    )
+    audio = b"\x01\x00" * 11200
+    with io.BytesIO() as wav_io:
+        with wave.open(wav_io, "wb") as wav_file:
+            wav_file.setframerate(16000)
+            wav_file.setsampwidth(2)
+            wav_file.setnchannels(1)
+            wav_file.writeframes(audio)
+        stream = MockResultStream(hass, "wav", wav_io.getvalue())
+
+    playback_done = asyncio.Event()
+
+    async def send_audio(audio_bytes: bytes) -> None:
+        assert audio_bytes == audio
+        await asyncio.sleep(0.7)
+        playback_done.set()
+
+    async def run_pipeline(**kwargs: Any) -> None:
+        assert playback_done.is_set()
+        assert not satellite._tts_done.is_set()
+        satellite._tts_done.set()
+
+    with (
+        patch(
+            "homeassistant.components.voip.assist_satellite._PIPELINE_TIMEOUT_SEC",
+            0.5,
+        ),
+        patch(
+            "homeassistant.components.voip.assist_satellite._HANGUP_SEC",
+            10.0,
+        ),
+        patch.object(
+            satellite,
+            "_resolve_announcement_media_id",
+            return_value=Mock(tts_token=stream.token),
+        ),
+        patch.object(satellite, "_async_send_audio", side_effect=send_audio) as send,
+        patch.object(
+            satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
+        ) as accept,
+    ):
+        satellite._tones = Tones(0)
+        satellite.connection_made(Mock())
+        satellite.on_chunk(b"\x00\x00")
+        task = satellite._run_pipeline_task
+        assert task is not None
+        async with asyncio.timeout(3):
+            await task
+
+        send.assert_awaited_once_with(audio)
         accept.assert_awaited_once()
 
 

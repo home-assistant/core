@@ -515,17 +515,23 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
             return
 
         try:
-            async with asyncio.timeout(_PIPELINE_TIMEOUT_SEC):
+            synthesis_deadline = (
+                asyncio.get_running_loop().time() + _PIPELINE_TIMEOUT_SEC
+            )
+            async with asyncio.timeout_at(synthesis_deadline):
                 announcement = await self._resolve_announcement_media_id(
                     pipeline.greeting, None
                 )
-                if announcement.tts_token is not None and (
-                    stream := tts.async_get_stream(self.hass, announcement.tts_token)
-                ):
-                    await self._send_tts(
-                        stream, wait_for_tone=False, complete_turn=False
-                    )
-        except EOFError, HomeAssistantError, TimeoutError, ValueError, wave.Error:
+            if announcement.tts_token is not None and (
+                stream := tts.async_get_stream(self.hass, announcement.tts_token)
+            ):
+                await self._send_tts(
+                    stream,
+                    wait_for_tone=False,
+                    complete_turn=False,
+                    load_deadline=synthesis_deadline,
+                )
+        except Exception:
             _LOGGER.warning("Unable to play the incoming-call greeting", exc_info=True)
 
         # Discard audio received while speaking, before starting STT.
@@ -612,13 +618,17 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         tts_stream: tts.ResultStream,
         wait_for_tone: bool = True,
         complete_turn: bool = True,
+        load_deadline: float | None = None,
     ) -> None:
         """Send TTS audio to caller via RTP."""
         try:
             if self.transport is None:
                 return  # not connected
 
-            data = b"".join([chunk async for chunk in tts_stream.async_stream_result()])
+            async with asyncio.timeout_at(load_deadline):
+                data = b"".join(
+                    [chunk async for chunk in tts_stream.async_stream_result()]
+                )
 
             if tts_stream.extension != "wav":
                 raise ValueError(
