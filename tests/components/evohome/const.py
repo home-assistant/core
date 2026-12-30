@@ -21,7 +21,7 @@ TEST_INSTALLS: Final = (
 )
 #   "botched",  # as default: but with activeFaults, ghost & unsupported zones
 
-TEST_INSTALLS_WITH_DHW: Final = ("default", "sys_006")
+TEST_INSTALLS_WITH_DHW: Final = ("default", "botched", "sys_006")
 
 # valid tokens, as stored in the config entry by the integration
 CACHED_TOKENS: Final[dict[str, str]] = {

@@ -89,6 +89,16 @@
     'state': 'off',
   })
 # ---
+# name: test_set_operation_mode[botched]
+  list([
+    dict({
+      'until': HAFakeDatetime(2024, 7, 10, 8, 30, tzinfo=zoneinfo.ZoneInfo(key='America/Santiago')),
+    }),
+    dict({
+      'until': HAFakeDatetime(2024, 7, 10, 8, 30, tzinfo=zoneinfo.ZoneInfo(key='America/Santiago')),
+    }),
+  ])
+# ---
 # name: test_set_operation_mode[default]
   list([
     dict({
