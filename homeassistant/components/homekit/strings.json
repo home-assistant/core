@@ -26,6 +26,9 @@
     }
   },
   "options": {
+    "error": {
+      "include_no_domains": "Select at least one domain to include. An empty include list would expose all supported entities to HomeKit."
+    },
     "step": {
       "accessory": {
         "data": {

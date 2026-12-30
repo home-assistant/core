@@ -103,4 +103,6 @@ class TeslaFleetButtonEntity(TeslaFleetVehicleEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Press the button."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.entity_description.func(self))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.entity_description.func(self)
+        )

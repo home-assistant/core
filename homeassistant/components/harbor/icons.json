@@ -8,6 +8,14 @@
         }
       }
     },
+    "event": {
+      "recognized_sound": {
+        "default": "mdi:account-voice"
+      },
+      "sound": {
+        "default": "mdi:volume-high"
+      }
+    },
     "select": {
       "night_mode_preference": {
         "default": "mdi:weather-night"

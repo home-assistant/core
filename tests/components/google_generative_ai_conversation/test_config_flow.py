@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 from google import genai
+from google.genai import types
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -143,7 +144,7 @@ async def test_form(hass: HomeAssistant) -> None:
         patch(
             "homeassistant.components.google_generative_ai_conversation.config_flow.genai.Client",
             return_value=client,
-        ),
+        ) as mock_client,
         patch.object(client.aio.models, "list", new_callable=AsyncMock),
         patch.object(client.aio, "aclose", wraps=client.aio.aclose) as mock_aclose,
         patch(
@@ -159,6 +160,9 @@ async def test_form(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
+    mock_client.assert_called_once_with(
+        api_key="bla", http_options=types.HttpOptions(api_version="v1beta")
+    )
     mock_aclose.assert_awaited_once()
 
     assert result2["type"] is FlowResultType.CREATE_ENTRY

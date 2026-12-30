@@ -51,11 +51,21 @@ class SuggestedGroupAddress(TypedDict):
     name: str
 
 
+class SuggestedRegistryOptions(TypedDict, total=False):
+    """One-time registry options suggested for a new entity of one platform."""
+
+    # only for platforms taking a device class as registry option
+    device_class: str
+
+
 class PlatformSuggestion(TypedDict):
     """Suggested entity configuration for one platform."""
 
     # `knx` options of EntityData
     knx: dict[str, Any]
+    # `registry` options to create the entity with - only what the source tells;
+    # the area is the same for all platforms, see `EntitySuggestion`
+    registry: SuggestedRegistryOptions
     # group addresses used in `knx` - for duplicate detection and display
     matched_group_addresses: list[SuggestedGroupAddress]
     # informative: references of the source that could not be assigned to a

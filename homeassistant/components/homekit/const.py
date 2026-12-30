@@ -28,6 +28,8 @@ AUDIO_CODEC_COPY = "copy"
 
 # #### Attributes ####
 ATTR_DISPLAY_NAME = "display_name"
+ATTR_ENTITY_ID = "entity_id"
+ATTR_SERVICE = "service"
 ATTR_VALUE = "value"
 ATTR_INTEGRATION = "platform"
 ATTR_HW_VERSION = "hw_version"
