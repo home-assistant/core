@@ -167,7 +167,13 @@ class TessieNumberEntity(TessieEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
-        value = int(value)
+        # Preserve whole mph limits when converting back from the displayed unit.
+        value = (
+            round(value)
+            if self.device_class == NumberDeviceClass.SPEED
+            and self.unit_of_measurement != self.native_unit_of_measurement
+            else int(value)
+        )
         await self.run(self.entity_description.func(self.api, value))
         self.set((self.key, value))
 

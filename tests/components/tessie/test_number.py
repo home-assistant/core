@@ -12,7 +12,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import Platform, TargetKey, UnitOfSpeed
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -63,29 +63,12 @@ async def test_numbers(
             NumberService.SET_VALUE,
             {
                 TargetKey.ENTITY_ID: [entity_id],
-                NumberServiceArgument.VALUE: 80.7,
+                NumberServiceArgument.VALUE: 85.7,
             },
             blocking=True,
         )
-        mock_set_charge_limit.assert_awaited_once_with(percent=80)
-    assert hass.states.get(entity_id).state == "80"
-
-    entity_id = "number.test_speed_limit"
-    with patch(
-        "tesla_fleet_api.tessie.Vehicle.set_speed_limit",
-        return_value=TEST_RESPONSE,
-    ) as mock_set_speed_limit:
-        await hass.services.async_call(
-            NUMBER_DOMAIN,
-            NumberService.SET_VALUE,
-            {
-                TargetKey.ENTITY_ID: [entity_id],
-                NumberServiceArgument.VALUE: 60,
-            },
-            blocking=True,
-        )
-        mock_set_speed_limit.assert_awaited_once_with(mph=60)
-    assert hass.states.get(entity_id).state == "60"
+        mock_set_charge_limit.assert_awaited_once_with(percent=85)
+    assert hass.states.get(entity_id).state == "85"
 
     entity_id = "number.energy_site_backup_reserve"
     with patch(
@@ -124,6 +107,53 @@ async def test_numbers(
         call.assert_awaited_once_with(88)
 
 
+async def test_speed_limit_round_trip(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Setting the displayed metric limit preserves the whole mph value."""
+    await setup_platform(hass, [Platform.NUMBER])
+    entity_id = "number.test_speed_limit"
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.set_speed_limit",
+        return_value=TEST_RESPONSE,
+    ) as mock_set_speed_limit:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: [entity_id],
+                NumberServiceArgument.VALUE: 110,
+            },
+            blocking=True,
+        )
+        mock_set_speed_limit.assert_awaited_once_with(mph=110)
+    assert hass.states.get(entity_id).state == "110"
+
+    entity_registry.async_update_entity_options(
+        entity_id,
+        NUMBER_DOMAIN,
+        {"unit_of_measurement": UnitOfSpeed.KILOMETERS_PER_HOUR},
+    )
+    await hass.async_block_till_done()
+    assert float(hass.states.get(entity_id).state) == 177
+
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.set_speed_limit",
+        return_value=TEST_RESPONSE,
+    ) as mock_set_speed_limit:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: [entity_id],
+                NumberServiceArgument.VALUE: 177,
+            },
+            blocking=True,
+        )
+        mock_set_speed_limit.assert_awaited_once_with(mph=110)
+    assert float(hass.states.get(entity_id).state) == 177
+
+
 @pytest.mark.parametrize(
     ("failure", "translation_key"),
     [
@@ -148,8 +178,8 @@ async def test_numbers(
         pytest.param(
             "number.test_charge_limit",
             "set_charge_limit",
-            80,
-            {"percent": 80},
+            85,
+            {"percent": 85},
             id="charge_limit",
         ),
         pytest.param(
