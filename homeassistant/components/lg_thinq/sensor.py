@@ -862,6 +862,9 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
 
     async def _async_update_and_schedule(self) -> None:
         """Update the state of the sensor."""
+        if self._stop_update is not None:
+            self._stop_update()
+            self._stop_update = None
         local_now = dt_util.now()
         next_update = local_now + self.entity_description.update_interval
         if (

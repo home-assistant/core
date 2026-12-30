@@ -1,5 +1,6 @@
 """Tests for the LG Thinq sensor platform."""
 
+import asyncio
 from datetime import UTC, datetime, time, timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -214,3 +215,53 @@ async def test_energy_manual_update_does_not_stack_timers(
     await hass.async_block_till_done()
 
     mock_thinq_api.async_get_device_energy_usage.assert_called_once()
+
+
+@pytest.mark.parametrize("device_fixture", ["air_conditioner"])
+@pytest.mark.usefixtures("devices")
+@pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
+async def test_energy_scheduled_update_cancelled_during_manual_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_thinq_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the scheduled energy update does not run while a manual update is pending."""
+    await hass.config.async_set_time_zone("UTC")
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = "sensor.test_air_conditioner_energy_today"
+    energy_usage = mock_thinq_api.async_get_device_energy_usage
+    release = asyncio.Event()
+    original_side_effect = energy_usage.side_effect
+    original_return_value = energy_usage.return_value
+
+    async def _slow_energy_usage(*args, **kwargs):
+        await release.wait()
+        return original_return_value
+
+    energy_usage.reset_mock()
+    energy_usage.side_effect = _slow_energy_usage
+    manual_update = hass.async_create_task(
+        hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert energy_usage.call_count == 1
+
+    freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)
+    assert energy_usage.call_count == 1
+
+    release.set()
+    energy_usage.side_effect = original_side_effect
+    await manual_update
+    await hass.async_block_till_done()
+    assert energy_usage.call_count == 1
