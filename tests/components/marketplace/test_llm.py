@@ -816,6 +816,13 @@ async def test_remove_custom_repository_from_the_catalog(
         ),
         pytest.param(INSTALL_REPOSITORY_TOOL, {}, id="install_without_id"),
         pytest.param(UNINSTALL_REPOSITORY_TOOL, {}, id="uninstall_without_id"),
+        pytest.param(ADD_CUSTOM_REPOSITORY_TOOL, {}, id="add_without_repository"),
+        pytest.param(
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": "a/b", "category": "app"},
+            id="add_category",
+        ),
+        pytest.param(REMOVE_CUSTOM_REPOSITORY_TOOL, {}, id="remove_without_id"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")

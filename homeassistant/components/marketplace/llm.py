@@ -595,7 +595,7 @@ class AddCustomRepositoryTool(Tool):
     ) -> ToolResult:
         """Add the repository and return what the Marketplace knows of it."""
         marketplace = async_get_marketplace(hass)
-        args = tool_input.tool_args
+        args = self.parameters(tool_input.tool_args)
         _require_accepted_warning(marketplace, llm_context)
         if not marketplace.github_connected:
             raise HomeAssistantError(
@@ -688,7 +688,8 @@ class RemoveCustomRepositoryTool(Tool):
     ) -> ToolResult:
         """Remove the repository from the list."""
         marketplace = async_get_marketplace(hass)
-        repository = _get_repository(marketplace, tool_input.tool_args["repository_id"])
+        args = self.parameters(tool_input.tool_args)
+        repository = _get_repository(marketplace, args["repository_id"])
         placeholders = {"repository": repository.data.full_name}
         if marketplace.repositories.is_default(repository.data.id):
             raise HomeAssistantError(
