@@ -36,7 +36,7 @@ from .const import (
 )
 from .helpers import create_modbus_params
 
-_CONNECT_ERRORS = (ModbusError, ModbusDeviceInUseError, OSError, ValueError)
+_CONNECT_ERRORS = (ModbusError, OSError, ValueError)
 
 UNIT_ID_SCHEMA = NumberSelector(
     NumberSelectorConfig(min=1, max=247, step=1, mode=NumberSelectorMode.BOX)
@@ -135,8 +135,8 @@ class AerosmartConfigFlow(ConfigFlow, domain=DOMAIN):
                     }
                 )
 
-                if not await self._async_can_connect(user_input):
-                    errors["base"] = "cannot_connect"
+                if error := await self._async_probe(user_input):
+                    errors["base"] = error
                 else:
                     # Another flow can create a matching entry while this one
                     # awaits the connection probe above.
@@ -170,8 +170,8 @@ class AerosmartConfigFlow(ConfigFlow, domain=DOMAIN):
             or not float(data[field]).is_integer()
         }
 
-    async def _async_can_connect(self, data: dict[str, Any]) -> bool:
-        """Probe both units and always release the temporary connection."""
+    async def _async_probe(self, data: dict[str, Any]) -> str | None:
+        """Probe both units, returning the error to show when they do not answer."""
         try:
             params = create_modbus_params(data)
             async with (
@@ -185,9 +185,11 @@ class AerosmartConfigFlow(ConfigFlow, domain=DOMAIN):
                 AerosmartDevice.configure_units(unit_ventilation, unit_heat_pump)
                 await unit_ventilation.read_holding_registers(1174, 2)
                 await unit_heat_pump.read_holding_registers(1044, 2)
+        except ModbusDeviceInUseError:
+            return "device_in_use"
         except _CONNECT_ERRORS:
-            return False
-        return True
+            return "cannot_connect"
+        return None
 
     @staticmethod
     def _normalize_input(connection_type: str, data: dict[str, Any]) -> dict[str, Any]:

@@ -137,7 +137,7 @@ def _semantic_tags(endpoint: MatterEndpoint) -> list[clusters.Globals.Structs.se
     )
 
 
-def _standard_tags(endpoint: MatterEndpoint) -> list[clusters.Globals.Structs.semtag]:
+def standard_tags(endpoint: MatterEndpoint) -> list[clusters.Globals.Structs.semtag]:
     """Return the semantic tags of the endpoint from standard namespaces.
 
     A tag with a manufacturer code belongs to a namespace of that manufacturer,
@@ -150,7 +150,7 @@ def _position_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
     """Return the name from Common Position spatial tags."""
     tags = frozenset(
         tag.tag
-        for tag in _standard_tags(endpoint)
+        for tag in standard_tags(endpoint)
         if tag.namespaceID == NAMESPACE_COMMON_POSITION and tag.tag <= POSITION_MIDDLE
     )
     if (key := POSITION_KEYS.get(tags)) is None:
@@ -161,7 +161,7 @@ def _position_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
 def _row_column_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
     """Return the name from Common Position Row and Column tags."""
     found: dict[str, str] = {}
-    for tag in _standard_tags(endpoint):
+    for tag in standard_tags(endpoint):
         if tag.namespaceID != NAMESPACE_COMMON_POSITION or tag.tag not in (
             POSITION_ROW,
             POSITION_COLUMN,
@@ -186,7 +186,7 @@ def _number_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
     """Return the name from a single Common Number tag."""
     numbers = [
         tag.tag
-        for tag in _standard_tags(endpoint)
+        for tag in standard_tags(endpoint)
         if tag.namespaceID == NAMESPACE_COMMON_NUMBER
     ]
     if len(numbers) != 1 or not 0 <= numbers[0] <= MAX_COMMON_NUMBER:

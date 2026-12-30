@@ -23,7 +23,7 @@ from homeassistant.components.growatt_server.const import (
     LOGIN_INVALID_AUTH_CODE,
     RATE_LIMIT_RETRY_AFTER,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     CONF_NAME,
     CONF_PASSWORD,
@@ -1135,6 +1135,165 @@ async def test_device_scan_error_is_silent(
         )
         is not None
     )
+
+
+async def test_device_scan_between_polls(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the device scan works while the plant endpoint is still rate limited."""
+    await setup_integration(hass, mock_config_entry)
+
+    freezer.tick(DEVICE_SCAN_INTERVAL - timedelta(minutes=4))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_growatt_v1_api.plant_energy_overview.side_effect = (
+        growattServer.GrowattV1ApiError(
+            message="Error during getting plant energy overview",
+            error_code=GrowattV1ApiErrorCode.RATE_LIMITED,
+            error_msg="error_frequently_access",
+        )
+    )
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [
+            {"device_sn": "MIN123456", "type": 7},
+            {"device_sn": "NEW456789", "type": 7},
+        ]
+    }
+
+    # The scan is due 4 minutes after the last poll, the next poll a minute later
+    freezer.tick(timedelta(minutes=4, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        hass.states.get("sensor.test_plant_total_energy_today").state
+        != STATE_UNAVAILABLE
+    )
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, "NEW456789"), mock_config_entry.entry_id
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        growattServer.GrowattV1ApiError(
+            message="Error during getting device list",
+            error_code=GrowattV1ApiErrorCode.RATE_LIMITED,
+            error_msg="error_frequently_access",
+        ),
+        requests.exceptions.ConnectionError("Connection refused"),
+    ],
+)
+async def test_device_scan_retries_after_error(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test a failed scan leaves the sensors alone and the next one finds the device."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_growatt_v1_api.device_list.side_effect = error
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        hass.states.get("sensor.test_plant_total_energy_today").state
+        != STATE_UNAVAILABLE
+    )
+    assert "MIN123456" in mock_config_entry.runtime_data.devices
+
+    mock_growatt_v1_api.device_list.side_effect = None
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [
+            {"device_sn": "MIN123456", "type": 7},
+            {"device_sn": "NEW456789", "type": 7},
+        ]
+    }
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, "NEW456789"), mock_config_entry.entry_id
+    )
+
+
+async def test_device_scan_rate_limited(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the device scan honors the rate limit retry delay."""
+    await setup_integration(hass, mock_config_entry)
+
+    def rate_limited(plant_id: str) -> None:
+        # The delay starts when the response arrives, so the next scan is within it
+        freezer.tick(timedelta(seconds=1))
+        raise growattServer.GrowattRateLimitError(error_code="507")
+
+    mock_growatt_v1_api.device_list.reset_mock()
+    mock_growatt_v1_api.device_list.side_effect = rate_limited
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_v1_api.device_list.assert_called_once()
+    assert (
+        hass.states.get("sensor.test_plant_total_energy_today").state
+        != STATE_UNAVAILABLE
+    )
+
+    mock_growatt_v1_api.device_list.reset_mock()
+    freezer.tick(DEVICE_SCAN_INTERVAL - timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_v1_api.device_list.assert_not_called()
+
+    mock_growatt_v1_api.device_list.side_effect = None
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [
+            {"device_sn": "MIN123456", "type": 7},
+            {"device_sn": "NEW456789", "type": 7},
+        ]
+    }
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, "NEW456789"), mock_config_entry.entry_id
+    )
+
+
+async def test_device_scan_auth_failure_starts_reauth(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a token rejected during the device scan starts a reauth flow."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_growatt_v1_api.device_list.side_effect = growattServer.GrowattV1ApiError(
+        message="Error during getting device list",
+        error_code=GrowattV1ApiErrorCode.NO_PRIVILEGE,
+        error_msg="error_permission_denied",
+    )
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
 
 
 @pytest.mark.usefixtures("init_integration")

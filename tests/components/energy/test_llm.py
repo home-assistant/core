@@ -2,13 +2,14 @@
 
 import json
 from typing import Any
+from unittest.mock import patch
 import uuid
 
 import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
 
-from homeassistant.components.energy import DOMAIN, data
+from homeassistant.components.energy import DOMAIN, data, llm as energy_llm, resources
 from homeassistant.components.energy.data import async_get_manager
 from homeassistant.components.energy.llm import async_get_tools
 from homeassistant.components.recorder import Recorder
@@ -36,7 +37,7 @@ SOLAR_SOURCE = {
 BATTERY_SOURCE = {
     "stat_energy_from": "sensor.battery_out",
     "stat_energy_to": "sensor.battery_in",
-    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
 }
 HEAT_SOURCE = {
     "stat_energy_from": "sensor.heat_meter",
@@ -46,7 +47,7 @@ HEAT_SOURCE = {
 }
 FIXED_COST = {
     "id": "standing_charge",
-    "type": "grid",
+    "resource": "electricity",
     "name": "Standing charge",
     "number_amount": 0.5,
     "entity_amount": None,
@@ -60,10 +61,7 @@ EMPTY_PREFERENCES = {
     "water_sources": [],
     "heat_sources": [],
     "home_sources": [],
-    "device_consumption": [],
-    "device_consumption_water": [],
-    "device_consumption_gas": [],
-    "device_consumption_heat": [],
+    "devices": [],
     "fixed_costs": [],
 }
 
@@ -141,7 +139,7 @@ async def test_update_parameters_list_all_properties(api: llm.APIInstance) -> No
 
 
 def _fields(schema: Any) -> set[str]:
-    """Return the field names of a schema, without the type and removed fields."""
+    """Return the field names of a schema, without the tags and removed fields."""
     if isinstance(schema, probatio.All):
         schema = schema.validators[0]
     if isinstance(schema, probatio.Schema):
@@ -149,12 +147,12 @@ def _fields(schema: Any) -> set[str]:
     return {
         str(key)
         for key in schema
-        if str(key) != "type" and not isinstance(key, probatio.Remove)
+        if str(key) not in ("resource", "type") and not isinstance(key, probatio.Remove)
     }
 
 
 @pytest.mark.parametrize(
-    ("key", "schema", "power_config_schema"),
+    ("key", "schema", "rate_config_schema"),
     [
         ("grid_sources", data.GRID_SOURCE_SCHEMA, data.POWER_CONFIG_SCHEMA),
         ("solar_sources", data.SOLAR_SOURCE_SCHEMA, None),
@@ -167,14 +165,14 @@ def _fields(schema: Any) -> set[str]:
         ("water_sources", data.WATER_SOURCE_SCHEMA, None),
         ("heat_sources", data.HEAT_SOURCE_SCHEMA, None),
         ("home_sources", data.HOME_SOURCE_SCHEMA, None),
-        ("fixed_costs", data.FIXED_COST_SCHEMA, None),
+        ("fixed_costs", resources.FIXED_COST_SCHEMA, None),
     ],
 )
 async def test_update_parameters_declare_all_fields(
     api: llm.APIInstance,
     key: str,
     schema: probatio.All | probatio.Schema,
-    power_config_schema: probatio.All | None,
+    rate_config_schema: probatio.All | None,
 ) -> None:
     """Test the update parameters declare every field of the energy schemas.
 
@@ -183,8 +181,8 @@ async def test_update_parameters_declare_all_fields(
     tool = next(tool for tool in api.tools if tool.name == UPDATE_TOOL)
     item = tool.parameters.schema[key][0]
     assert _fields(item) == _fields(schema)
-    if power_config_schema is not None:
-        assert _fields(item["power_config"]) == _fields(power_config_schema)
+    if rate_config_schema is not None:
+        assert _fields(item["rate_config"]) == _fields(rate_config_schema)
 
 
 async def test_get_preferences_not_configured(api: llm.APIInstance) -> None:
@@ -199,11 +197,13 @@ async def test_get_preferences(hass: HomeAssistant, api: llm.APIInstance) -> Non
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [
-                {"type": "solar", **SOLAR_SOURCE},
-                {"type": "grid", **GRID_SOURCE},
+            "sources": [
+                {"resource": "electricity", "type": "production", **SOLAR_SOURCE},
+                {"resource": "electricity", "type": "meter", **GRID_SOURCE},
             ],
-            "device_consumption": [{"stat_consumption": "sensor.fridge"}],
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.fridge"}
+            ],
             "fixed_costs": [FIXED_COST],
         }
     )
@@ -215,7 +215,9 @@ async def test_get_preferences(hass: HomeAssistant, api: llm.APIInstance) -> Non
             **EMPTY_PREFERENCES,
             "grid_sources": [GRID_SOURCE],
             "solar_sources": [SOLAR_SOURCE],
-            "device_consumption": [{"stat_consumption": "sensor.fridge"}],
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.fridge"}
+            ],
             "fixed_costs": [FIXED_COST],
         }
     )
@@ -226,9 +228,9 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [
-                {"type": "grid", **GRID_SOURCE},
-                {"type": "battery", **BATTERY_SOURCE},
+            "sources": [
+                {"resource": "electricity", "type": "meter", **GRID_SOURCE},
+                {"resource": "electricity", "type": "storage", **BATTERY_SOURCE},
             ]
         }
     )
@@ -238,7 +240,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
             UPDATE_TOOL,
             {
                 "solar_sources": [{"stat_energy_from": "sensor.solar"}],
-                "device_consumption_water": [{"stat_consumption": "sensor.shower"}],
+                "devices": [{"resource": "water", "stat_consumption": "sensor.shower"}],
             },
         )
     )
@@ -248,16 +250,18 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
         **EMPTY_PREFERENCES,
         "grid_sources": [GRID_SOURCE],
         "solar_sources": [{"stat_energy_from": "sensor.solar"}],
-        # A power_config generates the stat_rate
+        # A rate_config generates the stat_rate
         "battery_sources": [
             {**BATTERY_SOURCE, "stat_rate": "sensor.battery_power_inverted"}
         ],
-        "device_consumption_water": [{"stat_consumption": "sensor.shower"}],
+        "devices": [{"resource": "water", "stat_consumption": "sensor.shower"}],
     }
-    assert [source["type"] for source in manager.data["energy_sources"]] == [
-        "grid",
-        "solar",
-        "battery",
+    assert [
+        (source["resource"], source["type"]) for source in manager.data["sources"]
+    ] == [
+        ("electricity", "meter"),
+        ("electricity", "production"),
+        ("electricity", "storage"),
     ]
     # The sensors do not exist, so validation reports issues for each item
     validation = result.data["validation"]
@@ -266,7 +270,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
         "grid_sources": 1,
         "solar_sources": 1,
         "battery_sources": 1,
-        "device_consumption_water": 1,
+        "devices": 1,
     }
     assert validation["solar_sources"][0] == [
         {
@@ -280,7 +284,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
             "translation_placeholders": None,
         },
     ]
-    assert validation["device_consumption_water"] == [
+    assert validation["devices"] == [
         [
             {
                 "type": "statistics_not_defined",
@@ -302,7 +306,7 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
     """Test that an update keeps the IDs of the fixed costs and adds missing ones."""
     tax_rebate = {
         "id": "tax_rebate",
-        "type": "grid",
+        "resource": "electricity",
         "name": "Tax rebate",
         "number_amount": -10.0,
         "entity_amount": None,
@@ -311,31 +315,31 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [{"type": "grid", **GRID_SOURCE}],
+            "sources": [{"resource": "electricity", "type": "meter", **GRID_SOURCE}],
             "fixed_costs": [FIXED_COST, tax_rebate],
         }
     )
-    energy_sources = manager.data["energy_sources"]
+    energy_sources = manager.data["sources"]
     tool_input = llm.ToolInput(
         UPDATE_TOOL,
         {
             "fixed_costs": [
                 {**FIXED_COST, "number_amount": 0.6},
                 {
-                    "type": "grid",
+                    "resource": "electricity",
                     "name": "Standing charge",
                     "number_amount": 10,
                     "period": "month",
                 },
                 {
                     "id": None,
-                    "type": "grid",
+                    "resource": "electricity",
                     "name": "Tax rebate",
                     "number_amount": -120,
                     "period": "year",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
                     "name": "Network fee",
                     "entity_amount": "sensor.network_fee",
                     "period": "month",
@@ -354,7 +358,7 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
         {**FIXED_COST, "number_amount": 0.6},
         {
             "id": new_ids[0],
-            "type": "grid",
+            "resource": "electricity",
             "name": "Standing charge",
             "number_amount": 10.0,
             "entity_amount": None,
@@ -363,14 +367,14 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
         {**tax_rebate, "number_amount": -120.0, "period": "year"},
         {
             "id": new_ids[1],
-            "type": "gas",
+            "resource": "gas",
             "name": "Network fee",
             "number_amount": None,
             "entity_amount": "sensor.network_fee",
             "period": "month",
         },
     ]
-    assert manager.data["energy_sources"] == energy_sources
+    assert manager.data["sources"] == energy_sources
     assert result.data["preferences"]["fixed_costs"] == fixed_costs
     assert result.data["validation"]["fixed_costs"] == [
         [],
@@ -431,11 +435,11 @@ async def test_update_preferences_round_trip(
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [
-                {"type": "grid", **GRID_SOURCE},
-                {"type": "solar", **SOLAR_SOURCE},
-                {"type": "battery", **BATTERY_SOURCE},
-                {"type": "heat", **HEAT_SOURCE},
+            "sources": [
+                {"resource": "electricity", "type": "meter", **GRID_SOURCE},
+                {"resource": "electricity", "type": "production", **SOLAR_SOURCE},
+                {"resource": "electricity", "type": "storage", **BATTERY_SOURCE},
+                {"resource": "heat", "type": "meter", **HEAT_SOURCE},
             ],
             "fixed_costs": [FIXED_COST],
         }
@@ -470,7 +474,7 @@ async def test_update_preferences_round_trip(
             "value must be one of ['day', 'month', 'year'] at '[0].period'",
         ),
         (
-            {"fixed_costs": [FIXED_COST, {**FIXED_COST, "type": "gas"}]},
+            {"fixed_costs": [FIXED_COST, {**FIXED_COST, "resource": "gas"}]},
             "Cannot specify standing_charge more than once",
         ),
     ],
@@ -482,7 +486,7 @@ async def test_update_preferences_invalid(
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [{"type": "grid", **GRID_SOURCE}],
+            "sources": [{"resource": "electricity", "type": "meter", **GRID_SOURCE}],
             "fixed_costs": [FIXED_COST],
         }
     )
@@ -498,9 +502,17 @@ async def test_update_preferences_invalid(
     "tool_args",
     [
         {"wind_sources": [{"stat_energy_from": "sensor.wind"}]},
-        {"device_consumption": [{"name": "Fridge"}]},
-        {"device_consumption_gas": "sensor.gas"},
-        {"solar_sources": [{"stat_energy_from": "sensor.solar", "type": "grid"}]},
+        {"devices": [{"resource": "electricity", "name": "Fridge"}]},
+        {"devices": "sensor.gas"},
+        {
+            "solar_sources": [
+                {
+                    "stat_energy_from": "sensor.solar",
+                    "resource": "electricity",
+                    "type": "meter",
+                }
+            ]
+        },
         {"fixed_costs": [{**FIXED_COST, "amount": 0.5}]},
     ],
 )
@@ -510,3 +522,32 @@ async def test_update_preferences_invalid_args(
     """Test that invalid arguments are rejected."""
     with pytest.raises(probatio.Invalid):
         await api.async_call_tool(llm.ToolInput(UPDATE_TOOL, tool_args))
+
+
+async def test_get_preferences_custom_resource(
+    hass: HomeAssistant, api: llm.APIInstance
+) -> None:
+    """Test a resource of the registry gets a list of its own."""
+    pellets = {
+        "stat_energy_from": "sensor.pellets",
+        "stat_cost": None,
+        "entity_energy_price": None,
+        "number_energy_price": None,
+    }
+    manager = await async_get_manager(hass)
+    await manager.async_update(
+        {"sources": [{"resource": "pellets", "type": "meter", **pellets}]}
+    )
+
+    pellets_resource = resources.EnergyResource(
+        key="pellets",
+        usage_unit_classes=resources.ENERGY_RESOURCES["water"].usage_unit_classes,
+    )
+    with patch.dict(resources.ENERGY_RESOURCES, {"pellets": pellets_resource}):
+        result = await api.async_call_tool(llm.ToolInput(GET_TOOL, {}))
+        # The update tool rebuilds the sources from these lists
+        assert energy_llm._source_keys()["pellets", "meter"] == "pellets_sources"
+
+    assert result == llm.ToolResult(
+        data={**EMPTY_PREFERENCES, "pellets_sources": [pellets]}
+    )

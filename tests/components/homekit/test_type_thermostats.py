@@ -1,11 +1,16 @@
 """Test different accessory types: Thermostats."""
 
+from typing import Any
 from unittest.mock import patch
 
 from pyhap.characteristic import Characteristic
+from pyhap.connection import HAPConnectionHandle
 from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 import pytest
-from pytest_homeassistant.common import async_mock_service
+from pytest_homeassistant.common import (
+    async_mock_service,
+    setup_test_component_platform,
+)
 
 from homeassistant.components.climate import (
     DEFAULT_MAX_TEMP,
@@ -21,6 +26,7 @@ from homeassistant.components.climate import (
     SWING_BOTH,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateEntity,
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
@@ -73,6 +79,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 
 async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -> None:
@@ -333,7 +341,7 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
     char_target_temp_iid = acc.char_target_temp.to_HAP()[HAP_REPR_IID]
     char_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -353,7 +361,7 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "TargetTemperature to 19.0°C"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -368,7 +376,7 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
     await hass.async_block_till_done()
     assert not call_set_hvac_mode
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -388,7 +396,7 @@ async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "TargetHeatingCoolingState to 1"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -516,7 +524,7 @@ async def test_thermostat_auto(
     char_heating_thresh_temp_iid = acc.char_heating_thresh_temp.to_HAP()[HAP_REPR_IID]
     char_cooling_thresh_temp_iid = acc.char_cooling_thresh_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -616,7 +624,7 @@ async def test_thermostat_mode_and_temp_change(
     char_cooling_thresh_temp_iid = acc.char_cooling_thresh_temp.to_HAP()[HAP_REPR_IID]
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -715,7 +723,7 @@ async def test_thermostat_humidity(
 
     char_target_humidity_iid = acc.char_target_humidity.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -844,7 +852,7 @@ async def test_thermostat_power_state(
 
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -865,7 +873,7 @@ async def test_thermostat_power_state(
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "TargetHeatingCoolingState to 1"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -939,7 +947,7 @@ async def test_thermostat_fahrenheit(
     char_heating_thresh_temp_iid = acc.char_heating_thresh_temp.to_HAP()[HAP_REPR_IID]
     char_target_temp_iid = acc.char_target_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -960,7 +968,7 @@ async def test_thermostat_fahrenheit(
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "CoolingThresholdTemperature to 23°C"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -981,7 +989,7 @@ async def test_thermostat_fahrenheit(
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "HeatingThresholdTemperature to 22°C"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1040,8 +1048,7 @@ async def test_thermostat_get_temperature_range(hass: HomeAssistant, hk_driver) 
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state
-    # 60F is 15.56C, rounded inward to the 0.1 step so the slider cannot
-    # go below the entity's own minimum
+    # 60F is 15.56C, rounded to the 0.1 step the Home app uses
     assert acc.get_temperature_range(state) == (15.6, 21.1)
 
     # A range too narrow to hold a step keeps the exact limits instead
@@ -1232,7 +1239,7 @@ async def test_thermostat_hvac_modes_with_auto_heat_cool(
 
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1301,7 +1308,7 @@ async def test_thermostat_hvac_modes_with_auto_no_heat_cool(
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
     await hass.async_block_till_done()
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1363,7 +1370,7 @@ async def test_thermostat_hvac_modes_with_auto_only(
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
     await hass.async_block_till_done()
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1389,28 +1396,28 @@ async def test_thermostat_hvac_modes_with_auto_only(
             HVACMode.OFF,
             1,
             HVACMode.AUTO,
-            [(1, "mock_addr"), (3, None)],
+            [(3, None), (3, "mock_addr")],
             id="heat-from-off",
         ),
         pytest.param(
             HVACMode.AUTO,
             1,
             HVACMode.AUTO,
-            [(1, "mock_addr"), (3, None)],
+            [(3, None)],
             id="heat-from-auto",
         ),
         pytest.param(
             HVACMode.OFF,
             2,
             HVACMode.AUTO,
-            [(2, "mock_addr"), (3, None)],
+            [(3, None), (3, "mock_addr")],
             id="cool-from-off",
         ),
         pytest.param(
             HVACMode.AUTO,
             2,
             HVACMode.AUTO,
-            [(2, "mock_addr"), (3, None)],
+            [(3, None)],
             id="cool-from-auto",
         ),
         pytest.param(
@@ -1444,7 +1451,7 @@ async def test_thermostat_target_mode_correction_notifies_clients(
     await hass.async_block_till_done()
 
     with patch.object(hk_driver, "publish") as publish:
-        hk_driver.set_characteristics(
+        await hk_driver.async_set_characteristics(
             {
                 HAP_REPR_CHARS: [
                     {
@@ -1464,7 +1471,12 @@ async def test_thermostat_target_mode_correction_notifies_clients(
         ClimateServiceArgument.HVAC_MODE: expected_mode,
     }
     assert [
-        (notification.args[0][HAP_REPR_VALUE], notification.args[1])
+        (
+            notification.args[0][HAP_REPR_VALUE],
+            notification.args[1].client_addr
+            if isinstance(notification.args[1], HAPConnectionHandle)
+            else notification.args[1],
+        )
         for notification in publish.call_args_list
     ] == expected_notifications
 
@@ -1512,7 +1524,7 @@ async def test_thermostat_hvac_modes_with_heat_only(
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
     await hass.async_block_till_done()
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1543,7 +1555,7 @@ async def test_thermostat_hvac_modes_with_heat_only(
     )
     await hass.async_block_till_done()
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1600,7 +1612,7 @@ async def test_thermostat_hvac_modes_with_cool_only(
 
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1668,7 +1680,7 @@ async def test_thermostat_hvac_modes_with_heat_cool_only(
     char_target_temp_iid = acc.char_target_temp.to_HAP()[HAP_REPR_IID]
     char_target_heat_cool_iid = acc.char_target_heat_cool.to_HAP()[HAP_REPR_IID]
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, "set_hvac_mode")
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1690,7 +1702,7 @@ async def test_thermostat_hvac_modes_with_heat_cool_only(
     assert call_set_hvac_mode
     assert call_set_hvac_mode[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_hvac_mode[0].data[ClimateServiceArgument.HVAC_MODE] == HVACMode.COOL
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1853,7 +1865,7 @@ async def test_thermostat_without_target_temp_only_range(
 
     char_target_temp_iid = acc.char_target_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1900,7 +1912,7 @@ async def test_thermostat_without_target_temp_only_range(
 
     char_target_temp_iid = acc.char_target_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2234,6 +2246,36 @@ async def test_water_heater_get_temperature_range(
     # go below the entity's own minimum
     assert acc.get_temperature_range(state) == (15.6, 21.1)
 
+    # A 50.5C maximum is shown as 123F, which is 50.56C. The water heater
+    # service does not limit the setpoint, so 50.6C would be past the maximum
+    hass.states.async_set(
+        entity_id,
+        HVACMode.OFF,
+        {
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 86,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 123,
+        },
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert acc.get_temperature_range(state) == (30, 50.5)
+
+    # A range that holds a single step keeps that step
+    acc._unit = UnitOfTemperature.CELSIUS
+    hass.states.async_set(
+        entity_id,
+        HVACMode.OFF,
+        {
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 20.04,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 20.16,
+        },
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert acc.get_temperature_range(state) == (20.1, 20.1)
+
 
 async def test_water_heater_restore(
     hass: HomeAssistant, entity_registry: er.EntityRegistry, hk_driver
@@ -2464,7 +2506,7 @@ async def test_thermostat_with_temp_clamps(hass: HomeAssistant, hk_driver) -> No
     assert acc.char_cooling_thresh_temp.value == 100.0
     assert acc.char_current_heat_cool.value == 1
     assert acc.char_target_heat_cool.value == 3
-    assert acc.char_current_temp.value == 1000
+    assert acc.char_current_temp.value == 100
     assert acc.char_display_units.value == 0
 
 
@@ -2563,7 +2605,7 @@ async def test_thermostat_with_fan_modes_with_auto(
     )
     char_swing_iid = acc.char_swing.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2581,7 +2623,7 @@ async def test_thermostat_with_fan_modes_with_auto(
     assert call_set_swing_mode[-1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_swing_mode[-1].data[ClimateServiceArgument.SWING_MODE] == SWING_OFF
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2604,7 +2646,7 @@ async def test_thermostat_with_fan_modes_with_auto(
     )
     char_rotation_speed_iid = acc.char_speed.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2622,7 +2664,7 @@ async def test_thermostat_with_fan_modes_with_auto(
     assert call_set_fan_mode[-1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_fan_mode[-1].data[ClimateServiceArgument.FAN_MODE] == FAN_HIGH
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2641,7 +2683,7 @@ async def test_thermostat_with_fan_modes_with_auto(
     assert call_set_fan_mode[-1].data[ClimateServiceArgument.FAN_MODE] == FAN_LOW
 
     char_fan_active_iid = acc.char_fan_active.to_HAP()[HAP_REPR_IID]
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2655,11 +2697,12 @@ async def test_thermostat_with_fan_modes_with_auto(
     )
 
     await hass.async_block_till_done()
-    assert acc.char_fan_active.value == 1
+    assert len(call_set_fan_mode) == 2
+    assert acc.char_fan_active.value == 0
 
     char_target_fan_state_iid = acc.char_target_fan_state.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2677,7 +2720,7 @@ async def test_thermostat_with_fan_modes_with_auto(
     assert call_set_fan_mode[-1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_fan_mode[-1].data[ClimateServiceArgument.FAN_MODE] == FAN_AUTO
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2780,7 +2823,7 @@ async def test_thermostat_with_fan_modes_with_off(
         hass, CLIMATE_DOMAIN, ClimateService.SET_FAN_MODE
     )
     char_fan_active_iid = acc.char_fan_active.to_HAP()[HAP_REPR_IID]
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2798,7 +2841,7 @@ async def test_thermostat_with_fan_modes_with_off(
     assert call_set_fan_mode[-1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_fan_mode[-1].data[ClimateServiceArgument.FAN_MODE] == FAN_ON
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -3157,7 +3200,7 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     assert heat_cool_char.value == HC_HEAT_COOL_OFF
     assert acc.available is False
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -3172,11 +3215,10 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     await hass.async_block_till_done()
     await hass.async_block_till_done()
 
-    assert heat_cool_char.value == HC_HEAT_COOL_HEAT
+    # HAP-python refuses writes to an unavailable accessory
+    assert heat_cool_char.value == HC_HEAT_COOL_OFF
     assert acc.available is False
-    assert call_set_hvac_mode
-    assert call_set_hvac_mode[0].data[TargetKey.ENTITY_ID] == entity_id
-    assert call_set_hvac_mode[0].data[ClimateServiceArgument.HVAC_MODE] == HVACMode.HEAT
+    assert not call_set_hvac_mode
 
     hass.states.async_set(
         entity_id,
@@ -3185,10 +3227,10 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     )
     await hass.async_block_till_done()
 
-    assert heat_cool_char.value == HC_HEAT_COOL_HEAT
+    assert heat_cool_char.value == HC_HEAT_COOL_OFF
     assert acc.available is True
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -3206,8 +3248,8 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     assert heat_cool_char.value == HC_HEAT_COOL_HEAT
     assert acc.available is True
     assert call_set_hvac_mode
-    assert call_set_hvac_mode[1].data[TargetKey.ENTITY_ID] == entity_id
-    assert call_set_hvac_mode[1].data[ClimateServiceArgument.HVAC_MODE] == HVACMode.HEAT
+    assert call_set_hvac_mode[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_hvac_mode[0].data[ClimateServiceArgument.HVAC_MODE] == HVACMode.HEAT
 
 
 async def test_thermostat_reversed_min_max(hass: HomeAssistant, hk_driver) -> None:
@@ -3297,7 +3339,7 @@ async def test_thermostat_with_capitalized_fan_modes(
     )
     char_rotation_speed_iid = acc.char_speed.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -3314,7 +3356,7 @@ async def test_thermostat_with_capitalized_fan_modes(
     assert call_set_fan_mode[-1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_fan_mode[-1].data[ClimateServiceArgument.FAN_MODE] == "High"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -3497,3 +3539,232 @@ async def test_temperature_unit_missing(
         )
         await hass.async_block_till_done()
         mock_reload.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("unit", "limits", "homekit_temp", "expected"),
+    [
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT,
+            {
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 66,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+            },
+            25.6,
+            78,
+            id="max",
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT,
+            {
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 65,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+            },
+            18.3,
+            65,
+            id="min",
+        ),
+        pytest.param(
+            UnitOfTemperature.CELSIUS,
+            {
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 10,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 30,
+                # The step is in the device's own unit, so it can be 1F here
+                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 1,
+            },
+            20.6,
+            20.6,
+            id="celsius_step_not_applied",
+        ),
+    ],
+)
+async def test_thermostat_set_temperature_within_limits(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    unit: UnitOfTemperature,
+    limits: dict[str, float],
+    homekit_temp: float,
+    expected: float,
+) -> None:
+    """Test a HomeKit setpoint is one the entity accepts."""
+    entity_id = "climate.test"
+    hass.states.async_set(
+        entity_id,
+        HVACMode.COOL,
+        {
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: unit,
+            EntityStateAttribute.SUPPORTED_FEATURES: (
+                ClimateEntityFeature.TARGET_TEMPERATURE
+            ),
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+            **limits,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = Thermostat(hass, hk_driver, "Climate", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_set_temperature = async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
+
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: acc.char_target_temp.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: homekit_temp,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+
+    assert len(call_set_temperature) == 1
+    assert call_set_temperature[0].data[
+        ClimateServiceArgument.TEMPERATURE
+    ] == pytest.approx(expected)
+
+
+class MockThermostat(ClimateEntity):
+    """Thermostat that records the setpoints it gets in its own unit."""
+
+    _attr_name = "Test"
+    _attr_hvac_mode = HVACMode.COOL
+    _attr_hvac_modes = [HVACMode.COOL, HVACMode.OFF]
+    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+
+    def __init__(self, unit: str, limits: tuple[float, float], step: float) -> None:
+        """Initialize the thermostat."""
+        self._attr_native_temperature_unit = unit
+        self._attr_min_temp, self._attr_max_temp = limits
+        self._attr_target_temperature_step = step
+        self.setpoints: list[float] = []
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Record the setpoint."""
+        self.setpoints.append(kwargs[ClimateServiceArgument.TEMPERATURE])
+
+
+@pytest.mark.parametrize(
+    ("native_unit", "limits", "step", "homekit_temp", "expected"),
+    [
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (66, 78), 1, 25.6, 78, id="fahrenheit_max"
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (66, 92), 1, 25.6, 78, id="fahrenheit"
+        ),
+        # Steps from an odd minimum are not multiples of the step
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (45, 95), 2, 25, 77, id="fahrenheit_offset"
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (66, 92), 0.1, 25.6, 78.08, id="fine_step"
+        ),
+        pytest.param(UnitOfTemperature.CELSIUS, (16, 30), 1, 23, 23, id="celsius"),
+        # 20.3C is 68.54F, close to the 68.5F step
+        pytest.param(
+            UnitOfTemperature.CELSIUS,
+            (19.3, 30.3),
+            0.5,
+            20.3,
+            20.3,
+            id="celsius_offset",
+        ),
+        # 21.6C is 70.88F, close to the 70.8F step
+        pytest.param(
+            UnitOfTemperature.CELSIUS, (15, 30), 0.6, 21.6, 21.6, id="celsius_uneven"
+        ),
+    ],
+)
+async def test_thermostat_set_temperature_native_unit(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    native_unit: UnitOfTemperature,
+    limits: tuple[float, float],
+    step: float,
+    homekit_temp: float,
+    expected: float,
+) -> None:
+    """Test the setpoint a device gets when Home Assistant uses Fahrenheit."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entity = MockThermostat(native_unit, limits, step)
+    setup_test_component_platform(hass, CLIMATE_DOMAIN, [entity])
+    assert await async_setup_component(
+        hass, CLIMATE_DOMAIN, {CLIMATE_DOMAIN: {"platform": "test"}}
+    )
+    await hass.async_block_till_done()
+    acc = Thermostat(hass, hk_driver, "Climate", entity.entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: acc.char_target_temp.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: homekit_temp,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+
+    assert entity.setpoints == [pytest.approx(expected)]
+
+
+async def test_thermostat_set_temperature_range_within_limits(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test HomeKit range setpoints are ones the entity accepts."""
+    entity_id = "climate.test"
+    hass.states.async_set(
+        entity_id,
+        HVACMode.HEAT_COOL,
+        {
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.SUPPORTED_FEATURES: (
+                ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+            ),
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.HEAT_COOL,
+                HVACMode.OFF,
+            ],
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 65,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = Thermostat(hass, hk_driver, "Climate", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_set_temperature = async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
+
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: value,
+                }
+                for char, value in (
+                    (acc.char_cooling_thresh_temp, 25.6),
+                    (acc.char_heating_thresh_temp, 18.3),
+                )
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+
+    assert len(call_set_temperature) == 1
+    data = call_set_temperature[0].data
+    assert data[ClimateServiceArgument.TARGET_TEMP_HIGH] == 78
+    assert data[ClimateServiceArgument.TARGET_TEMP_LOW] == 65

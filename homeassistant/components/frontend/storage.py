@@ -14,6 +14,8 @@ from homeassistant.helpers import singleton
 from homeassistant.helpers.storage import Store
 from homeassistant.util.hass_dict import HassKey
 
+from .const import DOMAIN
+
 DATA_STORAGE: HassKey[dict[str, asyncio.Future[UserStore]]] = HassKey(
     "frontend_storage"
 )
@@ -98,6 +100,7 @@ class _UserStore(Store[dict[str, Any]]):
             hass,
             STORAGE_VERSION_USER_DATA,
             f"frontend.user_data_{user_id}",
+            owner=DOMAIN,
         )
 
 
@@ -118,6 +121,7 @@ class SystemStore:
             hass,
             STORAGE_VERSION_SYSTEM_DATA,
             "frontend.system_data",
+            owner=DOMAIN,
         )
         self.data: dict[str, Any] = {}
         self.subscriptions: dict[str, list[Callable[[], None]]] = {}

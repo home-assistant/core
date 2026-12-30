@@ -314,6 +314,20 @@ _INVALID_CONDITION_ERROR = (
             [1],
             id="platform_path",
         ),
+        pytest.param(
+            [
+                {
+                    "condition": "and",
+                    "conditions": [
+                        {"condition": "device", "domain": "light", "device_id": "abc"}
+                    ],
+                }
+            ],
+            InvalidDeviceAutomationConfig,
+            "Unknown device 'abc'",
+            [0, "conditions", 0],
+            id="device_automation",
+        ),
     ],
 )
 async def test_validate_conditions_config_error_path(
@@ -356,19 +370,6 @@ async def test_validate_condition_config_error_path(hass: HomeAssistant) -> None
             HomeAssistantError,
             'Invalid condition "non_existing" specified',
             id="condition_list",
-        ),
-        pytest.param(
-            [
-                {
-                    "condition": "and",
-                    "conditions": [
-                        {"condition": "device", "domain": "light", "device_id": "abc"}
-                    ],
-                }
-            ],
-            InvalidDeviceAutomationConfig,
-            "Unknown device 'abc'",
-            id="nested",
         ),
     ],
 )
@@ -3576,6 +3577,9 @@ _MODERN_SUN_CONDITIONS = (
                     - sunrise
                     - sunset
             before_offset:
+              visible:
+                field: before
+                operator: exists
               selector:
                 time: null
         """,
@@ -3595,7 +3599,11 @@ _MODERN_SUN_CONDITIONS = (
             after: *sunrise_sunset_selector
             after_offset: *offset_selector
             before: *sunrise_sunset_selector
-            before_offset: *offset_selector
+            before_offset:
+              <<: *offset_selector
+              visible:
+                field: before
+                operator: exists
         """,
     ],
 )
@@ -3692,7 +3700,10 @@ async def test_async_get_all_descriptions(
                         }
                     },
                 },
-                "before_offset": {"selector": {"time": {}}},
+                "before_offset": {
+                    "selector": {"time": {}},
+                    "visible": {"field": "before", "operator": "exists"},
+                },
             }
         },
         # The modern sun conditions have no entry in the mocked conditions.yaml.
@@ -3843,21 +3854,49 @@ async def test_async_get_all_descriptions_with_yaml_error(
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
 
 
+@pytest.mark.parametrize(
+    ("sun_condition_descriptions", "expected_error"),
+    [
+        pytest.param(
+            """
+            _:
+              fields: not_a_dict
+            """,
+            "expected a mapping at '_.fields'",
+            id="fields_not_a_dict",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  selector:
+                    duration:
+            """,
+            "value must be one of",
+            id="invalid_visible",
+        ),
+    ],
+)
 async def test_async_get_all_descriptions_with_bad_description(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    sun_condition_descriptions: str,
+    expected_error: str,
 ) -> None:
     """Test async_get_all_descriptions."""
-    sun_service_descriptions = """
-        _:
-          fields: not_a_dict
-    """
-
     assert await async_setup_component(hass, SUN_DOMAIN, {})
     await hass.async_block_till_done()
 
     def _load_yaml(fname, secrets=None):
-        with io.StringIO(sun_service_descriptions) as file:
+        with io.StringIO(sun_condition_descriptions) as file:
             return parse_yaml(file)
 
     with (
@@ -3872,8 +3911,7 @@ async def test_async_get_all_descriptions_with_bad_description(
     assert descriptions == {"sun": None, **dict.fromkeys(_MODERN_SUN_CONDITIONS)}
 
     assert (
-        "Unable to parse conditions.yaml for the sun integration: "
-        "expected a mapping at '_.fields'"
+        f"Unable to parse conditions.yaml for the sun integration: {expected_error}"
     ) in caplog.text
 
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()

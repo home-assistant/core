@@ -1058,6 +1058,141 @@ async def test_sensor_calculated_properties_not_convertible_device_class(
     ) in caplog.text
 
 
+async def test_sensor_calculated_properties_device_class_without_unit_table(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test sensor with a device class that has no unit table, like monetary."""
+    config = {
+        SENSOR_DOMAIN: {
+            "platform": DOMAIN,
+            "name": "test_mean",
+            "type": "mean",
+            "entities": ["sensor.test_1", "sensor.test_2"],
+            "unique_id": "very_unique_id_mean_sensor",
+        }
+    }
+
+    entity_ids = config["sensor"]["entities"]
+
+    for entity_id, value in zip(entity_ids, VALUES, strict=False):
+        hass.states.async_set(
+            entity_id,
+            str(value),
+            {
+                "device_class": SensorDeviceClass.MONETARY,
+                "state_class": SensorStateClass.TOTAL,
+                "unit_of_measurement": "EUR",
+            },
+        )
+    await hass.async_block_till_done()
+
+    assert await async_setup_component(hass, "sensor", config)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_mean")
+    assert state.state == str(statistics.mean(VALUES[:2]))
+    assert state.attributes.get("device_class") == "monetary"
+    assert state.attributes.get("state_class") == "total"
+    assert state.attributes.get("unit_of_measurement") == "EUR"
+    assert not issue_registry.async_get_issue(
+        DOMAIN, "sensor.test_mean_uoms_not_matching_device_class"
+    )
+
+    hass.states.async_set(
+        entity_ids[1],
+        str(VALUES[1]),
+        {
+            "device_class": SensorDeviceClass.MONETARY,
+            "state_class": SensorStateClass.TOTAL,
+            "unit_of_measurement": "USD",
+        },
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_mean")
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes.get("unit_of_measurement") is None
+    assert issue_registry.async_get_issue(
+        DOMAIN, "sensor.test_mean_uoms_not_matching_device_class"
+    )
+    assert (
+        "Unable to use state. Only entities with correct unit of measurement is"
+        " supported, entity sensor.test_2, value 20 with"
+        " device class monetary and unit of measurement USD excluded from calculation"
+        " in sensor.test_mean"
+    ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param(
+            {
+                "device_class": SensorDeviceClass.MONETARY,
+                "state_class": SensorStateClass.TOTAL,
+                "unit_of_measurement": "EUR",
+            },
+            id="monetary",
+        ),
+        pytest.param(
+            {
+                "state_class": SensorStateClass.TOTAL,
+                "unit_of_measurement": "custom",
+            },
+            id="no_device_class",
+        ),
+    ],
+)
+async def test_sensor_convertible_device_class_changes_to_not_convertible(
+    hass: HomeAssistant, attributes: dict[str, str]
+) -> None:
+    """Test members changing from a convertible device class to a unit without converter."""
+    config = {
+        SENSOR_DOMAIN: {
+            "platform": DOMAIN,
+            "name": "test_sum",
+            "type": "sum",
+            "ignore_non_numeric": True,
+            "entities": ["sensor.test_1", "sensor.test_2"],
+            "unique_id": "very_unique_id_sum_sensor",
+        }
+    }
+
+    entity_ids = config["sensor"]["entities"]
+
+    for entity_id, value in zip(entity_ids, VALUES, strict=False):
+        hass.states.async_set(
+            entity_id,
+            str(value),
+            {
+                "device_class": SensorDeviceClass.ENERGY,
+                "state_class": SensorStateClass.TOTAL,
+                "unit_of_measurement": "kWh",
+            },
+        )
+    await hass.async_block_till_done()
+
+    assert await async_setup_component(hass, "sensor", config)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_sum")
+    assert state.state == str(float(sum(VALUES[:2])))
+    assert state.attributes.get("unit_of_measurement") == "kWh"
+
+    for entity_id, value in zip(entity_ids, VALUES, strict=False):
+        hass.states.async_set(entity_id, str(value), attributes)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_sum")
+    assert state.state == str(float(sum(VALUES[:2])))
+    assert (
+        state.attributes.get("unit_of_measurement")
+        == (attributes["unit_of_measurement"])
+    )
+
+
 async def test_last_sensor(hass: HomeAssistant) -> None:
     """Test the last sensor."""
     config = {

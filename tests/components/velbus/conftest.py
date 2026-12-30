@@ -15,6 +15,8 @@ from velbusaio.channels import (
     SensorNumber,
     Temperature,
 )
+from velbusaio.channels.edgelit import EdgeLitAmbient, EdgeLitFeedbackSteady
+from velbusaio.channels.led_pwm import LedPwmRgb, LedPwmRgbw
 from velbusaio.config import ConfigParameter
 from velbusaio.module import Module
 from velbusaio.properties import (
@@ -120,6 +122,8 @@ def mock_controller(
     mock_module_subdevices: AsyncMock,
     mock_cover: AsyncMock,
     mock_cover_no_position: AsyncMock,
+    mock_edge_ambient: MagicMock,
+    mock_led_pwm_rgbw: MagicMock,
 ) -> Generator[AsyncMock]:
     """Mock a successful velbus controller."""
     with (
@@ -149,6 +153,8 @@ def mock_controller(
             mock_psu_load,
         ]
         cont.get_all_light.return_value = [mock_dimmer]
+        cont.get_all_led_pwm_light.return_value = [mock_led_pwm_rgbw]
+        cont.get_all_edge_lit.return_value = [mock_edge_ambient]
         cont.get_all_led.return_value = [mock_button]
         cont.get_all_cover.return_value = [mock_cover, mock_cover_no_position]
         cont.get_modules.return_value = {
@@ -206,6 +212,8 @@ def mock_controller(
                 cont.get_all_select,
                 cont.get_all_sensor,
                 cont.get_all_light,
+                cont.get_all_led_pwm_light,
+                cont.get_all_edge_lit,
                 cont.get_all_led,
                 cont.get_all_cover,
             ):
@@ -589,6 +597,95 @@ def mock_dimmer() -> AsyncMock:
     channel.is_on.return_value = False
     channel.get_dimmer_state.return_value = 33
     _mock_force_inhibit_params(channel)
+    return channel
+
+
+@pytest.fixture
+def mock_edge_ambient() -> MagicMock:
+    """Mock an ambient edge-lit property."""
+    item = MagicMock(spec=EdgeLitAmbient)
+    item.get_module_serial.return_value = "a1b2c3d4e5f6"
+    item.get_module_address.return_value = 2
+    item.get_module_type_name.return_value = "VMB7IN"
+    item.get_module_type.return_value = 8
+    item.get_full_name.return_value = "Input"
+    item.get_module_sw_version.return_value = "1.0.0"
+    item.get_property_key.return_value = "EdgeLitAmbient_left"
+    item._edge_lit = "left"
+    item.is_sub_device.return_value = False
+    item.is_on.return_value = True
+    item.get_brightness.return_value = 200
+    item.get_rgb.return_value = (10, 20, 30)
+    item.get_name.return_value = "Ambient edge left"
+    item.apply_rgb = AsyncMock()
+    item.is_connected.return_value = True
+    return item
+
+
+@pytest.fixture
+def mock_edge_feedback() -> MagicMock:
+    """Mock an edge-lit feedback channel."""
+    item = MagicMock(spec=EdgeLitFeedbackSteady)
+    item.get_module_serial.return_value = "999"
+    item.get_module_address.return_value = 10
+    item.get_property_key.return_value = "edge_feedback_steady_1"
+    item.get_channel_number.return_value = 1
+    item.is_sub_device.return_value = False
+    item.is_on.return_value = False
+    item.get_brightness.return_value = 0
+    item.get_rgb.return_value = (0, 0, 0)
+    item.get_name.return_value = "Feedback steady button 1"
+    item.get_module_type_name.return_value = "VMBEL1"
+    item.get_module_type.return_value = 0x34
+    item.get_full_name.return_value = "Panel"
+    item.get_module_sw_version.return_value = "2020.1"
+    item.apply_rgb = AsyncMock()
+    return item
+
+
+def _mock_led_pwm_module() -> MagicMock:
+    """Module stub shared by LED PWM channel fixtures."""
+    module = MagicMock()
+    module.manager_transport_active.return_value = True
+    module.apply_manager_command_effect = AsyncMock()
+    module.get_serial.return_value = "a1b2c3d4e5f6g7"
+    module.get_address.return_value = 88
+    module.get_name.return_value = "Kitchen"
+    module.get_type_name.return_value = "VMB2BLE"
+    module.get_type.return_value = "123"
+    module.get_sw_version.return_value = "2.0.0"
+    return module
+
+
+@pytest.fixture
+def mock_led_pwm_rgbw() -> LedPwmRgbw:
+    """VMB4LEDPWM RGBW channel with live colour helpers."""
+    channel = LedPwmRgbw(
+        _mock_led_pwm_module(),
+        6,
+        "RGBW",
+        AsyncMock(),
+        88,
+        bus_channel=1,
+    )
+    channel._red, channel._green, channel._blue, channel._white = 10, 20, 30, 40
+    channel._is_on = True
+    return channel
+
+
+@pytest.fixture
+def mock_led_pwm_rgb() -> LedPwmRgb:
+    """VMB4LEDPWM RGB channel with live colour helpers."""
+    channel = LedPwmRgb(
+        _mock_led_pwm_module(),
+        6,
+        "RGB",
+        AsyncMock(),
+        88,
+        bus_channel=1,
+    )
+    channel._red, channel._green, channel._blue = 10, 20, 30
+    channel._is_on = True
     return channel
 
 

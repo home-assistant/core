@@ -11,7 +11,12 @@ import attr
 import probatio
 
 from homeassistant.const import CONF_EXCLUDE, CONF_INCLUDE, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, callback, split_entity_id
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistant,
+    callback,
+    split_entity_id,
+)
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -118,7 +123,12 @@ class NotifyAuthModule(MultiFactorAuthModule):
         super().__init__(hass, config)
         self._user_settings: _UsersDict | None = None
         self._user_store = Store[dict[str, dict[str, Any]]](
-            hass, STORAGE_VERSION, STORAGE_KEY, private=True, atomic_writes=True
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            private=True,
+            atomic_writes=True,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         self._include = config.get(CONF_INCLUDE, [])
         self._exclude = config.get(CONF_EXCLUDE, [])

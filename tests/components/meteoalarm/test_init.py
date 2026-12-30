@@ -33,9 +33,11 @@ async def test_setup_retry_when_unreachable(
     mock_meteoalert: MagicMock,
 ) -> None:
     """Test setup is retried when MeteoAlarm can't be reached at startup."""
-    mock_meteoalert.return_value.async_get_alert.side_effect = ServerError("500")
+    mock_meteoalert.return_value.async_get_alerts.side_effect = ServerError("500")
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "update_failed"
+    assert mock_config_entry.reason == "The MeteoAlarm warnings can't be updated"

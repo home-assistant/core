@@ -10,11 +10,13 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .const import DOMAIN, VICARE_NAME
+from .const import DOMAIN, TROUBLESHOOTING_URL, VICARE_NAME, VIESSMANN_DEVELOPER_PORTAL
+from .utils import get_redirect_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +71,18 @@ class ViCareFlowHandler(
             data=data,
         )
 
+    @override
+    async def async_step_auth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Link the troubleshooting section while the user signs in."""
+        result = await super().async_step_auth(user_input)
+        if result["type"] is FlowResultType.EXTERNAL_STEP:
+            result["description_placeholders"] = {
+                "troubleshooting_url": TROUBLESHOOTING_URL
+            }
+        return result
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
@@ -80,7 +94,13 @@ class ViCareFlowHandler(
     ) -> ConfigFlowResult:
         """Dialog that informs the user that reauth is required."""
         if user_input is None:
-            return self.async_show_form(step_id="reauth_confirm")
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                description_placeholders={
+                    "viessmann_developer_portal": VIESSMANN_DEVELOPER_PORTAL,
+                    "redirect_url": get_redirect_url(self.hass),
+                },
+            )
 
         return await self.async_step_user()
 
