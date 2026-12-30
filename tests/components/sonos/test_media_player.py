@@ -1,33 +1,26 @@
 """Tests for the Sonos Media Player platform."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Coroutine, Generator
 import logging
+import threading
 from typing import Any
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, _Call, call, patch
 
 from freezegun import freeze_time
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from soco.data_structures import (
     DidlAudioBroadcast,
     DidlAudioLineIn,
     DidlPlaylistContainer,
     SearchResult,
 )
-from soco.exceptions import SoCoUPnPException
+from soco.exceptions import SoCoException, SoCoUPnPException
 from sonos_websocket.exception import SonosWebsocketError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_PLAYLIST,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
     MediaPlayerEnqueue,
     MediaPlayerEntityCapabilityAttribute,
@@ -35,6 +28,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
     RepeatMode,
 )
 from homeassistant.components.media_source import PlayMedia
@@ -42,6 +36,8 @@ from homeassistant.components.sonos.const import (
     ATTR_QUEUE_POSITION,
     DOMAIN,
     MEDIA_TYPE_DIRECTORY,
+    SCAN_INTERVAL,
+    SONOS_VANISHED,
     SOURCE_LINEIN,
     SOURCE_TV,
 )
@@ -51,7 +47,7 @@ from homeassistant.components.sonos.media_player import (
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import ATTR_ENTITY_PICTURE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -60,6 +56,7 @@ from homeassistant.helpers.device_registry import (
     CONNECTION_UPNP,
     DeviceRegistry,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1468,6 +1465,328 @@ async def test_state_paused_idle(
     assert state.state == expected_state
 
 
+HASS_MEDIA_URI = "http://10.0.0.1:8123/media/local/chime.mp3?authSig=abc"
+QUEUE_URI = "x-rincon-queue:RINCON_test#0"
+RELEASE_CALL = call(
+    [
+        ("InstanceID", 0),
+        ("CurrentURI", QUEUE_URI),
+        ("CurrentURIMetaData", ""),
+    ]
+)
+HASS_TRACK = {"current_track_uri": HASS_MEDIA_URI}
+
+
+@pytest.fixture
+def internal_url(hass: HomeAssistant) -> None:
+    """Make HASS_MEDIA_URI point at this Home Assistant instance."""
+    hass.config.internal_url = "http://10.0.0.1:8123"
+
+
+async def _send_events(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    base_variables: dict[str, Any],
+    events: list[dict[str, Any]],
+) -> None:
+    """Send AVTransport events one at a time and wait for their updates."""
+    for event_vars in events:
+        event = SonosMockEvent(soco, soco.avTransport, base_variables | event_vars)
+        soco.avTransport.subscribe.return_value.callback(event)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.parametrize(
+    ("transport_uri", "track_uri", "states", "expected_calls"),
+    [
+        pytest.param(
+            HASS_MEDIA_URI,
+            HASS_MEDIA_URI,
+            ["STOPPED", "PLAYING", "STOPPED"],
+            [RELEASE_CALL],
+            id="finished",
+        ),
+        pytest.param(
+            HASS_MEDIA_URI, HASS_MEDIA_URI, ["STOPPED"], [], id="not_yet_played"
+        ),
+        pytest.param(
+            HASS_MEDIA_URI,
+            HASS_MEDIA_URI,
+            ["PLAYING", "PAUSED_PLAYBACK"],
+            [],
+            id="paused",
+        ),
+        pytest.param(
+            QUEUE_URI,
+            HASS_MEDIA_URI,
+            ["PLAYING", "STOPPED"],
+            [],
+            id="queue",
+        ),
+        pytest.param(
+            "http://10.0.0.1:8123/local/chime.mp3",
+            "",
+            ["PLAYING", "STOPPED"],
+            [],
+            id="unsigned",
+        ),
+        pytest.param(
+            "http://10.0.0.2/chime.mp3?authSig=abc",
+            "",
+            ["PLAYING", "STOPPED"],
+            [],
+            id="other_host",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("async_autosetup_sonos", "internal_url")
+async def test_release_finished_hass_media(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    no_media_event: SonosMockEvent,
+    transport_uri: str,
+    track_uri: str,
+    states: list[str],
+    expected_calls: list[_Call],
+) -> None:
+    """Test finished signed Home Assistant media is replaced by the queue."""
+    # Speakers only include the transport URI in events when it changes
+    events = [{"transport_state": states[0], "av_transport_uri": transport_uri}] + [
+        {"transport_state": state} for state in states[1:]
+    ]
+    await _send_events(
+        hass,
+        soco,
+        no_media_event.variables | {"current_track_uri": track_uri},
+        events,
+    )
+
+    assert soco.avTransport.SetAVTransportURI.call_args_list == expected_calls
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        pytest.param(
+            [
+                HASS_TRACK
+                | {"transport_state": "STOPPED", "av_transport_uri": HASS_MEDIA_URI},
+                HASS_TRACK | {"transport_state": "PLAYING"},
+                # Switching source while playing only reports the new URI in a
+                # transition
+                {"transport_state": "TRANSITIONING", "av_transport_uri": QUEUE_URI},
+                {"transport_state": "PLAYING"},
+                {"transport_state": "STOPPED"},
+            ],
+            id="switched_during_transition",
+        ),
+        pytest.param(
+            [
+                HASS_TRACK
+                | {"transport_state": "STOPPED", "av_transport_uri": HASS_MEDIA_URI},
+                HASS_TRACK | {"transport_state": "PLAYING"},
+                HASS_TRACK | {"transport_state": "PAUSED_PLAYBACK"},
+                # Loading the same URL again reports it
+                HASS_TRACK
+                | {"transport_state": "STOPPED", "av_transport_uri": HASS_MEDIA_URI},
+                # Later loading updates only include what changed
+                HASS_TRACK | {"transport_state": "STOPPED", "number_of_tracks": "2"},
+                HASS_TRACK | {"transport_state": "PLAYING"},
+            ],
+            id="paused_media_replayed",
+        ),
+        pytest.param(
+            [
+                HASS_TRACK
+                | {"transport_state": "STOPPED", "av_transport_uri": HASS_MEDIA_URI},
+                HASS_TRACK | {"transport_state": "PLAYING"},
+                HASS_TRACK | {"transport_state": "PAUSED_PLAYBACK"},
+                HASS_TRACK
+                | {
+                    "transport_state": "TRANSITIONING",
+                    "av_transport_uri": HASS_MEDIA_URI,
+                },
+                HASS_TRACK | {"transport_state": "STOPPED", "number_of_tracks": "2"},
+                HASS_TRACK | {"transport_state": "PLAYING"},
+            ],
+            id="paused_media_replayed_with_transition",
+        ),
+        pytest.param(
+            [
+                HASS_TRACK
+                | {"transport_state": "PLAYING", "av_transport_uri": HASS_MEDIA_URI},
+                {
+                    "transport_state": "PLAYING",
+                    "av_transport_uri": "x-rincon:RINCON_other",
+                    "current_track_uri": "x-rincon:RINCON_other",
+                },
+                {"transport_state": "STOPPED"},
+            ],
+            id="joined_group",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("async_autosetup_sonos", "internal_url")
+async def test_release_skipped(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    no_media_event: SonosMockEvent,
+    events: list[dict[str, Any]],
+) -> None:
+    """Test signed Home Assistant media is not released while still in use."""
+    await _send_events(hass, soco, no_media_event.variables, events)
+
+    soco.avTransport.SetAVTransportURI.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("transport_uri", "expected_calls"),
+    [
+        pytest.param(HASS_MEDIA_URI, [RELEASE_CALL], id="stale_transport"),
+        pytest.param(QUEUE_URI, [], id="queue"),
+    ],
+)
+@pytest.mark.usefixtures("internal_url")
+async def test_release_stale_hass_media_on_startup(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    current_track_info: dict[str, Any],
+    transport_uri: str,
+    expected_calls: list[_Call],
+) -> None:
+    """Test signed Home Assistant media left from before a restart is released."""
+    soco.get_current_transport_info.return_value = {
+        "current_transport_state": "STOPPED"
+    }
+    soco.get_current_track_info.return_value = current_track_info | {
+        "uri": HASS_MEDIA_URI
+    }
+    soco.avTransport.GetMediaInfo.return_value = {"CurrentURI": transport_uri}
+
+    await async_setup_sonos()
+
+    assert soco.avTransport.SetAVTransportURI.call_args_list == expected_calls
+
+
+@pytest.mark.usefixtures("internal_url")
+async def test_release_skipped_when_loading_after_startup_transition(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    no_media_event: SonosMockEvent,
+) -> None:
+    """Test media loaded right after startup is not released before it plays."""
+    soco.get_current_transport_info.return_value = {
+        "current_transport_state": "TRANSITIONING"
+    }
+    await async_setup_sonos()
+
+    events = [
+        {"transport_state": "STOPPED", "av_transport_uri": HASS_MEDIA_URI},
+        {"transport_state": "PLAYING"},
+    ]
+    await _send_events(hass, soco, no_media_event.variables | HASS_TRACK, events)
+
+    soco.avTransport.SetAVTransportURI.assert_not_called()
+
+
+async def _fallback_poll(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    freezer: FrozenDateTimeFactory,
+    state: str,
+) -> None:
+    """Report the transport state and let the fallback poll run."""
+    soco.get_current_transport_info.return_value = {"current_transport_state": state}
+    poll_count = soco.get_current_transport_info.call_count
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_transport_info.call_count == poll_count + 1
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos", "internal_url")
+async def test_release_skipped_when_polled_media_replayed(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test polling clears played media once another source is seen."""
+    soco.avTransport.GetMediaInfo.return_value = {"CurrentURI": HASS_MEDIA_URI}
+    polls = [
+        ("PLAYING", HASS_MEDIA_URI),
+        ("PLAYING", "x-sonosapi-stream:s1234?sid=254"),
+        # Sonos reports STOPPED before playing the same media again
+        ("STOPPED", HASS_MEDIA_URI),
+    ]
+    for state, uri in polls:
+        soco.get_current_track_info.return_value = current_track_info | {"uri": uri}
+        await _fallback_poll(hass, soco, freezer, state)
+
+    soco.avTransport.SetAVTransportURI.assert_not_called()
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos", "internal_url")
+async def test_release_skipped_when_polled_paused_media_replayed(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test polling does not release paused media that is played again."""
+    soco.avTransport.GetMediaInfo.return_value = {"CurrentURI": HASS_MEDIA_URI}
+    soco.get_current_track_info.return_value = current_track_info | {
+        "uri": HASS_MEDIA_URI
+    }
+
+    await _fallback_poll(hass, soco, freezer, "PLAYING")
+    await _fallback_poll(hass, soco, freezer, "PAUSED_PLAYBACK")
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.zone_a",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: HASS_MEDIA_URI,
+        },
+        blocking=True,
+    )
+    # Sonos reports STOPPED while loading the same media again
+    await _fallback_poll(hass, soco, freezer, "STOPPED")
+
+    soco.avTransport.SetAVTransportURI.assert_not_called()
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos", "internal_url")
+async def test_release_hass_media_retried_after_failure(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    no_media_event: SonosMockEvent,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failed release is retried on the next stopped update."""
+    soco.avTransport.SetAVTransportURI.side_effect = [
+        SoCoUPnPException("UPnP Error 701 received", "701", ""),
+        None,
+    ]
+    events = [
+        {"transport_state": "PLAYING", "av_transport_uri": HASS_MEDIA_URI},
+        {"transport_state": "STOPPED"},
+        # Identical events are dropped as duplicates
+        {"transport_state": "STOPPED", "number_of_tracks": "1"},
+    ]
+    await _send_events(hass, soco, no_media_event.variables | HASS_TRACK, events)
+
+    assert soco.avTransport.SetAVTransportURI.call_args_list == [
+        RELEASE_CALL,
+        RELEASE_CALL,
+    ]
+    assert "Failed to release finished media" in caplog.text
+    assert hass.states.get("media_player.zone_a").state == MediaPlayerState.IDLE
+
+
 async def test_play_media_announce(
     hass: HomeAssistant,
     soco: MockSoCo,
@@ -1873,6 +2192,162 @@ async def test_position_updates(
         )
 
 
+async def test_position_repolled_after_transport_change(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the position is re-polled once after a transport change settles."""
+    entity_id = "media_player.zone_a"
+
+    # Speaker reports 0:00:00 while the stream rebuffers on resume
+    soco.get_current_track_info.return_value = current_track_info | {
+        "position": "00:00:00"
+    }
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0
+
+    # A second event within the delay restarts the timer
+    freezer.tick(1)
+    second_event = SonosMockEvent(
+        soco, soco.avTransport, media_event.variables | {"current_play_mode": "SHUFFLE"}
+    )
+    soco.avTransport.subscribe.return_value.callback(second_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    poll_count = soco.get_current_track_info.call_count
+
+    soco.get_current_track_info.return_value = current_track_info | {
+        "position": "00:00:45"
+    }
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count
+
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count + 1
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 45
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
+
+
+async def test_position_repoll_waits_for_event_update(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a slow event update cannot overwrite the position re-poll."""
+    entity_id = "media_player.zone_a"
+    started = threading.Event()
+    release = threading.Event()
+    stale_track_info = current_track_info | {"position": "00:00:00"}
+
+    def slow_track_info() -> dict[str, Any]:
+        started.set()
+        release.wait(5)
+        return stale_track_info
+
+    soco.get_current_track_info.side_effect = slow_track_info
+    poll_count = soco.get_current_track_info.call_count
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done()
+    assert await hass.async_add_executor_job(started.wait, 5)
+
+    # The event update is still waiting on the speaker, so nothing is re-polled
+    freezer.tick(3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert soco.get_current_track_info.call_count == poll_count + 1
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0
+
+    soco.get_current_track_info.side_effect = None
+    soco.get_current_track_info.return_value = current_track_info | {
+        "position": "00:00:45"
+    }
+    freezer.tick(2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 45
+
+
+async def test_position_repoll_skipped_when_offline(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test no position re-poll is scheduled if the speaker went offline."""
+    release = threading.Event()
+
+    def slow_track_info() -> dict[str, Any]:
+        release.wait(5)
+        return current_track_info
+
+    soco.get_current_track_info.side_effect = slow_track_info
+    poll_count = soco.get_current_track_info.call_count
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done()
+
+    # The speaker goes offline while the event update is in flight
+    async_dispatcher_send(hass, f"{SONOS_VANISHED}-{soco.uid}", "powered off")
+    await hass.async_block_till_done()
+    assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count + 1
+
+    freezer.tick(3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count + 1
+
+
+async def test_position_repoll_failure(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failed position re-poll keeps the previous position."""
+    entity_id = "media_player.zone_a"
+    soco.get_current_track_info.return_value = current_track_info
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    soco.get_current_track_info.side_effect = SoCoException("Unreachable")
+    freezer.tick(2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 42
+    assert "Error doing job" not in caplog.text
+
+
 @pytest.mark.parametrize(
     ("track_info", "event_variables"),
     [
@@ -2004,18 +2479,18 @@ async def test_media_info_attributes(
     state = hass.states.get("media_player.zone_a")
 
     snapshot_keys = [
-        ATTR_MEDIA_ALBUM_NAME,
-        ATTR_MEDIA_ARTIST,
-        ATTR_MEDIA_CONTENT_ID,
-        ATTR_MEDIA_CONTENT_TYPE,
-        ATTR_MEDIA_DURATION,
-        ATTR_MEDIA_POSITION,
-        ATTR_MEDIA_TITLE,
+        MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME,
+        MediaPlayerEntityStateAttribute.MEDIA_ARTIST,
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID,
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE,
+        MediaPlayerEntityStateAttribute.MEDIA_DURATION,
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION,
+        MediaPlayerEntityStateAttribute.MEDIA_TITLE,
         ATTR_QUEUE_POSITION,
-        ATTR_ENTITY_PICTURE,
-        ATTR_INPUT_SOURCE,
-        ATTR_MEDIA_PLAYLIST,
-        ATTR_MEDIA_CHANNEL,
+        EntityStateAttribute.ENTITY_PICTURE,
+        MediaPlayerEntityStateAttribute.INPUT_SOURCE,
+        MediaPlayerEntityStateAttribute.MEDIA_PLAYLIST,
+        MediaPlayerEntityStateAttribute.MEDIA_CHANNEL,
     ]
 
     # Create a filtered dict of only those attributes

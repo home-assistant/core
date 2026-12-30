@@ -15,6 +15,7 @@ from homeassistant.components.knx.storage.entity_suggestions.const import (
     ProviderResult,
     ProviderSuggestion,
     SuggestedGroupAddress,
+    SuggestedRegistryOptions,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -33,6 +34,7 @@ def _suggestion(
     address: str,
     group_id: str = "1.1.1",
     space_id: str | None = None,
+    device_class: str | None = None,
 ) -> ProviderSuggestion:
     """Build a suggestion as a provider would return it."""
     return ProviderSuggestion(
@@ -46,6 +48,9 @@ def _suggestion(
         suggestions={
             platform.value: PlatformSuggestion(
                 knx={"ga_switch": {"write": address}},
+                registry=SuggestedRegistryOptions(device_class=device_class)
+                if device_class
+                else SuggestedRegistryOptions(),
                 matched_group_addresses=[
                     SuggestedGroupAddress(address=address, name=f"GA {address}")
                 ],
@@ -70,7 +75,12 @@ class _StubProvider(SuggestionProvider):
             suggestions=[
                 _suggestion("light", Platform.LIGHT, "1/2/3", space_id="R-1"),
                 _suggestion(
-                    "cover", Platform.COVER, "1/2/4", group_id="1.1.2", space_id="B-1"
+                    "cover",
+                    Platform.COVER,
+                    "1/2/4",
+                    group_id="1.1.2",
+                    space_id="B-1",
+                    device_class="shutter",
                 ),
                 _suggestion("configured", Platform.LIGHT, CONFIGURED_ADDRESS),
             ],
@@ -125,6 +135,12 @@ async def test_ws_get_entity_suggestions(
     assert all(not s["existing_entity_ids"] for s in result["suggestions"])
     # without a project there is no building structure to take areas from
     assert all(s["suggested_area"] is None for s in result["suggestions"])
+    # registry options are suggested per platform, next to its `knx` options
+    assert [
+        platform_suggestion["registry"]
+        for suggestion in result["suggestions"]
+        for platform_suggestion in suggestion["suggestions"].values()
+    ] == [{}, {"device_class": "shutter"}, {}]
 
 
 async def test_ws_get_entity_suggestions_areas(

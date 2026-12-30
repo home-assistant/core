@@ -2,7 +2,7 @@
   "domain": "willow",
   "name": "Willow",
   "categories": ["garden_plants"],
-  "codeowners": ["@paxprz"],
+  "codeowners": ["@PaxPrz"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dependencies": ["application_credentials"],

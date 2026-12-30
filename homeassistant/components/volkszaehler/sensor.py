@@ -23,6 +23,7 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -167,6 +168,8 @@ async def async_setup_entry(
 class VolkszaehlerSensor(SensorEntity):
     """Implementation of a Volkszaehler sensor."""
 
+    _attr_has_entity_name = True
+
     def __init__(
         self,
         vz_api: VolkszaehlerData,
@@ -178,8 +181,12 @@ class VolkszaehlerSensor(SensorEntity):
         self.entity_description = description
         self.vz_api = vz_api
 
-        self._attr_name = f"{name} {description.name}"
         self._attr_unique_id = f"{uuid}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, uuid)},
+            manufacturer="Volkszaehler",
+            name=name,
+        )
 
     @property
     @override

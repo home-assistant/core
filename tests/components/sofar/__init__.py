@@ -2,11 +2,12 @@
 
 from datetime import datetime
 
-from modbus_connection import IllegalDataAddressError
+from modbus_connection import IllegalDataAddressError, ModbusTimeoutError
 from modbus_connection.mock import MockModbusUnit, WriteEvent
 
 from homeassistant.components.sofar.const import (
     CONF_BAUDRATE,
+    CONF_LEGACY,
     CONF_UNIT_ID,
     DEFAULT_BAUDRATE,
     TYPE_SERIAL,
@@ -37,6 +38,37 @@ MOCK_SERIAL_INPUT = {
     CONF_UNIT_ID: 1,
 }
 MOCK_SERIAL_ENTRY_DATA = {CONF_TYPE: TYPE_SERIAL, **MOCK_SERIAL_INPUT}
+
+MOCK_LEGACY_SERIAL = "SF4ES005L8E778"
+MOCK_LEGACY_MODEL = "KTL-X"
+MOCK_LEGACY_SINGLE_PHASE_SERIAL = "SA3ES216NAX296"
+MOCK_LEGACY_SINGLE_PHASE_MODEL = "TL-G3"
+MOCK_LEGACY_ENTRY_DATA = {**MOCK_SERIAL_ENTRY_DATA, CONF_LEGACY: True}
+
+# Input 0x2000-0x200F and holding 0x0000-0x0020, as a KTL-X and a TL-G3
+# answered them (sofar-modbus#122).
+_LEGACY_THREE_PHASE_IDENTITY = [
+    0x0001, 0x5346, 0x3445, 0x5330, 0x3035, 0x4C38, 0x4537, 0x3738,
+    0x5633, 0x3030, 0x5631, 0x3030, 0x5633, 0x3030, 0x5633, 0x3030,
+]  # fmt: skip
+_LEGACY_THREE_PHASE_READINGS = [
+    0x0002, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x1650, 0x0032,
+    0x034A, 0x0000, 0x001B, 0x0000, 0x001A, 0xFFC0, 0x1386, 0x0940,
+    0x0063, 0x0954, 0x0064, 0x0944, 0x0063, 0x0000, 0x839B, 0x0000,
+    0x68FB, 0x00A5, 0x0167, 0x001D, 0x002B, 0x1958, 0x1645, 0x0353,
+    0x003C,
+]  # fmt: skip
+_LEGACY_SINGLE_PHASE_IDENTITY = [
+    0x000B, 0x5341, 0x3345, 0x5332, 0x3136, 0x4E41, 0x5832, 0x3936,
+    0x5633, 0x3635, 0x5632, 0x3030, 0x5633, 0x3635, 0x5633, 0x3635,
+]  # fmt: skip
+_LEGACY_SINGLE_PHASE_READINGS = [
+    0x0002, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x04B6, 0x003F,
+    0x0000, 0x0000, 0x0007, 0x0000, 0x0006, 0x0000, 0x1385, 0x094E,
+    0x0026, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x186E, 0x0000,
+    0x3455, 0x0031, 0x0252, 0x001E, 0x002E, 0x0EB6, 0x0000, 0x0000,
+    0x003C,
+]  # fmt: skip
 
 FAULT_LOG_REGISTER = 0x1480
 PACK_SELECT_REGISTER = 0x9020
@@ -71,6 +103,22 @@ def seed_pv_inverter(unit: MockModbusUnit, serial: str = MOCK_SERIAL) -> None:
     unit.holding[0x0687] = 150  # solar_generation_total low word -> 15.0 kWh
     unit.holding[0x0684] = 0  # solar_generation_today high word
     unit.holding[0x0685] = 1000  # solar_generation_today low word -> 10.0 kWh
+
+
+def seed_legacy_inverter(unit: MockModbusUnit, *, single_phase: bool = False) -> None:
+    """Seed an older-generation inverter, which times out on the current map."""
+    identity, readings = (
+        (_LEGACY_SINGLE_PHASE_IDENTITY, _LEGACY_SINGLE_PHASE_READINGS)
+        if single_phase
+        else (_LEGACY_THREE_PHASE_IDENTITY, _LEGACY_THREE_PHASE_READINGS)
+    )
+    unit.load_raw(
+        {
+            "input": {0x2000 + offset: word for offset, word in enumerate(identity)},
+            "holding": dict(enumerate(readings)),
+        }
+    )
+    unit.fail_read(0x0445, ModbusTimeoutError("no answer on the current map"))
 
 
 def seed_fault_log(unit: MockModbusUnit, *entries: tuple[int, datetime]) -> None:
@@ -130,6 +178,16 @@ def seed_hybrid_inverter(
     unit.holding[0x1042] = 0x0800  # 0x105B, the charge cut-off, is served
     unit.holding[0x1043] = 0x000F
     unit.holding[0x105B] = 95  # charge cut-off -> 95%
+    unit.holding[0x1101] = 0x1800
+    unit.holding[0x1103] = 0x000F
+    unit.holding[0x1120] = 8
+    unit.holding[0x112B] = 0b10
+    unit.holding[0x112C] = 70
+
+
+def answer_self_use_saves(unit: MockModbusUnit) -> None:
+    """Report every save of the time-of-use rule view as done."""
+    unit.on_write(lambda event: unit.holding.update({0x112F: 0}))
 
 
 def seed_battery_tower(unit: MockModbusUnit, groups: int) -> None:

@@ -39,6 +39,18 @@ class LektricoSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[dict[str, Any]], StateType]
 
 
+STATE_OPTIONS = [
+    "available",
+    "charging",
+    "connected",
+    "error",
+    "locked",
+    "need_auth",
+    "paused",
+    "paused_by_scheduler",
+    "updating_firmware",
+]
+
 LIMIT_REASON_OPTIONS = [
     "no_limit",
     "installation_current",
@@ -58,19 +70,13 @@ SENSORS_FOR_CHARGERS: tuple[LektricoSensorEntityDescription, ...] = (
     LektricoSensorEntityDescription(
         key="state",
         device_class=SensorDeviceClass.ENUM,
-        options=[
-            "available",
-            "charging",
-            "connected",
-            "error",
-            "locked",
-            "need_auth",
-            "paused",
-            "paused_by_scheduler",
-            "updating_firmware",
-        ],
+        options=STATE_OPTIONS,
         translation_key="state",
-        value_fn=lambda data: str(data["charger_state"]),
+        value_fn=lambda data: (
+            str(data["charger_state"])
+            if str(data["charger_state"]) in STATE_OPTIONS
+            else None
+        ),
     ),
     LektricoSensorEntityDescription(
         key="charging_time",

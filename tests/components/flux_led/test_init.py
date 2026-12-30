@@ -16,11 +16,11 @@ from homeassistant.components.flux_led.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     CONF_HOST,
     CONF_NAME,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -393,6 +393,8 @@ async def test_entry_is_reloaded_when_title_changes(hass: HomeAssistant) -> None
         await hass.async_block_till_done()
 
     assert (
-        hass.states.get("light.bulb_rgbcw_ddeeff").attributes[ATTR_FRIENDLY_NAME]
+        hass.states.get("light.bulb_rgbcw_ddeeff").attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
         == "Shop Light"
     )

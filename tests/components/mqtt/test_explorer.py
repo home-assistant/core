@@ -817,13 +817,15 @@ async def test_device_discovery_details(
     )
     response = await client.receive_json()
     assert response["success"]
+    # The device config is kept as validated
+    device = DEVICE_DISCOVERY_CONFIG["device"] | {"connections": []}
     assert response["result"]["configs"] == [
         {
             "source": "origin:Zigbee2MQTT",
             "type": "discovery",
             "discovery_topic": DEVICE_DISCOVERY_TOPIC,
             "origin": ORIGIN,
-            "payload": DEVICE_DISCOVERY_CONFIG,
+            "payload": DEVICE_DISCOVERY_CONFIG | {"device": device},
             "device_discovery": True,
         }
     ]
@@ -845,8 +847,7 @@ async def test_device_discovery_details(
             "type": "discovery",
             "discovery_topic": DEVICE_DISCOVERY_TOPIC,
             "origin": ORIGIN,
-            "payload": component
-            | {"device": DEVICE_DISCOVERY_CONFIG["device"], "origin": ORIGIN},
+            "payload": component | {"device": device, "origin": ORIGIN},
             "device_discovery": True,
         }
     ]
@@ -923,7 +924,8 @@ async def test_device_discovery_child_devices_details(
                 "type": "discovery",
                 "discovery_topic": topic,
                 "origin": ORIGIN,
-                "payload": config,
+                # The device config is kept as validated
+                "payload": config | {"device": config["device"] | {"connections": []}},
                 "device_discovery": True,
             }
         ]

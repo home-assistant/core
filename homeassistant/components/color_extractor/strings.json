@@ -31,11 +31,11 @@
       "description": "Gets the predominant RGB color found in the image provided by URL or file path.",
       "fields": {
         "color_extract_path": {
-          "description": "The full system path to the image we want to extract RGB values from. Must be allowed in allowlist_external_dirs.",
+          "description": "[%key:component::color_extractor::services::turn_on::fields::color_extract_path::description%]",
           "name": "[%key:common::config_flow::data::path%]"
         },
         "color_extract_url": {
-          "description": "The URL of the image we want to extract RGB values from. Must be allowed in allowlist_external_urls.",
+          "description": "[%key:component::color_extractor::services::turn_on::fields::color_extract_url::description%]",
           "name": "[%key:common::config_flow::data::url%]"
         }
       },

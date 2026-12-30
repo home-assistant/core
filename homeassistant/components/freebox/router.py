@@ -62,7 +62,7 @@ def is_json(json_str: str) -> bool:
 
 def _get_token_file(hass: HomeAssistant, host: str) -> Path:
     """Return the path of the stored application token file for a host."""
-    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY).path
+    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN).path
     return Path(f"{freebox_path}/{slugify(host)}.conf")
 
 
@@ -83,7 +83,7 @@ def _unlink_if_exists(path: Path) -> None:
 
 async def get_api(hass: HomeAssistant, host: str, registration_name: str) -> Freepybox:
     """Get the Freebox API."""
-    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY).path
+    freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN).path
 
     if not os.path.exists(freebox_path):
         await hass.async_add_executor_job(os.makedirs, freebox_path)
@@ -313,13 +313,16 @@ class FreeboxRouter:
         # None at first request
         fbx_disks: list[dict[str, Any]] = await self._api.storage.get_disks() or []
 
+        # Rebuilt from scratch so that disks that disappeared are dropped
+        disks: dict[int, dict[str, Any]] = {}
         for fbx_disk in fbx_disks:
             disk: dict[str, Any] = {**fbx_disk}
             disk_part: dict[int, dict[str, Any]] = {}
             for fbx_disk_part in fbx_disk["partitions"]:
                 disk_part[fbx_disk_part["id"]] = fbx_disk_part
             disk["partitions"] = disk_part
-            self.disks[fbx_disk["id"]] = disk
+            disks[fbx_disk["id"]] = disk
+        self.disks = disks
 
     async def _update_raids_sensors(self) -> None:
         """Update Freebox raids."""

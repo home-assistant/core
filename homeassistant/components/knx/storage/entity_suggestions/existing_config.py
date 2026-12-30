@@ -28,7 +28,7 @@ from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
 from ..const import CONF_GA_PASSIVE, CONF_GA_STATE, CONF_GA_WRITE
-from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
+from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM, REGISTRY_DEVICE_CLASSES
 from .areas import device_space_ids
 from .base import SuggestionProvider
 from .const import (
@@ -36,6 +36,7 @@ from .const import (
     ProviderResult,
     ProviderSuggestion,
     SuggestedGroupAddress,
+    SuggestedRegistryOptions,
 )
 from .ga_mapping import (
     ChannelMapping,
@@ -218,6 +219,19 @@ def _matched_group_addresses(
     ]
 
 
+def _template_registry(
+    platform: Platform, entry: er.RegistryEntry | None
+) -> SuggestedRegistryOptions:
+    """Suggest the device class the user gave the template entity."""
+    if (
+        entry is None
+        or (device_class := entry.device_class) is None
+        or device_class not in REGISTRY_DEVICE_CLASSES.get(platform, ())
+    ):
+        return SuggestedRegistryOptions()
+    return SuggestedRegistryOptions(device_class=device_class)
+
+
 def _suggested_name(
     project: KNXProject, mapping: ChannelMapping, knx_config: dict[str, Any]
 ) -> str:
@@ -292,6 +306,10 @@ def _build_suggestions(
             if not (addresses := _source_addresses(template)):
                 continue
             entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+            registry = _template_registry(
+                Platform(platform),
+                entity_registry.async_get(entity_id) if entity_id else None,
+            )
             for mapping in derive_channel_mappings(index, addresses):
                 # channels are only unique within a device
                 key = (mapping.target.device, mapping.target.channel)
@@ -312,6 +330,7 @@ def _build_suggestions(
                     template_entity_id=entity_id,
                     suggestion=PlatformSuggestion(
                         knx=knx_config,
+                        registry=registry,
                         matched_group_addresses=_matched_group_addresses(
                             project, knx_config, template
                         ),

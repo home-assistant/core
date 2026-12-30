@@ -1,0 +1,100 @@
+{
+  "reference_time": "2026-12-15T09:00:00+00:00",
+  "requested_latitude": 46.99305556,
+  "requested_longitude": 15.43916667,
+  "resolved_latitude": 46.993,
+  "resolved_longitude": 15.4385,
+  "records": [
+    {
+      "valid_time": "2026-12-15T12:00:00+00:00",
+      "temperature": 3.1,
+      "relative_humidity": 81.0,
+      "mean_sea_level_pressure": 102530.0,
+      "cloud_cover": 20.0,
+      "wind_u": 0.0,
+      "wind_v": -2.0,
+      "wind_gust": 4.0,
+      "precipitation": 0.0,
+      "symbol": 2.0,
+      "surface_global_radiation": 209.0
+    },
+    {
+      "valid_time": "2026-12-15T13:00:00+00:00",
+      "temperature": 3.6,
+      "relative_humidity": 78.0,
+      "mean_sea_level_pressure": 102510.0,
+      "cloud_cover": 55.0,
+      "wind_u": -3.0,
+      "wind_v": -4.0,
+      "wind_gust": 5.2,
+      "precipitation": 0.0,
+      "symbol": 3.0,
+      "surface_global_radiation": 208.8
+    },
+    {
+      "valid_time": "2026-12-15T14:00:00+00:00",
+      "temperature": 3.4,
+      "relative_humidity": 84.0,
+      "mean_sea_level_pressure": 102470.0,
+      "cloud_cover": 90.0,
+      "wind_u": -2.0,
+      "wind_v": 0.0,
+      "wind_gust": 6.1,
+      "precipitation": 0.4,
+      "symbol": 8.0,
+      "surface_global_radiation": 148.8
+    },
+    {
+      "valid_time": "2026-12-15T15:00:00+00:00",
+      "temperature": 2.2,
+      "relative_humidity": 91.0,
+      "mean_sea_level_pressure": 102440.0,
+      "cloud_cover": 100.0,
+      "wind_u": 0.0,
+      "wind_v": 0.0,
+      "wind_gust": 7.5,
+      "precipitation": 1.8,
+      "symbol": 14.0,
+      "surface_global_radiation": 51.4
+    },
+    {
+      "valid_time": "2026-12-15T16:00:00+00:00",
+      "temperature": null,
+      "relative_humidity": null,
+      "mean_sea_level_pressure": null,
+      "cloud_cover": null,
+      "wind_u": null,
+      "wind_v": 1.0,
+      "wind_gust": 3.0,
+      "precipitation": 0.2,
+      "symbol": null,
+      "surface_global_radiation": 0.1
+    },
+    {
+      "valid_time": "2026-12-15T17:00:00+00:00",
+      "temperature": 0.4,
+      "relative_humidity": 88.0,
+      "mean_sea_level_pressure": 102460.0,
+      "cloud_cover": 5.0,
+      "wind_u": 1.0,
+      "wind_v": 0.0,
+      "wind_gust": 2.0,
+      "precipitation": 0.0,
+      "surface_global_radiation": 0.0,
+      "symbol": 1.0
+    },
+    {
+      "valid_time": "2026-12-15T18:00:00+00:00",
+      "temperature": -0.3,
+      "relative_humidity": 88.0,
+      "mean_sea_level_pressure": 102460.0,
+      "cloud_cover": 5.0,
+      "wind_u": 1.0,
+      "wind_v": 0.0,
+      "wind_gust": 2.0,
+      "precipitation": 0.0,
+      "surface_global_radiation": 0.0,
+      "symbol": 1.0
+    }
+  ]
+}

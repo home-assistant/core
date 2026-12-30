@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from http import HTTPStatus
+import logging
 from typing import Any
 from unittest.mock import patch
 
@@ -1497,3 +1498,41 @@ async def test_notify_non_apple_device_skips_live_activity(
             "webhook_id": "android-webhook-1",
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("status", "log_level"),
+    [
+        pytest.param(HTTPStatus.TOO_MANY_REQUESTS, logging.WARNING, id="rate_limit"),
+        pytest.param(HTTPStatus.INTERNAL_SERVER_ERROR, logging.ERROR, id="error"),
+    ],
+)
+@pytest.mark.usefixtures("setup_push_receiver")
+async def test_notify_service_send_error_logged(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    status: HTTPStatus,
+    log_level: int,
+) -> None:
+    """Test the notify service logs errors instead of raising them."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        "https://mobile-push.home-assistant.dev/push",
+        json={"message": "Push failed"},
+        status=status,
+    )
+
+    await hass.services.async_call(
+        NOTIFY_DOMAIN,
+        "mobile_app_test",
+        {NotifyServiceArgument.MESSAGE: "Hello world", "target": ["mock-webhook_id"]},
+        blocking=True,
+    )
+
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.name == "homeassistant.components.mobile_app.notify"
+        and record.levelno > logging.DEBUG
+    ] == [log_level]

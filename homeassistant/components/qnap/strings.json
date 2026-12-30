@@ -20,7 +20,7 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of your QNAP device."
+          "host": "[%key:component::qnap::config::step::user::data_description::host%]"
         },
         "description": "Update the connection settings for your QNAP NAS.",
         "title": "Reconfigure QNAP connection"

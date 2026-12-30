@@ -27,6 +27,8 @@ async def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
             "sample_duration": 0.0,
         },
         title="My trend",
+        version=1,
+        minor_version=2,
     )
 
 
