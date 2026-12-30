@@ -395,14 +395,16 @@ class DaikinZoneClimate(DaikinEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_ON
     )
     _attr_target_temperature_step = 1
+    _attr_translation_key = "zone_temperature"
 
     def __init__(self, coordinator: DaikinCoordinator, zone_id: int) -> None:
         """Initialize the zone climate entity."""
         super().__init__(coordinator)
         self._zone_id = zone_id
         self._attr_unique_id = f"{self.device.mac}-zone{zone_id}-temperature"
-        zone_name = self.device.zones[self._zone_id][0]
-        self._attr_name = f"{zone_name} temperature"
+        self._attr_translation_placeholders = {
+            "zone_name": self.device.zones[self._zone_id][0]
+        }
 
     @property
     def _main_hvac_mode(self) -> HVACMode:

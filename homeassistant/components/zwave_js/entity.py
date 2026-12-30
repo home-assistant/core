@@ -39,17 +39,13 @@ from .helpers import (
 from .models import (
     BaseDiscoverySchemaDataTemplate,
     PlatformZwaveDiscoveryInfo,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
 )
 
 
 @dataclass(kw_only=True)
 class NewZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
-    """Info discovered from (primary) ZWave Value to create entity.
-
-    This is the new discovery info that will replace ZwaveDiscoveryInfo.
-    """
+    """Info discovered from (primary) ZWave Value to create entity."""
 
     entity_class: type[ZWaveBaseEntity]
     # the entity description to use
@@ -65,13 +61,13 @@ class ZWaveBaseEntity(Entity):
 
     _attr_should_poll = False
     _attr_has_entity_name = True
-    info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo
+    info: NewZwaveDiscoveryInfo
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a generic Z-Wave device entity."""
         self.config_entry = config_entry
@@ -88,13 +84,7 @@ class ZWaveBaseEntity(Entity):
             )
 
         # Entity class attributes
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            self.entity_description = info.entity_description
-        else:
-            if (enabled_default := info.entity_registry_enabled_default) is False:
-                self._attr_entity_registry_enabled_default = enabled_default
-            if (entity_category := info.entity_category) is not None:
-                self._attr_entity_category = entity_category
+        self.entity_description = info.entity_description
         # The node device is precreated in the main handler. Endpoint child devices
         # are created on demand via the device_info property for values that the
         # device config assigns to a labeled endpoint or a non-main endpoint group.
@@ -221,8 +211,7 @@ class ZWaveBaseEntity(Entity):
         primary_value = self.info.primary_value
         name = ""
         if (
-            hasattr(self, "entity_description")
-            and self.entity_description.name
+            self.entity_description.name
             and self.entity_description.name is not Undefined
         ):
             name = self.entity_description.name
