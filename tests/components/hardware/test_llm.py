@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockUser
 from homeassistant.components.hardware.const import DATA_HARDWARE, DOMAIN
 from homeassistant.components.hardware.llm import async_get_tools
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
@@ -94,3 +95,21 @@ async def test_get_system_status(
     # A blocking interval keeps the result apart from the status subscription
     mock_cpu_percent.assert_called_once_with(interval=1)
     mock_disk_usage.assert_called_once_with(hass.config.config_dir)
+
+
+async def test_get_system_status_disk_error(
+    hass: HomeAssistant, hass_admin_user: MockUser, llm_context: llm.LLMContext
+) -> None:
+    """Test a disk that cannot be read gives a tool error."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert await async_setup_component(hass, "llm", {})
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+
+    psutil = hass.data[DATA_HARDWARE].system_status.ha_psutil.psutil
+    with (
+        patch.object(psutil, "cpu_percent", return_value=12.4),
+        patch.object(psutil, "disk_usage", side_effect=OSError("Input/output error")),
+        pytest.raises(HomeAssistantError, match="could not be read"),
+    ):
+        await api.async_call_tool(llm.ToolInput(TOOL_NAME, {}))
