@@ -1,11 +1,13 @@
 """Matter climate platform."""
 
+from asyncio import Lock
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Types import Nullable, NullValue
 from matter_server.client.models import device_types
 from matter_server.common.helpers.util import create_attribute_path_from_attribute
 
@@ -25,15 +27,23 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
+from .const import DOMAIN, TEMPERATURE_SCALING_FACTOR
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry
+from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
+from .thermostat_helpers import (
+    GetThermostatSchedulesResult,
+    get_thermostat_schedules,
+    resolve_thermostat_schedule_handle,
+    system_mode_to_hvac_mode,
+    temperature_in_degrees,
+)
 
 HUMIDITY_SCALING_FACTOR = 100
-TEMPERATURE_SCALING_FACTOR = 100
 HVAC_SYSTEM_MODE_MAP = {
     HVACMode.OFF: 0,
     HVACMode.HEAT_COOL: 1,
@@ -248,7 +258,6 @@ SUPPORT_FAN_MODE_DEVICES: set[tuple[int, int]] = {
     (0x138C, 0x3601),
 }
 
-SystemModeEnum = clusters.Thermostat.Enums.SystemModeEnum
 ThermostatFeature = clusters.Thermostat.Bitmaps.Feature
 
 
@@ -313,6 +322,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._matter_presets = []
         self._preset_handle_by_name: dict[str, bytes | None] = {}
         self._preset_name_by_handle: dict[bytes | None, str] = {}
+        self._setpoint_hold_lock = Lock()
         super().__init__(*args, **kwargs)
 
     @override
@@ -432,6 +442,23 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         )
         self._endpoint.set_attribute_value(active_preset_path, preset_handle)
 
+    async def async_get_thermostat_schedules(self) -> GetThermostatSchedulesResult:
+        """Get the schedules stored on the thermostat."""
+        return get_thermostat_schedules(self._endpoint)
+
+    async def async_set_thermostat_active_schedule(
+        self, *, schedule_handle: str | None = None, schedule_name: str | None = None
+    ) -> None:
+        """Activate a stored thermostat schedule."""
+        handle = resolve_thermostat_schedule_handle(
+            self._endpoint,
+            schedule_handle=schedule_handle,
+            schedule_name=schedule_name,
+        )
+        await self.send_device_command(
+            clusters.Thermostat.Commands.SetActiveScheduleRequest(scheduleHandle=handle)
+        )
+
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -452,6 +479,52 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         )
         self._endpoint.set_attribute_value(system_mode_path, system_mode_value)
         self._update_from_device()
+
+    async def async_set_thermostat_setpoint_hold(
+        self, *, enabled: bool, duration: int | None = None
+    ) -> None:
+        """Hold or release the thermostat's current setpoint."""
+        attributes = clusters.Thermostat.Attributes
+        if not self._endpoint.has_attribute(None, attributes.TemperatureSetpointHold):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="thermostat_setpoint_hold_not_supported",
+            )
+        async with self._setpoint_hold_lock:
+            if enabled:
+                if self._endpoint.has_attribute(
+                    None, attributes.TemperatureSetpointHoldDuration
+                ):
+                    # An untimed hold must clear any duration left by a previous hold.
+                    await self._async_write_hold_attribute(
+                        attributes.TemperatureSetpointHoldDuration,
+                        duration if duration is not None else NullValue,
+                    )
+                elif duration is not None:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="thermostat_setpoint_hold_duration_not_supported",
+                    )
+
+            hold = clusters.Thermostat.Enums.TemperatureSetpointHoldEnum
+            await self._async_write_hold_attribute(
+                attributes.TemperatureSetpointHold,
+                hold.kSetpointHoldOn if enabled else hold.kSetpointHoldOff,
+            )
+
+    async def _async_write_hold_attribute(
+        self,
+        attribute: type[clusters.ClusterAttributeDescriptor],
+        value: int | Nullable,
+    ) -> None:
+        """Check the thermostat accepted the write before continuing."""
+        result = await self.write_attribute(value=value, matter_attribute=attribute)
+        if status := write_error_status(result):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="thermostat_setpoint_hold_failed",
+                translation_placeholders={"status": str(status)},
+            )
 
     @callback
     @override
@@ -596,21 +669,9 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
     @callback
     def _get_system_hvac_mode(self) -> HVACMode:
         """Return the selected HVAC mode independently of dedicated power."""
-        match int(
+        return system_mode_to_hvac_mode(
             self.get_matter_attribute_value(clusters.Thermostat.Attributes.SystemMode)
-        ):
-            case SystemModeEnum.kAuto:
-                return HVACMode.HEAT_COOL
-            case SystemModeEnum.kDry:
-                return HVACMode.DRY
-            case SystemModeEnum.kFanOnly:
-                return HVACMode.FAN_ONLY
-            case SystemModeEnum.kCool | SystemModeEnum.kPrecooling:
-                return HVACMode.COOL
-            case SystemModeEnum.kHeat | SystemModeEnum.kEmergencyHeat:
-                return HVACMode.HEAT
-            case _:
-                return HVACMode.OFF
+        )
 
     @callback
     def _update_target_temperatures(self) -> None:
@@ -759,9 +820,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self, attribute: type[clusters.ClusterAttributeDescriptor]
     ) -> float | None:
         """Return the scaled temperature value for the given attribute."""
-        if (value := self.get_matter_attribute_value(attribute)) is not None:
-            return float(value) / TEMPERATURE_SCALING_FACTOR
-        return None
+        return temperature_in_degrees(self.get_matter_attribute_value(attribute))
 
 
 # Discovery schema(s) to map Matter Attributes to HA entities

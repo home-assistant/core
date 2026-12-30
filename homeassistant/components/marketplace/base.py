@@ -47,9 +47,9 @@ from .const import (
     CLIENT_NAME,
     CONF_PROFILE,
     CONF_WARNING_ACCEPTED,
+    DATA_PENDING_RESTART,
     DOMAIN,
     LEGACY_HACS_INTEGRATION_REPOSITORY,
-    RESTART_ISSUE_PREFIX,
     WARNING_VERSION,
 )
 from .coordinator import MarketplaceUpdateCoordinator
@@ -728,7 +728,11 @@ class MarketplaceManager:
             self.common.custom_repositories.discard(previous_id)
             self.common.custom_repositories.add(repo_id)
 
-        self._async_move_restart_issues(previous_id, repo_id)
+        pending_restart = self.hass.data.get(DATA_PENDING_RESTART, set())
+        if previous_id in pending_restart:
+            pending_restart.discard(previous_id)
+            pending_restart.add(repo_id)
+
         self._async_move_entities(previous_id, repo_id)
         self._async_move_device(previous_id, repo_id)
 
@@ -738,30 +742,6 @@ class MarketplaceManager:
             previous_id,
             repo_id,
         )
-
-    def _async_move_restart_issues(self, previous_id: str, repo_id: str) -> None:
-        """Move the restart repairs of a repository to its new id."""
-        # The repair is how a reload knows the install still waits for a restart
-        previous_prefix = f"{RESTART_ISSUE_PREFIX}{previous_id}_"
-        issue_registry = ir.async_get(self.hass)
-        for domain, issue_id in list(issue_registry.issues):
-            if domain != DOMAIN or not issue_id.startswith(previous_prefix):
-                continue
-
-            issue = issue_registry.issues[(domain, issue_id)]
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                issue_id.replace(
-                    previous_prefix, f"{RESTART_ISSUE_PREFIX}{repo_id}_", 1
-                ),
-                is_fixable=True,
-                issue_domain=issue.issue_domain,
-                severity=IssueSeverity.WARNING,
-                translation_key=issue.translation_key or "restart_required",
-                translation_placeholders=issue.translation_placeholders,
-            )
-            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
     def _async_move_entities(self, previous_id: str, repo_id: str) -> None:
         """Move the entities of a repository to its new id."""

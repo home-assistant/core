@@ -73,10 +73,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaikinConfigEntry) -> No
         _LOGGER.debug("Connection to %s successful", host)
     except TimeoutError as err:
         _LOGGER.debug("Connection to %s timed out in %s seconds", host, TIMEOUT_SEC)
-        raise ConfigEntryNotReady from err
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"host": host},
+        ) from err
     except ClientConnectionError as err:
         _LOGGER.debug("ClientConnectionError to %s", host)
-        raise ConfigEntryNotReady from err
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"host": host},
+        ) from err
     except DaikinUnsupportedError as err:
         _LOGGER.debug("Unsupported Daikin device at %s: %s", host, err)
         raise ConfigEntryError(
@@ -88,7 +96,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaikinConfigEntry) -> No
         # yet ready (e.g. "Empty values." when the unit hasn't finished booting),
         # so treat remaining factory-time DaikinExceptions as transient.
         _LOGGER.debug("DaikinException from %s: %s", host, err)
-        raise ConfigEntryNotReady from err
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="not_ready",
+            translation_placeholders={"host": host},
+        ) from err
 
     coordinator = DaikinCoordinator(hass, entry, device)
 

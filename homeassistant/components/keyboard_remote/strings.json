@@ -22,6 +22,13 @@
       }
     }
   },
+  "entity": {
+    "event": {
+      "unnamed_key": {
+        "name": "Key {code}"
+      }
+    }
+  },
   "exceptions": {
     "cannot_watch_input": {
       "message": "Unable to watch for input devices: {error}"
@@ -38,14 +45,16 @@
           "emulate_key_hold_delay": "Key hold delay",
           "emulate_key_hold_repeat": "Key hold repeat interval",
           "exclusive": "Exclusive access",
-          "key_types": "Key event types"
+          "key_types": "Key event types",
+          "keys": "Keys with an event entity"
         },
         "data_description": {
           "emulate_key_hold": "Enable software emulation of key hold events.",
           "emulate_key_hold_delay": "Delay before key hold emulation starts.",
           "emulate_key_hold_repeat": "Repeat interval for emulated key hold events.",
           "exclusive": "Grab the device so that no other program receives its key presses. Turn off to share it, for example a gamepad that is also used to play games.",
-          "key_types": "Select which key events to listen for."
+          "key_types": "Select which key events to listen for.",
+          "keys": "Each selected key gets an event entity that reports when it is pressed and released, for use with the button triggers. The list shows the keys of the device while it is connected."
         },
         "description": "Device: `{device}`",
         "title": "Keyboard Remote options"

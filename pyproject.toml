@@ -83,7 +83,7 @@ dependencies = [
   "standard-aifc==3.13.0",
   "standard-telnetlib==3.13.0",
   # truststore.SSLContext is replaced in homeassistant/__init__.py
-  "truststore==0.10.4",
+  "truststore==0.10.5",
   "typing-extensions>=4.16.0,<5.0",
   "ulid-transform==2.2.9",
   "urllib3>=2.0",

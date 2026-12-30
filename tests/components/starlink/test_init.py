@@ -360,13 +360,40 @@ async def test_sleep_setters_raise_when_sleep_unsupported(
 
 
 async def test_unload_entry(
-    hass: HomeAssistant, init_integration: MockConfigEntry
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test removing Starlink."""
-    assert await hass.config_entries.async_unload(init_integration.entry_id)
-    await hass.async_block_till_done()
+    """Test removing Starlink closes the connection to the dish."""
+    with patch(
+        "homeassistant.components.starlink.coordinator.ChannelContext.close",
+        return_value=None,
+    ) as mock_close:
+        await setup_integration(hass, mock_config_entry)
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+        mock_close.assert_not_called()
 
-    assert init_integration.state is ConfigEntryState.NOT_LOADED
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    mock_close.assert_called_once_with()
+
+
+async def test_failed_setup_closes_channel(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_status_data: MagicMock,
+) -> None:
+    """Test a failed setup closes the connection to the dish."""
+    mock_status_data.side_effect = GrpcError("No response")
+
+    with patch(
+        "homeassistant.components.starlink.coordinator.ChannelContext.close",
+        return_value=None,
+    ) as mock_close:
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_close.assert_called_once_with()
 
 
 async def test_restore_cache_with_accumulation(

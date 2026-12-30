@@ -565,19 +565,22 @@ async def test_service_validation_errors(
     ("data", "expected_order"),
     [
         pytest.param({}, NavigationOrder.REPLACE, id="omitted"),
-        pytest.param({"order": 0}, NavigationOrder.REPLACE, id="unknown"),
-        pytest.param({"order": 1}, NavigationOrder.REPLACE, id="replace"),
-        pytest.param({"order": 2}, NavigationOrder.PREPEND, id="prepend"),
-        pytest.param({"order": 3}, NavigationOrder.APPEND, id="append"),
+        pytest.param({"order": "replace"}, NavigationOrder.REPLACE, id="replace"),
+        pytest.param({"order": "prepend"}, NavigationOrder.PREPEND, id="prepend"),
+        pytest.param({"order": "append"}, NavigationOrder.APPEND, id="append"),
+        pytest.param({"order": 0}, NavigationOrder.REPLACE, id="number_0"),
+        pytest.param({"order": 1}, NavigationOrder.REPLACE, id="number_1"),
+        pytest.param({"order": 2}, NavigationOrder.PREPEND, id="number_2"),
+        pytest.param({"order": 3}, NavigationOrder.APPEND, id="number_3"),
     ],
 )
 async def test_navigation_order(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    data: dict[str, int],
+    data: dict[str, str | int],
     expected_order: NavigationOrder,
 ) -> None:
-    """Test the Fleet API's trip order numbers reach the library as its enum."""
+    """Test order names and the Fleet API's order numbers reach the library as its enum."""
     await setup_platform(hass)
     vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
 
@@ -603,10 +606,11 @@ async def test_navigation_order(
     )
 
 
-async def test_navigation_order_out_of_range(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
+@pytest.mark.parametrize("order", [4, "first"])
+async def test_navigation_order_invalid(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, order: str | int
 ) -> None:
-    """Test a trip order number the Fleet API does not define is refused."""
+    """Test an order that is neither a known name nor a known number is refused."""
     await setup_platform(hass)
     vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
 
@@ -626,7 +630,7 @@ async def test_navigation_order_out_of_range(
                     CONF_LATITUDE: lat,
                     CONF_LONGITUDE: lon,
                 },
-                TeslemetryServiceArgument.ORDER: 4,
+                TeslemetryServiceArgument.ORDER: order,
             },
             blocking=True,
         )
