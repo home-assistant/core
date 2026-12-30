@@ -17,6 +17,7 @@ from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from homeassistant.helpers.config_editor import config_hash
 from homeassistant.setup import async_setup_component
 
 LIST_DASHBOARDS_TOOL = "lovelace__list_dashboards"
@@ -51,6 +52,7 @@ DASHBOARD_CONFIG = {
         {"title": "Areas", "subview": True, "strategy": {"type": "areas"}},
     ],
 }
+OLD_VIEW_VERSION = config_hash(DASHBOARD_CONFIG["views"][1])
 YAML_DASHBOARDS = {
     "yaml-panel": {
         "mode": "yaml",
@@ -364,6 +366,7 @@ async def test_get_dashboard_config_strategy(
                     "sections": 0,
                     "cards": 0,
                     "badges": 0,
+                    "config_version": "ce0620db6c26",
                 }
             ],
             id="lists_of_a_view",
@@ -776,6 +779,16 @@ async def test_change_dashboard_recovery_mode(
         await _async_call_tool(hass, hass_admin_user, tool, args)
 
 
+async def _async_view_version(
+    hass: HomeAssistant, hass_admin_user: MockUser, url_path: str, index: int
+) -> str:
+    """Return the version of a view from the overview."""
+    config = await _async_call_tool(
+        hass, hass_admin_user, GET_DASHBOARD_CONFIG_TOOL, {"url_path": url_path}
+    )
+    return config["views"][index]["config_version"]
+
+
 NEW_VIEW = {
     "title": "Energy",
     "path": "energy",
@@ -794,6 +807,7 @@ NEW_VIEW_SUMMARY = {
     "sections": 1,
     "cards": 0,
     "badges": 0,
+    "config_version": "7263e596202e",
 }
 
 
@@ -810,7 +824,7 @@ NEW_VIEW_SUMMARY = {
         ),
         pytest.param(
             "home-panel",
-            {"view": 1},
+            {"view": 1, "config_version": OLD_VIEW_VERSION},
             1,
             ["Living room", "Energy", "Areas"],
             id="replace",
@@ -863,7 +877,14 @@ async def test_save_dashboard_view_keeps_other_settings(
         hass,
         hass_admin_user,
         SAVE_DASHBOARD_VIEW_TOOL,
-        {"url_path": "home-panel", "view_config": json.dumps(NEW_VIEW), "view": 1},
+        {
+            "url_path": "home-panel",
+            "view_config": json.dumps(NEW_VIEW),
+            "view": 1,
+            "config_version": await _async_view_version(
+                hass, hass_admin_user, "home-panel", 1
+            ),
+        },
     )
 
     stored = await hass.data[LOVELACE_DATA].dashboards["home-panel"].async_load(False)
@@ -888,7 +909,13 @@ async def test_delete_dashboard_view(
         hass,
         hass_admin_user,
         DELETE_DASHBOARD_VIEW_TOOL,
-        {"url_path": "home-panel", "view": 0},
+        {
+            "url_path": "home-panel",
+            "view": 0,
+            "config_version": await _async_view_version(
+                hass, hass_admin_user, "home-panel", 0
+            ),
+        },
     )
 
     assert result["url_path"] == "home-panel"
@@ -910,7 +937,53 @@ async def test_delete_dashboard_view(
         pytest.param(
             SAVE_DASHBOARD_VIEW_TOOL, {"view_config": json.dumps(NEW_VIEW)}, id="save"
         ),
-        pytest.param(DELETE_DASHBOARD_VIEW_TOOL, {"view": 0}, id="delete"),
+        pytest.param(DELETE_DASHBOARD_VIEW_TOOL, {}, id="delete"),
+    ],
+)
+async def test_change_dashboard_view_moved(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str, args: dict[str, Any]
+) -> None:
+    """Test a view that moved after it was read is not replaced or deleted."""
+    await _async_setup(hass, {})
+    moved = {
+        "url_path": "home-panel",
+        "view": 1,
+        "config_version": await _async_view_version(
+            hass, hass_admin_user, "home-panel", 1
+        ),
+    }
+    await _async_call_tool(
+        hass,
+        hass_admin_user,
+        DELETE_DASHBOARD_VIEW_TOOL,
+        {
+            "url_path": "home-panel",
+            "view": 0,
+            "config_version": await _async_view_version(
+                hass, hass_admin_user, "home-panel", 0
+            ),
+        },
+    )
+
+    with pytest.raises(HomeAssistantError, match="changed or moved"):
+        await _async_call_tool(hass, hass_admin_user, tool, {**moved, **args})
+
+    stored = await hass.data[LOVELACE_DATA].dashboards["home-panel"].async_load(False)
+    assert stored["views"] == DASHBOARD_CONFIG["views"][1:]
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL, {"view_config": json.dumps(NEW_VIEW)}, id="save"
+        ),
+        pytest.param(
+            DELETE_DASHBOARD_VIEW_TOOL,
+            {"view": 0, "config_version": "abc"},
+            id="delete",
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -967,9 +1040,27 @@ async def test_change_dashboard_view_refused(
     [
         pytest.param(
             SAVE_DASHBOARD_VIEW_TOOL,
-            {"view_config": json.dumps(NEW_VIEW), "view": 3},
+            {"view_config": json.dumps(NEW_VIEW), "view": 3, "config_version": "abc"},
             "no view with index 3",
             id="save_unknown_view",
+        ),
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"view_config": json.dumps(NEW_VIEW), "view": 1},
+            "Give the 'config_version'",
+            id="save_without_config_version",
+        ),
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"view_config": json.dumps(NEW_VIEW), "view": 1, "config_version": "abc"},
+            "View 1 of dashboard 'home-panel' changed or moved",
+            id="save_other_config_version",
+        ),
+        pytest.param(
+            DELETE_DASHBOARD_VIEW_TOOL,
+            {"view": 1, "config_version": "abc"},
+            "View 1 of dashboard 'home-panel' changed or moved",
+            id="delete_other_config_version",
         ),
         pytest.param(
             SAVE_DASHBOARD_VIEW_TOOL,
@@ -985,7 +1076,7 @@ async def test_change_dashboard_view_refused(
         ),
         pytest.param(
             DELETE_DASHBOARD_VIEW_TOOL,
-            {"view": 3},
+            {"view": 3, "config_version": "abc"},
             "no view with index 3",
             id="delete_unknown_view",
         ),
@@ -1065,13 +1156,18 @@ async def test_save_dashboard_view_invalid_view(
         ),
         pytest.param(
             DELETE_DASHBOARD_VIEW_TOOL,
-            {"url_path": "home-panel"},
+            {"url_path": "home-panel", "config_version": "abc"},
             id="delete_without_view",
         ),
         pytest.param(
             DELETE_DASHBOARD_VIEW_TOOL,
-            {"url_path": "home-panel", "view": -1},
+            {"url_path": "home-panel", "view": -1, "config_version": "abc"},
             id="delete_negative_view",
+        ),
+        pytest.param(
+            DELETE_DASHBOARD_VIEW_TOOL,
+            {"url_path": "home-panel", "view": 0},
+            id="delete_without_config_version",
         ),
     ],
 )

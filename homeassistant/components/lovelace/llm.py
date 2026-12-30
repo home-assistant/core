@@ -9,6 +9,7 @@ from homeassistant.components.llm import LLMTools
 from homeassistant.const import CONF_ICON, CONF_ID, CONF_TYPE, CONF_URL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.config_editor import config_hash
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -147,7 +148,23 @@ def _view_summary(index: int, view: dict[str, Any]) -> JsonObjectType:
         "sections": len(view.get("sections") or []),
         "cards": len(view.get("cards") or []),
         "badges": len(view.get("badges") or []),
+        "config_version": config_hash(view),
     }
+
+
+def _check_view_version(
+    url_path: str, views: list[dict[str, Any]], index: int, config_version: str
+) -> None:
+    """Raise if the view at the index is not the one the caller read."""
+    if index >= len(views):
+        raise HomeAssistantError(
+            f"Dashboard '{url_path}' has no view with index {index}."
+        )
+    if config_hash(views[index]) != config_version:
+        raise HomeAssistantError(
+            f"View {index} of dashboard '{url_path}' changed or moved. "
+            "Read the dashboard again before changing the view."
+        )
 
 
 class ListDashboardsTool(Tool):
@@ -206,7 +223,8 @@ class GetDashboardConfigTool(Tool):
         "Read what a dashboard shows, by the URL path from "
         "lovelace__list_dashboards. Without 'view' it returns an overview: one "
         "entry for each view (a tab of the dashboard) with its index, title, "
-        "path, type and the number of sections, cards and badges. Give the "
+        "path, type and the number of sections, cards and badges, and the "
+        "'config_version' that is required to replace or delete it. Give the "
         "index of a view in 'view' to also get the full configuration of that "
         "view in 'view_config', with all its sections and cards. 'configured' "
         "is false for a dashboard without a configuration: Home Assistant "
@@ -423,7 +441,9 @@ class SaveDashboardViewTool(Tool):
         "'view_config' from lovelace__get_dashboard_config. Without 'view' "
         "the view is added after the last view. With the index of a view in "
         "'view' the new configuration replaces that view completely: to "
-        "change a view, read it first, change it and save all of it. The "
+        "change a view, read it first, change it and save all of it, with "
+        "the 'config_version' of that view from the overview. The tool "
+        "refuses when the view changed or moved after it was read. The "
         "other views do not change. Only dashboards with the mode 'storage' "
         "and an 'id' can be changed, and not a dashboard that is generated "
         "from a strategy. Only use entities that exist, and only custom "
@@ -446,6 +466,13 @@ class SaveDashboardViewTool(Tool):
                     "The index of the view to replace. Leave it out to add a view"
                 ),
             ): probatio.All(int, probatio.Range(min=0)),
+            probatio.Optional(
+                "config_version",
+                description=(
+                    "The config_version of the view to replace, from "
+                    "lovelace__get_dashboard_config. Required with 'view'"
+                ),
+            ): str,
         }
     )
     annotations = ToolAnnotations(
@@ -467,18 +494,21 @@ class SaveDashboardViewTool(Tool):
                 "'view_config' is not a JSON object in a string."
             ) from err
         _VIEW_SCHEMA(view)
+        index: int | None = args.get("view")
+        config_version: str | None = args.get("config_version")
+        if index is not None and config_version is None:
+            raise HomeAssistantError(
+                "Give the 'config_version' of the view to replace it."
+            )
 
         dashboard = _get_storage_dashboard(hass, url_path)
         config, views = await _async_load_views(dashboard, url_path)
-        if (index := args.get("view")) is None:
+        if index is None or config_version is None:
             index = len(views)
             views.append(view)
-        elif index < len(views):
-            views[index] = view
         else:
-            raise HomeAssistantError(
-                f"Dashboard '{url_path}' has no view with index {index}."
-            )
+            _check_view_version(url_path, views, index, config_version)
+            views[index] = view
         result = await _async_save_views(dashboard, url_path, config, views)
         result["saved_view"] = index
         return ToolResult(data=result)
@@ -491,8 +521,10 @@ class DeleteDashboardViewTool(Tool):
     title = "Delete dashboard view"
     description = (
         "Delete one view of a dashboard with all its sections and cards, by "
-        "the URL path from lovelace__list_dashboards and the index of the "
-        "view from lovelace__get_dashboard_config. This cannot be undone. "
+        "the URL path from lovelace__list_dashboards and the index and "
+        "'config_version' of the view from lovelace__get_dashboard_config. "
+        "The tool refuses when the view changed or moved after it was read. "
+        "This cannot be undone. "
         "The views after it get a new index: the result has the new "
         "overview. Only dashboards with the mode 'storage' and an 'id' can "
         "be changed. Only delete a view when the user asks for it."
@@ -505,6 +537,13 @@ class DeleteDashboardViewTool(Tool):
             probatio.Required(
                 "view", description="The index of the view to delete"
             ): probatio.All(int, probatio.Range(min=0)),
+            probatio.Required(
+                "config_version",
+                description=(
+                    "The config_version of the view, from "
+                    "lovelace__get_dashboard_config"
+                ),
+            ): str,
         }
     )
     annotations = ToolAnnotations(
@@ -522,10 +561,7 @@ class DeleteDashboardViewTool(Tool):
         index = args["view"]
         dashboard = _get_storage_dashboard(hass, url_path)
         config, views = await _async_load_views(dashboard, url_path)
-        if index >= len(views):
-            raise HomeAssistantError(
-                f"Dashboard '{url_path}' has no view with index {index}."
-            )
+        _check_view_version(url_path, views, index, args["config_version"])
         del views[index]
         return ToolResult(
             data=await _async_save_views(dashboard, url_path, config, views)
