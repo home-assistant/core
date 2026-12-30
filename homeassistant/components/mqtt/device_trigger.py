@@ -31,7 +31,6 @@ from .discovery import MQTTDiscoveryPayload, clear_discovery_hash
 from .entity import MqttDiscoveryDeviceUpdateMixin, send_discovery_done, update_device
 from .models import DATA_MQTT, ReceiveMessage
 from .schemas import MQTT_DEVICE_INFO_SCHEMA
-from .util import valid_subscribe_topic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,7 +66,7 @@ TRIGGER_DISCOVERY_SCHEMA = MQTT_BASE_SCHEMA.extend(
         probatio.Required(CONF_DEVICE): MQTT_DEVICE_INFO_SCHEMA,
         probatio.Optional(CONF_PAYLOAD, default=None): probatio.Any(None, cv.string),
         probatio.Required(CONF_SUBTYPE): cv.string,
-        probatio.Required(CONF_TOPIC): valid_subscribe_topic,
+        probatio.Required(CONF_TOPIC): cv.string,
         probatio.Required(CONF_TYPE): cv.string,
         probatio.Optional(CONF_VALUE_TEMPLATE, default=None): probatio.Any(
             None, cv.string
