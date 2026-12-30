@@ -16,6 +16,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .api import async_get_radio_type
@@ -25,7 +26,6 @@ from .const import (
     ATTR_DEVICE_TYPE,
     ATTR_ENDPOINT_NAMES,
     ATTR_IEEE,
-    ATTR_LAST_SEEN,
     ATTR_LQI,
     ATTR_NEIGHBORS,
     ATTR_NWK,
@@ -53,7 +53,7 @@ def _get_gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:
         raise HomeAssistantError("The Zigbee network is not loaded.") from err
 
 
-def _device_summary(info: dict[str, Any]) -> JsonObjectType:
+def _device_summary(info: dict[str, Any], last_seen: float | None) -> JsonObjectType:
     """Return what the list shows of a device."""
     return {
         "ieee": info[ATTR_IEEE],
@@ -67,7 +67,11 @@ def _device_summary(info: dict[str, Any]) -> JsonObjectType:
         "coordinator": info[ATTR_ACTIVE_COORDINATOR],
         "power_source": info[ATTR_POWER_SOURCE],
         "available": info[ATTR_AVAILABLE],
-        "last_seen": info[ATTR_LAST_SEEN],
+        # The time in the device info is local time, and the current time
+        # when the device was never seen.
+        "last_seen": dt_util.utc_from_timestamp(last_seen).isoformat()
+        if last_seen is not None
+        else None,
         "lqi": info[ATTR_LQI],
         "rssi": info[ATTR_RSSI],
     }
@@ -141,7 +145,8 @@ class ListDevicesTool(Tool):
         "its device in Home Assistant. 'lqi' is "
         "the link quality of the last message, 0 to 255, where higher is "
         "better, and 'rssi' its signal strength in dBm: both can be null. "
-        "'last_seen' is the time of the last message in UTC. A battery "
+        "'last_seen' is the time of the last message in UTC, or null when "
+        "Home Assistant has no message from the device. A battery "
         "device can be silent for hours and still be fine. Set "
         "'unavailable_only' to list only the devices that are not "
         "available. Use zha__get_device for the neighbors and routes of one "
@@ -168,7 +173,7 @@ class ListDevicesTool(Tool):
         args = self.parameters(tool_input.tool_args)
         unavailable_only = args.get("unavailable_only", False)
         devices = [
-            _device_summary(info)
+            _device_summary(info, proxy.device.last_seen)
             for proxy in _get_gateway_proxy(hass).device_proxies.values()
             if not (
                 (info := proxy.zha_device_info)[ATTR_AVAILABLE] and unavailable_only
@@ -231,7 +236,7 @@ class GetDeviceTool(Tool):
 
         return ToolResult(
             data={
-                **_device_summary(info),
+                **_device_summary(info, proxy.device.last_seen),
                 "quirk_applied": info[ATTR_QUIRK_APPLIED],
                 "quirk_class": info[ATTR_QUIRK_CLASS],
                 "endpoint_names": [

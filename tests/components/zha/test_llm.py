@@ -82,6 +82,8 @@ async def zha_devices(
 
     proxies = get_zha_gateway_proxy(hass).device_proxies
     proxies[EUI64.convert(IEEE_SWITCH)].device.available = False
+    proxies[EUI64.convert(IEEE_SWITCH)].device.device.last_seen = None
+    proxies[EUI64.convert(IEEE_PLUG)].device.device.last_seen = 1700000000
     device_registry.async_update_device(
         _plug_device_id(hass, device_registry), name_by_user="Coffee machine"
     )
@@ -261,6 +263,21 @@ async def test_get_device(
     assert result.pop("device_id") == device_id
     assert result.pop("last_seen") is not None
     assert result == snapshot(name="plug")
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_last_seen(hass: HomeAssistant, hass_admin_user: MockUser) -> None:
+    """Test the last seen time is in UTC, and null for a device never seen."""
+    result = await _async_call_tool(hass, hass_admin_user, LIST_DEVICES_TOOL)
+    last_seen = {device["ieee"]: device["last_seen"] for device in result["devices"]}
+
+    assert last_seen[IEEE_PLUG] == "2023-11-14T22:13:20+00:00"
+    assert last_seen[IEEE_SWITCH] is None
+
+    plug = await _async_call_tool(
+        hass, hass_admin_user, GET_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+    )
+    assert plug["last_seen"] == "2023-11-14T22:13:20+00:00"
 
 
 @pytest.mark.usefixtures("zha_devices")
