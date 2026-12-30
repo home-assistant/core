@@ -60,6 +60,8 @@ class MatterService(StrEnum):
     GET_THERMOSTAT_SCHEDULES = "get_thermostat_schedules"
     GET_WEEK_DAY_SCHEDULE = "get_week_day_schedule"
     GET_YEAR_DAY_SCHEDULE = "get_year_day_schedule"
+    MIGRATE_THREAD_DEVICE = "migrate_thread_device"
+    MIGRATE_THREAD_FLEET = "migrate_thread_fleet"
     SET_HOLIDAY_SCHEDULE = "set_holiday_schedule"
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
@@ -101,6 +103,7 @@ class MatterServiceArgument(StrEnum):
     COOLING_SETPOINT = "cooling_setpoint"
     SCHEDULE_HANDLE = "schedule_handle"
     SCHEDULE_NAME = "schedule_name"
+    DATASET_ID = "dataset_id"
 
 
 # --- Lock domain constants ---

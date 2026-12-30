@@ -694,6 +694,21 @@ async def async_update_dataset(
     )
 
 
+async def async_get_network_dataset(
+    hass: HomeAssistant, extended_pan_id: str
+) -> str | None:
+    """Return the stored dataset of a network, None when none is stored."""
+    store = await async_get_store(hass)
+    return next(
+        (
+            entry.tlv
+            for entry in store.datasets.values()
+            if entry.extended_pan_id.lower() == extended_pan_id.lower()
+        ),
+        None,
+    )
+
+
 async def async_get_dataset_source(
     hass: HomeAssistant, extended_pan_id: str
 ) -> str | None:

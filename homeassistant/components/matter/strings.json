@@ -1477,6 +1477,9 @@
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
     },
+    "invalid_device": {
+      "message": "Device {device_id} is not a Matter device."
+    },
     "invalid_effect": {
       "message": "Invalid effect `{effect}`."
     },
@@ -1486,11 +1489,26 @@
     "lock_failed_door_open": {
       "message": "Unable to lock the door because it is open. Close the door completely and try again."
     },
+    "matter_not_set_up": {
+      "message": "The Matter integration is not set up."
+    },
+    "matter_unloaded": {
+      "message": "The Matter integration was unloaded before the device was done."
+    },
     "message_too_long": {
       "message": "The message is too long: the device accepts at most {max_bytes} bytes of text."
     },
+    "no_preferred_dataset": {
+      "message": "No dataset was given and there is no preferred Thread network."
+    },
+    "node_reconfiguring": {
+      "message": "The device is being reconfigured already. Try again once that is done."
+    },
     "not_a_border_router": {
       "message": "The selected device is not a Matter Thread border router."
+    },
+    "not_a_thread_device": {
+      "message": "The selected device is not a Matter Thread device that can be moved to another network."
     },
     "not_a_wifi_network_manager": {
       "message": "The selected device is not a Matter network infrastructure manager with Wi-Fi."
@@ -1645,11 +1663,38 @@
     "thread_dataset_write_failed": {
       "message": "Could not write the Thread dataset to the border router."
     },
+    "thread_migration_dataset_gone": {
+      "message": "Home Assistant no longer stores the Thread network to move the device to."
+    },
+    "thread_migration_failed": {
+      "message": "Could not move the device to the Thread network."
+    },
+    "thread_migration_incomplete": {
+      "message": "Could not move these devices to the Thread network: {devices}. Run the action again to retry them."
+    },
+    "thread_migration_not_switched": {
+      "message": "The device stayed on its Thread network and was not moved."
+    },
+    "thread_migration_running": {
+      "message": "Thread devices are being moved to another network already. Try again once that is done."
+    },
+    "thread_migration_unconfirmed": {
+      "message": "The device reached the new Thread network but did not confirm the move. It stays there if the move was committed, and otherwise returns to its previous network when its fail-safe expires."
+    },
+    "thread_migration_unreachable": {
+      "message": "The device did not answer on the new Thread network and returns to its previous one when its fail-safe expires."
+    },
     "thread_network_missing": {
       "message": "The border router has no Thread network."
     },
+    "thread_network_unreadable": {
+      "message": "The Thread network of the device could not be read, so it was not moved. Try again once the device is reachable."
+    },
     "thread_pending_dataset_unsupported": {
       "message": "The border router can't change the Thread network it is part of."
+    },
+    "unknown_dataset": {
+      "message": "Home Assistant stores no Thread dataset with ID {dataset_id}."
     },
     "wifi_credentials_import_failed": {
       "message": "Could not import the Wi-Fi credentials of the network manager."
@@ -1814,6 +1859,30 @@
         }
       },
       "name": "Get year day schedule"
+    },
+    "migrate_thread_device": {
+      "description": "Moves a commissioned Matter Thread device to another Thread network without commissioning it again. A device that cannot reach the new network returns to its previous one by itself.",
+      "fields": {
+        "dataset_id": {
+          "description": "ID of a Thread dataset stored in Home Assistant. Defaults to the preferred network from the Thread settings.",
+          "name": "Dataset ID"
+        },
+        "device_id": {
+          "description": "The Matter Thread device to move.",
+          "name": "Device"
+        }
+      },
+      "name": "Migrate device to Thread network"
+    },
+    "migrate_thread_fleet": {
+      "description": "Moves every commissioned Matter Thread device to another Thread network, one at a time. Devices already on the network are skipped, border routers are left alone, and end devices go before the routers they depend on; when a device fails to move, the routers are held back. Offline devices are reported as failed. Running it again picks up the devices that were not moved.",
+      "fields": {
+        "dataset_id": {
+          "description": "ID of a Thread dataset stored in Home Assistant. Defaults to the preferred network from the Thread settings.",
+          "name": "Dataset ID"
+        }
+      },
+      "name": "Migrate all devices to Thread network"
     },
     "open_commissioning_window": {
       "description": "Allows adding one of your devices to another Matter network by opening the commissioning window for this Matter device for 60 seconds.",
