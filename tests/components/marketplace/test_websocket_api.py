@@ -1080,6 +1080,97 @@ async def test_commands_wait_for_a_running_refresh(
     assert not repository.refresh_lock.locked()
 
 
+@pytest.mark.parametrize(
+    ("request_message", "error"),
+    [
+        (
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            },
+            None,
+        ),
+        (
+            {
+                "type": "marketplace/repository/refresh",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            "The Marketplace is not loaded",
+        ),
+        (
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.0.0",
+            },
+            "The Marketplace is not loaded",
+        ),
+        (
+            {
+                "type": "marketplace/repository/beta",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "show_beta": True,
+            },
+            "The Marketplace is not loaded",
+        ),
+        (
+            {
+                "type": "marketplace/repository/uninstall",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            None,
+        ),
+    ],
+)
+async def test_unload_stops_the_refresh_of_a_command(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    request_message: dict[str, Any],
+    error: str | None,
+) -> None:
+    """An install waits for the refresh, the unload for the install."""
+    entry = marketplace.configuration.config_entry
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
+    repository.updated_info = False
+    refreshing = asyncio.Event()
+
+    async def refresh(**_: Any) -> None:
+        refreshing.set()
+        await asyncio.Event().wait()
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository", side_effect=refresh) as update,
+        patch.object(repository, "_async_install_repository") as install,
+        patch.object(repository, "_async_uninstall"),
+        patch.object(repository, "async_get_translated_readme", return_value=None),
+        patch.object(repository, "async_replaces_built_in", return_value=False),
+    ):
+        # The second one still waits for the lock when the unload starts
+        for _ in range(2):
+            await client.send_json_auto_id(request_message)
+        async with asyncio.timeout(5):
+            await refreshing.wait()
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        install.assert_not_called()
+
+        async with asyncio.timeout(5):
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            assert installing.done()
+            answers = [await client.receive_json() for _ in range(2)]
+
+    install.assert_called_once()
+    update.assert_called_once()
+    if error is not None:
+        assert all(error in answer["error"]["message"] for answer in answers)
+    # What the command had changed for the refresh is as it was
+    assert repository.data.selected_tag is None
+    assert repository.data.show_beta is False
+
+
 async def test_repository_info_is_fetched_once_for_two_clients(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,

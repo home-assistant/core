@@ -1,6 +1,7 @@
 """Tests for the Marketplace setup."""
 
 import asyncio
+import contextlib
 from datetime import timedelta
 from functools import partial
 from http import HTTPStatus
@@ -365,6 +366,30 @@ async def test_a_stopped_refresh_asks_github_nothing_more(
                 await run
 
 
+async def test_a_handled_cancellation_leaves_a_later_error_as_it_is(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test only the cancelled request is taken for a cancellation."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    started = asyncio.Event()
+
+    async def run() -> None:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        await marketplace.async_github_api_method(
+            AsyncMock(side_effect=GitHubConnectionException("Unreachable"))
+        )
+
+    task = hass.async_create_task(run())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(MarketplaceError, match="Unreachable"):
+        await task
+
+
 async def test_no_refresh_starts_while_unloading_and_a_failed_unload_resumes(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -401,8 +426,8 @@ async def test_no_refresh_starts_while_unloading_and_a_failed_unload_resumes(
         unloading = hass.async_create_task(
             hass.config_entries.async_unload(mock_config_entry.entry_id)
         )
-        while not all(run.done() for run in waiting):
-            await asyncio.sleep(0)
+        _, pending = await asyncio.wait(waiting, timeout=5)
+        assert not pending
         assert not marketplace.queue.has_pending_tasks
 
         # The interval comes round while the unload waits for the install

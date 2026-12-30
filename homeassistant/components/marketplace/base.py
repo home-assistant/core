@@ -1498,10 +1498,33 @@ class MarketplaceManager:
         self.refreshes.add(run)
         run.add_done_callback(self.refreshes.discard)
 
-    async def async_stop_refreshes(self) -> None:
-        """Stop the checks for updates, and start no new ones until resumed.
+    async def async_refresh_repository(
+        self, repository: Repository, *, ignore_issues: bool = False
+    ) -> None:
+        """Refresh a repository for a command, its refresh lock is held.
 
-        Only the checks: what processes the queue can also be the startup
+        An install can be waiting for that lock, so an unload stops this too.
+        """
+        if not self.refreshes_paused:
+            run = self.hass.async_create_background_task(
+                repository.update_repository(ignore_issues=ignore_issues, force=True),
+                "marketplace refresh repository",
+            )
+            self._async_track_refresh(run)
+            try:
+                await asyncio.wait((run,))
+            finally:
+                run.cancel()
+            if not run.cancelled():
+                run.result()
+                return
+
+        raise MarketplaceError(translation_domain=DOMAIN, translation_key="not_loaded")
+
+    async def async_stop_refreshes(self) -> None:
+        """Stop the refreshes, and start no new ones until resumed.
+
+        Only those: what processes the queue can also be the startup
         tasks, or be removing a critical repository.
         """
         self.refreshes_paused = True

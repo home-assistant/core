@@ -101,7 +101,9 @@ async def marketplace_repository_info(
             async with repository.refresh_lock:
                 # Another client can have fetched it during the wait
                 if not repository.updated_info:
-                    await repository.update_repository(ignore_issues=True, force=True)
+                    await marketplace.async_refresh_repository(
+                        repository, ignore_issues=True
+                    )
         except GitHubAnonymousRateLimitError:
             # Show what is known, the next visit tries again
             repository.logger.debug("%s Rate limited", repository.string)
@@ -210,7 +212,7 @@ async def marketplace_repository_version(
             repository.data.selected_tag = msg["version"]
 
         try:
-            await repository.update_repository(force=True)
+            await marketplace.async_refresh_repository(repository)
         except GitHubAnonymousRateLimitError:
             repository.data.selected_tag = selected_tag
             _send_rate_limited(connection, msg["id"])
@@ -251,7 +253,7 @@ async def marketplace_repository_beta(
         repository.data.show_beta = msg["show_beta"]
 
         try:
-            await repository.update_repository(force=True)
+            await marketplace.async_refresh_repository(repository)
         except GitHubAnonymousRateLimitError:
             repository.data.show_beta = show_beta
             _send_rate_limited(connection, msg["id"])
@@ -386,7 +388,9 @@ async def marketplace_repository_uninstall(
     if marketplace.github_connected or theme_without_file_name:
         try:
             async with repository.refresh_lock:
-                await repository.update_repository(ignore_issues=True, force=True)
+                await marketplace.async_refresh_repository(
+                    repository, ignore_issues=True
+                )
         except MarketplaceError as exception:
             repository.logger.error("%s %s", repository.string, exception)
 
@@ -432,7 +436,7 @@ async def marketplace_repository_refresh(
 
     try:
         async with repository.refresh_lock:
-            await repository.update_repository(ignore_issues=True, force=True)
+            await marketplace.async_refresh_repository(repository, ignore_issues=True)
     except GitHubAnonymousRateLimitError:
         _send_rate_limited(connection, msg["id"])
         return
