@@ -496,9 +496,13 @@ class DriverEvents:
 
         async def handle_node_added(node: ZwaveNode) -> None:
             """Handle node added event."""
-            await self.controller_events.async_on_node_added(
-                node, await controller.async_get_provisioning_entry(node.node_id)
+            provisioning_entry = await controller.async_get_provisioning_entry(
+                node.node_id
             )
+            # The server library clears the client of a node that was removed
+            if node.client is not controller.client:
+                return
+            await self.controller_events.async_on_node_added(node, provisioning_entry)
 
         node_added_tasks: set[asyncio.Task[None]] = set()
 

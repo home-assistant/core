@@ -875,10 +875,15 @@ async def test_setup_creates_reset_notification_when_node_is_reset_after_its_set
     )
 
     assert entry.state is ConfigEntryState.LOADED
+
+    # Check the notification
     device_id = get_device_id(client.driver, multisensor_6)
-    assert list(async_get_persistent_notifications(hass)) == [
-        f"{DOMAIN}.node_reset_and_removed.{device_id[1]}"
-    ]
+    notifications = async_get_persistent_notifications(hass)
+    notification_id = f"{DOMAIN}.node_reset_and_removed.{device_id[1]}"
+    assert list(notifications) == [notification_id]
+    assert notifications[notification_id]["message"] == (
+        "`Multisensor 6` has been factory reset and removed from the Z-Wave network."
+    )
 
 
 async def test_setup_creates_reset_notification_when_node_is_reset_before_its_setup_started(
@@ -908,7 +913,7 @@ async def test_setup_creates_reset_notification_when_node_is_reset_before_its_se
     device_id = get_device_id(client.driver, reset_node)
     assert not device_registry.async_get_device_by_identifier(device_id, entry.entry_id)
 
-    # The notification names the node by its ID
+    # Check the notification
     notifications = async_get_persistent_notifications(hass)
     notification_id = f"{DOMAIN}.node_reset_and_removed.{device_id[1]}"
     assert list(notifications) == [notification_id]
@@ -926,6 +931,7 @@ async def test_setup_sets_up_new_node_when_node_replaced_before_its_setup_starte
     multisensor_6: Node,
     climate_radio_thermostat_ct100_plus: Node,
     hank_binary_switch_state: NodeDataType,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test setup sets up the new node when a node is replaced while it still waits for its setup to start."""
     # Replace the thermostat with a switch while it waits for its setup
@@ -970,6 +976,51 @@ async def test_setup_sets_up_new_node_when_node_replaced_before_its_setup_starte
         get_device_id_ext(client.driver, new_node),
     }
     assert er.async_entries_for_device(entity_registry, device.id)
+
+    # The server library logs an exception raised by a listener
+    assert "Error handling event" not in caplog.text
+
+
+async def test_setup_skips_added_node_that_is_removed_before_its_setup_started(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    hank_binary_switch_state: NodeDataType,
+) -> None:
+    """Test setup creates no device for a node that is added during setup and removed before its own setup started."""
+    # Add a node and remove it again before the setup of the added node starts
+    events = [
+        Event(
+            "node added",
+            {
+                "source": "controller",
+                "event": "node added",
+                "node": deepcopy(hank_binary_switch_state),
+                "result": {},
+            },
+        ),
+        Event(
+            "node removed",
+            {
+                "source": "controller",
+                "event": "node removed",
+                "reason": 0,
+                "node": {"nodeId": hank_binary_switch_state["nodeId"]},
+            },
+        ),
+    ]
+    entry = await _async_set_up_with_events_during_setup(
+        hass, client, events, multisensor_6
+    )
+
+    assert entry.state is ConfigEntryState.LOADED
+
+    # Only the controller and the sensor have a device
+    assert len(device_registry.devices) == 2
+    assert device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), entry.entry_id
+    )
 
 
 async def test_setup_sets_up_node_once_when_added_while_fetching_provisioning_entries(
@@ -1087,7 +1138,7 @@ async def test_setup_cancels_setup_of_added_node_when_cancelled(
     hank_binary_switch_state: NodeDataType,
 ) -> None:
     """Test cancelling the entry setup also cancels the setup of a node that was added during setup."""
-    # Hold the device config check of the sensor so setup stays in its node loop
+    # Hold the device config check of the sensor so setup does not finish
     node_setup_started = asyncio.Event()
 
     async def hold_device_config_check() -> bool:
