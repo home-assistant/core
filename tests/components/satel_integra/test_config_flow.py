@@ -2,11 +2,14 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
+from types import MappingProxyType
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from satel_integra import (
     SatelConnectFailedError,
     SatelConnectionInitializationError,
@@ -111,7 +114,7 @@ async def test_setup_flow(
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "finish_scan"
+    assert result["step_id"] == "finish_initial_discovery"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == MOCK_CONFIG_DATA[CONF_HOST]
@@ -177,14 +180,46 @@ async def test_setup_connection_failed(
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "finish_scan"
+    assert result["step_id"] == "finish_initial_discovery"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["next_flow"][0] is FlowType.OPTIONS_FLOW
     assert mock_setup_entry.call_count == 1
 
 
-async def _start_scan(hass: HomeAssistant) -> ConfigFlowResult:
+def _reset_connection_calls(mock_satel: AsyncMock) -> None:
+    """Clear lifecycle calls made during integration setup."""
+    mock_satel.connect.reset_mock()
+    mock_satel.start.reset_mock()
+    mock_satel.close.reset_mock()
+
+
+async def _async_flush_reload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Drain update notifications and the coalesced reload timer."""
+    await hass.async_block_till_done()
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def _start_reconfigure(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    next_step_id: str = "connection",
+) -> ConfigFlowResult:
+    """Choose an action from the reconfiguration menu."""
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "reconfigure"
+    assert result["menu_options"] == ["connection", "rediscover_resources"]
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": next_step_id}
+    )
+
+
+async def _start_discovery(hass: HomeAssistant) -> ConfigFlowResult:
     """Submit the connection form to start discovery."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -208,7 +243,7 @@ async def test_setup_adds_discovered_partitions(
         SatelPartitionInfo(device_number=5, name="", type_code=0, object_assignment=1),
     ]
 
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
@@ -258,7 +293,7 @@ async def test_setup_adds_discovered_zones(
             device_number=7, name="Spare", type_code=1, partition_assignment=None
         ),
     ]
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
@@ -291,7 +326,7 @@ async def test_setup_adds_discovered_outputs(
         SatelOutputInfo(device_number=6, name="Shutter up", type_code=105),
         SatelOutputInfo(device_number=7, name="Shutter down", type_code=106),
     ]
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
@@ -345,7 +380,7 @@ async def test_setup_adds_discovered_resources_from_all_categories(
         SatelOutputInfo(device_number=5, name="Light relay", type_code=25),
     ]
 
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result.get("type") is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -370,7 +405,7 @@ async def test_setup_adds_discovered_resources_from_all_categories(
     assert hass.states.get("switch.light_relay") is not None
 
 
-async def test_scan_reports_progress_for_each_category(
+async def test_discovery_reports_progress_for_each_category(
     hass: HomeAssistant, mock_satel: AsyncMock
 ) -> None:
     """Show the current category and report progress within it."""
@@ -398,10 +433,11 @@ async def test_scan_reports_progress_for_each_category(
     mock_satel.scan_zones.side_effect = scan
     mock_satel.scan_outputs.side_effect = scan
 
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     flow_id = result["flow_id"]
     try:
         assert result["progress_action"] == "connecting"
+        assert result["step_id"] == "resource_discovery"
         for action in ("scanning_partitions", "scanning_zones", "scanning_outputs"):
             assert await asyncio.wait_for(progress.get(), timeout=1) == 0.25
             assert refresh.is_set()
@@ -417,7 +453,12 @@ async def test_scan_reports_progress_for_each_category(
 
 @pytest.mark.parametrize(
     ("failed_scan", "expected_error"),
-    [(None, "nothing_found"), ("partitions", "scan_failed"), ("zones", "scan_failed")],
+    [
+        (None, "nothing_found"),
+        ("start", "discovery_failed"),
+        ("partitions", "discovery_failed"),
+        ("zones", "discovery_failed"),
+    ],
 )
 async def test_setup_can_continue_without_discovery_results(
     hass: HomeAssistant,
@@ -428,7 +469,9 @@ async def test_setup_can_continue_without_discovery_results(
 ) -> None:
     """Allow continuing after an empty or failed scan."""
     mock_satel.scan_partitions.return_value = []
-    if failed_scan == "partitions":
+    if failed_scan == "start":
+        mock_satel.start.side_effect = SatelNoResponseError
+    elif failed_scan == "partitions":
         mock_satel.scan_partitions.side_effect = SatelNoResponseError
     elif failed_scan == "zones":
         mock_satel.scan_partitions.return_value = [
@@ -437,7 +480,7 @@ async def test_setup_can_continue_without_discovery_results(
             )
         ]
         mock_satel.scan_zones.side_effect = SatelNoResponseError
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -473,7 +516,7 @@ async def test_cancel_partition_scan_closes_connection(
 
     hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE, report_progress)
     mock_satel.scan_partitions.side_effect = scan
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     try:
         await asyncio.wait_for(progress.wait(), timeout=1)
@@ -495,6 +538,7 @@ async def test_cancel_partition_scan_closes_connection(
 )
 async def test_options_flow(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_satel: AsyncMock,
     mock_reload_after_entry_update: MagicMock,
     mock_config_entry: MockConfigEntry,
@@ -517,6 +561,7 @@ async def test_options_flow(
     assert mock_config_entry.options == entry_options
 
     # Assert the entry is reloaded to use the updated code
+    await _async_flush_reload(hass, freezer)
     assert mock_reload_after_entry_update.call_count == 1
 
 
@@ -530,6 +575,7 @@ async def test_options_flow(
 )
 async def test_options_flow_rejects_invalid_code(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_satel: AsyncMock,
     mock_reload_after_entry_update: MagicMock,
     mock_config_entry: MockConfigEntry,
@@ -555,6 +601,7 @@ async def test_options_flow_rejects_invalid_code(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_config_entry.options == {CONF_CODE: "4321"}
+    await _async_flush_reload(hass, freezer)
     assert mock_reload_after_entry_update.call_count == 1
 
 
@@ -570,6 +617,7 @@ async def test_options_flow_rejects_invalid_code(
 )
 async def test_subentry_creation(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_satel: AsyncMock,
     mock_reload_after_entry_update: MagicMock,
     mock_config_entry: MockConfigEntry,
@@ -606,6 +654,7 @@ async def test_subentry_creation(
     )
 
     # Assert the entry is reloaded to set up the entity
+    await _async_flush_reload(hass, freezer)
     assert mock_reload_after_entry_update.call_count == 1
 
 
@@ -954,6 +1003,327 @@ async def test_cannot_create_same_subentry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.fixture
+def mock_rediscovery_entry(
+    mock_config_entry_with_subentries: MockConfigEntry,
+    mock_satel: AsyncMock,
+) -> MockConfigEntry:
+    """Customize resources and discover them with different names and output roles."""
+    entry = mock_config_entry_with_subentries
+    custom_settings = {
+        SUBENTRY_TYPE_PARTITION: {CONF_ARM_HOME_MODE: 3},
+        SUBENTRY_TYPE_ZONE: {
+            CONF_ZONE_TYPE: BinarySensorDeviceClass.DOOR,
+            CONF_ENABLE_TEMPERATURE_SENSOR: True,
+        },
+        SUBENTRY_TYPE_OUTPUT: {CONF_ZONE_TYPE: BinarySensorDeviceClass.SAFETY},
+        SUBENTRY_TYPE_SWITCHABLE_OUTPUT: {CONF_SWITCHABLE_OUTPUT_NUMBER: 2},
+    }
+    entry.subentries = {
+        subentry_id: replace(
+            subentry,
+            title=f"Custom {subentry.subentry_type}",
+            unique_id=(
+                "switchable_output_2"
+                if subentry.subentry_type == SUBENTRY_TYPE_SWITCHABLE_OUTPUT
+                else subentry.unique_id
+            ),
+            data=MappingProxyType(
+                {
+                    **subentry.data,
+                    CONF_NAME: f"My {subentry.subentry_type}",
+                    **custom_settings[subentry.subentry_type],
+                }
+            ),
+        )
+        for subentry_id, subentry in entry.subentries.items()
+    }
+    mock_satel.scan_partitions.return_value = [
+        SatelPartitionInfo(
+            device_number=1, name="Panel partition", type_code=0, object_assignment=1
+        )
+    ]
+    mock_satel.scan_zones.return_value = [
+        SatelZoneInfo(
+            device_number=1, name="Panel zone", type_code=0, partition_assignment=1
+        )
+    ]
+    mock_satel.scan_outputs.return_value = [
+        SatelOutputInfo(device_number=1, name="Now switchable", type_code=25),
+        SatelOutputInfo(device_number=2, name="Now read-only", type_code=3),
+    ]
+    return entry
+
+
+async def test_rediscovery_adds_only_missing_resources(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_rediscovery_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Preserve customized resources and add all new resource types with one reload."""
+    entry = mock_rediscovery_entry
+    await setup_integration(hass, entry)
+    mock_satel.connected = True
+    original = {key: subentry.as_dict() for key, subentry in entry.subentries.items()}
+    mock_satel.scan_partitions.return_value.append(
+        SatelPartitionInfo(
+            device_number=2, name="House", type_code=0, object_assignment=1
+        )
+    )
+    mock_satel.scan_zones.return_value.append(
+        SatelZoneInfo(device_number=6, name="Hall", type_code=0, partition_assignment=2)
+    )
+    mock_satel.scan_outputs.return_value.extend(
+        [
+            SatelOutputInfo(device_number=3, name="Alarm status", type_code=3),
+            SatelOutputInfo(device_number=5, name="Light relay", type_code=25),
+        ]
+    )
+    _reset_connection_calls(mock_satel)
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await _start_reconfigure(hass, entry, "rediscover_resources")
+        await hass.async_block_till_done()
+        mock_satel.connect.assert_not_called()
+        mock_satel.close.assert_not_called()
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "discovery_complete"
+        await _async_flush_reload(hass, freezer)
+        reload.assert_awaited_once_with(entry.entry_id)
+
+    assert {key: entry.subentries[key].as_dict() for key in original} == original
+    assert {
+        subentry.unique_id: (subentry.title, dict(subentry.data))
+        for key, subentry in entry.subentries.items()
+        if key not in original
+    } == {
+        "partition_2": (
+            "Partition 2: House",
+            {
+                CONF_PARTITION_NUMBER: 2,
+                CONF_NAME: "House",
+                CONF_ARM_HOME_MODE: int(DEFAULT_CONF_ARM_HOME_MODE),
+            },
+        ),
+        "zone_6": (
+            "Zone 6: Hall",
+            {
+                CONF_ZONE_NUMBER: 6,
+                CONF_NAME: "Hall",
+                CONF_ENABLE_TEMPERATURE_SENSOR: False,
+            },
+        ),
+        "output_3": (
+            "Output 3: Alarm status",
+            {CONF_OUTPUT_NUMBER: 3, CONF_NAME: "Alarm status"},
+        ),
+        "switchable_output_5": (
+            "Output 5: Light relay",
+            {CONF_SWITCHABLE_OUTPUT_NUMBER: 5, CONF_NAME: "Light relay"},
+        ),
+    }
+    assert entry.data == MOCK_CONFIG_DATA
+    assert entry.options == MOCK_CONFIG_OPTIONS
+    assert entry.state is ConfigEntryState.LOADED
+    for entity_id in (
+        "alarm_control_panel.house",
+        "binary_sensor.hall",
+        "binary_sensor.alarm_status",
+        "switch.light_relay",
+    ):
+        assert hass.states.get(entity_id) is not None
+    mock_satel.connect.assert_awaited_once_with(raise_exceptions=True)
+    mock_satel.close.assert_awaited_once()
+    mock_satel.set_output.assert_not_called()
+
+
+async def test_rediscovery_all_existing_resources_does_not_reload(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_rediscovery_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An all-existing rescan preserves customizations and both configured output roles."""
+    entry = mock_rediscovery_entry
+    await setup_integration(hass, entry)
+    mock_satel.connected = True
+    original = {key: subentry.as_dict() for key, subentry in entry.subentries.items()}
+    _reset_connection_calls(mock_satel)
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await _start_reconfigure(hass, entry, "rediscover_resources")
+        await hass.async_block_till_done()
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_discovered"
+        await _async_flush_reload(hass, freezer)
+        reload.assert_not_called()
+
+    assert {
+        key: subentry.as_dict() for key, subentry in entry.subentries.items()
+    } == original
+    assert entry.data == MOCK_CONFIG_DATA
+    assert entry.options == MOCK_CONFIG_OPTIONS
+    mock_satel.scan_partitions.assert_awaited_once()
+    mock_satel.scan_zones.assert_awaited_once()
+    mock_satel.scan_outputs.assert_awaited_once()
+    mock_satel.connect.assert_not_called()
+    mock_satel.start.assert_not_called()
+    mock_satel.close.assert_not_called()
+    mock_satel.set_output.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("partition_results", "exception", "reason", "output_scan_calls"),
+    [
+        ([], None, "nothing_found", 1),
+        (
+            [
+                SatelPartitionInfo(
+                    device_number=2, name="House", type_code=0, object_assignment=1
+                )
+            ],
+            SatelNoResponseError(),
+            "discovery_failed",
+            0,
+        ),
+        (
+            [
+                SatelPartitionInfo(
+                    device_number=2, name="House", type_code=0, object_assignment=1
+                )
+            ],
+            RuntimeError("Unexpected scan failure"),
+            "discovery_failed",
+            0,
+        ),
+    ],
+)
+async def test_reconfigure_discovery_steps(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    partition_results: list[SatelPartitionInfo],
+    exception: Exception | None,
+    reason: str,
+    output_scan_calls: int,
+) -> None:
+    """Report empty or failed scans without saving partial results or reloading."""
+    await setup_integration(hass, mock_config_entry)
+    mock_satel.connected = True
+    _reset_connection_calls(mock_satel)
+
+    mock_satel.scan_partitions.return_value = partition_results
+    mock_satel.scan_zones.side_effect = exception
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await _start_reconfigure(
+            hass, mock_config_entry, "rediscover_resources"
+        )
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        assert result["step_id"] == "resource_discovery"
+        assert result["progress_action"] == "connecting"
+        await hass.async_block_till_done()
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == reason
+        await _async_flush_reload(hass, freezer)
+        reload.assert_not_called()
+    assert not mock_config_entry.subentries
+    assert mock_config_entry.data == MOCK_CONFIG_DATA
+    assert mock_config_entry.options == MOCK_CONFIG_OPTIONS
+    mock_satel.connect.assert_not_called()
+    mock_satel.start.assert_not_called()
+    mock_satel.close.assert_not_called()
+    assert mock_satel.scan_outputs.call_count == output_scan_calls
+
+
+async def test_rediscovery_requires_loaded_entry(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An unloaded entry must not scan, reload, or open a connection."""
+    mock_config_entry.add_to_hass(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await _start_reconfigure(
+            hass, mock_config_entry, "rediscover_resources"
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "discovery_unavailable"
+        await _async_flush_reload(hass, freezer)
+        reload.assert_not_called()
+    assert not mock_config_entry.subentries
+    mock_satel.scan_partitions.assert_not_called()
+    mock_satel.scan_zones.assert_not_called()
+    mock_satel.scan_outputs.assert_not_called()
+    mock_satel.connect.assert_not_called()
+    mock_satel.start.assert_not_called()
+    mock_satel.close.assert_not_called()
+
+
+async def test_rediscovery_requires_connected_entry(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A disconnected entry must not scan, reload, or open another connection."""
+    await setup_integration(hass, mock_config_entry)
+    mock_satel.connected = False
+    _reset_connection_calls(mock_satel)
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await _start_reconfigure(
+            hass, mock_config_entry, "rediscover_resources"
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "discovery_unavailable"
+        await _async_flush_reload(hass, freezer)
+        reload.assert_not_called()
+    assert not mock_config_entry.subentries
+    mock_satel.scan_partitions.assert_not_called()
+    mock_satel.scan_zones.assert_not_called()
+    mock_satel.scan_outputs.assert_not_called()
+    mock_satel.connect.assert_not_called()
+    mock_satel.start.assert_not_called()
+    mock_satel.close.assert_not_called()
+
+
+async def test_reconfigure_discovery_rejects_replaced_controller(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Do not apply scan results after the runtime controller has been replaced."""
+    await setup_integration(hass, mock_config_entry)
+    mock_satel.connected = True
+    result = await _start_reconfigure(hass, mock_config_entry, "rediscover_resources")
+    await hass.async_block_till_done()
+    client = mock_config_entry.runtime_data.client
+    client.controller = AsyncMock()
+    try:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "discovery_unavailable"
+        assert not mock_config_entry.subentries
+        mock_satel.close.assert_not_called()
+    finally:
+        client.controller = mock_satel
+
+
 async def test_reconfigure_flow_success(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
@@ -963,10 +1333,10 @@ async def test_reconfigure_flow_success(
     """Test that reconfigure updates host/port."""
     mock_config_entry.add_to_hass(hass)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await _start_reconfigure(hass, mock_config_entry)
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "connection"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -996,12 +1366,12 @@ async def test_reconfigure_flow_config_unchanged_loaded(
 ) -> None:
     """Test reconfigure skips connection testing if loaded config is unchanged."""
     await setup_integration(hass, mock_config_entry)
-    mock_satel.connect.reset_mock()  # Setup already called connect, reset the mock to check for new calls
+    _reset_connection_calls(mock_satel)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await _start_reconfigure(hass, mock_config_entry)
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "connection"
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
     result = await hass.config_entries.flow.async_configure(
@@ -1024,10 +1394,10 @@ async def test_reconfigure_flow_config_unchanged_not_loaded(
     """Test reconfigure validates unchanged config if the entry is not loaded."""
     mock_config_entry.add_to_hass(hass)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await _start_reconfigure(hass, mock_config_entry)
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "connection"
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
     result = await hass.config_entries.flow.async_configure(
@@ -1043,6 +1413,7 @@ async def test_reconfigure_flow_config_unchanged_not_loaded(
 
 async def test_reconfigure_flow_uses_update_listener(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_satel: AsyncMock,
     mock_reload_after_entry_update: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -1050,7 +1421,7 @@ async def test_reconfigure_flow_uses_update_listener(
     """Changed configuration notifies the registered update listener."""
     await setup_integration(hass, mock_config_entry)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await _start_reconfigure(hass, mock_config_entry)
 
     new_data = {**mock_config_entry.data, CONF_PORT: 4321}
 
@@ -1060,6 +1431,7 @@ async def test_reconfigure_flow_uses_update_listener(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert mock_config_entry.data == new_data
+    await _async_flush_reload(hass, freezer)
     assert mock_reload_after_entry_update.call_count == 1
 
 
@@ -1085,10 +1457,10 @@ async def test_reconfigure_connection_failed(
 
     mock_config_entry.add_to_hass(hass)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await _start_reconfigure(hass, mock_config_entry)
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "connection"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -1096,7 +1468,7 @@ async def test_reconfigure_connection_failed(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "connection"
     assert result["errors"] == {"base": error}
 
     mock_satel.connect.side_effect = None
@@ -1148,7 +1520,7 @@ async def test_partition_discovery_rechecks_host_before_creating_entry(
             device_number=1, name="House", type_code=0, object_assignment=1
         )
     ]
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     mock_config_entry.add_to_hass(hass)
     await hass.async_block_till_done()
@@ -1164,10 +1536,10 @@ async def test_reconfigure_encryption_key_changed(
     """Test reconfigure flow when encryption key is changed."""
     mock_config_entry.add_to_hass(hass)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await _start_reconfigure(hass, mock_config_entry)
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "connection"
 
     # Change encryption key
     user_input = {
@@ -1199,10 +1571,10 @@ async def test_reconfigure_encryption_key_removed(
     # Start with config that has encryption key
     mock_config_entry.add_to_hass(hass)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await _start_reconfigure(hass, mock_config_entry)
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "connection"
 
     # Explicitly set encryption key to None (empty string in UI)
     user_input = {

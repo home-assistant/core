@@ -46,6 +46,8 @@ from .util import read_cpu_temperature, split_legacy_disk_resource
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 CONF_ARG = "arg"
 
 
@@ -172,6 +174,7 @@ class SysMonitorSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[SystemMonitorSensor], StateType | datetime]
     add_to_update: Callable[[SystemMonitorSensor], tuple[str, str]]
     none_is_unavailable: bool = False
+    available_fn: Callable[[SystemMonitorSensor], bool] = lambda entity: True
     mandatory_arg: bool = False
     placeholder: str | None = None
 
@@ -197,7 +200,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         translation_key="battery_empty",
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=battery_time_ends,
-        none_is_unavailable=True,
+        available_fn=lambda entity: entity.coordinator.data.battery is not None,
         add_to_update=lambda entity: ("battery", ""),
     ),
     "disk_free": SysMonitorSensorEntityDescription(
@@ -262,7 +265,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         placeholder="fan_name",
         native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda entity: entity.coordinator.data.fan_speed[entity.argument],
+        value_fn=lambda entity: entity.coordinator.data.fan_speed.get(entity.argument),
         none_is_unavailable=True,
         add_to_update=lambda entity: ("fan_speed", ""),
     ),
@@ -514,6 +517,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="memory_pressure_some_total",
         translation_key="memory_pressure_some_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("memory", {})
@@ -562,6 +566,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="memory_pressure_full_total",
         translation_key="memory_pressure_full_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("memory", {})
@@ -604,6 +609,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="io_pressure_some_total",
         translation_key="io_pressure_some_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("io", {}).get("some", {}).get("total")
@@ -644,6 +650,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="io_pressure_full_total",
         translation_key="io_pressure_full_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("io", {}).get("full", {}).get("total")
@@ -686,6 +693,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="cpu_pressure_some_total",
         translation_key="cpu_pressure_some_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("cpu", {}).get("some", {}).get("total")
@@ -983,4 +991,4 @@ class SystemMonitorSensor(CoordinatorEntity[SystemMonitorCoordinator], SensorEnt
                 self.coordinator.last_update_success is True
                 and self.native_value is not None
             )
-        return super().available
+        return super().available and self.entity_description.available_fn(self)

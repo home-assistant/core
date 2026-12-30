@@ -44,6 +44,7 @@ PLATFORMS = [
     Platform.COVER,
     Platform.LIGHT,
     Platform.MEDIA_PLAYER,
+    Platform.SENSOR,
     Platform.SWITCH,
 ]
 

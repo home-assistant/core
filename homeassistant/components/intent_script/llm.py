@@ -48,6 +48,9 @@ def async_get_tools(
             + unicode_slug.slugify(handler.intent_type, separator="_", lowercase=False),
             handler,
             integration=DOMAIN,
+            # The script and the response templates use slots that the slot
+            # schema does not list.
+            allow_unknown_arguments=True,
         )
         for handler in handlers
     ]
