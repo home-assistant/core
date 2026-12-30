@@ -867,6 +867,11 @@ async def test_acknowledge_critical_repository_unknown(
             id="add_category",
         ),
         pytest.param(REMOVE_CUSTOM_REPOSITORY_TOOL, {}, id="remove_without_id"),
+        pytest.param(
+            ACKNOWLEDGE_CRITICAL_REPOSITORY_TOOL,
+            {},
+            id="acknowledge_without_repository",
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")

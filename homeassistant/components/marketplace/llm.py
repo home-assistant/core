@@ -747,7 +747,7 @@ class AcknowledgeCriticalRepositoryTool(Tool):
     ) -> ToolResult:
         """Acknowledge the removal and return the critical repositories."""
         async_get_marketplace(hass)
-        repository = tool_input.tool_args["repository"]
+        repository = self.parameters(tool_input.tool_args)["repository"]
         critical = await async_load_from_storage(hass, "critical") or []
         if all(stored["repository"] != repository for stored in critical):
             raise HomeAssistantError(
