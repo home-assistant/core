@@ -1326,7 +1326,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "hp_ilo",
     "html5",
     "http",
-    "huawei_lte",
     "hue",
     "huisbaasje",
     "hunterdouglas_powerview",
