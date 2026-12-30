@@ -1177,7 +1177,7 @@ class BackupManager:
 
         try:
             backup = await create_backup()
-        except BaseException:
+        except Exception, asyncio.CancelledError:
             if send_events:
                 self.async_on_backup_event(
                     CreateBackupEvent(
