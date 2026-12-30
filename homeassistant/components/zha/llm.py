@@ -28,6 +28,7 @@ from .const import (
     ATTR_LAST_SEEN,
     ATTR_LQI,
     ATTR_NEIGHBORS,
+    ATTR_NWK,
     ATTR_POWER_SOURCE,
     ATTR_QUIRK_APPLIED,
     ATTR_QUIRK_CLASS,
@@ -56,6 +57,7 @@ def _device_summary(info: dict[str, Any]) -> JsonObjectType:
     """Return what the list shows of a device."""
     return {
         "ieee": info[ATTR_IEEE],
+        "nwk": f"0x{info[ATTR_NWK]:04X}",
         "device_id": info.get(DEVICE_REG_ID),
         "name": info.get(USER_GIVEN_NAME) or info["name"],
         "manufacturer": info["manufacturer"],
@@ -135,7 +137,8 @@ class ListDevicesTool(Tool):
         "List the devices of the Zigbee network with their signal and "
         "availability, sorted by name. Use this to find devices that are "
         "unavailable or have a weak signal. 'ieee' is the Zigbee address of "
-        "the device and 'device_id' its device in Home Assistant. 'lqi' is "
+        "the device, 'nwk' its short address in the network, and 'device_id' "
+        "its device in Home Assistant. 'lqi' is "
         "the link quality of the last message, 0 to 255, where higher is "
         "better, and 'rssi' its signal strength in dBm: both can be null. "
         "'last_seen' is the time of the last message in UTC. A battery "
@@ -190,7 +193,8 @@ class GetDeviceTool(Tool):
         "directly, each with the link quality 'lqi' and the relationship "
         "(a 'Child' talks through this device, a 'Parent' is the router "
         "this device talks through). 'routes' are the next hops it uses to "
-        "reach other devices. Neighbors and routes are empty for a battery "
+        "reach other devices: 'dest_nwk' and 'next_hop' are the 'nwk' "
+        "addresses of devices from zha__list_devices. Neighbors and routes are empty for a battery "
         "device and until Home Assistant has scanned the network, which it "
         "does some time after a start. Give exactly one of the two."
     )

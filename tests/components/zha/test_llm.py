@@ -28,6 +28,8 @@ GET_DEVICE_TOOL = "zha__get_device"
 
 IEEE_SWITCH = "01:2d:6f:00:0a:90:69:e8"
 IEEE_PLUG = "01:2d:6f:00:0a:90:69:e9"
+NWK_SWITCH = 0x1234
+NWK_PLUG = 0xB79C
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +58,10 @@ async def zha_devices(
     """Set up ZHA with an available plug and an unavailable switch."""
     await setup_zha()
     gateway = get_zha_gateway(hass)
-    for ieee, model in ((IEEE_SWITCH, "Wall switch"), (IEEE_PLUG, "Plug")):
+    for ieee, nwk, model in (
+        (IEEE_SWITCH, NWK_SWITCH, "Wall switch"),
+        (IEEE_PLUG, NWK_PLUG, "Plug"),
+    ):
         zigpy_device = zigpy_device_mock(
             {
                 1: {
@@ -67,6 +72,7 @@ async def zha_devices(
                 }
             },
             ieee=ieee,
+            nwk=nwk,
             manufacturer="Example",
             model=model,
         )
@@ -83,7 +89,7 @@ async def zha_devices(
         zdo_types.Neighbor(
             extended_pan_id=ExtendedPanId.convert("2f:73:58:bd:fe:78:91:11"),
             ieee=EUI64.convert(IEEE_SWITCH),
-            nwk=NWK(0x1234),
+            nwk=NWK(NWK_SWITCH),
             device_type=zdo_types.Neighbor.DeviceType.EndDevice,
             rx_on_when_idle=zdo_types.Neighbor.RxOnWhenIdle.Off,
             relationship=zdo_types.Neighbor.Relationship.Child,
@@ -92,6 +98,17 @@ async def zha_devices(
             reserved2=0,
             depth=1,
             lqi=180,
+        )
+    ]
+    gateway.application_controller.topology.routes[EUI64.convert(IEEE_PLUG)] = [
+        zdo_types.Route(
+            DstNWK=NWK(NWK_SWITCH),
+            RouteStatus=zdo_types.RouteStatus.Active,
+            MemoryConstrained=0,
+            ManyToOne=0,
+            RouteRecordRequired=0,
+            Reserved=0,
+            NextHop=NWK(NWK_SWITCH),
         )
     ]
 
@@ -244,6 +261,24 @@ async def test_get_device(
     assert result.pop("device_id") == device_id
     assert result.pop("last_seen") is not None
     assert result == snapshot(name="plug")
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_routes_match_devices(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a route names a device by the short address that the list returns."""
+    devices = await _async_call_tool(hass, hass_admin_user, LIST_DEVICES_TOOL)
+    names = {device["nwk"]: device["name"] for device in devices["devices"]}
+
+    plug = await _async_call_tool(
+        hass, hass_admin_user, GET_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+    )
+
+    assert names[plug["nwk"]] == "Coffee machine"
+    assert [
+        (names[route["dest_nwk"]], names[route["next_hop"]]) for route in plug["routes"]
+    ] == [("Example Wall switch", "Example Wall switch")]
 
 
 @pytest.mark.usefixtures("zha_devices")
