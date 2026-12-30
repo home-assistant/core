@@ -6,7 +6,6 @@ from typing import Any, TypedDict
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Objects import Cluster, ClusterAttributeDescriptor
-from chip.clusters.Types import Nullable
 from matter_server.client.models.device_types import DeviceType
 from matter_server.client.models.node import MatterEndpoint
 
@@ -81,18 +80,24 @@ class SemanticTag:
 
     def on_endpoint(self, endpoint: MatterEndpoint) -> bool:
         """Return True if the endpoint's TagList contains this semantic tag."""
-        return any(
-            semantic_tag.namespaceID == self.namespace_id
-            and semantic_tag.tag == self.tag
-            and self._matches_label(semantic_tag.label)
-            for semantic_tag in standard_tags(endpoint)
-        )
+        return self.get_label(endpoint) is not None
 
-    def _matches_label(self, label: str | Nullable | None) -> bool:
-        """Return True if the label of a semantic tag matches."""
-        if self.label is None:
-            return True
-        return isinstance(label, str) and label.casefold() == self.label.casefold()
+    def get_label(self, endpoint: MatterEndpoint) -> str | None:
+        """Return the label of this semantic tag in the endpoint's TagList.
+
+        Returns an empty string for a matching tag without a label
+        and None if the endpoint's TagList doesn't contain this tag.
+        """
+        for semantic_tag in standard_tags(endpoint):
+            if (
+                semantic_tag.namespaceID != self.namespace_id
+                or semantic_tag.tag != self.tag
+            ):
+                continue
+            label = semantic_tag.label if isinstance(semantic_tag.label, str) else ""
+            if self.label is None or label.casefold() == self.label.casefold():
+                return label
+        return None
 
 
 @dataclass
@@ -148,6 +153,10 @@ class MatterDiscoverySchema:
     # these attributes are copied over to attributes_to_watch and
     # are not discovered by other entities
     optional_attributes: tuple[type[ClusterAttributeDescriptor], ...] | None = None
+
+    # [optional] semantic tags that ALL need to be present
+    # in the endpoint's Descriptor TagList for this scheme to pass
+    semantic_tags: tuple[SemanticTag, ...] | None = None
 
     # [optional] semantic tags that MAY NOT be present
     # in the endpoint's Descriptor TagList for this scheme to pass

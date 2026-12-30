@@ -937,6 +937,12 @@ SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
     ),
+    DeviceCategory.ZBJ: (
+        TuyaSwitchEntityDescription(
+            key=DPCode.SWITCH,
+            name=None,
+        ),
+    ),
     DeviceCategory.ZNDB: (
         TuyaSwitchEntityDescription(
             key=DPCode.SWITCH,

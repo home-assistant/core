@@ -1731,7 +1731,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "ssdp",
     "starline",
     "starlingbank",
-    "starlink",
     "startca",
     "statistics",
     "statsd",
