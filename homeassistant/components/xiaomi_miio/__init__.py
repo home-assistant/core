@@ -130,7 +130,6 @@ MODEL_TO_CLASS_MAP = {
     MODEL_FAN_P9: FanMiot,
     MODEL_FAN_P10: FanMiot,
     MODEL_FAN_P11: FanMiot,
-    MODEL_FAN_P18: FanMiot,
     MODEL_FAN_P33: FanMiot,
     MODEL_FAN_P5: FanP5,
     MODEL_FAN_ZA5: FanZA5,
@@ -390,6 +389,10 @@ async def async_create_miio_device_and_coordinator(
         update_method = _async_update_data_vacuum
         coordinator_class = DataUpdateCoordinator[VacuumCoordinatorData]
     # Pedestal fans
+    elif model == MODEL_FAN_P18:
+        # python-miio 0.5.12 maps this model to the P10 but lacks its supported
+        # angles. Fixed upstream in rytilahti/python-miio#1496, but not released yet.
+        device = FanMiot(host, token, lazy_discover=lazy_discover, model=MODEL_FAN_P10)
     elif model in MODEL_TO_CLASS_MAP:
         device = MODEL_TO_CLASS_MAP[model](host, token, lazy_discover=lazy_discover)
     elif model in MODELS_FAN_MIIO:
