@@ -13,6 +13,7 @@ from homeassistant.util import slugify
 from .application_credentials import authorization_server_context
 from .const import (
     CONF_AUTHORIZATION_URL,
+    CONF_REQUIRES_ADMIN,
     CONF_SERVER_NAME,
     CONF_SLUG,
     CONF_TOKEN_URL,
@@ -25,11 +26,9 @@ from .coordinator import (
     ModelContextProtocolCoordinator,
     TokenManager,
 )
-from .models import MCPServerDiscoveryInfo
 
 __all__ = [
     "DOMAIN",
-    "MCPServerDiscoveryInfo",
 ]
 
 API_PROMPT = "The following tools are available from a remote server named {name}."
@@ -78,9 +77,9 @@ async def _create_token_manager(
             return None
 
         # Read on every request, as ongoing conversations keep their tools
-        # when a new token reloads the entry
-        async def api_token_manager() -> str:
-            return cast(str, entry.data[CONF_API_TOKEN])
+        # when a new or removed token reloads the entry
+        async def api_token_manager() -> str | None:
+            return entry.data.get(CONF_API_TOKEN)
 
         return api_token_manager
 
@@ -117,6 +116,7 @@ async def async_setup_entry(
             hass=hass,
             id=api_id,
             name=entry.title,
+            requires_admin=entry.data.get(CONF_REQUIRES_ADMIN, False),
             coordinator=coordinator,
         ),
     )

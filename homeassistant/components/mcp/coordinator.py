@@ -22,11 +22,7 @@ import probatio
 # Imported by name because the tests patch it on this module.
 from probatio import from_openapi
 
-from homeassistant.config_entries import (
-    SOURCE_HASSIO,
-    SOURCE_INTEGRATION_DISCOVERY,
-    ConfigEntry,
-)
+from homeassistant.config_entries import SOURCE_HASSIO, ConfigEntry
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -40,7 +36,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util.ssl import SSL_ALPN_HTTP11, SSLCipherList, client_context
 
 from .auth import AuthenticateHeader
-from .const import DOMAIN
+from .const import CONF_FORWARD_USER_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,7 +44,7 @@ UPDATE_INTERVAL = dt.timedelta(minutes=30)
 TIMEOUT = 30
 META_USER_ID = "io.home-assistant/user_id"
 
-type TokenManager = Callable[[], Awaitable[str]]
+type TokenManager = Callable[[], Awaitable[str | None]]
 type ModelContextProtocolConfigEntry = ConfigEntry[ModelContextProtocolCoordinator]
 
 
@@ -111,8 +107,7 @@ async def mcp_client(
     so that the coordinator has a single object to manage.
     """
     headers: dict[str, str] = {}
-    if token_manager is not None:
-        token = await token_manager()
+    if token_manager is not None and (token := await token_manager()):
         headers["Authorization"] = f"Bearer {token}"
 
     yielded = False
@@ -216,9 +211,12 @@ class ModelContextProtocolTool(llm.Tool):
     ) -> llm.ToolResult:
         """Call the tool."""
         meta: RequestParamsMeta | None = None
-        # Remote servers added by the user must not get a stable user identifier
+        # Only an app or a server whose integration asks for it gets a stable user ID
         if (
-            self.config_entry.source in (SOURCE_HASSIO, SOURCE_INTEGRATION_DISCOVERY)
+            (
+                self.config_entry.source == SOURCE_HASSIO
+                or self.config_entry.data.get(CONF_FORWARD_USER_ID)
+            )
             and llm_context.context
             and (user_id := llm_context.context.user_id)
         ):
