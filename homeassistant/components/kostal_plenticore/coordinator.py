@@ -12,6 +12,7 @@ from pykoplenti import (
     ApiException,
     AuthenticationException,
     ExtendedApiClient,
+    InternalCommunicationException,
     SettingsData,
 )
 
@@ -117,11 +118,15 @@ class Plenticore:
         # inverter serves their requests sequentially.
         try:
             self.settings_data = await self._client.get_settings()
-        except (ClientError, TimeoutError) as err:
+        except (ApiException, ClientError, TimeoutError) as err:
             try:
                 await self.async_unload()
             except (ApiException, ClientError, TimeoutError) as logout_err:
                 _LOGGER.debug("Error logging out from %s: %s", self.host, logout_err)
+            if not isinstance(
+                err, (InternalCommunicationException, ClientError, TimeoutError)
+            ):
+                raise
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
