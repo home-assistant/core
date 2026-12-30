@@ -125,9 +125,10 @@ class LiveSessions:
 
     async def async_close_all(self) -> None:
         """Close all sessions."""
-        await self._async_cancel_tasks([*self._opening, *self._renewals])
+        # Timers first: one firing while tasks unwind would start a new renewal.
         for session in self._sessions.values():
             session.cancel_renewal()
+        await self._async_cancel_tasks([*self._opening, *self._renewals])
         self._sessions.clear()
         await stop_all_proxies(self._ports, self._servers)
 

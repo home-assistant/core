@@ -23,6 +23,7 @@ from homeassistant.components.bosch_smart_camera.const import DOMAIN
 from homeassistant.components.bosch_smart_camera.coordinator import SCAN_INTERVAL
 from homeassistant.components.camera import (
     DATA_COMPONENT,
+    DynamicStreamSettings,
     CameraWebRTCProvider,
     async_get_stream_source,
     async_register_webrtc_provider,
