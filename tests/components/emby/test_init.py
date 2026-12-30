@@ -6,7 +6,7 @@ from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from . import setup_integration
@@ -81,3 +81,20 @@ async def test_setup_errors(
 
     assert mock_config_entry.state is state
     mock_emby_server.start.assert_not_called()
+
+
+async def test_setup_invalid_auth_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test a rejected API key starts a reauthentication flow."""
+    mock_emby_server.get_server_info.side_effect = EmbyAuthError("rejected")
+
+    await setup_integration(hass, mock_config_entry)
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "reauth_confirm"
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
