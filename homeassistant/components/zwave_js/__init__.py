@@ -46,6 +46,7 @@ from homeassistant.components.hassio import (
 )
 from homeassistant.components.persistent_notification import async_create
 from homeassistant.components.usb import (
+    async_rediscover,
     get_serial_by_id,
     has_unique_serial_number,
     usb_device_from_path,
@@ -149,6 +150,7 @@ from .const import (
     ZWAVE_JS_VALUE_UPDATED_EVENT,
 )
 from .discovery import async_discover_node_values, async_discover_single_value
+from .entity import ZwaveDiscoveryInfo
 from .helpers import (
     async_disable_server_logging_if_needed,
     async_enable_server_logging_if_needed,
@@ -163,7 +165,7 @@ from .helpers import (
     get_unique_id,
     get_valueless_base_unique_id,
 )
-from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry, ZwaveJSData
+from .models import ZwaveJSConfigEntry, ZwaveJSData
 from .services import async_setup_services
 
 CONNECT_TIMEOUT = 10
@@ -661,6 +663,18 @@ def _is_rediscovered(
     )
 
 
+def _is_same_schema(
+    disc_info: ZwaveDiscoveryInfo,
+    other_disc_info: ZwaveDiscoveryInfo,
+) -> bool:
+    """Return whether two discovery infos of a value come from the same schema."""
+    return (
+        disc_info.platform == other_disc_info.platform
+        and disc_info.entity_class is other_disc_info.entity_class
+        and disc_info.entity_description is other_disc_info.entity_description
+    )
+
+
 class ControllerEvents:
     """Represent controller events.
 
@@ -860,6 +874,7 @@ class ControllerEvents:
 
         self.node_events.value_updates_disc_info.pop(node.node_id, None)
         self.node_events.endpoint_devices_by_node.pop(node.node_id, None)
+        self.node_events.values_to_rediscover.pop(node.node_id, None)
         self.node_events.async_remove_node_listeners(node.node_id)
         self.remove_node_device(device, dev_id)
 
@@ -1068,14 +1083,20 @@ class NodeEvents:
         self.dev_reg = controller_events.dev_reg
         self.ent_reg = er.async_get(hass)
         self.hass = hass
-        self.value_updates_disc_info: dict[
-            int, dict[str, PlatformZwaveDiscoveryInfo]
-        ] = {}
+        self.value_updates_disc_info: dict[int, dict[str, ZwaveDiscoveryInfo]] = {}
         # per-node cache mapping primary value IDs to their endpoint child device,
         # keyed by node_id; used by the late-value path to resolve child-device placement
         self.endpoint_devices_by_node: dict[
             int, dict[str, Endpoint | EndpointGroup]
         ] = {}
+        # discovery infos of the added entities, keyed by primary value ID;
+        # maintained by the entities themselves
+        self._added_disc_infos: defaultdict[str, list[ZwaveDiscoveryInfo]] = (
+            defaultdict(list)
+        )
+        # primary value IDs, keyed by node_id, that lost their entities and match
+        # no schema now, for example because of an unknown scale
+        self.values_to_rediscover: defaultdict[int, set[str]] = defaultdict(set)
         self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
         self.config_entry.async_on_unload(self._async_remove_all_node_listeners)
 
@@ -1105,7 +1126,7 @@ class NodeEvents:
         self.controller_events.discovered_value_ids.pop(device.id, None)
 
         # Store the discovery info so it can be reused when re-discovering entities
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo] = {}
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo] = {}
         self.value_updates_disc_info[node.node_id] = value_updates_disc_info
 
         # run discovery on all node values and create/update entities
@@ -1119,6 +1140,10 @@ class NodeEvents:
             async_discover_node_values(
                 node, device, self.controller_events.discovered_value_ids
             )
+        )
+        # Values that still match no schema after a reinterview stay in the set.
+        self.values_to_rediscover[node.node_id].difference_update(
+            disc_info.primary_value.value_id for disc_info in all_disc_infos
         )
         # An entity registry entry created by an earlier release for a value that is now
         # suppressed is intentionally not removed here; it is left to become unavailable
@@ -1187,6 +1212,12 @@ class NodeEvents:
                     ),
                 )
             )
+        self._node_listener_unsubs[node.node_id].append(
+            node.on(
+                EVENT_VALUE_UPDATED,
+                lambda event: self._async_rediscover_lost_value(event["value"]),
+            )
+        )
 
         # add listener for stateless node value notification events
         self._node_listener_unsubs[node.node_id].append(
@@ -1255,8 +1286,8 @@ class NodeEvents:
     @callback
     def async_handle_discovery_info(
         self,
-        disc_info: PlatformZwaveDiscoveryInfo,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        disc_info: ZwaveDiscoveryInfo,
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
     ) -> None:
         """Handle discovery info and all dependent tasks."""
         if disc_info.discovery_suppressed:
@@ -1290,7 +1321,7 @@ class NodeEvents:
     @callback
     def async_on_value_added(
         self,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
         value: Value,
     ) -> None:
         """Run discovery when a value is added, updated or its metadata is changed."""
@@ -1313,12 +1344,90 @@ class NodeEvents:
             return
 
         LOGGER.debug("Processing node %s added value %s", value.node, value)
+        self._async_discover_value(value, device, value_updates_disc_info)
+
+    @callback
+    def _async_rediscover_lost_value(self, value: Value) -> None:
+        """Run discovery again for a value that lost its entities.
+
+        Wait for a value update, as the entities do when the scale changes, so a new
+        entity doesn't report the old value in the new scale.
+        """
+        if value.value_id in self.values_to_rediscover.get(value.node.node_id, ()):
+            self.async_rediscover_value(value)
+
+    @callback
+    def async_register_disc_info(self, disc_info: ZwaveDiscoveryInfo) -> CALLBACK_TYPE:
+        """Register the discovery info of an added entity.
+
+        Return a function that the entity calls when it is removed.
+        """
+        value_id = disc_info.primary_value.value_id
+        self._added_disc_infos[value_id].append(disc_info)
+
+        @callback
+        def unregister() -> None:
+            """Unregister the discovery info."""
+            self._added_disc_infos[value_id].remove(disc_info)
+            if not self._added_disc_infos[value_id]:
+                del self._added_disc_infos[value_id]
+
+        return unregister
+
+    @callback
+    def async_rediscover_value(self, value: Value) -> None:
+        """Run discovery again for a value after its metadata changed.
+
+        One value can have more than one entity, for example a notification sensor
+        and an idle button. When the metadata changes, only the sensor is removed,
+        but discovery finds the button again too. Skip the entities that still
+        exist, otherwise they would be added twice with the same unique ID.
+        """
+        device = self.dev_reg.async_get_device_by_identifier(
+            get_device_id(self.controller_events.driver_events.driver, value.node),
+            self.config_entry.entry_id,
+        )
+        if not value.node.ready or not device:
+            # The node ready event handler will perform discovery.
+            return
+
+        LOGGER.debug("Rediscovering node %s value %s", value.node, value)
+        self.controller_events.discovered_value_ids[device.id].discard(value.value_id)
+        values_to_rediscover = self.values_to_rediscover[value.node.node_id]
+        if self._async_discover_value(
+            value, device, self.value_updates_disc_info[value.node.node_id]
+        ):
+            values_to_rediscover.discard(value.value_id)
+        else:
+            # No schema matches the value now, for example because its scale is
+            # unknown. Run discovery again on the next value update, so the entity
+            # comes back when a schema matches again.
+            values_to_rediscover.add(value.value_id)
+
+    @callback
+    def _async_discover_value(
+        self,
+        value: Value,
+        device: dr.DeviceEntry,
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
+    ) -> bool:
+        """Run discovery on a value and handle the new discovery infos.
+
+        Return whether a schema matched the value.
+        """
         cached_endpoint_devices = self.endpoint_devices_by_node.setdefault(
             value.node.node_id, {}
         )
+        matched = False
         for disc_info in async_discover_single_value(
             value, device, self.controller_events.discovered_value_ids
         ):
+            matched = True
+            if any(
+                _is_same_schema(disc_info, added_disc_info)
+                for added_disc_info in self._added_disc_infos.get(value.value_id, ())
+            ):
+                continue
             # A newly added value is not in the node-ready cache, so resolve its
             # placement from the node's endpoint structure and the cached placements.
             disc_info.endpoint_device = endpoint_device_for_late_value(
@@ -1329,6 +1438,7 @@ class NodeEvents:
                     disc_info.endpoint_device
                 )
             self.async_handle_discovery_info(disc_info, value_updates_disc_info)
+        return matched
 
     @callback
     def async_on_value_notification(self, notification: ValueNotification) -> None:
@@ -1449,7 +1559,7 @@ class NodeEvents:
     @callback
     def async_on_value_updated_fire_event(
         self,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
         value: Value,
     ) -> None:
         """Fire value updated event."""
@@ -1563,9 +1673,25 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Remove a config entry."""
-    if not entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
-        return
+    # A prompt to migrate the removed entry can't be completed,
+    # and would block the rediscovery.
+    for flow in hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"entry_id": entry.entry_id}
+    ):
+        # Leave flows that have progressed further, they may be busy
+        if flow["step_id"] == "confirm_usb_migration":
+            hass.config_entries.flow.async_abort(flow["flow_id"])
 
+    try:
+        if entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
+            await _async_remove_addon(hass)
+    finally:
+        # The removed entry may have consumed the discovery of a connected adapter
+        async_rediscover(hass, DOMAIN)
+
+
+async def _async_remove_addon(hass: HomeAssistant) -> None:
+    """Stop, back up and uninstall the Z-Wave JS app."""
     addon_manager: AddonManager = get_addon_manager(hass)
     try:
         await addon_manager.async_stop_addon()

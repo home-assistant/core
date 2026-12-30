@@ -654,6 +654,7 @@ async def test_migration_from_1_1(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -817,6 +818,7 @@ async def test_migration_from_1_2(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -963,6 +965,7 @@ async def test_migration_fom_1_3(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -1111,6 +1114,7 @@ async def test_migration_from_1_4(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -1261,6 +1265,7 @@ async def test_migration_from_1_5(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -1413,6 +1418,7 @@ async def test_migration_from_1_6(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -1567,6 +1573,7 @@ async def test_migration_from_1_7(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -1722,6 +1729,7 @@ async def test_migration_from_1_10(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [
@@ -1865,6 +1873,7 @@ async def test_migration_from_1_11(
         "version": dr.STORAGE_VERSION_MAJOR,
         "minor_version": dr.STORAGE_VERSION_MINOR,
         "key": dr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "child_devices": [],
             "devices": [

@@ -182,7 +182,7 @@ def _select_device(call: ServiceCall) -> None:
         entity = call.hass.states.get(addr)
         _LOGGER.debug("Selecting entity %s", entity)
         if entity is not None:
-            addr = entity.attributes["physical_address"]
+            addr = entity.attributes.get("physical_address")
             _LOGGER.debug("Address acquired: %s", addr)
             if addr is None:
                 _LOGGER.error(

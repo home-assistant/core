@@ -45,16 +45,12 @@ async def handle_command(command: Awaitable[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
-async def handle_legacy_command(command: Awaitable[dict[str, Any]], name: str) -> None:
-    """Handle a legacy tessie_api command result."""
-    try:
-        response = await command
-    except ClientError as e:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="cannot_connect",
-        ) from e
-    if response["result"] is False:
+async def handle_vehicle_command(command: Awaitable[dict[str, Any]], name: str) -> None:
+    """Check both Tessie and Fleet command results for explicit rejection."""
+    response = await handle_command(command)
+    if "response" in response:
+        response = response["response"]
+    if isinstance(response, dict) and response.get("result") is False:
         reason: str = response.get("reason", "unknown")
         translation_key = TRANSLATED_ERRORS.get(reason, "command_failed")
         raise HomeAssistantError(

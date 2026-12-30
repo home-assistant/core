@@ -20,6 +20,7 @@ from systembridgeconnector.models.modules import (
     RegisterDataListener,
 )
 from systembridgeconnector.models.notification import NotificationEvent
+from systembridgeconnector.models.response import Response
 from systembridgeconnector.models.settings import Settings
 from systembridgeconnector.models.system_control import PowerState, PowerStateEvent
 from systembridgeconnector.websocket_client import WebSocketClient
@@ -61,10 +62,10 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
     ) -> None:
         """Initialize global System Bridge data updater."""
         self.title = entry.title
-        self.unsub: Callable | None = None
+        self.unsub: Callable[[], None] | None = None
 
-        self.listen_task: Task | None = None
-        self._register_task: Task | None = None
+        self.listen_task: Task[None] | None = None
+        self._register_task: Task[Response] | None = None
         self.websocket_client = WebSocketClient(
             api_host=entry.data[CONF_HOST],
             api_port=entry.data[CONF_PORT],
@@ -292,7 +293,7 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         self._register_task = self.config_entry.async_create_task(
             self.hass,
             self.websocket_client.register_data_listener(
-                RegisterDataListener(modules=[*MODULES, Module.AUDIO])
+                RegisterDataListener(modules=[*MODULES, Module.AUDIO, Module.SERVICES])
             ),
             "System Bridge register data listener",
         )
@@ -329,6 +330,9 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
             self.logger.debug("Listening for data from %s", self.title)
             # Setup has already fetched the display list for the first connection
             self._awaiting_displays = self.config_entry.state is ConfigEntryState.LOADED
+            # Services from before a disconnect may be out of date, so wait for new
+            # ones from the listener
+            self.data.services = None
 
             try:
                 await self._register_data_listener()

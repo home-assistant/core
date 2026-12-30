@@ -1,5 +1,6 @@
 """Test Matter number entities."""
 
+import base64
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
@@ -11,9 +12,9 @@ from matter_server.common.helpers.util import create_attribute_path_from_attribu
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
@@ -33,6 +34,9 @@ UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID = (
 UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID = (
     "number.mock_thermostat_unoccupied_cooling_setpoint"
 )
+AQARA_SEGMENT_COUNT_ENTITY_ID = "number.aqara_led_strip_t2_segment_count"
+AQARA_LED_MASK_32 = base64.b64encode(b"\x00" * 12 + b"\xff" * 4).decode()
+AQARA_LED_MASK_ZERO = base64.b64encode(b"\x00" * 16).decode()
 # The mock thermostat's FeatureMap (423) without AutoMode (32), so the
 # MinSetpointDeadBand doesn't narrow the limits
 NO_AUTO_FEATURE_MAP = {"1/513/65532": 391}
@@ -1665,6 +1669,297 @@ async def test_aqara_led_strip_t2_initial_brightness_and_curvature(
     state = hass.states.get(curvature_entity_id)
     assert state
     assert state.state == "2.35"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+@pytest.mark.parametrize(
+    ("attributes", "expected_state", "expected_max"),
+    [
+        pytest.param({}, "60", 60, id="trim_zero"),
+        pytest.param(
+            {"1/291503119/25": {"3": 42}},
+            "18",
+            60,
+            id="trim_nonzero",
+        ),
+        pytest.param(
+            {"1/291503119/25": {"3": 80}},
+            "1",
+            60,
+            id="trim_exceeds_base",
+        ),
+        pytest.param(
+            {"1/291503119/25": None},
+            "60",
+            60,
+            id="config_none_on_light_strip",
+        ),
+        pytest.param(
+            {"1/291503119/25": {}},
+            "60",
+            60,
+            id="trim_null_on_light_strip",
+        ),
+        pytest.param(
+            {"1/291503119/16": 2, "1/291503119/25": {"3": 10}},
+            "50",
+            60,
+            id="trim_present_on_non_light_strip",
+        ),
+        pytest.param(
+            {
+                "1/291503119/33": [{"0": i, "1": 0} for i in range(20)],
+                "1/291503119/25": {"3": 5},
+            },
+            "15",
+            20,
+            id="layout_positions_priority",
+        ),
+        pytest.param(
+            {
+                "1/291503119/33": [],
+                "1/291503119/17": AQARA_LED_MASK_32,
+            },
+            "32",
+            32,
+            id="enable_mask_priority_over_supported",
+        ),
+        pytest.param(
+            {"1/291503119/17": AQARA_LED_MASK_ZERO},
+            "60",
+            60,
+            id="supported_mask_fallback",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_aqara_led_strip_t2_segment_count_reading(
+    hass: HomeAssistant,
+    expected_state: str,
+    expected_max: int,
+) -> None:
+    """Test discovery and active segment count calculation on Aqara light strip."""
+    state = hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID)
+    assert state
+    assert state.state == expected_state
+    assert state.attributes["min"] == 1
+    assert state.attributes["max"] == expected_max
+    assert state.attributes["step"] == 1
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+@pytest.mark.parametrize(
+    ("attributes", "expected_config"),
+    [
+        pytest.param(
+            {"1/291503119/25": {"0": 12, "1": 4, "2": 2, "3": 0}},
+            custom_clusters.AqaraLightingCluster.Structs.AqaraInstallationConfigurationStruct(
+                eavesWhiteLightCount=12,
+                eavesBlueLightCount=4,
+                stringLightLengthSelection=2,
+                lightStripTrimSegmentCount=42,
+            ),
+            id="preserve_other_fields",
+        ),
+        pytest.param(
+            {"1/291503119/25": None},
+            custom_clusters.AqaraLightingCluster.Structs.AqaraInstallationConfigurationStruct(
+                lightStripTrimSegmentCount=42,
+            ),
+            id="config_none",
+        ),
+    ],
+)
+async def test_aqara_led_strip_t2_segment_count_write(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    expected_config: custom_clusters.AqaraLightingCluster.Structs.AqaraInstallationConfigurationStruct,
+) -> None:
+    """Test writing active segment count sets trim count and preserves other fields."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": AQARA_SEGMENT_COUNT_ENTITY_ID, "value": 18},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.InstallationConfiguration,
+        ),
+        value=expected_config,
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+async def test_aqara_led_strip_t2_segment_count_updates(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test runtime updates to InstallationConfiguration and LED grid masks."""
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=291503119,
+        attribute_id=25,
+        value={"3": 42},
+    )
+    state = hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID)
+    assert state
+    assert state.state == "18"
+
+    # Shrinking the enabled mask dynamically updates max and clamps active count
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=291503119,
+        attribute_id=17,
+        value=AQARA_LED_MASK_32,
+    )
+    state = hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID)
+    assert state
+    assert state.attributes["max"] == 32
+    assert state.state == "1"
+
+    # Clearing all segment masks makes the entity unavailable and skips writes
+    set_node_attribute(matter_node, 1, 291503119, 17, AQARA_LED_MASK_ZERO)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=291503119,
+        attribute_id=18,
+        value=AQARA_LED_MASK_ZERO,
+    )
+    state = hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": AQARA_SEGMENT_COUNT_ENTITY_ID, "value": 1},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_count == 0
+
+    # Restoring a non-zero mask makes the entity available again
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=291503119,
+        attribute_id=17,
+        value=AQARA_LED_MASK_32,
+    )
+    state = hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID)
+    assert state
+    assert state.state == "1"
+    assert state.attributes["max"] == 32
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+@pytest.mark.parametrize(
+    ("target_value", "expected_trim"),
+    [
+        pytest.param(1, 59, id="min_bound"),
+        pytest.param(60, 0, id="max_bound"),
+        pytest.param(18.4, 42, id="round_down"),
+        pytest.param(18.6, 41, id="round_up"),
+    ],
+)
+async def test_aqara_led_strip_t2_segment_count_rounding_and_bounds(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    target_value: float,
+    expected_trim: int,
+) -> None:
+    """Test number.set_value rounds fractional values and handles min/max bounds."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": AQARA_SEGMENT_COUNT_ENTITY_ID, "value": target_value},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.InstallationConfiguration,
+        ),
+        value=custom_clusters.AqaraLightingCluster.Structs.AqaraInstallationConfigurationStruct(
+            lightStripTrimSegmentCount=expected_trim,
+        ),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+@pytest.mark.parametrize(
+    "target_value",
+    [
+        pytest.param(0, id="below_min"),
+        pytest.param(61, id="above_max"),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_aqara_led_strip_t2_segment_count_out_of_range(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    target_value: float,
+) -> None:
+    """Test number.set_value rejects values outside 1..base_segment_count."""
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": AQARA_SEGMENT_COUNT_ENTITY_ID, "value": target_value},
+            blocking=True,
+        )
+
+    assert matter_client.write_attribute.call_count == 0
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param(
+            {"1/291503119/16": 2, "1/291503119/25": {"0": 10}},
+            id="non_light_strip_without_trim_field",
+        ),
+        pytest.param(
+            {"1/291503119/16": 2, "1/291503119/25": None},
+            id="non_light_strip_with_null_config",
+        ),
+        pytest.param(
+            {
+                "1/291503119/17": AQARA_LED_MASK_ZERO,
+                "1/291503119/18": AQARA_LED_MASK_ZERO,
+            },
+            id="zero_base_segment_count",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_aqara_led_strip_segment_count_not_discovered(
+    hass: HomeAssistant,
+) -> None:
+    """Test segment count entity is not created for ineligible Aqara lighting endpoints."""
+    assert hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID) is None
 
 
 @pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])

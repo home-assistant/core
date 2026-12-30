@@ -113,7 +113,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
 
     storage_collection = DateTimeStorageCollection(
-        Store(hass, STORAGE_VERSION, STORAGE_KEY),
+        Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
     )
     collection.sync_entity_lifecycle(
@@ -128,6 +128,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     collection.DictStorageCollectionWebsocket(
         storage_collection, DOMAIN, DOMAIN, STORAGE_FIELDS, STORAGE_FIELDS
     ).async_setup(hass)
+    collection.async_register_helper_collection(
+        hass, DOMAIN, storage_collection, STORAGE_FIELDS
+    )
 
     hass.data[DATA_INPUT_DATETIME] = InputDatetimeData(component, yaml_collection)
 

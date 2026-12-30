@@ -165,7 +165,9 @@ class TeslaFleetVehicleNumberEntity(TeslaFleetVehicleEntity, NumberEntity):
         value = int(value)
         self.raise_for_read_only(self.entity_description.scopes[0])
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.entity_description.func(self.api, value))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.entity_description.func(self.api, value)
+        )
         self._attr_native_value = value
         self.async_write_ha_state()
 
