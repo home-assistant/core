@@ -22,6 +22,17 @@
         "default": "mdi:transmission-tower-export"
       }
     },
+    "select": {
+      "ac_mode": {
+        "default": "mdi:sine-wave"
+      },
+      "grid_feed_in": {
+        "default": "mdi:transmission-tower"
+      },
+      "off_grid_mode": {
+        "default": "mdi:power-socket"
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "default": "mdi:battery-charging"

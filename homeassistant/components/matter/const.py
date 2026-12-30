@@ -43,6 +43,7 @@ class MatterService(StrEnum):
     CLEAR_HOLIDAY_SCHEDULE = "clear_holiday_schedule"
     CLEAR_LOCK_CREDENTIAL = "clear_lock_credential"
     CLEAR_LOCK_USER = "clear_lock_user"
+    CLEAR_THERMOSTAT_PRESET = "clear_thermostat_preset"
     CLEAR_WEEK_DAY_SCHEDULE = "clear_week_day_schedule"
     CLEAR_YEAR_DAY_SCHEDULE = "clear_year_day_schedule"
     GET_HOLIDAY_SCHEDULE = "get_holiday_schedule"
@@ -56,6 +57,7 @@ class MatterService(StrEnum):
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
     SET_THERMOSTAT_ACTIVE_SCHEDULE = "set_thermostat_active_schedule"
+    SET_THERMOSTAT_PRESET = "set_thermostat_preset"
     SET_THERMOSTAT_SETPOINT_HOLD = "set_thermostat_setpoint_hold"
     SET_WEEK_DAY_SCHEDULE = "set_week_day_schedule"
     SET_YEAR_DAY_SCHEDULE = "set_year_day_schedule"
@@ -86,6 +88,10 @@ class MatterServiceArgument(StrEnum):
     END_DATE_TIME = "end_date_time"
     HOLIDAY_INDEX = "holiday_index"
     OPERATING_MODE = "operating_mode"
+    PRESET_SCENARIO = "preset_scenario"
+    NAME = "name"
+    HEATING_SETPOINT = "heating_setpoint"
+    COOLING_SETPOINT = "cooling_setpoint"
     SCHEDULE_HANDLE = "schedule_handle"
     SCHEDULE_NAME = "schedule_name"
 
@@ -218,3 +224,18 @@ CONCENTRATION_BECQUERELS_PER_CUBIC_METER: Final = "Bq/m³"
 
 # Seconds from Matter 2000 epoch to Unix epoch
 MATTER_2000_TO_UNIX_EPOCH_OFFSET: Final = 946684800
+
+# PresetScenario mapping (Matter Thermostat PresetScenarioEnum)
+_PresetScenario = clusters.Thermostat.Enums.PresetScenarioEnum
+PRESET_SCENARIO_MAP: dict[int, str] = {
+    _PresetScenario.kOccupied: "occupied",
+    _PresetScenario.kUnoccupied: "unoccupied",
+    _PresetScenario.kSleep: "sleep",
+    _PresetScenario.kWake: "wake",
+    _PresetScenario.kVacation: "vacation",
+    _PresetScenario.kGoingToSleep: "going_to_sleep",
+    _PresetScenario.kUserDefined: "user_defined",
+}
+PRESET_SCENARIO_REVERSE_MAP: dict[str, int] = {
+    v: k for k, v in PRESET_SCENARIO_MAP.items()
+}

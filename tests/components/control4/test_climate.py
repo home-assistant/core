@@ -22,7 +22,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from . import setup_integration
 
-ENTITY_ID = "climate.test_controller_residential_thermostat_v2"
+ENTITY_ID = "climate.studio_residential_thermostat_v2"
 
 
 def _make_climate_data(
