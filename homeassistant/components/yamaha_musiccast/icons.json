@@ -1,6 +1,9 @@
 {
   "entity": {
     "sensor": {
+      "signal_bit_depth": {
+        "default": "mdi:numeric"
+      },
       "signal_format": {
         "default": "mdi:waveform"
       },
