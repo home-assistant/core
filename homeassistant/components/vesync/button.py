@@ -206,19 +206,16 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
     @override
     async def async_press(self) -> None:
         """Send the cooking mode, temperature and time to the basket."""
+        # No poll in between, so the status checked is the one just reported
+        async with self.coordinator.update_lock:
+            await self._async_send_cook()
+        await self.coordinator.async_request_refresh()
+
+    async def _async_send_cook(self) -> None:
+        """Send the cook if the basket is free."""
         settings = self.coordinator.fryer_cook_settings(self.device, self._chamber)
-        state = self.device.get_chamber_state(self._chamber)
-        # The last poll can be up to a minute old; check the basket as it is now.
-        # pyvesync keeps the last status if the fryer doesn't report a valid one,
-        # so clear it to only accept a status from this update.
-        if state is not None:
-            state.cook_status = None
-        try:
-            await self.device.update()
-        except VeSyncError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="api_response_error"
-            ) from err
+        # The last poll can be up to a minute old; check the basket as it is now
+        cook_status = await self._async_reported_status()
         # The other entities of the fryer show the state that was just read
         self.coordinator.async_update_device_listeners(self.device)
         if settings.temp_unit != self.device.temp_unit:
@@ -226,11 +223,11 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_unit_changed"
             )
-        if state is None or state.cook_status is None:
+        if cook_status is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="fryer_status_unknown"
             )
-        if state.cook_status not in FRYER_IDLE_STATUSES:
+        if cook_status not in FRYER_IDLE_STATUSES:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_basket_busy"
             )
@@ -242,4 +239,25 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
                 ready_start=True,
             )
         )
-        await self.coordinator.async_request_refresh()
+
+    async def _async_reported_status(self) -> AirFryerCookStatus | None:
+        """Update the fryer and return the basket status it reported, if any."""
+        state = self.device.get_chamber_state(self._chamber)
+        if state is None:
+            return None
+        # pyvesync keeps the last status if the fryer doesn't report a valid one,
+        # so clear it for the update and put it back if no new one came in
+        last_status, last_timestamp = state.cook_status, state.last_timestamp
+        state.cook_status = None
+        try:
+            await self.device.update()
+        except VeSyncError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_response_error"
+            ) from err
+        finally:
+            cook_status = state.cook_status
+            if cook_status is None:
+                state.cook_status = last_status
+                state.last_timestamp = last_timestamp
+        return cook_status
