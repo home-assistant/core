@@ -111,8 +111,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
                     hass,
                     entry,
                     api=vehicle_api,
-                    api_key=api_key,
-                    vin=vin,
                     data=vehicle["last_state"],
                 ),
                 device=DeviceInfo(

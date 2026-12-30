@@ -3,15 +3,6 @@
 from itertools import chain
 from typing import Any, override
 
-from tessie_api import (
-    set_climate_keeper_mode,
-    set_temperature,
-    start_cabin_overheat_protection,
-    start_climate_preconditioning,
-    stop_cabin_overheat_protection,
-    stop_climate,
-)
-
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
@@ -121,13 +112,13 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     @override
     async def async_turn_on(self) -> None:
         """Set the climate state to on."""
-        await self.run(start_climate_preconditioning)
+        await self.run(self.api.start_climate())
         self.set(("climate_state_is_climate_on", True))
 
     @override
     async def async_turn_off(self) -> None:
         """Set the climate state to off."""
-        await self.run(stop_climate)
+        await self.run(self.api.stop_climate())
         self.set(
             ("climate_state_is_climate_on", False),
             ("climate_state_climate_keeper_mode", "off"),
@@ -140,7 +131,7 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
             await self.async_set_hvac_mode(mode)
 
         if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
-            await self.run(set_temperature, temperature=temp)
+            await self.run(self.api.set_temperatures(temperature=temp))
             self.set(("climate_state_driver_temp_setting", temp))
 
     @override
@@ -155,7 +146,9 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the climate preset mode."""
         await self.run(
-            set_climate_keeper_mode, mode=self._attr_preset_modes.index(preset_mode)
+            self.api.tessie_set_climate_keeper_mode(
+                mode=self._attr_preset_modes.index(preset_mode)
+            )
         )
         self.set(
             (
@@ -209,8 +202,8 @@ class TessieCabinOverheatProtectionClimateEntity(TessieEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the cabin overheat protection mode."""
         if hvac_mode == HVACMode.OFF:
-            await self.run(stop_cabin_overheat_protection)
+            await self.run(self.api.tessie_set_cabin_overheat_protection(on=False))
             self.set((self.key, "Off"))
         elif hvac_mode == HVACMode.COOL:
-            await self.run(start_cabin_overheat_protection)
+            await self.run(self.api.tessie_set_cabin_overheat_protection(on=True))
             self.set((self.key, "On"))

@@ -36,7 +36,7 @@ async def test_select(
     # Test changing select
     entity_id = "select.test_seat_heater_left"
     with patch(
-        "homeassistant.components.tessie.select.set_seat_heat",
+        "tesla_fleet_api.tessie.Vehicle.set_seat_heat",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -48,9 +48,7 @@ async def test_select(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
-    assert mock_set.call_args[1]["seat"] == "front_left"
-    assert mock_set.call_args[1]["level"] == 1
+        mock_set.assert_awaited_once_with(seat="front_left", level=1)
     assert hass.states.get(entity_id) == snapshot(name=SelectService.SELECT_OPTION)
 
     # Test site operation mode
@@ -94,7 +92,7 @@ async def test_select(
     # Test changing select
     entity_id = "select.test_seat_cooler_left"
     with patch(
-        "homeassistant.components.tessie.select.set_seat_cool",
+        "tesla_fleet_api.tessie.Vehicle.set_seat_cool",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -106,9 +104,7 @@ async def test_select(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
-    assert mock_set.call_args[1]["seat"] == "front_left"
-    assert mock_set.call_args[1]["level"] == 1
+        mock_set.assert_awaited_once_with(seat="front_left", level=1)
 
 
 async def test_errors(hass: HomeAssistant) -> None:
@@ -119,7 +115,7 @@ async def test_errors(hass: HomeAssistant) -> None:
     # Test changing vehicle select with unknown error
     with (
         patch(
-            "homeassistant.components.tessie.select.set_seat_heat",
+            "tesla_fleet_api.tessie.Vehicle.set_seat_heat",
             side_effect=ERROR_UNKNOWN,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
@@ -133,7 +129,7 @@ async def test_errors(hass: HomeAssistant) -> None:
             },
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with(seat="front_left", level=1)
     assert error.value.__cause__ == ERROR_UNKNOWN
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == "cannot_connect"

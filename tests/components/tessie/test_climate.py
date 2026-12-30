@@ -53,7 +53,7 @@ async def test_climate(
 
     # Test setting climate on
     with patch(
-        "homeassistant.components.tessie.climate.start_climate_preconditioning",
+        "tesla_fleet_api.tessie.Vehicle.start_climate",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -65,18 +65,18 @@ async def test_climate(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
+        mock_set.assert_awaited_once_with()
     state = hass.states.get(entity_id)
     assert state.state == HVACMode.HEAT_COOL
 
     # Test setting climate temp
     with (
         patch(
-            "homeassistant.components.tessie.climate.set_temperature",
+            "tesla_fleet_api.tessie.Vehicle.set_temperatures",
             return_value=TEST_RESPONSE,
         ) as mock_set,
         patch(
-            "homeassistant.components.tessie.climate.start_climate_preconditioning",
+            "tesla_fleet_api.tessie.Vehicle.start_climate",
             return_value=TEST_RESPONSE,
         ) as mock_set2,
     ):
@@ -90,14 +90,14 @@ async def test_climate(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
-        mock_set2.assert_called_once()
+        mock_set.assert_awaited_once_with(temperature=20)
+        mock_set2.assert_awaited_once_with()
     state = hass.states.get(entity_id)
     assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
     # Test setting climate preset
     with patch(
-        "homeassistant.components.tessie.climate.set_climate_keeper_mode",
+        "tesla_fleet_api.tessie.Vehicle.tessie_set_climate_keeper_mode",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -109,7 +109,7 @@ async def test_climate(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
+        mock_set.assert_awaited_once_with(mode=1)
     state = hass.states.get(entity_id)
     assert (
         state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
@@ -118,7 +118,7 @@ async def test_climate(
 
     # Test setting climate off
     with patch(
-        "homeassistant.components.tessie.climate.stop_climate",
+        "tesla_fleet_api.tessie.Vehicle.stop_climate",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -130,7 +130,7 @@ async def test_climate(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
+        mock_set.assert_awaited_once_with()
     state = hass.states.get(entity_id)
     assert state.state == HVACMode.OFF
 
@@ -150,7 +150,7 @@ async def test_climate_cop(
     assert state.state == HVACMode.COOL
 
     with patch(
-        "homeassistant.components.tessie.climate.stop_cabin_overheat_protection",
+        "tesla_fleet_api.tessie.Vehicle.tessie_set_cabin_overheat_protection",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -162,13 +162,13 @@ async def test_climate_cop(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
+        mock_set.assert_awaited_once_with(on=False)
     state = hass.states.get(entity_id)
     assert state
     assert state.state == HVACMode.OFF
 
     with patch(
-        "homeassistant.components.tessie.climate.start_cabin_overheat_protection",
+        "tesla_fleet_api.tessie.Vehicle.tessie_set_cabin_overheat_protection",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -180,13 +180,13 @@ async def test_climate_cop(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
+        mock_set.assert_awaited_once_with(on=True)
     state = hass.states.get(entity_id)
     assert state
     assert state.state == HVACMode.COOL
 
     with patch(
-        "homeassistant.components.tessie.climate.start_cabin_overheat_protection",
+        "tesla_fleet_api.tessie.Vehicle.tessie_set_cabin_overheat_protection",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -195,13 +195,13 @@ async def test_climate_cop(
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-        mock_set.assert_called_once()
+        mock_set.assert_awaited_once_with(on=True)
     state = hass.states.get(entity_id)
     assert state
     assert state.state == HVACMode.COOL
 
     with patch(
-        "homeassistant.components.tessie.climate.stop_cabin_overheat_protection",
+        "tesla_fleet_api.tessie.Vehicle.tessie_set_cabin_overheat_protection",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -210,7 +210,7 @@ async def test_climate_cop(
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-        mock_set.assert_called_once()
+        mock_set.assert_awaited_once_with(on=False)
     state = hass.states.get(entity_id)
     assert state
     assert state.state == HVACMode.OFF
@@ -225,7 +225,7 @@ async def test_errors(hass: HomeAssistant) -> None:
     # Test setting climate on with unknown error
     with (
         patch(
-            "homeassistant.components.tessie.climate.stop_climate",
+            "tesla_fleet_api.tessie.Vehicle.stop_climate",
             side_effect=ERROR_UNKNOWN,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
@@ -236,7 +236,7 @@ async def test_errors(hass: HomeAssistant) -> None:
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with()
     assert error.value.__cause__ == ERROR_UNKNOWN
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == "cannot_connect"
@@ -244,7 +244,7 @@ async def test_errors(hass: HomeAssistant) -> None:
     # Test setting climate on with connection error
     with (
         patch(
-            "homeassistant.components.tessie.climate.stop_climate",
+            "tesla_fleet_api.tessie.Vehicle.stop_climate",
             side_effect=ERROR_CONNECTION,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
@@ -255,7 +255,7 @@ async def test_errors(hass: HomeAssistant) -> None:
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with()
     assert error.value.__cause__ == ERROR_CONNECTION
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == "cannot_connect"
@@ -263,7 +263,7 @@ async def test_errors(hass: HomeAssistant) -> None:
     # Test setting climate with child presence detection error
     with (
         patch(
-            "homeassistant.components.tessie.climate.start_climate_preconditioning",
+            "tesla_fleet_api.tessie.Vehicle.start_climate",
             return_value={"result": False, "reason": "cpd_enabled"},
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
@@ -277,7 +277,7 @@ async def test_errors(hass: HomeAssistant) -> None:
             },
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with()
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == "cpd_enabled"
 
@@ -294,7 +294,7 @@ async def test_climate_cop_errors(
 
     with (
         patch(
-            "homeassistant.components.tessie.climate.stop_cabin_overheat_protection",
+            "tesla_fleet_api.tessie.Vehicle.tessie_set_cabin_overheat_protection",
             side_effect=ERROR_UNKNOWN,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
@@ -308,12 +308,12 @@ async def test_climate_cop_errors(
             },
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with(on=False)
     assert error.value.__cause__ == ERROR_UNKNOWN
 
     with (
         patch(
-            "homeassistant.components.tessie.climate.start_cabin_overheat_protection",
+            "tesla_fleet_api.tessie.Vehicle.tessie_set_cabin_overheat_protection",
             return_value=TEST_RESPONSE_ERROR,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
@@ -327,6 +327,6 @@ async def test_climate_cop_errors(
             },
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with(on=True)
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == "command_failed"
