@@ -115,7 +115,18 @@ class Plenticore:
         # Fetch the available settings once for all platforms: the number,
         # select and switch platforms each need them at setup and the
         # inverter serves their requests sequentially.
-        self.settings_data = await self._client.get_settings()
+        try:
+            self.settings_data = await self._client.get_settings()
+        except (ClientError, TimeoutError) as err:
+            try:
+                await self.async_unload()
+            except (ApiException, ClientError, TimeoutError) as logout_err:
+                _LOGGER.debug("Error logging out from %s: %s", self.host, logout_err)
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"host": self.host},
+            ) from err
 
         return True
 
@@ -129,9 +140,12 @@ class Plenticore:
         """Unload the Plenticore API client."""
         if self._shutdown_remove_listener:
             self._shutdown_remove_listener()
+            self._shutdown_remove_listener = None
 
-        await self._client.logout()
-        self._client = None
+        try:
+            await self._client.logout()
+        finally:
+            self._client = None
         _LOGGER.debug("Logged out from %s", self.host)
 
 
