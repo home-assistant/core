@@ -2,10 +2,11 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-from aioubus import UbusConnectionError
+from aioubus import CapabilityReason, UbusConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -50,6 +51,7 @@ from .conftest import (
     MAC_PHONE,
     MOCK_CONFIG,
     MOCK_HOST,
+    capabilities,
     wifi_presence,
 )
 
@@ -463,6 +465,39 @@ async def test_lan_and_wifi_entries_share_tracker(
     )
     await _async_poll(hass, freezer)
     assert hass.states.get(entity_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_lan_entry_loses_neighbor_table(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client is unavailable, not away, once the network can't be read."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**MOCK_CONFIG, CONF_SCOPE: Scope.LAN}
+    )
+    await _async_setup_entries(hass, mock_config_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    get_presence = mock_ubus_client.return_value.get_presence
+    get_presence.return_value = replace(
+        wifi_presence({MAC_LAPTOP: "my-laptop"}),
+        status=capabilities(neighbor=CapabilityReason.ACL_DENIED),
+    )
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    get_presence.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
