@@ -1,9 +1,11 @@
 """Tests for the Tibber Data API sensors and coordinator."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber.const import DOMAIN
@@ -19,6 +21,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.entity_component import async_update_entity
+from homeassistant.util import dt as dt_util
 
 from .conftest import create_tibber_device, create_tibber_home
 
@@ -120,6 +123,34 @@ async def test_realtime_missing_measurement_recovery(
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_realtime_stream_closed_without_error(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A stream that closes without an error does not leave a stale reading."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    on_update = realtime_home.rt_subscribe.call_args.args[0]
+    on_update({"data": {"liveMeasurement": {"power": 100}}})
+    await hass.async_block_till_done()
+
+    realtime_home.rt_subscription_running = False
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    realtime_home.rt_subscription_running = True
+    on_update({"data": {"liveMeasurement": {"power": 200}}})
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
+    assert state.state == "200"
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
 async def test_realtime_listener_cleanup_on_unload(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -214,6 +245,38 @@ async def test_price_sensor_state_unit_and_attributes(
     assert state.attributes["min_price"] == 0.8
     assert state.attributes["off_peak_1"] == 0.9
     assert state.attributes["peak"] == 1.7
+    assert state.attributes["off_peak_2"] == 1.0
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_price_sensor_without_prices(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    tibber_mock: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """The price sensor is unavailable until a day without prices gets prices."""
+    home = create_tibber_home(current_price=None)
+    attributes = home.current_attributes.return_value
+    home.current_attributes.return_value = {}
+    tibber_mock.get_homes.return_value = [home]
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, home.home_id)
+    assert entity_id is not None
+    assert (state := hass.states.get(entity_id)) is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    home.current_price_data.return_value = (1.25, dt_util.utcnow(), 0.4)
+    home.current_attributes.return_value = attributes
+    await async_update_entity(hass, entity_id)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id)) is not None
+    assert float(state.state) == 1.25
+    assert state.attributes["max_price"] == 1.8
     assert state.attributes["off_peak_2"] == 1.0
 
 

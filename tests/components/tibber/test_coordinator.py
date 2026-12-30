@@ -11,7 +11,7 @@ import tibber
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -230,6 +230,28 @@ async def test_price_fetch_refresh_handles_update_exceptions(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_price_fetch_missing_prices_scope_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    tibber_mock: MagicMock,
+) -> None:
+    """The Data API denying prices starts a reauth flow to request the scope."""
+    home = create_tibber_home()
+    home.update_info_and_price_info.side_effect = tibber.InsufficientScopeError(
+        403, "Forbidden"
+    )
+    tibber_mock.get_homes.return_value = [home]
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
 @pytest.mark.parametrize(

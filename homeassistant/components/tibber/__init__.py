@@ -8,7 +8,12 @@ from typing import Final
 import aiohttp
 import tibber
 
-from homeassistant.const import CONF_ACCESS_TOKEN, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.const import (
+    CONF_ACCESS_TOKEN,
+    CONF_TOKEN,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -24,7 +29,13 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util, ssl as ssl_util
 
-from .const import DATA_HASS_CONFIG, DOMAIN, TibberConfigEntry
+from .const import (
+    DATA_API_METERS_SCOPE,
+    DATA_API_PRICES_SCOPE,
+    DATA_HASS_CONFIG,
+    DOMAIN,
+    TibberConfigEntry,
+)
 from .coordinator import (
     TibberDataAPICoordinator,
     TibberDataCoordinator,
@@ -184,6 +195,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> None:
     """Set up a config entry."""
 
+    # Tokens without a scope list are left alone, as their scopes are unknown.
+    scope: str | None = entry.data[CONF_TOKEN].get("scope")
+    if scope is not None and DATA_API_PRICES_SCOPE not in scope.split():
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="data_api_reauth_required",
+        )
+
     implementation = await async_get_config_entry_implementation(hass, entry)
 
     session = OAuth2Session(hass, entry, implementation)
@@ -238,6 +257,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
     _migrate_data_api_registry_entries(hass, entry, coordinator, home_ids)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Only the live data needs this scope, so its absence does not fail the setup.
+    if (
+        scope is not None
+        and DATA_API_METERS_SCOPE not in scope.split()
+        and any(home.has_real_time_consumption for home in homes)
+    ):
+        entry.async_start_reauth(hass)
 
 
 async def async_unload_entry(

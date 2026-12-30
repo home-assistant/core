@@ -1,7 +1,7 @@
 """Support for Tibber sensors."""
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
@@ -30,6 +30,7 @@ from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -48,6 +49,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ICON = "mdi:currency-usd"
 SCAN_INTERVAL = timedelta(minutes=1)
+STREAM_CHECK_INTERVAL = timedelta(minutes=1)
 PARALLEL_UPDATES = 0
 
 RT_SENSORS_UNIQUE_ID_MIGRATION = {
@@ -996,6 +998,7 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
     ) -> None:
         """Initialize the data handler."""
         self._add_sensor_callback = add_sensor_callback
+        self._tibber_home = tibber_home
         super().__init__(
             hass,
             _LOGGER,
@@ -1012,6 +1015,20 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
             hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._handle_ha_stop)
         )
         config_entry.async_on_unload(self._remove_listeners)
+        config_entry.async_on_unload(
+            async_track_time_interval(
+                hass,
+                self._async_check_stream,
+                STREAM_CHECK_INTERVAL,
+                cancel_on_shutdown=True,
+            )
+        )
+
+    @callback
+    def _async_check_stream(self, _now: datetime) -> None:
+        """Update availability, as a stream can close without reporting an error."""
+        if not self._tibber_home.rt_subscription_running:
+            self.async_update_listeners()
 
     @callback
     def _remove_listeners(self) -> None:
