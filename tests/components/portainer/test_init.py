@@ -923,12 +923,22 @@ async def test_container_inspect_error_keeps_known_container(
     assert "does not generate unique IDs" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "remove_device",
+    [
+        pytest.param(False, id="keep_device"),
+        pytest.param(True, id="remove_device"),
+    ],
+)
 async def test_container_removed_before_inspect(
     hass: HomeAssistant,
     mock_portainer_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    remove_device: bool,
 ) -> None:
     """Test a known container removed after it was listed doesn't affect others."""
     await setup_integration(hass, mock_config_entry)
@@ -957,7 +967,21 @@ async def test_container_removed_before_inspect(
     assert (state := hass.states.get("sensor.focused_einstein_state"))
     assert state.state == "running"
 
-    # A replacement with the same name uses the entities that were already added
+    if remove_device:
+        assert await async_setup_component(hass, "config", {})
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{mock_config_entry.entry_id}_1_practical_morse"),
+            config_entry_id=mock_config_entry.entry_id,
+        )
+        assert device
+        ws_client = await hass_ws_client(hass)
+        response = await ws_client.remove_device(device.id)
+        assert response["success"]
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.practical_morse_state") is None
+
+    # A replacement with the same name uses the entities that were already added,
+    # or adds them again if the user removed the device
     # Both fixture endpoints share stack IDs, which logs duplicates at setup
     caplog.clear()
     mock_portainer_client.get_containers.return_value = [
