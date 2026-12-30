@@ -1,6 +1,6 @@
 """Generic Z-Wave Entity Class."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any, override
@@ -53,6 +53,8 @@ class ZWaveNameSource(Enum):
     VALUE_LABEL = auto()
     # The property name followed by the property key name.
     PROPERTY = auto()
+    # The property key name, value label or property name.
+    PROPERTY_KEY = auto()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -220,43 +222,6 @@ class ZWaveBaseEntity(Entity):
             )
         )
 
-    def generate_name(
-        self,
-        include_value_name: bool = False,
-        alternate_value_name: str | None = None,
-        additional_info: Sequence[str | None] | None = None,
-        name_prefix: str | None = None,
-    ) -> str:
-        """Generate entity name."""
-        primary_value = self.info.primary_value
-        name = ""
-        if (
-            self.entity_description.name
-            and self.entity_description.name is not Undefined
-        ):
-            name = self.entity_description.name
-
-        if name_prefix:
-            name = f"{name_prefix} {name}".strip()
-
-        value_name = ""
-        if alternate_value_name:
-            value_name = alternate_value_name
-        elif include_value_name:
-            value_name = (
-                primary_value.metadata.label
-                or primary_value.property_key_name
-                or primary_value.property_name
-                or ""
-            )
-
-        name = f"{name} {value_name}".strip()
-        # Only include non empty additional info
-        if additional_info := [item for item in (additional_info or []) if item]:
-            name = f"{name} {' '.join(additional_info)}"
-
-        return self._add_endpoint_suffix(name)
-
     def _generate_name(self, value_name: str | None = None) -> str:
         """Generate the entity name from the description and its name source.
 
@@ -291,6 +256,13 @@ class ZWaveBaseEntity(Entity):
                 if property_key_name := primary_value.property_key_name:
                     name = f"{name} {property_key_name}"
                 return name
+            case ZWaveNameSource.PROPERTY_KEY:
+                return (
+                    primary_value.property_key_name
+                    or primary_value.metadata.label
+                    or primary_value.property_name
+                    or ""
+                )
         return ""
 
     def _add_endpoint_suffix(self, name: str) -> str:

@@ -54,7 +54,12 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 
 from .const import CONFIG_PARAMETER_READABLE_VALUE_SCHEMA, DOMAIN
-from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+)
 from .helpers import (
     get_opening_state_notification_value,
     get_unique_id,
@@ -166,6 +171,13 @@ def _notification_is_on_if_known_state(
 
 
 @dataclass(frozen=True, kw_only=True)
+class ZWaveBinarySensorEntityDescription(
+    BinarySensorEntityDescription, ZWaveEntityDescription
+):
+    """Describe a Z-Wave binary sensor entity."""
+
+
+@dataclass(frozen=True, kw_only=True)
 class NotificationZWaveJSEntityDescription(BinarySensorEntityDescription):
     """Represent a Z-Wave JS binary sensor entity description."""
 
@@ -186,7 +198,7 @@ class KnownStateNotificationZWaveJSEntityDescription(
 
 
 @dataclass(frozen=True, kw_only=True)
-class PropertyZWaveJSEntityDescription(BinarySensorEntityDescription):
+class PropertyZWaveJSEntityDescription(ZWaveBinarySensorEntityDescription):
     """Represent the entity description for property name sensors."""
 
     on_states: tuple[str, ...]
@@ -500,10 +512,6 @@ async def async_setup_entry(
             info.entity_description, PropertyZWaveJSEntityDescription
         ):
             entities.append(ZWavePropertyBinarySensor(config_entry, driver, info))
-        elif info.entity_class is ZWaveConfigParameterBinarySensor:
-            entities.append(
-                ZWaveConfigParameterBinarySensor(config_entry, driver, info)
-            )
 
         async_add_entities(entities)
 
@@ -518,18 +526,6 @@ async def async_setup_entry(
 
 class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
     """Representation of a Z-Wave binary_sensor."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveBooleanBinarySensor entity."""
-        super().__init__(config_entry, driver, info)
-
-        if info.entity_description.name is Undefined:
-            self._attr_name = self.generate_name(include_value_name=True)
 
     @property
     @override
@@ -559,10 +555,8 @@ class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         # Notification sensors are named after their notification state. A
         # description may set its own name to override that.
         if self.entity_description.name is Undefined:
-            self._attr_name = self.generate_name(
-                alternate_value_name=self.info.primary_value.metadata.states[
-                    self.state_key
-                ]
+            self._attr_name = self._generate_name(
+                self.info.primary_value.metadata.states[self.state_key]
             )
         self._attr_unique_id = f"{self._attr_unique_id}.{self.state_key}"
 
@@ -683,16 +677,6 @@ class ZWavePropertyBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
 
     entity_description: PropertyZWaveJSEntityDescription
 
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWavePropertyBinarySensor entity."""
-        super().__init__(config_entry, driver, info)
-        self._attr_name = self.generate_name(include_value_name=True)
-
     @property
     @override
     def is_on(self) -> bool | None:
@@ -700,26 +684,6 @@ class ZWavePropertyBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         if self.info.primary_value.value is None:
             return None
         return self.info.primary_value.value in self.entity_description.on_states
-
-
-class ZWaveConfigParameterBinarySensor(ZWaveBooleanBinarySensor):
-    """Representation of a Z-Wave config parameter binary sensor."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveConfigParameterBinarySensor entity."""
-        super().__init__(config_entry, driver, info)
-
-        property_key_name = self.info.primary_value.property_key_name
-        # Entity class attributes
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[property_key_name] if property_key_name else None,
-        )
 
 
 OPENING_STATE_NOTIFICATION_SCHEMA = ZWaveValueDiscoverySchema(
@@ -1249,10 +1213,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"backup"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_backup",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1263,10 +1228,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"disconnected"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_disconnected",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1277,10 +1243,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"isLow"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_is_low",
             device_class=BinarySensorDeviceClass.BATTERY,
             entity_category=EntityCategory.DIAGNOSTIC,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1291,10 +1258,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"lowFluid"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_low_fluid",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1305,10 +1273,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"overheating"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_overheating",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1319,10 +1288,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={"rechargeable"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_rechargeable",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1335,7 +1305,9 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             },
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(key="boolean"),
+        entity_description=ZWaveBinarySensorEntityDescription(
+            key="boolean", name_source=ZWaveNameSource.VALUE_LABEL
+        ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
     # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
@@ -1347,7 +1319,9 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             command_class={CommandClass.SENSOR_BINARY},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(key="sensor_binary"),
+        entity_description=ZWaveBinarySensorEntityDescription(
+            key="sensor_binary", name_source=ZWaveNameSource.VALUE_LABEL
+        ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
     # Legacy binary sensors are phased out (replaced by notification sensors)
@@ -1358,9 +1332,10 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             command_class={CommandClass.SENSOR_BINARY},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="sensor_binary_legacy",
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1372,10 +1347,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             readable=True,
             writeable=False,
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="indicator",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
@@ -1390,6 +1366,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             key=DOOR_STATUS_PROPERTY,
             on_states=("open",),
             device_class=BinarySensorDeviceClass.DOOR,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWavePropertyBinarySensor,
     ),
@@ -2535,11 +2512,12 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         platform=Platform.BINARY_SENSOR,
         primary_value=CONFIG_PARAMETER_READABLE_VALUE_SCHEMA,
         primary_value_filter=_is_read_only_boolean_config_parameter,
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="config_parameter",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.PROPERTY,
         ),
-        entity_class=ZWaveConfigParameterBinarySensor,
+        entity_class=ZWaveBooleanBinarySensor,
     ),
 ]
