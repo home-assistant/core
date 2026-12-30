@@ -1357,6 +1357,55 @@ async def test_reconfigure_flow_prefers_registered_mac_over_unique_id(
 
 
 @pytest.mark.parametrize(
+    "interface_macs",
+    [
+        ("00:11:22:33:44:55", MAC),
+        (MAC, "00:11:22:33:44:55"),
+    ],
+)
+async def test_reconfigure_flow_prefers_onvif_identifier_over_other_mac_connection(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    interface_macs: tuple[str, str],
+) -> None:
+    """Test reconfigure prefers the ONVIF identifier over other MAC connections."""
+    other_mac = "00:11:22:33:44:55"
+    entry, _, _ = await setup_onvif_integration(hass, unique_id="7caade010203")
+    device = dr.async_entries_for_config_entry(device_registry, entry.entry_id)[0]
+    device_registry.async_update_device(
+        device.id,
+        merge_connections={(dr.CONNECTION_NETWORK_MAC, other_mac)},
+    )
+
+    interfaces = []
+    for mac in interface_macs:
+        iface = MagicMock(Enabled=True)
+        iface.Info.HwAddress = mac
+        interfaces.append(iface)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        patch(
+            "homeassistant.components.onvif.config_flow.get_device"
+        ) as mock_onvif_camera,
+        patch("homeassistant.components.onvif.ONVIFDevice") as mock_device,
+    ):
+        setup_mock_onvif_camera(mock_onvif_camera, two_profiles=True)
+        devicemgmt = mock_onvif_camera.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(return_value=interfaces)
+        setup_mock_device(mock_device)
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == RECONFIGURE_INPUT[CONF_HOST]
+
+
+@pytest.mark.parametrize(
     ("camera_kwargs", "errors"),
     [
         pytest.param({"auth_failure": True}, {CONF_PASSWORD: "auth_failed"}, id="auth"),

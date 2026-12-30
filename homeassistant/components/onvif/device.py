@@ -717,12 +717,12 @@ def async_get_registered_macs(hass: HomeAssistant, config_entry_id: str) -> list
     )
     macs: list[str] = []
     for device in devices:
-        for conn_type, conn_id in sorted(device.connections):
-            if conn_type == dr.CONNECTION_NETWORK_MAC:
-                macs.append(conn_id)
         for domain, identifier in sorted(device.identifiers):
             if domain == DOMAIN:
                 macs.append(identifier)
+        for conn_type, conn_id in sorted(device.connections):
+            if conn_type == dr.CONNECTION_NETWORK_MAC:
+                macs.append(conn_id)
     return macs
 
 

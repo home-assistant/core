@@ -410,3 +410,61 @@ async def test_setup_entry_prefers_oldest_device_when_both_exist(
     assert entry.runtime_data.info.mac == MAC
     devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
     assert len(devices) == 2
+
+
+@pytest.mark.parametrize(
+    "interface_macs",
+    [
+        ("00:11:22:33:44:55", MAC),
+        (MAC, "00:11:22:33:44:55"),
+    ],
+)
+async def test_setup_entry_prefers_onvif_identifier_over_other_mac_connection(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    interface_macs: tuple[str, str],
+) -> None:
+    """Test setup prefers the ONVIF identifier over other MAC connections."""
+    other_mac = "00:11:22:33:44:55"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        unique_id="7caade010203",
+        data={
+            CONF_NAME: NAME,
+            CONF_HOST: HOST,
+            CONF_PORT: PORT,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={
+            (dr.CONNECTION_NETWORK_MAC, other_mac),
+            (dr.CONNECTION_NETWORK_MAC, MAC),
+        },
+        identifiers={(DOMAIN, MAC)},
+    )
+
+    interfaces = [
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=mac))
+        for mac in interface_macs
+    ]
+
+    with patch(
+        "homeassistant.components.onvif.device.ONVIFCamera"
+    ) as mock_onvif_camera_cls:
+        setup_mock_onvif_camera(mock_onvif_camera_cls, with_full_setup=True)
+        devicemgmt = mock_onvif_camera_cls.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(return_value=interfaces)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.info.mac == MAC
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert len(devices) == 1
+    assert (DOMAIN, MAC) in devices[0].identifiers
