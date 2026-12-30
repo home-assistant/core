@@ -141,10 +141,14 @@ class GetConfigTool(Tool):
         "what automatic backups hold, the locations they are stored in, how many "
         "are kept, and when the last automatic backup was attempted and completed. "
         "When 'state' is idle and the last attempt is later than the last "
-        "completion, the last automatic backup failed. A completed backup can "
-        "still miss a location, an app or a folder: the 'failed_locations', "
-        "'failed_apps' and 'failed_folders' of the newest automatic backup in "
-        "backup__get_backups tell. 'locations' lists every available location by "
+        "completion, the last automatic backup failed. "
+        "'last_attempted_manual_backup', 'last_completed_manual_backup' and "
+        "'last_completed_manual_backup_size' tell the same for manual backups "
+        "that hold Home Assistant, like those that automations start. A completed "
+        "backup can still miss a location, an app or a folder: the "
+        "'failed_locations', 'failed_apps' and 'failed_folders' of the newest "
+        "automatic backup in backup__get_backups tell. 'locations' lists every "
+        "available location by "
         "its ID, with its name, if its backups are encrypted, and its own "
         "retention. A retention with null copies "
         "and days keeps all backups, and the retention of a location replaces the "
@@ -198,6 +202,15 @@ class GetConfigTool(Tool):
                 ),
                 "last_completed_automatic_backup_size": (
                     config.last_completed_automatic_backup_size
+                ),
+                "last_attempted_manual_backup": _isoformat(
+                    config.last_attempted_manual_backup
+                ),
+                "last_completed_manual_backup": _isoformat(
+                    config.last_completed_manual_backup
+                ),
+                "last_completed_manual_backup_size": (
+                    config.last_completed_manual_backup_size
                 ),
                 "automatic_backup": {
                     "locations": list[JsonValueType](create_backup.agent_ids),
