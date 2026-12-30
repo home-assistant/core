@@ -653,7 +653,9 @@ def stream_worker(
         audio_stream = container.streams.audio[0]
     except KeyError, IndexError:
         audio_stream = None
-    if audio_stream and audio_stream.name not in AUDIO_CODECS:
+    if audio_stream and (
+        audio_stream.codec_context is None or audio_stream.name not in AUDIO_CODECS
+    ):
         audio_stream = None
     # Some audio streams do not have a profile and throw errors when remuxing
     if audio_stream and audio_stream.profile is None:
