@@ -489,6 +489,17 @@ async def test_digital_input_quick_key_call_event(
             "di_1_open_signal_active",
             id="digital-input",
         ),
+        pytest.param(
+            {
+                "type": "biz",
+                "bizType": "4",
+                "mac": "00:0B:82:12:34:56",
+                "detailMap": {"diInputId": "1", "diMode": 6, "diEventState": 1},
+            },
+            DIGITAL_INPUT_ENTITY,
+            "di_1_quick_key_1_active",
+            id="digital-input-quick-key",
+        ),
     ],
 )
 async def test_notification_through_registered_webhook(
