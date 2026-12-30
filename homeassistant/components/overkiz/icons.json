@@ -84,6 +84,12 @@
     }
   },
   "services": {
+    "cancel_absence": {
+      "service": "mdi:home-import-outline"
+    },
+    "set_absence": {
+      "service": "mdi:home-export-outline"
+    },
     "set_cover_position_and_tilt": {
       "service": "mdi:window-shutter-cog"
     }

@@ -1,5 +1,6 @@
 """Helpers to help coordinate updates."""
 
+from collections import deque
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
@@ -58,6 +59,8 @@ from .const import (
 if TYPE_CHECKING:
     from . import OverkizDataConfigEntry
 
+FAILED_EXECUTIONS_KEPT = 20
+
 # Events are a discriminated union; each handler narrows to its own subtype.
 EVENT_HANDLERS: Registry[
     str, Callable[[OverkizDataUpdateCoordinator, Any], Coroutine[Any, Any, None]]
@@ -103,6 +106,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.devices: dict[str, Device] = {d.device_url: d for d in devices}
         self.setup_device_urls = set(self.devices)
         self.executions: dict[str, set[OverkizDeviceCommand]] = {}
+        # The last executions that failed: their commands changed nothing
+        self.failed_executions: deque[str] = deque(maxlen=FAILED_EXECUTIONS_KEPT)
         # A gateway reports its devices' states from cache while it is
         # unreachable, so nothing in the device payload reveals the outage.
         self.unreachable_gateways: set[str] = {
@@ -347,3 +352,5 @@ async def on_execution_state_changed(
         ExecutionState.FAILED,
     ]:
         del coordinator.executions[event.exec_id]
+        if event.new_state == ExecutionState.FAILED:
+            coordinator.failed_executions.append(event.exec_id)
