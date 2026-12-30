@@ -9,14 +9,15 @@ from pyinsteon.x10_address import X10Address
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
-TO_REDACT = {CONF_HOST, CONF_PASSWORD, CONF_USERNAME}
+# A PLM's device can be a network address, such as socket://host:port
+TO_REDACT = {CONF_DEVICE, CONF_HOST, CONF_PASSWORD, CONF_USERNAME}
 
 
 def _value(value: Any) -> Any:
@@ -72,8 +73,10 @@ def _device_details(device: Any) -> dict[str, Any]:
     """Return a device's summary, settings and link database."""
     return {
         **_device_summary(device),
+        # Settings not read from the device yet are None, not a default value
         "configuration": {
-            name: _value(config.value) for name, config in device.configuration.items()
+            name: _value(config.value) if config.is_loaded else None
+            for name, config in device.configuration.items()
         },
         "aldb": [
             {
@@ -82,7 +85,7 @@ def _device_details(device: Any) -> dict[str, Any]:
                 "is_controller": record.is_controller,
                 "high_water_mark": record.is_high_water_mark,
                 "group": record.group,
-                "target": str(record.target),
+                "target": _value(record.target),
                 "data1": record.data1,
                 "data2": record.data2,
                 "data3": record.data3,
