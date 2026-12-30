@@ -1,0 +1,273 @@
+# serializer version: 1
+# name: test_get_backups[all]
+  dict({
+    'backups': list([
+      dict({
+        'apps': list([
+        ]),
+        'automatic': None,
+        'backup_id': 'def456',
+        'database_included': False,
+        'date': '1980-01-01T00:00:00.000Z',
+        'folders': list([
+          <Folder.MEDIA: 'media'>,
+          <Folder.SHARE: 'share'>,
+        ]),
+        'homeassistant_included': True,
+        'homeassistant_version': '2024.12.0',
+        'locations': dict({
+          'test.remote': dict({
+            'protected': False,
+            'size': 1,
+          }),
+        }),
+        'name': 'Test 2',
+      }),
+      dict({
+        'apps': list([
+          'test',
+        ]),
+        'automatic': True,
+        'backup_id': 'abc123',
+        'database_included': True,
+        'date': '1970-01-01T00:00:00.000Z',
+        'folders': list([
+          <Folder.MEDIA: 'media'>,
+          <Folder.SHARE: 'share'>,
+        ]),
+        'homeassistant_included': True,
+        'homeassistant_version': '2024.12.0',
+        'locations': dict({
+          'backup.local': dict({
+            'protected': False,
+            'size': 0,
+          }),
+          'test.remote': dict({
+            'protected': False,
+            'size': 0,
+          }),
+        }),
+        'name': 'Test',
+      }),
+    ]),
+    'count': 2,
+  })
+# ---
+# name: test_get_backups[limit]
+  dict({
+    'backups': list([
+      dict({
+        'apps': list([
+        ]),
+        'automatic': None,
+        'backup_id': 'def456',
+        'database_included': False,
+        'date': '1980-01-01T00:00:00.000Z',
+        'folders': list([
+          <Folder.MEDIA: 'media'>,
+          <Folder.SHARE: 'share'>,
+        ]),
+        'homeassistant_included': True,
+        'homeassistant_version': '2024.12.0',
+        'locations': dict({
+          'test.remote': dict({
+            'protected': False,
+            'size': 1,
+          }),
+        }),
+        'name': 'Test 2',
+      }),
+    ]),
+    'count': 2,
+    'truncated': True,
+  })
+# ---
+# name: test_get_backups_with_failures
+  dict({
+    'backups': list([
+      dict({
+        'apps': list([
+          'test',
+        ]),
+        'automatic': False,
+        'backup_id': 'failed',
+        'database_included': True,
+        'date': '2024-11-13T04:45:00.000Z',
+        'failed_apps': list([
+          'broken',
+        ]),
+        'failed_folders': list([
+          <Folder.MEDIA: 'media'>,
+        ]),
+        'failed_locations': list([
+          'test.remote',
+        ]),
+        'folders': list([
+          <Folder.SHARE: 'share'>,
+        ]),
+        'homeassistant_included': True,
+        'homeassistant_version': '2024.11.0',
+        'locations': dict({
+          'backup.local': dict({
+            'protected': True,
+            'size': 1024,
+          }),
+        }),
+        'name': 'Failed',
+      }),
+    ]),
+    'count': 1,
+    'location_errors': dict({
+      'test.remote': 'Boom!',
+    }),
+  })
+# ---
+# name: test_get_config
+  dict({
+    'automatic_backup': dict({
+      'include_all_apps': False,
+      'include_apps': list([
+      ]),
+      'include_database': True,
+      'include_folders': list([
+      ]),
+      'locations': list([
+        'backup.local',
+        'test.remote',
+      ]),
+      'name': 'Automatic',
+      'password_set': True,
+    }),
+    'automatic_backups_configured': True,
+    'last_attempted_automatic_backup': '2024-11-13T04:45:00+01:00',
+    'last_completed_automatic_backup': '2024-11-12T04:45:00+01:00',
+    'last_completed_automatic_backup_size': 1024,
+    'locations': dict({
+      'backup.local': dict({
+        'name': 'local',
+        'protected': True,
+        'retention': dict({
+          'copies': 5,
+          'days': None,
+        }),
+      }),
+      'test.remote': dict({
+        'name': 'remote',
+        'protected': False,
+        'retention': None,
+      }),
+    }),
+    'next_automatic_backup': '2024-11-14T04:45:00+01:00',
+    'retention': dict({
+      'copies': None,
+      'days': 7,
+    }),
+    'schedule': dict({
+      'days': list([
+        <Day.MONDAY: 'mon'>,
+        <Day.THURSDAY: 'thu'>,
+      ]),
+      'recurrence': <ScheduleRecurrence.CUSTOM_DAYS: 'custom_days'>,
+      'time': '04:45:00',
+    }),
+    'state': <BackupManagerState.IDLE: 'idle'>,
+  })
+# ---
+# name: test_get_config_defaults
+  dict({
+    'automatic_backup': dict({
+      'include_all_apps': False,
+      'include_apps': list([
+      ]),
+      'include_database': True,
+      'include_folders': list([
+      ]),
+      'locations': list([
+      ]),
+      'name': None,
+      'password_set': False,
+    }),
+    'automatic_backups_configured': False,
+    'last_attempted_automatic_backup': None,
+    'last_completed_automatic_backup': None,
+    'last_completed_automatic_backup_size': None,
+    'locations': dict({
+      'backup.local': dict({
+        'name': 'local',
+        'protected': False,
+        'retention': None,
+      }),
+    }),
+    'next_automatic_backup': None,
+    'retention': dict({
+      'copies': None,
+      'days': None,
+    }),
+    'schedule': dict({
+      'days': list([
+      ]),
+      'recurrence': <ScheduleRecurrence.NEVER: 'never'>,
+      'time': None,
+    }),
+    'state': <BackupManagerState.IDLE: 'idle'>,
+  })
+# ---
+# name: test_tool_exposure_and_schema
+  dict({
+    'backup__create_backup': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'description': "Start a backup with the settings of automatic backups. It holds and stores what backup__get_config gives in 'automatic_backup'. The backup runs in the background and can take several minutes: backup__get_config gives the state while it runs, and backup__get_backups lists it when it is done. After the backup, the retention settings can delete older backups. Only use this when the user asks for a backup.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+      'title': 'Create backup',
+    }),
+    'backup__get_backups': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': True,
+        'read_only': True,
+      }),
+      'description': "List the backups of Home Assistant, the newest first, with what each one holds and the locations it is stored in, with its size in bytes in each location. 'apps' gives the slugs of the apps it holds. 'automatic' is true for automatic backups, false for manual backups and null for backups of another system or with unknown settings. 'database_included' is about the default SQLite database. A database in an app, like the MariaDB app, is in the backups that hold that app, and a database on another server is never in a backup. recorder__get_database_usage reports the live database size and which entities use it, not how much space the database takes in a backup. 'failed_locations', 'failed_apps' and 'failed_folders' list what the backup could not store or hold. 'location_errors' gives the locations that could not be read, so their backups can be missing.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'limit': dict({
+            'default': 20,
+            'description': 'The newest backups to list.',
+            'maximum': 100,
+            'minimum': 1,
+            'type': 'integer',
+          }),
+        }),
+        'type': 'object',
+      }),
+      'title': 'Get backups',
+    }),
+    'backup__get_config': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': "Get the backup settings and the state of automatic backups: the schedule, what automatic backups hold, the locations they are stored in, how many are kept, and when the last automatic backup was attempted and completed. When 'state' is idle and the last attempt is later than the last completion, the last automatic backup failed. A completed backup can still miss a location, an app or a folder: the 'failed_locations', 'failed_apps' and 'failed_folders' of the newest automatic backup in backup__get_backups tell. 'locations' lists every available location by its ID, with its name, if its backups are encrypted, and its own retention. A retention with null copies and days keeps all backups, and the retention of a location replaces the global one. 'state' is what the backup manager does now.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+      'title': 'Get backup settings',
+    }),
+  })
+# ---

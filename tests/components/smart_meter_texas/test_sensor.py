@@ -6,14 +6,14 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.smart_meter_texas.const import (
     ELECTRIC_METER,
     ESIID,
     METER_NUMBER,
 )
-from homeassistant.const import ATTR_ENTITY_ID, CONF_ADDRESS
+from homeassistant.const import CONF_ADDRESS, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -65,8 +65,8 @@ async def test_generic_entity_update_service(
     with patch("smart_meter_texas.Meter.read_meter") as updater:
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: TEST_ENTITY_ID},
             blocking=True,
         )
         await hass.async_block_till_done()

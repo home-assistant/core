@@ -17,11 +17,10 @@ from aiopvapi.helpers.constants import (
 from aiopvapi.resources.shade import BaseShade, ShadePosition
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -213,7 +212,7 @@ class PowerViewShadeBase(ShadeEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the shade to a specific position."""
-        await self._async_set_cover_position(kwargs[ATTR_POSITION])
+        await self._async_set_cover_position(kwargs[CoverServiceArgument.POSITION])
 
     @callback
     def _get_shade_move(self, target_hass_position: int) -> ShadePosition:
@@ -413,7 +412,9 @@ class PowerViewShadeWithTiltBase(PowerViewShadeBase):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the tilt to a specific position."""
-        await self._async_set_cover_tilt_position(kwargs[ATTR_TILT_POSITION])
+        await self._async_set_cover_tilt_position(
+            kwargs[CoverServiceArgument.TILT_POSITION]
+        )
 
     async def _async_set_cover_tilt_position(
         self, target_hass_tilt_position: int
@@ -592,7 +593,9 @@ class PowerViewShadeTopDown(PowerViewShadeBase):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the shade to a specific position."""
-        await self._async_set_cover_position(MAX_POSITION - kwargs[ATTR_POSITION])
+        await self._async_set_cover_position(
+            MAX_POSITION - kwargs[CoverServiceArgument.POSITION]
+        )
 
     @property
     @override

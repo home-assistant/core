@@ -541,6 +541,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "002674*",
     },
     {
+        "domain": "hydrawise",
+        "hostname": "hydrawise-*",
+    },
+    {
         "domain": "iaqualink",
         "hostname": "iaqualink-*",
     },
@@ -859,6 +863,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     {
         "domain": "playstation_network",
         "macaddress": "84E657*",
+    },
+    {
+        "domain": "playstation_network",
+        "macaddress": "D4F7D5*",
     },
     {
         "domain": "playstation_network",
@@ -1193,6 +1201,15 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "domain": "toon",
         "hostname": "eneco-*",
         "macaddress": "74C63B*",
+    },
+    {
+        "domain": "touchline",
+        "hostname": "roth-*",
+        "macaddress": "5CC213*",
+    },
+    {
+        "domain": "touchline",
+        "registered_devices": True,
     },
     {
         "domain": "tplink",
@@ -1666,6 +1683,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     {
         "domain": "vesync",
         "hostname": "levoit-*",
+    },
+    {
+        "domain": "vesync",
+        "hostname": "cosori-*",
     },
     {
         "domain": "vicare",

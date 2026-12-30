@@ -76,14 +76,26 @@
       "ai_convertible": {
         "name": "AI mode"
       },
+      "app": {
+        "name": "App"
+      },
       "asterisk": {
         "name": "Asterisk"
       },
       "audio": {
         "name": "Toggle beep"
       },
+      "audio_description": {
+        "name": "Audio description"
+      },
       "audio_track": {
         "name": "Audio track"
+      },
+      "auto_config": {
+        "name": "Auto config"
+      },
+      "av_mode": {
+        "name": "AV mode"
       },
       "back": {
         "name": "[%key:common::entity::button::back::name%]"
@@ -91,8 +103,14 @@
       "blue": {
         "name": "Blue"
       },
+      "channel_list": {
+        "name": "Channel list"
+      },
       "clear": {
         "name": "Clear"
+      },
+      "dash": {
+        "name": "Dash"
       },
       "diagnose": {
         "name": "Diagnose"
@@ -111,6 +129,12 @@
       },
       "fast_forward": {
         "name": "Fast forward"
+      },
+      "favorite": {
+        "name": "Favorite"
+      },
+      "flashback": {
+        "name": "Flashback"
       },
       "green": {
         "name": "Green"
@@ -148,8 +172,14 @@
       "light": {
         "name": "Toggle light"
       },
+      "live_menu": {
+        "name": "Live menu"
+      },
       "menu": {
         "name": "[%key:common::entity::button::menu::name%]"
+      },
+      "my_apps": {
+        "name": "My apps"
       },
       "num_0": {
         "name": "[%key:common::entity::button::num_0::name%]"
@@ -190,6 +220,12 @@
       "optical_tv_sound": {
         "name": "Optical/TV sound"
       },
+      "picture_mode": {
+        "name": "Picture mode"
+      },
+      "pip": {
+        "name": "Picture-in-picture"
+      },
       "power": {
         "name": "[%key:common::entity::button::power::name%]"
       },
@@ -198,6 +234,12 @@
       },
       "power_on": {
         "name": "[%key:common::entity::button::power_on::name%]"
+      },
+      "program_guide": {
+        "name": "Program guide"
+      },
+      "recent": {
+        "name": "Recent"
       },
       "record": {
         "name": "Record"
@@ -214,11 +256,17 @@
       "right": {
         "name": "[%key:common::entity::button::right::name%]"
       },
+      "simplink": {
+        "name": "SIMPLINK"
+      },
       "sleep": {
         "name": "Sleep"
       },
       "sound_effect": {
         "name": "Sound effect"
+      },
+      "sound_mode": {
+        "name": "Sound mode"
       },
       "speaker_level": {
         "name": "Speaker level"
@@ -229,11 +277,26 @@
       "swing_v_toggle": {
         "name": "Toggle vertical swing"
       },
+      "text_option": {
+        "name": "Teletext option"
+      },
+      "three_d": {
+        "name": "3D"
+      },
       "title_popup": {
         "name": "Title/popup"
       },
+      "tv": {
+        "name": "TV"
+      },
+      "tv_pc": {
+        "name": "TV/PC"
+      },
       "up": {
         "name": "[%key:common::entity::button::up::name%]"
+      },
+      "user_guide": {
+        "name": "User guide"
       },
       "viraat": {
         "name": "Viraat mode"
@@ -289,15 +352,23 @@
         "state_attributes": {
           "event_type": {
             "state": {
+              "app": "[%key:component::lg_infrared::entity::button::app::name%]",
               "aspect": "Aspect",
+              "audio_description": "[%key:component::lg_infrared::entity::button::audio_description::name%]",
+              "auto_config": "[%key:component::lg_infrared::entity::button::auto_config::name%]",
+              "av_mode": "[%key:component::lg_infrared::entity::button::av_mode::name%]",
               "back": "[%key:common::entity::button::back::name%]",
               "blue": "Blue",
               "channel_down": "Channel down",
+              "channel_list": "[%key:component::lg_infrared::entity::button::channel_list::name%]",
               "channel_up": "Channel up",
+              "dash": "[%key:component::lg_infrared::entity::button::dash::name%]",
               "down": "[%key:common::entity::button::down::name%]",
               "exit": "[%key:common::entity::button::exit::name%]",
               "ez_adjust": "EZ adjust",
               "fast_forward": "Fast forward",
+              "favorite": "[%key:component::lg_infrared::entity::button::favorite::name%]",
+              "flashback": "[%key:component::lg_infrared::entity::button::flashback::name%]",
               "green": "Green",
               "guide": "[%key:common::entity::button::guide::name%]",
               "hdmi_1": "[%key:common::entity::button::hdmi_1::name%]",
@@ -310,8 +381,10 @@
               "input": "[%key:common::entity::button::input::name%]",
               "left": "[%key:common::entity::button::left::name%]",
               "list": "List",
+              "live_menu": "[%key:component::lg_infrared::entity::button::live_menu::name%]",
               "menu": "[%key:common::entity::button::menu::name%]",
               "mute": "Mute",
+              "my_apps": "[%key:component::lg_infrared::entity::button::my_apps::name%]",
               "num_0": "[%key:common::entity::button::num_0::name%]",
               "num_1": "[%key:common::entity::button::num_1::name%]",
               "num_2": "[%key:common::entity::button::num_2::name%]",
@@ -324,20 +397,33 @@
               "num_9": "[%key:common::entity::button::num_9::name%]",
               "ok": "[%key:common::entity::button::ok::name%]",
               "pause": "Pause",
+              "picture_mode": "[%key:component::lg_infrared::entity::button::picture_mode::name%]",
+              "pip": "[%key:component::lg_infrared::entity::button::pip::name%]",
               "play": "Play",
               "power": "[%key:common::entity::button::power::name%]",
               "power_off": "[%key:common::entity::button::power_off::name%]",
               "power_on": "[%key:common::entity::button::power_on::name%]",
+              "program_guide": "[%key:component::lg_infrared::entity::button::program_guide::name%]",
+              "recent": "[%key:component::lg_infrared::entity::button::recent::name%]",
+              "record": "[%key:component::lg_infrared::entity::button::record::name%]",
               "red": "Red",
               "rewind": "Rewind",
               "right": "[%key:common::entity::button::right::name%]",
               "sap": "SAP",
               "settings": "Settings",
+              "simplink": "[%key:component::lg_infrared::entity::button::simplink::name%]",
+              "sleep": "[%key:component::lg_infrared::entity::button::sleep::name%]",
+              "sound_mode": "[%key:component::lg_infrared::entity::button::sound_mode::name%]",
               "stop": "Stop",
               "subtitle": "Subtitle",
               "text": "Text",
+              "text_option": "[%key:component::lg_infrared::entity::button::text_option::name%]",
+              "three_d": "[%key:component::lg_infrared::entity::button::three_d::name%]",
+              "tv": "[%key:component::lg_infrared::entity::button::tv::name%]",
+              "tv_pc": "[%key:component::lg_infrared::entity::button::tv_pc::name%]",
               "unknown": "Unknown",
               "up": "[%key:common::entity::button::up::name%]",
+              "user_guide": "[%key:component::lg_infrared::entity::button::user_guide::name%]",
               "volume_down": "Volume down",
               "volume_up": "Volume up",
               "yellow": "Yellow"

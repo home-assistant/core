@@ -18,6 +18,9 @@
     }
   },
   "services": {
+    "effect_clouds": {
+      "service": "mdi:weather-cloudy"
+    },
     "effect_colorloop": {
       "service": "mdi:looks"
     },
@@ -41,6 +44,12 @@
     },
     "effect_stop": {
       "service": "mdi:stop"
+    },
+    "effect_sunrise": {
+      "service": "mdi:weather-sunset-up"
+    },
+    "effect_sunset": {
+      "service": "mdi:weather-sunset-down"
     },
     "paint_theme": {
       "service": "mdi:palette"

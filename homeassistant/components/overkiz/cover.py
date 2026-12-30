@@ -14,13 +14,11 @@ from pyoverkiz.types import StateType as OverkizStateType
 
 from homeassistant.components.automation import automations_with_entity
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_SPEED,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityDescription,
     CoverEntityFeature,
+    CoverServiceArgument,
     CoverSpeed,
     CoverState,
 )
@@ -911,8 +909,8 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        position = kwargs[ATTR_POSITION]
-        if kwargs.get(ATTR_SPEED) == CoverSpeed.SLOW:
+        position = kwargs[CoverServiceArgument.POSITION]
+        if kwargs.get(CoverServiceArgument.SPEED) == CoverSpeed.SLOW:
             await self._async_set_cover_position_low_speed(position)
             return
 
@@ -925,7 +923,7 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
-        if kwargs.get(ATTR_SPEED) == CoverSpeed.SLOW:
+        if kwargs.get(CoverServiceArgument.SPEED) == CoverSpeed.SLOW:
             await self._async_set_cover_position_low_speed(100)
             return
 
@@ -935,7 +933,7 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
-        if kwargs.get(ATTR_SPEED) == CoverSpeed.SLOW:
+        if kwargs.get(CoverServiceArgument.SPEED) == CoverSpeed.SLOW:
             await self._async_set_cover_position_low_speed(0)
             return
 
@@ -980,7 +978,7 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        position = kwargs[ATTR_TILT_POSITION]
+        position = kwargs[CoverServiceArgument.TILT_POSITION]
 
         if self.entity_description.invert_tilt_position:
             position = 100 - position
@@ -1023,7 +1021,9 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
         if (position := self.entity_description.open_tilt_position) is not None:
-            await self.async_set_cover_tilt_position(**{ATTR_TILT_POSITION: position})
+            await self.async_set_cover_tilt_position(
+                **{CoverServiceArgument.TILT_POSITION: position}
+            )
         elif command := self.entity_description.open_tilt_command:
             await self.executor.async_execute_command(
                 command, *self.entity_description.open_tilt_command_args
@@ -1153,7 +1153,9 @@ class OverkizLowSpeedCover(OverkizCover):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        await self._async_set_cover_position_low_speed(kwargs[ATTR_POSITION])
+        await self._async_set_cover_position_low_speed(
+            kwargs[CoverServiceArgument.POSITION]
+        )
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:

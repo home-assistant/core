@@ -8,6 +8,7 @@ import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import WebSocketGenerator
 import python_otbr_api
 from zeroconf.asyncio import AsyncServiceInfo
 
@@ -303,7 +304,7 @@ async def test_border_agent_id_not_supported(
     assert config_entry.reason == "The OTBR does not support Border Agent ID"
     issue = issue_registry.async_get_issue(
         domain=otbr.DOMAIN,
-        issue_id=f"get_get_border_agent_id_unsupported_{config_entry.entry_id}",
+        issue_id=f"get_border_agent_id_unsupported_{config_entry.entry_id}",
     )
     assert issue
     assert issue.config_entry_id == config_entry.entry_id
@@ -312,7 +313,7 @@ async def test_border_agent_id_not_supported(
     await hass.async_block_till_done()
     assert not issue_registry.async_get_issue(
         domain=otbr.DOMAIN,
-        issue_id=f"get_get_border_agent_id_unsupported_{config_entry.entry_id}",
+        issue_id=f"get_border_agent_id_unsupported_{config_entry.entry_id}",
     )
 
 
@@ -389,3 +390,33 @@ async def test_update_unique_id(
     await hass.config_entries.async_setup(config_entry.entry_id)
     config_entry = hass.config_entries.async_get_entry(config_entry.entry_id)
     assert config_entry.unique_id == updated_unique_id
+
+
+@pytest.mark.usefixtures("supervisor_client")
+async def test_border_router_registered(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    otbr_config_entry_multipan: str,
+) -> None:
+    """Test the router is registered as a border router while the entry is loaded."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "thread/list_border_routers"})
+    msg = await client.receive_json()
+    assert msg["result"] == {
+        "border_routers": [
+            {
+                "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+                "channel": 16,
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "extended_pan_id": "f642646da209b1c0",
+                "source": otbr.DOMAIN,
+            }
+        ]
+    }
+
+    assert await hass.config_entries.async_unload(otbr_config_entry_multipan)
+
+    await client.send_json_auto_id({"type": "thread/list_border_routers"})
+    msg = await client.receive_json()
+    assert msg["result"] == {"border_routers": []}

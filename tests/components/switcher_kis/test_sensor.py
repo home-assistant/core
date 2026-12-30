@@ -10,8 +10,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.switcher_kis.const import DOMAIN
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfTime,
 )
@@ -179,7 +179,9 @@ async def test_time_sensors(
 
     state = hass.states.get(f"sensor.{slugify(device.name)}_auto_off")
     assert state.state == "120.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTime.MINUTES
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfTime.MINUTES
+    )
 
 
 @pytest.mark.parametrize("mock_bridge", [[DUMMY_WATER_HEATER_DEVICE]], indirect=True)

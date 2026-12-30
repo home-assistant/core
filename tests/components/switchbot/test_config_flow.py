@@ -22,6 +22,7 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
 )
 from homeassistant.components.switchbot.const import (
+    CONF_BOT_PRESS_BUTTON,
     CONF_CURTAIN_SPEED,
     CONF_ENCRYPTION_KEY,
     CONF_KEY_ID,
@@ -51,6 +52,7 @@ from homeassistant.helpers import config_entry_oauth2_flow
 from . import (
     CIRCULATOR_FAN_PRO_SERVICE_INFO,
     HUB4_SERVICE_INFO,
+    KEYPAD_SERVICE_INFO,
     LOCK_ULTRA_MAX_SERVICE_INFO,
     NOT_SWITCHBOT_INFO,
     PLUG_MINI_IT_SERVICE_INFO,
@@ -116,6 +118,7 @@ def test_oauth_production_configuration() -> None:
     [
         pytest.param(WOHAND_SERVICE_INFO, "Bot EEFF", "bot", id="bot"),
         pytest.param(HUB4_SERVICE_INFO, "Hub4 EEFF", "hub4", id="hub4"),
+        pytest.param(KEYPAD_SERVICE_INFO, "Keypad EEFF", "keypad", id="keypad"),
     ],
 )
 async def test_bluetooth_discovery(
@@ -1808,7 +1811,7 @@ async def test_options_flow_lock_pro(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is False
 
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
 
     # Test Set force night_latch to be enabled.
 
@@ -1829,9 +1832,64 @@ async def test_options_flow_lock_pro(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is True
 
-    assert len(mock_setup_entry.mock_calls) == 0
+    assert len(mock_setup_entry.mock_calls) == 1
 
     assert entry.options[CONF_LOCK_NIGHTLATCH] is True
+
+
+async def test_options_flow_bot_press_button(hass: HomeAssistant) -> None:
+    """Test updating the Bot press button option."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_ADDRESS: "aa:bb:cc:dd:ee:ff",
+            CONF_NAME: "test-name",
+            CONF_SENSOR_TYPE: "bot",
+        },
+        options={CONF_RETRY_COUNT: 3},
+        unique_id="aabbccddeeff",
+    )
+    entry.add_to_hass(hass)
+
+    # The press button option should be disabled by default.
+    with patch_async_setup_entry() as mock_setup_entry:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "init"
+        assert result["errors"] is None
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_RETRY_COUNT: 3,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BOT_PRESS_BUTTON] is False
+
+    assert len(mock_setup_entry.mock_calls) == 2
+
+    # Enable the press button option.
+    with patch_async_setup_entry() as mock_setup_entry:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_BOT_PRESS_BUTTON: True,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BOT_PRESS_BUTTON] is True
+    assert entry.options[CONF_BOT_PRESS_BUTTON] is True
+
+    assert len(mock_setup_entry.mock_calls) == 1
 
 
 @pytest.mark.parametrize("sensor_type", ["curtain", "curtain_3"])
@@ -1877,7 +1935,7 @@ async def test_options_flow_curtain_speed(
     assert result["data"][CONF_RETRY_COUNT] == 4
     assert result["data"][CONF_CURTAIN_SPEED] == 100
     assert entry.options[CONF_CURTAIN_SPEED] == 100
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
 
 
 @pytest.mark.usefixtures("mock_scanners_all_passive")
@@ -2712,7 +2770,7 @@ async def test_options_flow_lock_with_night_latch(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is False
 
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
 
     # Test Set force night_latch to be enabled.
     with patch_async_setup_entry() as mock_setup_entry:
@@ -2732,6 +2790,6 @@ async def test_options_flow_lock_with_night_latch(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LOCK_NIGHTLATCH] is True
 
-    assert len(mock_setup_entry.mock_calls) == 0
+    assert len(mock_setup_entry.mock_calls) == 1
 
     assert entry.options[CONF_LOCK_NIGHTLATCH] is True

@@ -1,8 +1,10 @@
 """Tests for light platform."""
 
+from collections.abc import Generator
 from datetime import timedelta
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
+from flux_led import DeviceType
 from flux_led.const import (
     COLOR_MODE_ADDRESSABLE as FLUX_COLOR_MODE_ADDRESSABLE,
     COLOR_MODE_CCT as FLUX_COLOR_MODE_CCT,
@@ -17,8 +19,14 @@ from flux_led.const import (
 )
 from flux_led.protocol import MusicMode
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.flux_led import PLATFORMS_BY_TYPE
 from homeassistant.components.flux_led.const import (
     CONF_CUSTOM_EFFECT_COLORS,
     CONF_CUSTOM_EFFECT_SPEED_PCT,
@@ -31,22 +39,13 @@ from homeassistant.components.flux_led.const import (
 )
 from homeassistant.components.flux_led.services import FluxLedServiceArgument
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_MODE,
     CONF_NAME,
@@ -54,6 +53,8 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     CommonServiceArgument,
+    Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -70,6 +71,15 @@ from . import (
     async_mock_device_turn_off,
     async_mock_device_turn_on,
 )
+
+ENTRY_ID = "01JQX6TN7FTQ1D9TG2JZDWAE4H"
+
+
+@pytest.fixture(autouse=True)
+def light_only() -> Generator[None]:
+    """Only load the light platform."""
+    with patch.dict(PLATFORMS_BY_TYPE, {DeviceType.Bulb: [Platform.LIGHT]}):
+        yield
 
 
 async def test_light_unique_id(
@@ -125,8 +135,11 @@ async def test_effect_labels_preserve_effect_values(
     entity_id = "light.bulb_rgbcw_ddeeff"
     assert entity_registry.async_get(entity_id).translation_key == "light"
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_EFFECT_LIST] == [effect, "device_specific_effect"]
-    assert state.attributes[ATTR_EFFECT] == effect
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
+        effect,
+        "device_specific_effect",
+    ]
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == effect
 
     translations = await async_get_translations(hass, "en", "entity", {DOMAIN})
     assert (
@@ -139,7 +152,7 @@ async def test_effect_labels_preserve_effect_values(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: effect},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: effect},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_once_with(effect, 50, 50)
@@ -238,10 +251,15 @@ async def test_light_device_registry(
     assert device.model == model
 
 
-async def test_rgb_light(hass: HomeAssistant) -> None:
+async def test_rgb_light(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgb light."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -256,17 +274,10 @@ async def test_rgb_light(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgb"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb"]
-    assert attributes[ATTR_HS_COLOR] == (0, 100)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
 
@@ -277,7 +288,7 @@ async def test_rgb_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGB_COLOR: (10, 10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.RGB_COLOR: (10, 10, 30)},
         blocking=True,
     )
     # If the bulb is off and we are using existing brightness
@@ -289,7 +300,7 @@ async def test_rgb_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     # If its off and the device requires the turn on
@@ -303,7 +314,7 @@ async def test_rgb_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGB_COLOR: (10, 10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.RGB_COLOR: (10, 10, 30)},
         blocking=True,
     )
     # If the bulb is on and we are using existing brightness
@@ -318,7 +329,7 @@ async def test_rgb_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_HS_COLOR: (10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 191, 178, brightness=128)
@@ -327,7 +338,7 @@ async def test_rgb_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_once()
@@ -336,17 +347,22 @@ async def test_rgb_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "purple_fade"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_with("purple_fade", 50, 50)
     bulb.async_set_effect.reset_mock()
 
 
-async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
+async def test_rgb_light_auto_on(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgb light that does not need the turn on command sent."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -362,17 +378,10 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.RGB
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGB]
-    assert attributes[ATTR_HS_COLOR] == (0, 100)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
 
@@ -383,7 +392,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGB_COLOR: (10, 10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.RGB_COLOR: (10, 10, 30)},
         blocking=True,
     )
     # If the bulb is off and we are using existing brightness
@@ -396,7 +405,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGB_COLOR: (0, 0, 0)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.RGB_COLOR: (0, 0, 0)},
         blocking=True,
     )
     # If the bulb is off and we are using existing brightness
@@ -413,7 +422,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
 
     # Should still be called with no kwargs
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     await async_mock_device_turn_on(hass, bulb)
@@ -423,7 +432,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -433,7 +442,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGB_COLOR: (10, 10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.RGB_COLOR: (10, 10, 30)},
         blocking=True,
     )
     # If the bulb is on and we are using existing brightness
@@ -448,7 +457,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_HS_COLOR: (10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -458,7 +467,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -468,7 +477,7 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "purple_fade"},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -476,10 +485,15 @@ async def test_rgb_light_auto_on(hass: HomeAssistant) -> None:
     bulb.async_set_effect.reset_mock()
 
 
-async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
+async def test_rgbw_light_auto_on(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgbw light that does not need the turn on command sent."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -495,17 +509,10 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.RGBW
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGBW]
-    assert attributes[ATTR_HS_COLOR] == (0.0, 83.529)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
 
@@ -516,7 +523,10 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (10, 10, 30, 0)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (10, 10, 30, 0),
+        },
         blocking=True,
     )
     # If the bulb is off and we are using existing brightness
@@ -528,7 +538,7 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
 
     # Should still be called with no kwargs
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     await async_mock_device_turn_on(hass, bulb)
@@ -538,7 +548,7 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -548,7 +558,7 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (0, 0, 0, 0)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.RGBW_COLOR: (0, 0, 0, 0)},
         blocking=True,
     )
     # If the bulb is on and we are using existing brightness
@@ -565,7 +575,10 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (0, 0, 0, 56)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (0, 0, 0, 56),
+        },
         blocking=True,
     )
     # If the bulb is on and we are using existing brightness
@@ -583,7 +596,7 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_HS_COLOR: (10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -593,7 +606,7 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -603,7 +616,7 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "purple_fade"},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -611,10 +624,15 @@ async def test_rgbw_light_auto_on(hass: HomeAssistant) -> None:
     bulb.async_set_effect.reset_mock()
 
 
-async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
+async def test_rgbww_light_auto_on(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgbww light that does not need the turn on command sent."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -630,17 +648,10 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.RGBWW
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGBWW]
-    assert attributes[ATTR_HS_COLOR] == (3.237, 94.51)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
 
@@ -651,7 +662,10 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBWW_COLOR: (10, 10, 30, 0, 0)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBWW_COLOR: (10, 10, 30, 0, 0),
+        },
         blocking=True,
     )
     # If the bulb is off and we are using existing brightness
@@ -663,7 +677,7 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
 
     # Should still be called with no kwargs
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     await async_mock_device_turn_on(hass, bulb)
@@ -673,7 +687,7 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -683,7 +697,10 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBWW_COLOR: (0, 0, 0, 0, 0)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBWW_COLOR: (0, 0, 0, 0, 0),
+        },
         blocking=True,
     )
     # If the bulb is on and we are using existing brightness
@@ -701,7 +718,7 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_HS_COLOR: (10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -711,7 +728,7 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -721,7 +738,7 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "purple_fade"},
         blocking=True,
     )
     bulb.async_turn_on.assert_not_called()
@@ -729,10 +746,15 @@ async def test_rgbww_light_auto_on(hass: HomeAssistant) -> None:
     bulb.async_set_effect.reset_mock()
 
 
-async def test_rgb_cct_light(hass: HomeAssistant) -> None:
+async def test_rgb_cct_light(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgb cct light."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -747,17 +769,10 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgb"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "rgb"]
-    assert attributes[ATTR_HS_COLOR] == (0, 100)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -765,7 +780,7 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()
@@ -773,7 +788,7 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(100)
@@ -782,7 +797,7 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_HS_COLOR: (10, 30)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 191, 178, brightness=128)
@@ -791,7 +806,7 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_once()
@@ -800,7 +815,7 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "purple_fade"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_with("purple_fade", 50, 50)
@@ -816,15 +831,18 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "color_temp"
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "rgb"]
-    assert attributes[ATTR_COLOR_TEMP_KELVIN] == 5000
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "rgb",
+    ]
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 5000
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 2702},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 2702},
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(2702, 128)
@@ -833,7 +851,7 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 255},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(255)
@@ -842,17 +860,22 @@ async def test_rgb_cct_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(128)
     bulb.async_set_brightness.reset_mock()
 
 
-async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
+async def test_rgbw_light_cold_white(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgbw light with a cold white channel."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={
             CONF_HOST: IP_ADDRESS,
             CONF_NAME: DEFAULT_ENTRY_TITLE,
@@ -870,17 +893,10 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgbw"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgbw"]
-    assert attributes[ATTR_RGB_COLOR] == (255, 42, 42)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -888,7 +904,7 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()
@@ -897,7 +913,7 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(100)
@@ -909,9 +925,9 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_RGBW_COLOR: (255, 255, 255, 255),
-            ATTR_BRIGHTNESS: 128,
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (255, 255, 255, 255),
+            LightServiceArgument.BRIGHTNESS: 128,
         },
         blocking=True,
     )
@@ -921,7 +937,10 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (255, 255, 255, 255)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (255, 255, 255, 255),
+        },
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 255, 255, 255)
@@ -930,7 +949,10 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (255, 191, 178, 0)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (255, 191, 178, 0),
+        },
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 191, 178, 0)
@@ -939,7 +961,7 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_once()
@@ -948,17 +970,26 @@ async def test_rgbw_light_cold_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade", ATTR_BRIGHTNESS: 255},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.EFFECT: "purple_fade",
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
     bulb.async_set_effect.assert_called_with("purple_fade", 50, 100)
     bulb.async_set_effect.reset_mock()
 
 
-async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
+async def test_rgbw_light_warm_white(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgbw light with a warm white channel."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={
             CONF_HOST: IP_ADDRESS,
             CONF_NAME: DEFAULT_ENTRY_TITLE,
@@ -976,17 +1007,10 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgbw"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "rgbw"]
-    assert attributes[ATTR_RGB_COLOR] == (255, 42, 42)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -994,7 +1018,7 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()
@@ -1003,7 +1027,7 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(100)
@@ -1015,9 +1039,9 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_RGBW_COLOR: (255, 255, 255, 255),
-            ATTR_BRIGHTNESS: 128,
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (255, 255, 255, 255),
+            LightServiceArgument.BRIGHTNESS: 128,
         },
         blocking=True,
     )
@@ -1027,7 +1051,10 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (255, 255, 255, 255)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (255, 255, 255, 255),
+        },
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 255, 255, 255)
@@ -1036,7 +1063,10 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (255, 191, 178, 0)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (255, 191, 178, 0),
+        },
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 191, 178, 0)
@@ -1045,7 +1075,7 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 6493},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 6493},
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(6493, 255)
@@ -1054,7 +1084,11 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 6493, ATTR_BRIGHTNESS: 255},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 6493,
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(6493, 255)
@@ -1063,7 +1097,7 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 3448},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 3448},
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(3448, 255)
@@ -1072,7 +1106,10 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBW_COLOR: (255, 191, 178, 0)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (255, 191, 178, 0),
+        },
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 191, 178, 0)
@@ -1081,7 +1118,7 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_once()
@@ -1090,17 +1127,26 @@ async def test_rgbw_light_warm_white(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade", ATTR_BRIGHTNESS: 255},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.EFFECT: "purple_fade",
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
     bulb.async_set_effect.assert_called_with("purple_fade", 50, 100)
     bulb.async_set_effect.reset_mock()
 
 
-async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
+async def test_rgb_or_w_light(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgb or w light."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -1114,17 +1160,10 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgb"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb", "white"]
-    assert attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -1132,7 +1171,7 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()
@@ -1141,7 +1180,7 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(100)
@@ -1153,9 +1192,9 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_RGB_COLOR: (255, 255, 255),
-            ATTR_BRIGHTNESS: 128,
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGB_COLOR: (255, 255, 255),
+            LightServiceArgument.BRIGHTNESS: 128,
         },
         blocking=True,
     )
@@ -1165,7 +1204,7 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_once()
@@ -1174,7 +1213,11 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade", ATTR_BRIGHTNESS: 255},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.EFFECT: "purple_fade",
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
     bulb.async_set_effect.assert_called_with("purple_fade", 50, 100)
@@ -1184,8 +1227,8 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_WHITE: 128,
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.WHITE: 128,
         },
         blocking=True,
     )
@@ -1198,8 +1241,8 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_BRIGHTNESS: 100,
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.BRIGHTNESS: 100,
         },
         blocking=True,
     )
@@ -1207,10 +1250,15 @@ async def test_rgb_or_w_light(hass: HomeAssistant) -> None:
     bulb.async_set_brightness.reset_mock()
 
 
-async def test_rgbcw_light(hass: HomeAssistant) -> None:
+async def test_rgbcw_light(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgbcw light."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -1225,17 +1273,10 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgbww"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "rgbww"]
-    assert attributes[ATTR_HS_COLOR] == (3.237, 94.51)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -1243,7 +1284,7 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()
@@ -1251,7 +1292,7 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(100)
@@ -1262,9 +1303,9 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_RGBWW_COLOR: (255, 255, 255, 0, 255),
-            ATTR_BRIGHTNESS: 128,
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBWW_COLOR: (255, 255, 255, 0, 255),
+            LightServiceArgument.BRIGHTNESS: 128,
         },
         blocking=True,
     )
@@ -1274,7 +1315,10 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBWW_COLOR: (255, 255, 255, 255, 50)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBWW_COLOR: (255, 255, 255, 255, 50),
+        },
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 255, 255, 50, 255)
@@ -1283,7 +1327,7 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 6493},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 6493},
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(6493, 255)
@@ -1292,7 +1336,11 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 6493, ATTR_BRIGHTNESS: 255},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 6493,
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(6493, 255)
@@ -1301,7 +1349,7 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 3448},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 3448},
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(3448, 255)
@@ -1310,7 +1358,10 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_RGBWW_COLOR: (255, 191, 178, 0, 0)},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBWW_COLOR: (255, 191, 178, 0, 0),
+        },
         blocking=True,
     )
     bulb.async_set_levels.assert_called_with(255, 191, 178, 0, 0)
@@ -1319,7 +1370,7 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "random"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "random"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_once()
@@ -1328,7 +1379,7 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "purple_fade"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "purple_fade"},
         blocking=True,
     )
     bulb.async_set_effect.assert_called_with("purple_fade", 50, 50)
@@ -1339,7 +1390,7 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 255},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(255)
@@ -1352,23 +1403,28 @@ async def test_rgbcw_light(hass: HomeAssistant) -> None:
     await async_mock_device_turn_on(hass, bulb)
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBWW
-    assert state.attributes[ATTR_BRIGHTNESS] == 1
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBWW
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 1
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 5882},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 5882},
         blocking=True,
     )
     bulb.async_set_white_temp.assert_called_with(5882, MIN_CCT_BRIGHTNESS)
     bulb.async_set_white_temp.reset_mock()
 
 
-async def test_white_light(hass: HomeAssistant) -> None:
+async def test_white_light(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test a white light."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -1384,16 +1440,10 @@ async def test_white_light(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "brightness"
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["brightness"]
-    assert ATTR_EFFECT_LIST in attributes  # single channel now supports effects
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -1401,7 +1451,7 @@ async def test_white_light(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()
@@ -1409,17 +1459,22 @@ async def test_white_light(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     bulb.async_set_brightness.assert_called_with(100)
     bulb.async_set_brightness.reset_mock()
 
 
-async def test_no_color_modes(hass: HomeAssistant) -> None:
+async def test_no_color_modes(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test a light that has no color modes defined in the database."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -1435,14 +1490,10 @@ async def test_no_color_modes(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_COLOR_MODE] == "onoff"
-    assert ATTR_EFFECT_LIST in attributes  # single channel now supports effects
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -1450,16 +1501,21 @@ async def test_no_color_modes(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()
 
 
-async def test_rgb_light_custom_effects(hass: HomeAssistant) -> None:
+async def test_rgb_light_custom_effects(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an rgb light with a custom effect."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
         options={
@@ -1479,17 +1535,10 @@ async def test_rgb_light_custom_effects(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgb"
-    assert attributes[ATTR_EFFECT_LIST] == [*bulb.effect_list, "custom"]
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb"]
-    assert attributes[ATTR_HS_COLOR] == (0, 100)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
     await async_mock_device_turn_off(hass, bulb)
@@ -1499,7 +1548,7 @@ async def test_rgb_light_custom_effects(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "custom"},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "custom"},
         blocking=True,
     )
     bulb.effect = "custom"
@@ -1512,12 +1561,16 @@ async def test_rgb_light_custom_effects(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == "custom"
+    assert attributes[LightEntityStateAttribute.EFFECT] == "custom"
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 55, ATTR_EFFECT: "custom"},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.BRIGHTNESS: 55,
+            LightServiceArgument.EFFECT: "custom",
+        },
         blocking=True,
     )
     bulb.effect = "custom"
@@ -1530,12 +1583,21 @@ async def test_rgb_light_custom_effects(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attributes = state.attributes
-    assert attributes[ATTR_EFFECT] == "custom"
+    assert attributes[LightEntityStateAttribute.EFFECT] == "custom"
 
 
-@pytest.mark.parametrize("effect_colors", [":: CANNOT BE PARSED ::", None])
+@pytest.mark.parametrize(
+    "effect_colors",
+    [
+        pytest.param(":: CANNOT BE PARSED ::", id="unparsable"),
+        pytest.param(None, id="unset"),
+    ],
+)
 async def test_rgb_light_custom_effects_invalid_colors(
-    hass: HomeAssistant, effect_colors: str
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    effect_colors: str,
 ) -> None:
     """Test an rgb light with a invalid effect."""
     options = {
@@ -1547,6 +1609,7 @@ async def test_rgb_light_custom_effects_invalid_colors(
         options[CONF_CUSTOM_EFFECT_COLORS] = effect_colors
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         options=options,
         unique_id=MAC_ADDRESS,
@@ -1559,24 +1622,19 @@ async def test_rgb_light_custom_effects_invalid_colors(
         await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
-    entity_id = "light.bulb_rgbcw_ddeeff"
-
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgb"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb"]
-    assert attributes[ATTR_HS_COLOR] == (0, 100)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_rgb_light_custom_effect_via_service(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test an rgb light with a custom effect set via the service."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -1590,17 +1648,10 @@ async def test_rgb_light_custom_effect_via_service(
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "rgb"
-    assert attributes[ATTR_EFFECT_LIST] == bulb.effect_list
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["rgb"]
-    assert attributes[ATTR_HS_COLOR] == (0, 100)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
 
@@ -1654,10 +1705,15 @@ async def test_rgb_light_custom_effect_via_service(
     bulb.async_set_zones.reset_mock()
 
 
-async def test_addressable_light(hass: HomeAssistant) -> None:
+async def test_addressable_light(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test an addressable light."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=ENTRY_ID,
         data={CONF_HOST: IP_ADDRESS, CONF_NAME: DEFAULT_ENTRY_TITLE},
         unique_id=MAC_ADDRESS,
     )
@@ -1672,15 +1728,10 @@ async def test_addressable_light(hass: HomeAssistant) -> None:
 
     entity_id = "light.bulb_rgbcw_ddeeff"
 
-    state = hass.states.get(entity_id)
-    assert state.state == STATE_ON
-    attributes = state.attributes
-    assert attributes[ATTR_COLOR_MODE] == "onoff"
-    assert ATTR_EFFECT_LIST in attributes
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["onoff"]
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_off.assert_called_once()
 
@@ -1688,7 +1739,7 @@ async def test_addressable_light(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_turn_on.assert_called_once()
     bulb.async_turn_on.reset_mock()

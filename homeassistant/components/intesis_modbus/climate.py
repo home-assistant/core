@@ -5,16 +5,16 @@ from typing import Any, Final, override
 from intesis_gw_modbus import FanSpeed, Mode, VanePosition
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -33,12 +33,13 @@ MODE_TO_HVAC: Final = {
 }
 HVAC_TO_MODE: Final = {hvac: mode for mode, hvac in MODE_TO_HVAC.items()}
 
-FAN_TO_HA: Final = {
+# The speeds every brand has go by the names Home Assistant has for them; a
+# speed only some brands have keeps the library's name, translated in strings
+FAN_TO_HA: Final = {speed: speed.value for speed in FanSpeed} | {
     FanSpeed.AUTO: FAN_AUTO,
     FanSpeed.LOW: FAN_LOW,
     FanSpeed.MEDIUM: FAN_MEDIUM,
     FanSpeed.HIGH: FAN_HIGH,
-    FanSpeed.POWERFUL: "powerful",
 }
 HA_TO_FAN: Final = {name: speed for speed, name in FAN_TO_HA.items()}
 
@@ -169,8 +170,8 @@ class IntesisClimate(IntesisEntity, ClimateEntity):
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        temperature: float = kwargs[ATTR_TEMPERATURE]
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        temperature: float = kwargs[ClimateServiceArgument.TEMPERATURE]
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
 

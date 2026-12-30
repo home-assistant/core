@@ -15,22 +15,19 @@ from soco.core import (
     PLAY_MODE_BY_MEANING,
     PLAY_MODES,
 )
-from soco.data_structures import DidlFavorite, DidlMusicTrack
+from soco.data_structures import DidlFavorite, DidlMusicTrack, DidlObject
 from soco.exceptions import SoCoException
-from soco.ms_data_structures import MusicServiceItem
 from sonos_websocket import CLIP_ID_KEY
 from sonos_websocket.exception import SonosWebsocketError
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EXTRA,
     BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -513,8 +510,8 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             media_id = async_process_play_media_url(self.hass, media.url)
             mime_type = media.mime_type
 
-        if kwargs.get(ATTR_MEDIA_ANNOUNCE):
-            volume = kwargs.get("extra", {}).get("volume")
+        if kwargs.get(MediaPlayerServiceArgument.ANNOUNCE):
+            volume = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get("volume")
             ext = os.path.splitext(urlparse(media_id).path)[1].lower()
             if ext and ext not in ANNOUNCE_AUDIOCLIP_SUPPORTED_FORMATS:
                 _LOGGER.warning(
@@ -589,7 +586,9 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
     ) -> None:
         """Wrap sync calls to async_play_media."""
         _LOGGER.debug("_play_media media_type %s media_id %s", media_type, media_id)
-        enqueue = kwargs.get(ATTR_MEDIA_ENQUEUE, MediaPlayerEnqueue.REPLACE)
+        enqueue = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE, MediaPlayerEnqueue.REPLACE
+        )
         mime_type_kwargs = (
             {} if mime_type is None or is_radio else {"mime_type": mime_type}
         )
@@ -632,7 +631,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
 
         share_link = self.coordinator.share_link
         if share_link.is_share_link(media_id):
-            title = kwargs.get(ATTR_MEDIA_EXTRA, {}).get("title", "")
+            title = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get("title", "")
             self._play_media_sharelink(
                 soco=soco,
                 media_type=media_type,
@@ -666,6 +665,8 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
                 if enqueue == MediaPlayerEnqueue.PLAY:
                     soco.play_from_queue(new_pos - 1)
             elif enqueue == MediaPlayerEnqueue.REPLACE:
+                # Loading reports STOPPED, which must not release the same media
+                self.media.played_hass_media_uri = None
                 soco.play_uri(media_id, force_radio=is_radio, **mime_type_kwargs)
         elif media_type == MediaType.PLAYLIST:
             if media_id.startswith("S:"):
@@ -707,7 +708,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             )
 
     def _play_media_queue(
-        self, soco: SoCo, item: MusicServiceItem, enqueue: MediaPlayerEnqueue
+        self, soco: SoCo, item: DidlObject, enqueue: MediaPlayerEnqueue
     ) -> None:
         """Manage adding, replacing, playing items onto the sonos queue."""
         _LOGGER.debug(

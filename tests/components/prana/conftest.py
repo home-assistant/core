@@ -30,7 +30,21 @@ def mock_config_entry() -> MockConfigEntry:
 
 
 @pytest.fixture
-def mock_prana_api() -> Generator[AsyncMock]:
+def device_info_fixture() -> str:
+    """Return the device info fixture file (override for other models)."""
+    return "device_info.json"
+
+
+@pytest.fixture
+def state_fixture() -> str:
+    """Return the device state fixture file (override for other models)."""
+    return "state.json"
+
+
+@pytest.fixture
+def mock_prana_api(
+    device_info_fixture: str, state_fixture: str
+) -> Generator[AsyncMock]:
     """Mock the Prana API client used by the integration."""
     with (
         patch(
@@ -42,8 +56,8 @@ def mock_prana_api() -> Generator[AsyncMock]:
             mock_api_class,
         ),
     ):
-        device_info_data = load_json_object_fixture("device_info.json", DOMAIN)
-        state_data = load_json_object_fixture("state.json", DOMAIN)
+        device_info_data = load_json_object_fixture(device_info_fixture, DOMAIN)
+        state_data = load_json_object_fixture(state_fixture, DOMAIN)
 
         device_info_obj = PranaDeviceInfo.from_dict(device_info_data)
         state_obj = PranaState.from_dict(state_data)

@@ -41,6 +41,7 @@ class _BackupStore(Store[StoredBackupData]):
             minor_version=STORAGE_VERSION_MINOR,
             # The store persists the automatic backup password in plaintext.
             private=True,
+            owner=DOMAIN,
         )
 
     @override

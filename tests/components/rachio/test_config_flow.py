@@ -31,7 +31,7 @@ def _mock_rachio_return_value(get=None, info=None):
     return rachio_mock
 
 
-async def test_form(hass: HomeAssistant) -> None:
+async def test_form(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -> None:
     """Test we get the form."""
 
     result = await hass.config_entries.flow.async_init(
@@ -41,7 +41,14 @@ async def test_form(hass: HomeAssistant) -> None:
     assert result["errors"] == {}
 
     rachio_mock = _mock_rachio_return_value(
-        get=({"status": 200}, {"username": "myusername"}),
+        get=(
+            {"status": 200},
+            {
+                "username": "myusername",
+                "email": "user@example.com",
+                "fullName": "Jane Doe",
+            },
+        ),
         info=({"status": 200}, {"id": "myid"}),
     )
 
@@ -64,6 +71,9 @@ async def test_form(hass: HomeAssistant) -> None:
             },
         )
         await hass.async_block_till_done()
+
+    assert "user@example.com" not in caplog.text
+    assert "Jane Doe" not in caplog.text
 
     assert result2["type"] is FlowResultType.CREATE_ENTRY
     assert result2["title"] == "myusername"

@@ -15,15 +15,7 @@ from homeassistant.components.light import (
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -140,21 +132,21 @@ async def test_light_state_after_successive_commands(
     mock_elgato.light.side_effect = _device_applies
 
     for service, expected in (
-        (SERVICE_TURN_OFF, STATE_OFF),
-        (SERVICE_TURN_ON, STATE_ON),
-        (SERVICE_TURN_OFF, STATE_OFF),
+        (LightService.TURN_OFF, STATE_OFF),
+        (LightService.TURN_ON, STATE_ON),
+        (LightService.TURN_OFF, STATE_OFF),
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "light.frenck"},
+            {TargetKey.ENTITY_ID: "light.frenck"},
             blocking=True,
         )
         assert (state := hass.states.get("light.frenck"))
         assert state.state == expected
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [LightService.TURN_ON, LightService.TURN_OFF])
 async def test_light_unavailable(
     hass: HomeAssistant, mock_elgato: MagicMock, service: str
 ) -> None:
@@ -168,7 +160,7 @@ async def test_light_unavailable(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "light.frenck"},
+            {TargetKey.ENTITY_ID: "light.frenck"},
             blocking=True,
         )
 

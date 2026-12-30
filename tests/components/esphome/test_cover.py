@@ -10,9 +10,8 @@ from aioesphomeapi import (
 )
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -37,6 +36,7 @@ async def test_cover_entity(
             supports_position=True,
             supports_tilt=True,
             supports_stop=True,
+            supports_stop_tilt=True,
             supports_toggle=True,
         )
     ]
@@ -58,8 +58,8 @@ async def test_cover_entity(
     state = hass.states.get("cover.test_my_cover")
     assert state is not None
     assert state.state == CoverState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -134,6 +134,17 @@ async def test_cover_entity(
         blocking=True,
     )
     mock_client.cover_command.assert_has_calls([call(key=1, tilt=0.5, device_id=0)])
+    mock_client.cover_command.reset_mock()
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.STOP_TILT,
+        {TargetKey.ENTITY_ID: "cover.test_my_cover"},
+        blocking=True,
+    )
+    mock_client.cover_command.assert_has_calls(
+        [call(key=1, stop_tilt=True, device_id=0)]
+    )
     mock_client.cover_command.reset_mock()
 
     mock_device.set_state(
@@ -259,5 +270,5 @@ async def test_cover_entity_without_position(
     state = hass.states.get("cover.test_my_cover")
     assert state is not None
     assert state.state == CoverState.OPENING
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes

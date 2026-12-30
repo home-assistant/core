@@ -10,9 +10,6 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.besen.const import DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -148,8 +145,8 @@ async def test_switch_services(
 @pytest.mark.parametrize(
     ("service", "command", "initial_state"),
     [
-        (SERVICE_TURN_ON, "async_start_charging", STATE_OFF),
-        (SERVICE_TURN_OFF, "async_stop_charging", STATE_ON),
+        (SwitchService.TURN_ON, "async_start_charging", STATE_OFF),
+        (SwitchService.TURN_OFF, "async_stop_charging", STATE_ON),
     ],
 )
 async def test_switch_command_failure(
@@ -173,7 +170,7 @@ async def test_switch_command_failure(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
     await hass.async_block_till_done()

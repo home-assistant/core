@@ -7,9 +7,6 @@ from typing import Any, override
 from pysmartthings import Attribute, Capability, Command, SmartThings
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     PRESET_BOOST,
@@ -21,10 +18,11 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -242,7 +240,7 @@ class SmartThingsThermostat(SmartThingsEntity, ClimateEntity):
         """Set new operation mode and target temperatures."""
         hvac_mode = self.hvac_mode
         # Operation state
-        if operation_state := kwargs.get(ATTR_HVAC_MODE):
+        if operation_state := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             await self.async_set_hvac_mode(operation_state)
             hvac_mode = operation_state
 
@@ -250,12 +248,12 @@ class SmartThingsThermostat(SmartThingsEntity, ClimateEntity):
         heating_setpoint = None
         cooling_setpoint = None
         if hvac_mode == HVACMode.HEAT:
-            heating_setpoint = kwargs.get(ATTR_TEMPERATURE)
+            heating_setpoint = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         elif hvac_mode == HVACMode.COOL:
-            cooling_setpoint = kwargs.get(ATTR_TEMPERATURE)
+            cooling_setpoint = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         else:
-            heating_setpoint = kwargs.get(ATTR_TARGET_TEMP_LOW)
-            cooling_setpoint = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+            heating_setpoint = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+            cooling_setpoint = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
         tasks = []
         if heating_setpoint is not None:
             tasks.append(
@@ -494,13 +492,13 @@ class SmartThingsAirConditioner(SmartThingsEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         # operation mode, which also turns the device on or off
-        if operation_mode := kwargs.get(ATTR_HVAC_MODE):
+        if operation_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             await self.async_set_hvac_mode(operation_mode)
         # temperature
         await self.execute_device_command(
             Capability.THERMOSTAT_COOLING_SETPOINT,
             Command.SET_COOLING_SETPOINT,
-            argument=kwargs[ATTR_TEMPERATURE],
+            argument=kwargs[ClimateServiceArgument.TEMPERATURE],
         )
 
     @override
@@ -865,7 +863,7 @@ class SmartThingsHeatPumpZone(SmartThingsEntity, ClimateEntity):
         await self.execute_device_command(
             Capability.THERMOSTAT_COOLING_SETPOINT,
             Command.SET_COOLING_SETPOINT,
-            argument=kwargs[ATTR_TEMPERATURE],
+            argument=kwargs[ClimateServiceArgument.TEMPERATURE],
         )
 
     @override
