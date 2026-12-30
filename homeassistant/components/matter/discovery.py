@@ -19,6 +19,7 @@ from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
 from .light import DISCOVERY_SCHEMAS as LIGHT_SCHEMAS
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import UNSET, MatterDiscoverySchema, MatterEntityInfo
+from .notify import DISCOVERY_SCHEMAS as NOTIFY_SCHEMAS
 from .number import DISCOVERY_SCHEMAS as NUMBER_SCHEMAS
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
@@ -39,6 +40,7 @@ DISCOVERY_SCHEMAS: dict[Platform, list[MatterDiscoverySchema]] = {
     Platform.FAN: FAN_SCHEMAS,
     Platform.LIGHT: LIGHT_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
+    Platform.NOTIFY: NOTIFY_SCHEMAS,
     Platform.NUMBER: NUMBER_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
@@ -165,9 +167,10 @@ def async_discover_entities(
         ):
             continue
 
-        # check for required value in cluster featuremap
-        if schema.featuremap_contains is not None and (
-            not bool(
+        # check for required features in cluster featuremap (all must be set)
+        if (
+            schema.featuremap_contains is not None
+            and (
                 int(
                     endpoint.get_attribute_value(
                         primary_attribute.cluster_id, FEATUREMAP_ATTRIBUTE_ID
@@ -175,6 +178,7 @@ def async_discover_entities(
                 )
                 & schema.featuremap_contains
             )
+            != schema.featuremap_contains
         ):
             continue
 
@@ -237,6 +241,9 @@ def async_discover_entities(
         ):
             continue
 
+        if schema.endpoint_filter is not None and not schema.endpoint_filter(endpoint):
+            continue
+
         # FINISH all validation checks
         # all checks passed, this value belongs to an entity
 
@@ -244,9 +251,10 @@ def async_discover_entities(
         if schema.optional_attributes:
             # check optional attributes
             for optional_attribute in schema.optional_attributes:
-                if optional_attribute in attributes_to_watch:
-                    continue
-                if endpoint.has_attribute(None, optional_attribute):
+                if (
+                    optional_attribute not in attributes_to_watch
+                    and endpoint.has_attribute(None, optional_attribute)
+                ):
                     attributes_to_watch.append(optional_attribute)
 
         yield MatterEntityInfo(

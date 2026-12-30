@@ -23,7 +23,7 @@ from homeassistant.components.application_credentials import (
     ClientCredential,
     async_import_client_credential,
 )
-from homeassistant.components.volvo.api import VolvoAuth
+from homeassistant.components.volvo.api import VolvoAuth, VolvoOAuth2RefreshWrapper
 from homeassistant.components.volvo.const import CONF_VIN, DOMAIN
 from homeassistant.const import CONF_API_KEY, CONF_TOKEN
 from homeassistant.core import HomeAssistant
@@ -114,7 +114,11 @@ async def mock_api(
     implementation = await async_get_config_entry_implementation(
         hass, mock_config_entry
     )
-    oauth_session = OAuth2Session(hass, mock_config_entry, implementation)
+    oauth_session = OAuth2Session(
+        hass,
+        mock_config_entry,
+        VolvoOAuth2RefreshWrapper(hass, mock_config_entry.entry_id, implementation),
+    )
     auth = VolvoAuth(aioclient_mock, oauth_session)
     api = VolvoCarsApi(
         aioclient_mock,

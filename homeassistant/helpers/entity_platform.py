@@ -1150,6 +1150,9 @@ class EntityPlatform:
                     original_device_class=entity.device_class,
                     original_icon=entity.icon,
                     original_name=entity_name,
+                    original_unit_of_measurement=(
+                        entity.internal_original_unit_of_measurement
+                    ),
                     suggested_object_id=suggested_object_id,
                     supported_features=entity.supported_features,
                     translation_key=entity.translation_key,

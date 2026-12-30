@@ -474,6 +474,7 @@ async def test_variables_error_logs_without_entity_config(
             "template": {
                 "variables": {"a": "{{ 'x' * 1.5 }}"},
                 "triggers": {"trigger": "event", "event_type": "my_event"},
+                "sensor": [],
             },
         },
     )

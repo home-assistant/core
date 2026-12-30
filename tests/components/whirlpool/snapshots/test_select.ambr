@@ -251,7 +251,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'oven_cook_mode',
-    'unique_id': 'said_oven_single-cook_mode',
+    'unique_id': 'said_oven_single-cook_mode_upper',
     'unit_of_measurement': None,
   })
 # ---

@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, patch
 
+from aiotractive import PetStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -12,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import init_integration
+from .conftest import PET_ID
 
 
 async def test_sensor(
@@ -145,6 +147,38 @@ async def test_sensor_health_status_without_value(
     assert state.state == STATE_UNKNOWN
 
 
+async def test_sensor_resting_status_lower(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test resting status sensors accept the lower status from Tractive."""
+    with patch("homeassistant.components.tractive.PLATFORMS", [Platform.SENSOR]):
+        await init_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.test_pet_resting_heart_rate_status")
+    assert state is not None
+    assert state.state == "elevated"
+
+    state = hass.states.get("sensor.test_pet_resting_respiratory_rate_status")
+    assert state is not None
+    assert state.state == "normal"
+
+    mock_tractive_client.set_pet_status(
+        resting_heart_rate_status="lower",
+        resting_respiratory_rate_status="lower",
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_pet_resting_heart_rate_status")
+    assert state is not None
+    assert state.state == "lower"
+
+    state = hass.states.get("sensor.test_pet_resting_respiratory_rate_status")
+    assert state is not None
+    assert state.state == "lower"
+
+
 async def test_sensor_without_health_data(
     hass: HomeAssistant,
     mock_tractive_client: AsyncMock,
@@ -152,6 +186,7 @@ async def test_sensor_without_health_data(
 ) -> None:
     """Test health sensors are not created for a pet without health data."""
     mock_tractive_client.async_fetch_trackables.return_value[0].health_available = False
+    mock_tractive_client.status.pets[PET_ID] = PetStatus(weight=23700)
 
     with patch("homeassistant.components.tractive.PLATFORMS", [Platform.SENSOR]):
         await init_integration(hass, mock_config_entry)

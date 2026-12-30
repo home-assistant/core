@@ -22,7 +22,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.mijn_farmad_apotheek.const import BASKET_PAGE_SIZE, DOMAIN
+from homeassistant.components.mijn_farmad_apotheek.const import DOMAIN
 from homeassistant.components.mijn_farmad_apotheek.services import (
     FarmadService,
     FarmadServiceArgument,
@@ -37,16 +37,11 @@ from homeassistant.exceptions import (
 
 from . import (
     API_APB,
-    API_APB_2,
     API_BASKET_ID,
     API_DRAFT_ID,
+    API_DRAFT_PRODUCT_CNK,
     API_PRODUCT_CNK,
-    API_PRODUCT_CNK_2,
-    API_PRODUCT_CNK_LATER,
-    API_PRODUCT_DESCRIPTION_LATER,
     API_SEARCH_QUERY,
-    get_mock_account,
-    get_mock_baskets,
     setup_integration,
 )
 
@@ -107,13 +102,13 @@ async def test_search_medication_all_users(
     assert response == snapshot
 
 
-async def test_order_medication_from_history(
+async def test_order_medication(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_farmad_client: MagicMock,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test ordering a product from the order history places the order."""
+    """Test ordering a product looks it up in the catalog and places the order."""
     await setup_integration(hass, mock_config_entry)
     client = mock_farmad_client.return_value
 
@@ -126,43 +121,13 @@ async def test_order_medication_from_history(
     )
 
     assert response == snapshot
-    client.async_search_products_in_apb.assert_not_awaited()
+    client.async_get_product_in_apb.assert_awaited_once_with(API_APB, API_PRODUCT_CNK)
     client.async_get_draft_basket.assert_awaited_once_with(API_APB)
     client.async_save_draft_basket.assert_awaited_once_with(API_APB, products=PRODUCTS)
     client.async_update_draft_basket.assert_not_awaited()
     client.async_submit_basket.assert_awaited_once_with(
         API_APB, API_DRAFT_ID, products=PRODUCTS, comment=None
     )
-
-
-async def test_order_medication_from_later_history_page(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_farmad_client: MagicMock,
-    snapshot: SnapshotAssertion,
-) -> None:
-    """Test a product from a later history page needs no catalog search."""
-    client = mock_farmad_client.return_value
-    client.async_get_baskets.side_effect = [
-        get_mock_baskets() * BASKET_PAGE_SIZE,
-        get_mock_baskets(API_PRODUCT_CNK_LATER, API_PRODUCT_DESCRIPTION_LATER),
-    ]
-    await setup_integration(hass, mock_config_entry)
-
-    response = await hass.services.async_call(
-        DOMAIN,
-        FarmadService.ORDER_MEDICATION,
-        {"product": API_PRODUCT_CNK_LATER, "apb": API_APB},
-        blocking=True,
-        return_response=True,
-    )
-
-    client.async_search_products_in_apb.assert_not_awaited()
-    client.async_save_draft_basket.assert_awaited_once_with(
-        API_APB,
-        products=(DraftProduct(product_cnk=API_PRODUCT_CNK_LATER, quantity=1),),
-    )
-    assert response == snapshot
 
 
 async def test_order_medication_existing_draft(
@@ -199,7 +164,7 @@ async def test_order_medication_existing_draft(
                 comment=None,
                 items=(
                     BasketItem(
-                        product_cnk=API_PRODUCT_CNK_2, quantity=1, unit_price=None
+                        product_cnk=API_DRAFT_PRODUCT_CNK, quantity=1, unit_price=None
                     ),
                 ),
             ),
@@ -211,7 +176,7 @@ async def test_order_medication_existing_draft(
                 comment=None,
                 items=(
                     BasketItem(
-                        product_cnk=API_PRODUCT_CNK_2, quantity=1, unit_price=None
+                        product_cnk=API_DRAFT_PRODUCT_CNK, quantity=1, unit_price=None
                     ),
                 ),
             ),
@@ -287,84 +252,27 @@ async def test_order_medication_quantity(
     )
 
 
-async def test_order_medication_by_cnk(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_farmad_client: MagicMock,
-    snapshot: SnapshotAssertion,
-) -> None:
-    """Test ordering a CNK code outside the list places the order."""
-    await setup_integration(hass, mock_config_entry)
-    client = mock_farmad_client.return_value
-
-    response = await hass.services.async_call(
-        DOMAIN,
-        FarmadService.ORDER_MEDICATION,
-        {"product": API_PRODUCT_CNK_2, "apb": API_APB},
-        blocking=True,
-        return_response=True,
-    )
-
-    client.async_search_products_in_apb.assert_awaited_once_with(
-        API_APB, API_PRODUCT_CNK_2
-    )
-    assert response == snapshot
-    client.async_save_draft_basket.assert_awaited_once_with(
-        API_APB,
-        products=(DraftProduct(product_cnk=API_PRODUCT_CNK_2, quantity=1),),
-    )
-
-
-async def test_order_medication_no_search_results(
+async def test_order_medication_product_not_found(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_farmad_client: MagicMock,
 ) -> None:
-    """Test ordering an unknown CNK code raises a translated error."""
+    """Test ordering a product the pharmacy does not sell raises a translated error."""
     await setup_integration(hass, mock_config_entry)
     client = mock_farmad_client.return_value
-    client.async_search_products_in_apb.return_value = ()
+    client.async_get_product_in_apb.return_value = None
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
-            DOMAIN,
-            FarmadService.ORDER_MEDICATION,
-            {"product": API_PRODUCT_CNK_2, "apb": API_APB},
-            blocking=True,
+            DOMAIN, FarmadService.ORDER_MEDICATION, ORDER_DATA, blocking=True
         )
 
-    assert exc_info.value.translation_key == "no_search_results"
+    assert exc_info.value.translation_key == "product_not_found"
+    assert exc_info.value.translation_placeholders == {
+        "apb": API_APB,
+        "product": API_PRODUCT_CNK,
+    }
     client.async_submit_basket.assert_not_awaited()
-
-
-async def test_order_medication_history_other_pharmacy(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_farmad_client: MagicMock,
-) -> None:
-    """Test a CNK from another pharmacy's history goes through the catalog search."""
-    client = mock_farmad_client.return_value
-    client.async_get_account.return_value = get_mock_account((API_APB, API_APB_2))
-    client.async_get_baskets.side_effect = [get_mock_baskets(), ()]
-    await setup_integration(hass, mock_config_entry)
-
-    with pytest.raises(ServiceValidationError) as exc_info:
-        await hass.services.async_call(
-            DOMAIN,
-            FarmadService.ORDER_MEDICATION,
-            {**ORDER_DATA, "apb": API_APB_2},
-            blocking=True,
-        )
-
-    assert exc_info.value.translation_key == "no_search_results"
-    assert [call.args[0] for call in client.async_get_baskets.await_args_list] == [
-        API_APB,
-        API_APB_2,
-    ]
-    client.async_search_products_in_apb.assert_awaited_once_with(
-        API_APB_2, API_PRODUCT_CNK
-    )
-    client.async_save_draft_basket.assert_not_awaited()
 
 
 async def test_order_medication_invalid_product(
@@ -372,7 +280,7 @@ async def test_order_medication_invalid_product(
     mock_config_entry: MockConfigEntry,
     mock_farmad_client: MagicMock,
 ) -> None:
-    """Test a product that is no list entry and no CNK code is rejected."""
+    """Test a product that is no CNK code is rejected."""
     await setup_integration(hass, mock_config_entry)
     client = mock_farmad_client.return_value
 
@@ -385,7 +293,7 @@ async def test_order_medication_invalid_product(
         )
 
     assert exc_info.value.translation_key == "invalid_product"
-    client.async_search_products_in_apb.assert_not_awaited()
+    client.async_get_product_in_apb.assert_not_awaited()
     client.async_submit_basket.assert_not_awaited()
 
 
@@ -454,6 +362,13 @@ async def test_order_medication_invalid_product(
             "order_failed",
             0,
             id="draft-communication",
+        ),
+        pytest.param(
+            "async_get_product_in_apb",
+            FarmadCommunicationError("mock"),
+            "order_failed",
+            0,
+            id="product-lookup-communication",
         ),
     ],
 )

@@ -175,6 +175,8 @@ async def test_esphome_usb_reconfigure_flow(hass: HomeAssistant) -> None:
     esphome_dsn = "esphome-hass://esphome/abc123"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus USB",
         data={CONF_PORT: esphome_dsn, CONF_VLP_FILE: None},
     )
@@ -389,6 +391,8 @@ async def test_manager_reconfigure_ipv6(hass: HomeAssistant) -> None:
     """Reconfiguring a manager entry keeps IPv6 hosts bracketed in the DSN."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={CONF_PORT: "manager://[2001:db8::1]:4201"},
     )
@@ -418,6 +422,8 @@ async def test_manager_reconfigure_aborts_on_duplicate(
     ).add_to_hass(hass)
     entry_b = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager B",
         data={CONF_PORT: "manager://192.168.0.2:4201"},
     )
@@ -437,6 +443,8 @@ async def test_reauth_manager(hass: HomeAssistant) -> None:
     """Update a Velbus Manager access token through the reauth flow."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: "manager://127.0.0.1:4201",
@@ -473,6 +481,8 @@ async def test_reauth_manager_clears_access_token(
     manager_dsn = "manager://127.0.0.1:4201"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: manager_dsn,
@@ -497,6 +507,8 @@ async def test_reauth_manager_cannot_connect(hass: HomeAssistant) -> None:
     """Test reauth reports connection errors on the base field."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: "manager://127.0.0.1:4201",
@@ -533,6 +545,8 @@ async def test_reauth_manager_invalid_token_then_success(
     """Test reauth handles invalid tokens before accepting a valid one."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: "manager://127.0.0.1:4201",
@@ -566,6 +580,8 @@ async def test_manager_reconfigure_flow(hass: HomeAssistant) -> None:
     """Test reconfigure routes manager entries to the manager step."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={CONF_PORT: "manager://127.0.0.1:4201"},
     )
@@ -589,6 +605,8 @@ async def test_manager_reconfigure_suggests_stored_access_token(
     """Test manager reconfigure pre-fills a stored access token."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: "manager://127.0.0.1:4201",
@@ -614,6 +632,8 @@ async def test_manager_reconfigure_keeps_pending_token_on_retry(
     """Test failed reconfigure keeps a replacement token for the next attempt."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: "manager://127.0.0.1:4201",
@@ -666,6 +686,8 @@ async def test_manager_reconfigure_replaces_access_token(
     """Test manager reconfigure can replace a stored access token."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: "manager://127.0.0.1:4201",
@@ -696,6 +718,8 @@ async def test_manager_reconfigure_clears_access_token(
     manager_dsn = "manager://127.0.0.1:4201"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: manager_dsn,
@@ -725,6 +749,8 @@ async def test_manager_reconfigure_keeps_token_when_unchanged(
     """Test manager reconfigure keeps the token when it is not resubmitted."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus Manager",
         data={
             CONF_PORT: "manager://127.0.0.1:4201",
@@ -1239,6 +1265,8 @@ async def test_usb_reconfigure_flow(hass: HomeAssistant) -> None:
     new_port = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
     )
@@ -1265,6 +1293,8 @@ async def test_usb_reconfigure_wrong_device(hass: HomeAssistant) -> None:
     """Reconfiguring a USB-discovered entry to another adapter is rejected."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
@@ -1305,6 +1335,8 @@ async def test_usb_reconfigure_cannot_connect_then_success(
     new_port = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
     )
@@ -1340,6 +1372,8 @@ async def test_usb_reconfigure_ignores_esphome_proxy_serial_metadata(
     new_port = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
@@ -1376,6 +1410,8 @@ async def test_usb_reconfigure_skips_wrong_device_when_serial_unknown(
     new_port = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
@@ -1404,6 +1440,8 @@ async def test_usb_reconfigure_skips_wrong_device_when_port_lacks_serial(
     new_port = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
@@ -1439,6 +1477,8 @@ async def test_network_reconfigure_routes_password_prefixed_dsn(
     """Non-TLS entries with a leading-slash password use the network reconfigure form."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         data={CONF_PORT: "/secret@192.168.0.1:27015"},
     )
     entry.add_to_hass(hass)
@@ -1456,6 +1496,8 @@ async def test_usb_reconfigure_serial_from_by_id_device_path(
     other_port = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
@@ -1567,6 +1609,8 @@ async def test_usb_reconfigure_wrong_device_via_resolved_by_path(
     other_tty = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
@@ -1612,6 +1656,8 @@ async def test_usb_reconfigure_accepts_resolved_device_alias(
     tty_path = "/dev/ttyACME200"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
@@ -1645,6 +1691,8 @@ async def test_flow_usb_rediscovery_updates_port(hass: HomeAssistant) -> None:
     """USB rediscovery with a changed device path updates the existing entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
+        minor_version=2,
         unique_id="1234",
         title="Velbus USB",
         data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},

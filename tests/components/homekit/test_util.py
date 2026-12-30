@@ -79,7 +79,7 @@ from homeassistant.components.homekit.util import (
 )
 from homeassistant.components.persistent_notification import async_create, async_dismiss
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
@@ -189,26 +189,26 @@ def test_validate_entity_config() -> None:
     }
 
     assert vec({"alarm_control_panel.demo": {}}) == {
-        "alarm_control_panel.demo": {ATTR_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
+        "alarm_control_panel.demo": {CONF_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
     }
-    assert vec({"alarm_control_panel.demo": {ATTR_CODE: "1234"}}) == {
-        "alarm_control_panel.demo": {ATTR_CODE: "1234", CONF_LOW_BATTERY_THRESHOLD: 20}
+    assert vec({"alarm_control_panel.demo": {CONF_CODE: "1234"}}) == {
+        "alarm_control_panel.demo": {CONF_CODE: "1234", CONF_LOW_BATTERY_THRESHOLD: 20}
     }
 
     assert vec({"lock.demo": {}}) == {
-        "lock.demo": {ATTR_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
+        "lock.demo": {CONF_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
     }
 
     assert vec(
         {
             "lock.demo": {
-                ATTR_CODE: "1234",
+                CONF_CODE: "1234",
                 CONF_LINKED_DOORBELL_SENSOR: "event.doorbell",
             }
         }
     ) == {
         "lock.demo": {
-            ATTR_CODE: "1234",
+            CONF_CODE: "1234",
             CONF_LOW_BATTERY_THRESHOLD: 20,
             CONF_LINKED_DOORBELL_SENSOR: "event.doorbell",
         }
@@ -399,6 +399,9 @@ def test_temperature_to_states() -> None:
     """Test temperature conversion from HomeKit to HA."""
     assert temperature_to_states(20, UnitOfTemperature.CELSIUS) == 20.0
     assert temperature_to_states(20.2, UnitOfTemperature.FAHRENHEIT) == 68.36
+    # Float noise like 69.80000000000001 makes some thermostats reject the value
+    assert temperature_to_states(21.0, UnitOfTemperature.FAHRENHEIT) == 69.8
+    assert temperature_to_states(16.1, UnitOfTemperature.FAHRENHEIT) == 60.98
 
 
 def test_density_to_air_quality() -> None:

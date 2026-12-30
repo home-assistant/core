@@ -49,6 +49,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "ambient_light": {
+        "name": "Ambient light"
+      },
+      "drying": {
+        "name": "Drying"
+      },
       "sync_chambers": {
         "name": "Sync baskets"
       },
@@ -65,6 +71,9 @@
       },
       "pause_cooking_basket": {
         "name": "Basket {basket} pause cooking"
+      },
+      "quit_sync": {
+        "name": "End basket sync"
       },
       "reset_filter": {
         "name": "Reset filter"
@@ -228,6 +237,9 @@
           "poor": "Poor"
         }
       },
+      "carbon_filter_life": {
+        "name": "Carbon filter lifetime"
+      },
       "co2": {
         "name": "Carbon dioxide"
       },
@@ -293,6 +305,9 @@
       "current_voltage": {
         "name": "Current voltage"
       },
+      "drying_end_time": {
+        "name": "Drying end time"
+      },
       "energy_month": {
         "name": "Energy use monthly"
       },
@@ -308,8 +323,14 @@
       "filter_life": {
         "name": "Filter lifetime"
       },
+      "filter_remaining_days": {
+        "name": "Filter remaining time"
+      },
       "hepa_filter_life": {
         "name": "HEPA filter lifetime"
+      },
+      "pre_filter_life": {
+        "name": "Pre-filter lifetime"
       },
       "preheat_set_time": {
         "name": "Preheating set time"

@@ -3,8 +3,12 @@
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components.homeassistant_sky_connect.config_flow import (
+    HomeAssistantSkyConnectConfigFlow,
+)
 from homeassistant.components.homeassistant_sky_connect.const import DOMAIN
 from homeassistant.components.usb import DOMAIN as USB_DOMAIN
+from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -128,3 +132,45 @@ async def test_hardware_info(
             # Bad entry is skipped
         ]
     }
+
+
+async def test_hardware_info_ignored_entry(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, addon_store_info
+) -> None:
+    """Test an ignored discovery entry doesn't break hardware info."""
+    assert await async_setup_component(hass, USB_DOMAIN, {})
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+
+    config_entry = MockConfigEntry(
+        data=CONFIG_ENTRY_DATA,
+        domain=DOMAIN,
+        options={},
+        title="Home Assistant SkyConnect",
+        unique_id="unique_1",
+        version=1,
+        minor_version=2,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={},
+        title="Home Assistant Connect ZBT-1",
+        unique_id="ignored_1",
+        version=HomeAssistantSkyConnectConfigFlow.VERSION,
+        minor_version=HomeAssistantSkyConnectConfigFlow.MINOR_VERSION,
+        source=SOURCE_IGNORE,
+    ).add_to_hass(hass)
+
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": "hardware/info"})
+    msg = await client.receive_json()
+
+    assert msg["id"] == 1
+    assert msg["success"]
+    assert [hw["config_entries"] for hw in msg["result"]["hardware"]] == [
+        [config_entry.entry_id]
+    ]
