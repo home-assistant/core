@@ -384,6 +384,16 @@ class MatterAdapter:
             }
             if not gone_identifiers:
                 continue
+            remaining_identifiers = device.identifiers - gone_identifiers
+            if not any(
+                value.startswith(f"{ID_TYPE_DEVICE_ID}_")
+                for _, value in remaining_identifiers
+            ):
+                device_registry.async_remove_device(device.id)
+                continue
+            # Endpoints that report the same serial number share a device, e.g. a
+            # device exposed by two bridges. The device stays, so the entities and
+            # child devices of the gone endpoints are not removed with it.
             unique_id_prefixes = tuple(
                 f"{value.removeprefix(f'{ID_TYPE_DEVICE_ID}_')}-"
                 for _, value in gone_identifiers
@@ -400,18 +410,9 @@ class MatterAdapter:
                     unique_id_prefixes
                 ):
                     device_registry.async_remove_device(child_device.id)
-            remaining_identifiers = device.identifiers - gone_identifiers
-            # Endpoints that report the same serial number share a device, e.g. a
-            # device exposed by two bridges.
-            if any(
-                value.startswith(f"{ID_TYPE_DEVICE_ID}_")
-                for _, value in remaining_identifiers
-            ):
-                device_registry.async_update_device(
-                    device.id, new_identifiers=remaining_identifiers
-                )
-            else:
-                device_registry.async_remove_device(device.id)
+            device_registry.async_update_device(
+                device.id, new_identifiers=remaining_identifiers
+            )
 
     def _prune_node_child_devices(
         self, node: MatterNode, node_was_set_up: bool
