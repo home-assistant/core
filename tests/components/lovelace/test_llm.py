@@ -870,7 +870,9 @@ async def test_save_dashboard_view(
 
 @pytest.mark.usefixtures("stored_dashboard")
 async def test_save_dashboard_view_parallel(
-    hass: HomeAssistant, hass_admin_user: MockUser
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_storage: dict[str, Any],
 ) -> None:
     """Test that views added at the same time to a new dashboard are all saved."""
     await _async_setup(hass, {})
@@ -901,6 +903,11 @@ async def test_save_dashboard_view_parallel(
         hass, hass_admin_user, GET_DASHBOARD_CONFIG_TOOL, {"url_path": "empty-panel"}
     )
     assert [view["title"] for view in config["views"]] == ["First", "Second"]
+    stored = hass_storage[dashboard.CONFIG_STORAGE_KEY.format("empty_panel")]
+    assert stored["data"]["config"]["views"] == [
+        {"title": "First"},
+        {"title": "Second"},
+    ]
 
 
 @pytest.mark.usefixtures("stored_dashboard")
