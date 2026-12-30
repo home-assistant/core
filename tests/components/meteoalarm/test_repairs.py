@@ -22,7 +22,11 @@ from homeassistant.components.meteoalarm.const import (
 )
 from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
 from homeassistant.components.repairs import FlowType
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_RECONFIGURE
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    SOURCE_RECONFIGURE,
+    ConfigEntryDisabler,
+)
 from homeassistant.const import (
     CONF_COUNTRY,
     CONF_LANGUAGE,
@@ -590,6 +594,30 @@ async def test_repair_region_changed_in_menu(
     assert data["type"] == "abort"
     assert data["reason"] == "region_changed"
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_repair_home_location_entry_disabled(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test the repair aborts when the entry was disabled while its menu was open."""
+    await _setup(hass, partial_entry)
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
+    await hass.config_entries.async_set_disabled_by(
+        partial_entry.entry_id, ConfigEntryDisabler.USER
+    )
+
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], {"next_step_id": "home_location"}
+    )
+    assert data["type"] == "abort"
+    assert data["reason"] == "cannot_reconfigure"
+    assert "next_flow" not in data
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
 
 
 def _create_issue_without_region(hass: HomeAssistant, entry: MockConfigEntry) -> None:

@@ -81,6 +81,7 @@
       "fix_flow": {
         "abort": {
           "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+          "cannot_reconfigure": "This MeteoAlarm region can't be changed right now. Make sure that it's enabled, then try again.",
           "entry_removed": "This MeteoAlarm region has been removed.",
           "reconfigure_started": "Continue in the next form to get warnings for your home location.",
           "region_changed": "This MeteoAlarm region has been changed."

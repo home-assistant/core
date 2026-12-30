@@ -7,6 +7,7 @@ import probatio
 from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import SOURCE_RECONFIGURE
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     SelectSelector,
@@ -106,6 +107,9 @@ class PartialProvinceRepairFlow(RepairsFlow):
             DOMAIN,
             context={"source": SOURCE_RECONFIGURE, "entry_id": self._entry_id},
         )
+        if result["type"] is FlowResultType.ABORT:
+            # For example, the entry was disabled while the menu was open
+            return self.async_abort(reason="cannot_reconfigure")
         await flow_manager.async_configure(
             result["flow_id"], {"next_step_id": "location"}
         )
