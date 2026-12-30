@@ -129,19 +129,22 @@ def _check_loadable_manifest(directory: Path, domain: str | None) -> None:
         )
 
 
-def write_marketplace_marker(custom_components: str, domain: str) -> None:
+def write_marketplace_marker(custom_components: str, domain: str) -> bool:
     """Mark the integration as installed from the Marketplace.
+
+    Returns False when what is there was not installed by the Marketplace.
 
     The domain can come from storage, so it is validated again. What a symlink
     points at, another integration for one, is not what was installed.
     """
     directory = Path(custom_components, _validated_domain(domain))
     if directory.is_symlink() or not directory.is_dir():
-        return
+        return False
 
     # Only ever creates the file, which does not follow a symlink in its place
     with contextlib.suppress(FileExistsError):
         (directory / MARKETPLACE_MARKER).touch(exist_ok=False)
+    return True
 
 
 class IntegrationRepository(Repository):

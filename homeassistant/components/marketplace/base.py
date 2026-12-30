@@ -976,7 +976,7 @@ class MarketplaceManager:
                 ):
                     try:
                         # A reload cancels this, the lock is held until it is written
-                        await async_run_to_completion(
+                        installed = await async_run_to_completion(
                             self.hass,
                             partial(
                                 write_marketplace_marker,
@@ -990,9 +990,12 @@ class MarketplaceManager:
                             repository.data.domain,
                             err,
                         )
-                    async_mark_marketplace_integration(
-                        self.hass, repository.data.domain
-                    )
+                        # Only the file is missing, unless the domain was refused
+                        installed = isinstance(err, OSError)
+                    if installed:
+                        async_mark_marketplace_integration(
+                            self.hass, repository.data.domain
+                        )
 
     async def async_download_file(
         self,

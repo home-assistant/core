@@ -3950,7 +3950,7 @@ def test_marketplace_marker_skips_a_symlinked_integration(
     linked.mkdir()
     (custom_components / "example").symlink_to(linked, target_is_directory=True)
 
-    write_marketplace_marker(str(custom_components), "example")
+    assert not write_marketplace_marker(str(custom_components), "example")
 
     assert not list(linked.iterdir())
 
@@ -3962,7 +3962,7 @@ def test_marketplace_marker_in_symlinked_custom_components(tmp_path: Path) -> No
     custom_components = tmp_path / "custom_components"
     custom_components.symlink_to(directory.parent, target_is_directory=True)
 
-    write_marketplace_marker(str(custom_components), "example")
+    assert write_marketplace_marker(str(custom_components), "example")
 
     assert (directory / loader.MARKETPLACE_MARKER).is_file()
 
@@ -3981,7 +3981,7 @@ def test_marketplace_marker_does_not_follow_a_symlink(tmp_path: Path) -> None:
 
 def test_marketplace_marker_without_the_integration(tmp_path: Path) -> None:
     """Test no marker is written for an integration that is not there."""
-    write_marketplace_marker(str(tmp_path), "example")
+    assert not write_marketplace_marker(str(tmp_path), "example")
 
     assert not list(tmp_path.iterdir())
 

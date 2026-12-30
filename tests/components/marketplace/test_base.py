@@ -951,13 +951,18 @@ async def test_register_refuses_an_unknown_category(
 
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
-    "error", [OSError("connection error"), MarketplaceError("connection error")]
+    ("error", "marked"),
+    [
+        pytest.param(OSError("connection error"), True, id="not_writable"),
+        pytest.param(MarketplaceError("connection error"), False, id="refused"),
+    ],
 )
 async def test_mark_installed_integrations_survives_write_error(
     marketplace: MarketplaceManager,
     mock_repository: Repository,
     caplog: pytest.LogCaptureFixture,
     error: Exception,
+    marked: bool,
 ) -> None:
     """Test a marker that can not be written is logged and the flow carries on."""
     marketplace.repositories = Repositories()
@@ -982,7 +987,41 @@ async def test_mark_installed_integrations_survives_write_error(
         "Could not write Marketplace marker for example: connection error"
         in caplog.text
     )
-    mark.assert_called_once_with(marketplace.hass, "example")
+    assert mark.called is marked
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("symlinked", [False, True])
+async def test_mark_installed_integrations_skips_a_symlink(
+    marketplace: MarketplaceManager,
+    mock_repository: Repository,
+    config_dir: Path,
+    symlinked: bool,
+) -> None:
+    """Test a local checkout linked in place of an install is not marked."""
+    marketplace.repositories = Repositories()
+    mock_repository.data.id = "1337"
+    mock_repository.data.category = RepositoryCategory.INTEGRATION
+    mock_repository.data.domain = "example"
+    mock_repository.data.installed = True
+    marketplace.repositories.register(mock_repository)
+
+    directory = config_dir / "custom_components/example"
+    directory.parent.mkdir(exist_ok=True)
+    if symlinked:
+        checkout = config_dir / "checkout"
+        checkout.mkdir()
+        directory.symlink_to(checkout, target_is_directory=True)
+    else:
+        directory.mkdir()
+
+    with patch(
+        "homeassistant.components.marketplace.base.async_mark_marketplace_integration"
+    ) as mark:
+        await marketplace.async_mark_installed_integrations()
+
+    assert (directory / ".marketplace").exists() is not symlinked
+    assert mark.called is not symlinked
 
 
 @pytest.mark.usefixtures("init_integration")
