@@ -34,6 +34,11 @@
         "default": "mdi:stop"
       }
     },
+    "event": {
+      "rotary": {
+        "default": "mdi:knob"
+      }
+    },
     "fan": {
       "fan": {
         "state_attributes": {
