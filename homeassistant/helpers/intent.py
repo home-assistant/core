@@ -1012,6 +1012,7 @@ class DynamicServiceIntentHandler(IntentHandler):
         platforms: set[str] | None = None,
         device_classes: set[type[StrEnum]] | None = None,
         require_target: bool = False,
+        single_default_target: bool = False,
     ) -> None:
         """Create Service Intent Handler."""
         self.intent_type = intent_type
@@ -1019,6 +1020,7 @@ class DynamicServiceIntentHandler(IntentHandler):
         self.required_features = required_features
         self.required_states = required_states
         self.require_target = require_target
+        self.single_default_target = single_default_target
         self.description = description
         self.platforms = platforms
         self.device_classes = device_classes
@@ -1141,13 +1143,14 @@ class DynamicServiceIntentHandler(IntentHandler):
         # required_domains, required_features and required_states make the
         # constraints non-empty, so the check below does not see a call that
         # names no target. The name "all" counts: it asks for all devices.
-        if self.require_target and not (
+        names_target = bool(
             name_slot.get("value")
             or area_id
             or floor_id
             or (domain_slot and domain_slot["value"])
             or device_classes
-        ):
+        )
+        if self.require_target and not names_target:
             raise IntentHandleError(
                 "Cannot target all devices: give a name, area or floor"
             )
@@ -1161,6 +1164,8 @@ class DynamicServiceIntentHandler(IntentHandler):
             assistant=intent_obj.assistant,
             features=self.required_features,
             states=self.required_states,
+            # A call that names no target must match exactly one device.
+            single_target=self.single_default_target and not names_target,
         )
         if not match_constraints.has_constraints:
             # Fail if attempting to target all devices in the house
@@ -1338,6 +1343,7 @@ class ServiceIntentHandler(DynamicServiceIntentHandler):
         platforms: set[str] | None = None,
         device_classes: set[type[StrEnum]] | None = None,
         require_target: bool = False,
+        single_default_target: bool = False,
     ) -> None:
         """Create service handler."""
         super().__init__(
@@ -1351,6 +1357,7 @@ class ServiceIntentHandler(DynamicServiceIntentHandler):
             platforms=platforms,
             device_classes=device_classes,
             require_target=require_target,
+            single_default_target=single_default_target,
         )
         self.domain = domain
         self.service = service
