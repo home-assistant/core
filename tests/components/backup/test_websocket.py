@@ -1002,9 +1002,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": "2024-10-26T04:45:00+01:00",
                         "last_completed_automatic_backup": "2024-10-26T04:45:00+01:00",
                         "last_completed_automatic_backup_size": None,
-                        "last_attempted_manual_backup": None,
-                        "last_completed_manual_backup": None,
-                        "last_completed_manual_backup_size": None,
+                        "last_attempted_manual_backup": "2024-10-27T04:45:00+01:00",
+                        "last_completed_manual_backup": "2024-10-27T04:45:00+01:00",
+                        "last_completed_manual_backup_size": 1024,
                         "schedule": {
                             "days": DAILY,
                             "recurrence": "custom_days",
