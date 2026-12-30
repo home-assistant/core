@@ -32,6 +32,7 @@ from .const import (
     CONF_KNX_TELEGRAM_DB_BACKEND,
     CONF_KNX_TELEGRAM_DB_POSTGRES_DSN,
     CONF_KNX_TELEGRAM_DB_RETENTION_DAYS,
+    DOMAIN,
     EVENT_KNX_STATE_CHANGED,
     KNX_TELEGRAM_BACKEND_POSTGRES,
     KNX_TELEGRAM_DB_PATH_SQLITE,
@@ -475,7 +476,7 @@ class Telegrams:
             return
 
         history_store = Store[Any](
-            self.hass, version=1, key="knx/telegrams_history.json"
+            self.hass, version=1, key="knx/telegrams_history.json", owner=DOMAIN
         )
 
         json_data = await history_store.async_load()

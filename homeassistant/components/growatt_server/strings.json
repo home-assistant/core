@@ -675,6 +675,9 @@
     },
     "unknown_auth_type": {
       "message": "Unknown authentication type in config entry"
+    },
+    "write_connection_error": {
+      "message": "Could not reach the Growatt server to change the setting. Try again later."
     }
   },
   "selector": {

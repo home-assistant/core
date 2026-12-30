@@ -34,9 +34,6 @@ from homeassistant.components.zwave_js.binary_sensor import (
 from homeassistant.components.zwave_js.button import ZWaveNotificationIdleButton
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.discovery import (
-    FirmwareVersionRange,
-    ZWaveDiscoverySchema,
-    ZWaveValueDiscoverySchema,
     async_discover_single_value,
     check_value,
 )
@@ -44,6 +41,10 @@ from homeassistant.components.zwave_js.discovery_data_template import (
     DynamicCurrentTempClimateDataTemplate,
 )
 from homeassistant.components.zwave_js.helpers import get_device_id
+from homeassistant.components.zwave_js.models import (
+    FirmwareVersionRange,
+    ZWaveValueDiscoverySchema,
+)
 from homeassistant.components.zwave_js.sensor import NewZWaveNotificationSensor
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
@@ -277,25 +278,58 @@ async def test_device_specific_schema_wins_over_generic_cover(
 
 
 @pytest.mark.parametrize(
-    ("node_state_fixture", "platform_domain"),
+    (
+        "node_state_fixture",
+        "endpoint_device_class",
+        "platform_domain",
+        "losing_domain",
+    ),
     [
-        pytest.param("chain_actuator_zws12_state", COVER_DOMAIN, id="generic_cover"),
-        pytest.param("fortrezz_ssa3_siren_state", SELECT_DOMAIN, id="siren_select"),
+        pytest.param(
+            "chain_actuator_zws12_state",
+            {"specific": {"key": 8, "label": "Fan Switch"}},
+            COVER_DOMAIN,
+            FAN_DOMAIN,
+            id="generic_cover_over_generic_fan",
+        ),
+        pytest.param(
+            "fortrezz_ssa3_siren_state",
+            {"specific": {"key": 8, "label": "Fan Switch"}},
+            SELECT_DOMAIN,
+            FAN_DOMAIN,
+            id="siren_select_over_generic_fan",
+        ),
+        pytest.param(
+            "chain_actuator_zws12_state",
+            {"generic": {"key": 8, "label": "Thermostat"}},
+            COVER_DOMAIN,
+            NUMBER_DOMAIN,
+            id="generic_cover_over_valve_control",
+        ),
+        pytest.param(
+            "fan_generic_state",
+            {"generic": {"key": 8, "label": "Thermostat"}},
+            FAN_DOMAIN,
+            NUMBER_DOMAIN,
+            id="generic_fan_over_valve_control",
+        ),
     ],
 )
-async def test_other_platform_schema_wins_over_generic_fan(
+async def test_schema_wins_over_generic_schema(
     hass: HomeAssistant,
     request: pytest.FixtureRequest,
     entity_registry: er.EntityRegistry,
     client: MagicMock,
     node_state_fixture: str,
+    endpoint_device_class: dict[str, Any],
     platform_domain: str,
+    losing_domain: str,
 ) -> None:
-    """Test covers and selects with a fan switch device class on the endpoint."""
+    """Test values that also match a generic schema by the endpoint device class."""
     node_state: dict[str, Any] = request.getfixturevalue(node_state_fixture)
     node_state["endpoints"][0]["deviceClass"] = {
         **node_state["deviceClass"],
-        "specific": {"key": 8, "label": "Fan Switch"},
+        **endpoint_device_class,
     }
     node = Node(client, node_state)
     client.driver.controller.nodes[node.node_id] = node
@@ -310,17 +344,13 @@ async def test_other_platform_schema_wins_over_generic_fan(
         f"{CommandClass.SWITCH_MULTILEVEL}-0-currentValue"
     )
     assert entity_registry.async_get_entity_id(platform_domain, DOMAIN, unique_id)
-    assert not entity_registry.async_get_entity_id(FAN_DOMAIN, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(losing_domain, DOMAIN, unique_id)
 
 
 async def test_firmware_version_range_exception(hass: HomeAssistant) -> None:
     """Test FirmwareVersionRange exception."""
     with pytest.raises(ValueError):
-        ZWaveDiscoverySchema(
-            "test",
-            ZWaveValueDiscoverySchema(command_class=1),
-            firmware_version_range=FirmwareVersionRange(),
-        )
+        FirmwareVersionRange()
 
 
 async def test_dynamic_climate_data_discovery_template_failure(

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass, RssiError
 from zwave_js_server.const.command_class.energy_production import (
@@ -101,6 +101,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType, Undefined
@@ -397,7 +398,7 @@ class NewZWaveSensor(ZWaveBaseEntity, SensorEntity):
 
     This class itself shows no state labels and has no unit, so use it
     directly only for values that zwave-js defines without states and
-    without a unit. Subclasses add units or states.
+    without a unit. Subclasses add units.
     """
 
     _attr_force_update = True
@@ -433,6 +434,32 @@ class NewZWaveNumericSensor(NewZWaveSensor):
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
         self._scale_type = self._get_scale_type()
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Reset a unit that comes from a scale without a device class."""
+        self._async_reset_temporary_unit()
+        await super().async_prepare_to_add_to_hass()
+
+    @callback
+    def _async_reset_temporary_unit(self) -> None:
+        """Clear the registry entry unit when the entity gains a device class."""
+        if self.device_class is None:
+            return
+        registry = er.async_get(self.hass)
+        if TYPE_CHECKING:
+            assert self.unique_id is not None
+        if not (
+            entity_id := registry.async_get_entity_id(
+                SENSOR_DOMAIN, DOMAIN, self.unique_id
+            )
+        ):
+            return
+        if registry.entities[entity_id].original_device_class is not None:
+            return
+        # The sensor platform converts to the registry entry unit, so clear the unit
+        # before the sensor platform compares it with the native unit.
+        registry.async_update_entity(entity_id, unit_of_measurement=None)
 
     def _get_scale_type(self) -> IntEnum | None:
         """Return the scale type of the value."""
@@ -539,12 +566,66 @@ class NewZWaveMeterSensor(NewZWaveNumericSensor):
         )
 
 
-class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
-    """Representation of a Z-Wave enum sensor with options from metadata states."""
+class ZWaveMetadataStatesSensor(ZWaveBaseEntity, SensorEntity):
+    """Representation of a Z-Wave sensor with states from the value metadata.
 
-    _attr_device_class = SensorDeviceClass.ENUM
+    Whether the sensor is an enum sensor is decided when it is created.
+    """
+
     _attr_force_update = True
-    _attr_options: list[str]
+
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(config_entry, driver, info)
+        if (options := self._get_enum_options()) is not None:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = options
+
+    def _get_enum_options(self) -> list[str] | None:
+        """Return the enum options from the metadata, or None for a plain sensor."""
+        raise NotImplementedError
+
+    @callback
+    @override
+    def should_rediscover_on_metadata_update(self) -> bool:
+        """Check if the enum options have changed.
+
+        A config update can change the metadata at runtime, so the entity is
+        then removed and added again as an enum or a plain sensor.
+        """
+        return self._get_enum_options() != self.options
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        value = self.info.primary_value.value
+        if (options := self.options) is None:
+            return value
+        state = self.info.primary_value.metadata.states.get(str(value))
+        if state is None or state not in options:
+            # An enum sensor can't show a value its options have no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return str(state)
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the device specific state attributes."""
+        if (value := self.info.primary_value.value) is None:
+            return None
+        # add the value's int value as property for multi-value (list) items
+        return {ATTR_VALUE: value}
+
+
+class NewZWaveListSensor(ZWaveMetadataStatesSensor):
+    """Representation of a Z-Wave sensor that is always an enum sensor."""
 
     def __init__(
         self,
@@ -560,45 +641,15 @@ class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
                 alternate_value_name=info.primary_value.property_name,
                 additional_info=[info.primary_value.property_key_name],
             )
-        self._attr_options = list(info.primary_value.metadata.states.values())
 
-    @callback
     @override
-    def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if metadata states have changed."""
-        return (
-            list(self.info.primary_value.metadata.states.values()) != self._attr_options
-        )
-
-    @property
-    @override
-    def native_value(self) -> str | None:
-        """Return state of the sensor."""
-        if (value := self.info.primary_value.value) is None:
-            return None
-        state = self.info.primary_value.metadata.states.get(str(value))
-        if state is None or state not in self._attr_options:
-            # The sensor can't show a value its options have no state for.
-            # The raw value is still in the 'value' attribute.
-            return None
-        return str(state)
-
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the device specific state attributes."""
-        if (value := self.info.primary_value.value) is None:
-            return None
-        # add the value's int value as property for multi-value (list) items
-        return {ATTR_VALUE: value}
+    def _get_enum_options(self) -> list[str]:
+        """Return the enum options from the metadata, empty without states."""
+        return list(self.info.primary_value.metadata.states.values())
 
 
-class NewZWaveNotificationSensor(NewZWaveSensor):
-    """Representation of a Z-Wave Notification CC sensor.
-
-    Whether the sensor is an enum sensor is decided when it is created,
-    from the metadata states of the value.
-    """
+class NewZWaveNotificationSensor(ZWaveMetadataStatesSensor):
+    """Representation of a Z-Wave Notification CC sensor."""
 
     def __init__(
         self,
@@ -618,54 +669,15 @@ class NewZWaveNotificationSensor(NewZWaveSensor):
                 or info.primary_value.property_name
             )
         )
-        if states := info.primary_value.metadata.states:
-            self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = list(states.values())
 
-    @callback
     @override
-    def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if metadata states have changed.
-
-        A config update can add or remove states at runtime, so the entity is
-        then removed and added again as an enum or a plain sensor.
-        """
-        return list(self.info.primary_value.metadata.states.values()) != (
-            self.options or []
-        )
-
-    @property
-    @override
-    def native_value(self) -> StateType:
-        """Return state of the sensor."""
-        value = self.info.primary_value.value
-        if (options := self.options) is None:
-            return value
-        state = self.info.primary_value.metadata.states.get(str(value))
-        if state is None or state not in options:
-            # An enum sensor can't show a value the metadata has no state for.
-            # The raw value is still in the 'value' attribute.
-            return None
-        return str(state)
-
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the device specific state attributes."""
-        if (value := self.info.primary_value.value) is None:
-            return None
-        # add the value's int value as property for multi-value (list) items
-        return {ATTR_VALUE: value}
+    def _get_enum_options(self) -> list[str] | None:
+        """Return the enum options from the metadata, or None without states."""
+        return list(self.info.primary_value.metadata.states.values()) or None
 
 
-class ZWaveConfigParameterSensor(ZWaveBaseEntity, SensorEntity):
-    """Representation of a Z-Wave config parameter sensor.
-
-    Whether the sensor is an enum sensor is decided when it is created,
-    from the metadata states of the value.
-    """
-
-    _attr_force_update = True
+class ZWaveConfigParameterSensor(ZWaveMetadataStatesSensor):
+    """Representation of a Z-Wave config parameter sensor."""
 
     def __init__(
         self,
@@ -682,33 +694,18 @@ class ZWaveConfigParameterSensor(ZWaveBaseEntity, SensorEntity):
             alternate_value_name=self.info.primary_value.property_name,
             additional_info=[property_key_name] if property_key_name else None,
         )
-        if states := info.primary_value.metadata.states:
-            self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = list(states.values())
 
-    @callback
     @override
-    def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if metadata states have changed.
+    def _get_enum_options(self) -> list[str] | None:
+        """Return the enum options from the metadata, or None for a plain sensor.
 
-        A config update can add or remove states at runtime, so the entity is
-        then removed and added again as an enum or a plain sensor.
+        An enum sensor can't have a unit. A value with a unit is a number, where the
+        metadata states only name special values, so it's a plain sensor.
         """
-        return list(self.info.primary_value.metadata.states.values()) != (
-            self.options or []
-        )
-
-    @property
-    @override
-    def native_value(self) -> StateType:
-        """Return state of the sensor."""
-        value = self.info.primary_value.value
-        state = self.info.primary_value.metadata.states.get(str(value), value)
-        if (options := self.options) is not None and state not in options:
-            # An enum sensor can't show a value the metadata has no state for.
-            # The raw value is still in the 'value' attribute.
+        metadata = self.info.primary_value.metadata
+        if metadata.unit or not (states := metadata.states):
             return None
-        return state
+        return list(states.values())
 
     @property
     @override
@@ -717,15 +714,6 @@ class ZWaveConfigParameterSensor(ZWaveBaseEntity, SensorEntity):
         if (unit := self.info.primary_value.metadata.unit) is None:
             return None
         return str(unit)
-
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the device specific state attributes."""
-        if (value := self.info.primary_value.value) is None:
-            return None
-        # add the value's int value as property for multi-value (list) items
-        return {ATTR_VALUE: value}
 
 
 class ZWaveNodeStatusSensor(ZWaveNodeBaseEntity, SensorEntity):

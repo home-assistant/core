@@ -14,9 +14,14 @@ navigation_gps_request:
           radius: false
     order:
       required: false
-      default: 1
+      default: replace
       selector:
-        number:
+        select:
+          options:
+            - replace
+            - prepend
+            - append
+          translation_key: navigation_order
 
 time_of_use:
   fields:

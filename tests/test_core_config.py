@@ -371,6 +371,7 @@ async def test_migration_and_updating_configuration(
     expected_new_core_data["data"]["radius"] = 100
     # Bumped minor version
     expected_new_core_data["minor_version"] = 4
+    expected_new_core_data["owner"] = {"domain": "homeassistant"}
     assert hass_storage["core.config"] == expected_new_core_data
     assert hass.config.latitude == 50
     assert hass.config.currency == "USD"

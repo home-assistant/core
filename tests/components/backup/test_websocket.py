@@ -3163,6 +3163,78 @@ async def test_config_schedule_logic_dst_change(
             },
             id="enabled_agent_own_retention",
         ),
+        pytest.param(
+            {
+                "type": "backup/config/update",
+                "create_backup": {"agent_ids": ["test.test-agent"]},
+                "retention": {"copies": 1, "days": None},
+                "schedule": {"recurrence": "daily"},
+            },
+            {
+                "backup-1": replace(
+                    TEST_MANAGER_BACKUP,
+                    agents={"test.test-agent": MagicMock(spec=AgentBackupStatus)},
+                    backup_id="backup-1",
+                    date="2024-10-27T02:45:00+02:00",
+                    with_automatic_settings=True,
+                ),
+                "backup-2": replace(
+                    TEST_MANAGER_BACKUP,
+                    agents={"test.test-agent": MagicMock(spec=AgentBackupStatus)},
+                    backup_id="backup-2",
+                    date="2024-10-27T02:15:00+01:00",
+                    with_automatic_settings=True,
+                ),
+            },
+            {},
+            {},
+            "2024-11-11T04:45:00+01:00",
+            "2024-11-12T04:45:00+01:00",
+            "2024-11-12T04:45:00+01:00",
+            1,
+            1,
+            {"test.test-agent": [call("backup-1")]},
+            id="global_retention_across_clock_change",
+        ),
+        pytest.param(
+            {
+                "type": "backup/config/update",
+                "agents": {
+                    "test.test-agent": {
+                        "protected": True,
+                        "retention": {"copies": 1, "days": None},
+                    },
+                },
+                "create_backup": {"agent_ids": ["test.test-agent"]},
+                "retention": {"copies": None, "days": None},
+                "schedule": {"recurrence": "daily"},
+            },
+            {
+                "backup-1": replace(
+                    TEST_MANAGER_BACKUP,
+                    agents={"test.test-agent": MagicMock(spec=AgentBackupStatus)},
+                    backup_id="backup-1",
+                    date="2024-10-27T02:45:00+02:00",
+                    with_automatic_settings=True,
+                ),
+                "backup-2": replace(
+                    TEST_MANAGER_BACKUP,
+                    agents={"test.test-agent": MagicMock(spec=AgentBackupStatus)},
+                    backup_id="backup-2",
+                    date="2024-10-27T02:15:00+01:00",
+                    with_automatic_settings=True,
+                ),
+            },
+            {},
+            {},
+            "2024-11-11T04:45:00+01:00",
+            "2024-11-12T04:45:00+01:00",
+            "2024-11-12T04:45:00+01:00",
+            1,
+            1,
+            {"test.test-agent": [call("backup-1")]},
+            id="agent_retention_across_clock_change",
+        ),
     ],
 )
 @patch("homeassistant.components.backup.config.BACKUP_START_TIME_JITTER", 0)
@@ -4328,6 +4400,41 @@ async def test_config_retention_copies_logic_manual_backup(
                 "test.test-agent2": [call("backup-1")],
             },
             id="enabled_agent_own_retention",
+        ),
+        pytest.param(
+            None,
+            [
+                {
+                    "type": "backup/config/update",
+                    "create_backup": {"agent_ids": ["test.test-agent"]},
+                    "retention": {"copies": None, "days": 2},
+                    "schedule": {"recurrence": "never"},
+                }
+            ],
+            {
+                "backup-1": replace(
+                    TEST_MANAGER_BACKUP,
+                    agents={"test.test-agent": MagicMock(spec=AgentBackupStatus)},
+                    backup_id="backup-1",
+                    date="2024-10-27T02:45:00+02:00",
+                    with_automatic_settings=True,
+                ),
+                "backup-2": replace(
+                    TEST_MANAGER_BACKUP,
+                    agents={"test.test-agent": MagicMock(spec=AgentBackupStatus)},
+                    backup_id="backup-2",
+                    date="2024-10-27T02:15:00+01:00",
+                    with_automatic_settings=True,
+                ),
+            },
+            {},
+            {},
+            "2024-11-11T04:45:00+01:00",
+            "2024-11-11T12:00:00+01:00",
+            "2024-11-12T12:00:00+01:00",
+            1,
+            {"test.test-agent": [call("backup-1")]},
+            id="keep_newest_across_clock_change",
         ),
     ],
 )
