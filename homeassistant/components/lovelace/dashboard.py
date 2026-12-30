@@ -172,7 +172,9 @@ class LovelaceStorage(LovelaceConfig):
     async def _load(self) -> dict[str, Any]:
         """Load the config."""
         data = await self._store.async_load()
-        self._data = data or {"config": None}
+        # A concurrent call can load and change the data first
+        if self._data is None:
+            self._data = data or {"config": None}
         return self._data
 
     @callback
