@@ -252,6 +252,9 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
         if self._qr_task is not None:
             self._qr_task.cancel()
             self._qr_task = None
+        if self._qr_session is not None:
+            self._qr_session.detach()
+            self._qr_session = None
         self._qr_code = None
 
     async def _async_get_qr_devices(
@@ -277,12 +280,6 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
             and device.model.startswith(tuple(MODELS_ALL_DEVICES))
         ]
 
-    def _is_known_device(self, device: dict[str, Any]) -> bool:
-        """Return if this is the device that was discovered or is reauthenticated."""
-        if self.mac is not None:
-            return format_mac(device["mac"]) == format_mac(self.mac)
-        return bool(device["localip"] == self.host)
-
     async def async_step_qr(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -296,10 +293,10 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
             if not task.done():
                 errors["base"] = "qr_not_approved"
             else:
+                # Released below, also when the flow is removed meanwhile
+                session, self._qr_session = self._qr_session, None
                 try:
-                    devices = await self._async_get_qr_devices(
-                        self._qr_session, task.result()
-                    )
+                    devices = await self._async_get_qr_devices(session, task.result())
                 except QrExpired:
                     errors["base"] = "qr_expired"
                 except CannotConnect:
@@ -312,23 +309,32 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                 else:
                     if not devices:
                         errors["base"] = "cloud_no_devices"
-                    elif self.host is not None:
-                        devices = [d for d in devices if self._is_known_device(d)]
+                    elif self.mac is not None:
+                        # Only the device that was discovered or is reauthenticated
+                        mac = format_mac(self.mac)
+                        devices = [d for d in devices if format_mac(d["mac"]) == mac]
                         if not devices:
                             errors["base"] = "qr_device_not_found"
+                finally:
+                    session.detach()
+                if self._removed:
+                    return self.async_abort(reason="unknown")
                 self._stop_qr_login()
                 if not errors:
                     return await self._async_set_up_qr_device(devices)
 
         if self._qr_code is None:
-            self._qr_session = async_create_clientsession(self.hass)
-            login = QrLogin(self._qr_session)
+            session = async_create_clientsession(self.hass, auto_cleanup=False)
+            login = QrLogin(session)
             try:
                 code = await login.get_code()
             except XiaomiCloudError:
+                session.detach()
                 return await self.async_step_qr_unavailable()
             if self._removed:
+                session.detach()
                 return self.async_abort(reason="unknown")
+            self._qr_session = session
             self._qr_code = code
             self._qr_task = self.hass.async_create_background_task(
                 login.wait(), "xiaomi_miio QR code login"

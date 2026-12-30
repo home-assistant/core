@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Generator
 from dataclasses import replace
 from ipaddress import ip_address
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from construct.core import ChecksumError
@@ -1311,7 +1312,17 @@ TEST_QR_DEVICE = Device(
 @pytest.fixture(name="qr_login")
 def qr_login_fixture() -> Generator[Mock]:
     """Mock the QR code login; the code is approved from the start."""
+    sessions: list[Mock] = []
+
+    def create_session(*args: Any, **kwargs: Any) -> Mock:
+        sessions.append(Mock())
+        return sessions[-1]
+
     with (
+        patch(
+            "homeassistant.components.xiaomi_miio.config_flow.async_create_clientsession",
+            side_effect=create_session,
+        ),
         patch("homeassistant.components.xiaomi_miio.config_flow.QrLogin") as mock_login,
         patch(
             "homeassistant.components.xiaomi_miio.config_flow.get_devices",
@@ -1328,6 +1339,10 @@ def qr_login_fixture() -> Generator[Mock]:
         login.wait = AsyncMock(return_value=TEST_QR_ACCOUNT)
         login.get_devices = mock_devices
         yield login
+        # Every test ends its flow
+        assert sessions
+        for session in sessions:
+            session.detach.assert_called_once()
 
 
 async def async_start_qr(hass: HomeAssistant) -> ConfigFlowResult:
@@ -1582,6 +1597,39 @@ async def test_qr_login_stops_with_flow(hass: HomeAssistant, qr_login: Mock) -> 
 
     assert result["type"] is FlowResultType.ABORT
     qr_login.get_devices.assert_not_called()
+
+
+@pytest.mark.parametrize("devices", [[TEST_QR_DEVICE], CannotConnect])
+async def test_qr_login_flow_ended_during_lookup(
+    hass: HomeAssistant,
+    qr_login: Mock,
+    devices: list[Device] | type[XiaomiCloudError],
+) -> None:
+    """Test nothing is set up or requested when the flow ended meanwhile."""
+    requested = asyncio.Event()
+    answer = asyncio.Event()
+
+    async def get_devices(*args: Any) -> list[Device]:
+        requested.set()
+        await answer.wait()
+        if isinstance(devices, list):
+            return devices
+        raise devices
+
+    qr_login.get_devices.side_effect = get_devices
+    result = await async_start_qr(hass)
+    submission = hass.async_create_task(
+        hass.config_entries.flow.async_configure(result["flow_id"], {})
+    )
+    async with asyncio.timeout(1):
+        await requested.wait()
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        answer.set()
+        result = await submission
+
+    assert result["type"] is FlowResultType.ABORT
+    qr_login.get_code.assert_awaited_once()
+    assert not hass.config_entries.async_entries(const.DOMAIN)
 
 
 async def test_qr_code_requested_after_flow_ended(
