@@ -149,6 +149,33 @@
         'type': 'object',
       }),
     }),
+    'lovelace__delete_dashboard_view': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+          'view': dict({
+            'description': 'The index of the view to delete',
+            'minimum': 0,
+            'type': 'integer',
+          }),
+        }),
+        'required': list([
+          'url_path',
+          'view',
+        ]),
+        'type': 'object',
+      }),
+    }),
     'lovelace__get_dashboard_config': dict({
       'annotations': dict({
         'destructive': False,
@@ -200,6 +227,37 @@
         'additionalProperties': False,
         'properties': dict({
         }),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__save_dashboard_view': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+          'view': dict({
+            'description': 'The index of the view to replace. Leave it out to add a view',
+            'minimum': 0,
+            'type': 'integer',
+          }),
+          'view_config': dict({
+            'description': 'The configuration of the view, as a JSON object in a string',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+          'view_config',
+        ]),
         'type': 'object',
       }),
     }),

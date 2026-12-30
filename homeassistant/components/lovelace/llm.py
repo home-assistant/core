@@ -1,6 +1,6 @@
 """LLM tools for the lovelace integration."""
 
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 
@@ -16,7 +16,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
 )
-from homeassistant.util.json import JsonObjectType, JsonValueType
+from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
 
 from . import _validate_url_slug
 from .const import (
@@ -50,16 +50,55 @@ def _get_collection(hass: HomeAssistant) -> DashboardsCollection:
     return collection
 
 
-def _get_dashboard_id(hass: HomeAssistant, url_path: str) -> str:
-    """Return the ID of a dashboard that can be changed or deleted."""
+def _get_storage_dashboard(hass: HomeAssistant, url_path: str) -> LovelaceConfig:
+    """Return a dashboard that can be changed or deleted."""
     dashboard = _get_dashboard(hass, url_path)
     # The built-in dashboard has no entry to change
     if dashboard.mode != MODE_STORAGE or not dashboard.config:
         raise HomeAssistantError(
             f"Dashboard '{url_path}' cannot be changed or deleted."
         )
-    dashboard_id: str = dashboard.config[CONF_ID]
+    return dashboard
+
+
+def _get_dashboard_id(hass: HomeAssistant, url_path: str) -> str:
+    """Return the ID of a dashboard that can be changed or deleted."""
+    config = _get_storage_dashboard(hass, url_path).config
+    if TYPE_CHECKING:
+        assert config is not None
+    dashboard_id: str = config[CONF_ID]
     return dashboard_id
+
+
+async def _async_load_views(
+    dashboard: LovelaceConfig, url_path: str
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Return the configuration of a dashboard and a copy of its views."""
+    try:
+        config = await dashboard.async_load(False)
+    except ConfigNotFound:
+        return {}, []
+    if "strategy" in config:
+        raise HomeAssistantError(
+            f"Dashboard '{url_path}' is generated from a strategy and has no views."
+        )
+    return config, list(config.get("views") or [])
+
+
+async def _async_save_views(
+    dashboard: LovelaceConfig,
+    url_path: str,
+    config: dict[str, Any],
+    views: list[dict[str, Any]],
+) -> JsonObjectType:
+    """Save the views of a dashboard and return the overview."""
+    await dashboard.async_save({**config, "views": views})
+    return {
+        "url_path": url_path,
+        "views": list[JsonValueType](
+            _view_summary(index, view) for index, view in enumerate(views)
+        ),
+    }
 
 
 def _dashboard_summary(dashboard: LovelaceConfig) -> JsonObjectType:
@@ -353,6 +392,126 @@ class DeleteDashboardTool(Tool):
         return ToolResult(data={"url_path": url_path})
 
 
+class SaveDashboardViewTool(Tool):
+    """LLM Tool to add or replace one view of a dashboard."""
+
+    name = "lovelace__save_dashboard_view"
+    title = "Save dashboard view"
+    description = (
+        "Add a view to a dashboard, or replace one view, by the URL path from "
+        "lovelace__list_dashboards. 'view_config' is the full configuration "
+        "of the view as a JSON object in a string, in the same format as "
+        "'view_config' from lovelace__get_dashboard_config. Without 'view' "
+        "the view is added after the last view. With the index of a view in "
+        "'view' the new configuration replaces that view completely: to "
+        "change a view, read it first, change it and save all of it. The "
+        "other views do not change. Only dashboards with the mode 'storage' "
+        "and an 'id' can be changed, and not a dashboard that is generated "
+        "from a strategy. Only use entities that exist, and only custom "
+        "cards that lovelace__list_resources shows."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                CONF_URL_PATH, description="The URL path of the dashboard"
+            ): str,
+            probatio.Required(
+                "view_config",
+                description=(
+                    "The configuration of the view, as a JSON object in a string"
+                ),
+            ): str,
+            probatio.Optional(
+                "view",
+                description=(
+                    "The index of the view to replace. Leave it out to add a view"
+                ),
+            ): probatio.All(int, probatio.Range(min=0)),
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Add or replace a view and return the overview of the views."""
+        args = self.parameters(tool_input.tool_args)
+        url_path = args[CONF_URL_PATH]
+        try:
+            view = json_loads_object(args["view_config"])
+        except ValueError as err:
+            raise HomeAssistantError(
+                "'view_config' is not a JSON object in a string."
+            ) from err
+
+        dashboard = _get_storage_dashboard(hass, url_path)
+        config, views = await _async_load_views(dashboard, url_path)
+        if (index := args.get("view")) is None:
+            index = len(views)
+            views.append(view)
+        elif index < len(views):
+            views[index] = view
+        else:
+            raise HomeAssistantError(
+                f"Dashboard '{url_path}' has no view with index {index}."
+            )
+        result = await _async_save_views(dashboard, url_path, config, views)
+        result["saved_view"] = index
+        return ToolResult(data=result)
+
+
+class DeleteDashboardViewTool(Tool):
+    """LLM Tool to delete one view of a dashboard."""
+
+    name = "lovelace__delete_dashboard_view"
+    title = "Delete dashboard view"
+    description = (
+        "Delete one view of a dashboard with all its sections and cards, by "
+        "the URL path from lovelace__list_dashboards and the index of the "
+        "view from lovelace__get_dashboard_config. This cannot be undone. "
+        "The views after it get a new index: the result has the new "
+        "overview. Only dashboards with the mode 'storage' and an 'id' can "
+        "be changed. Only delete a view when the user asks for it."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                CONF_URL_PATH, description="The URL path of the dashboard"
+            ): str,
+            probatio.Required(
+                "view", description="The index of the view to delete"
+            ): probatio.All(int, probatio.Range(min=0)),
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Delete a view and return the overview of the views."""
+        args = self.parameters(tool_input.tool_args)
+        url_path = args[CONF_URL_PATH]
+        index = args["view"]
+        dashboard = _get_storage_dashboard(hass, url_path)
+        config, views = await _async_load_views(dashboard, url_path)
+        if index >= len(views):
+            raise HomeAssistantError(
+                f"Dashboard '{url_path}' has no view with index {index}."
+            )
+        del views[index]
+        return ToolResult(
+            data=await _async_save_views(dashboard, url_path, config, views)
+        )
+
+
 class ListResourcesTool(Tool):
     """LLM Tool to list the dashboard resources."""
 
@@ -411,6 +570,8 @@ def async_get_tools(
             CreateDashboardTool(),
             UpdateDashboardTool(),
             DeleteDashboardTool(),
+            SaveDashboardViewTool(),
+            DeleteDashboardViewTool(),
             ListResourcesTool(),
         ]
     )

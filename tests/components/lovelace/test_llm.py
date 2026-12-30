@@ -1,6 +1,7 @@
 """Tests for the lovelace LLM tools."""
 
 from collections.abc import Generator
+import json
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +12,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import frontend
 from homeassistant.components.lovelace import DOMAIN, dashboard
+from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
@@ -21,6 +23,8 @@ GET_DASHBOARD_CONFIG_TOOL = "lovelace__get_dashboard_config"
 CREATE_DASHBOARD_TOOL = "lovelace__create_dashboard"
 UPDATE_DASHBOARD_TOOL = "lovelace__update_dashboard"
 DELETE_DASHBOARD_TOOL = "lovelace__delete_dashboard"
+SAVE_DASHBOARD_VIEW_TOOL = "lovelace__save_dashboard_view"
+DELETE_DASHBOARD_VIEW_TOOL = "lovelace__delete_dashboard_view"
 LIST_RESOURCES_TOOL = "lovelace__list_resources"
 
 DASHBOARD_CONFIG = {
@@ -154,6 +158,8 @@ async def test_tool_exposure(
         CREATE_DASHBOARD_TOOL,
         UPDATE_DASHBOARD_TOOL,
         DELETE_DASHBOARD_TOOL,
+        SAVE_DASHBOARD_VIEW_TOOL,
+        DELETE_DASHBOARD_VIEW_TOOL,
         LIST_RESOURCES_TOOL,
     ]
     assert {
@@ -722,4 +728,283 @@ async def test_change_dashboard_recovery_mode(
     await _async_setup(hass, {})
 
     with pytest.raises(HomeAssistantError, match="recovery mode"):
+        await _async_call_tool(hass, hass_admin_user, tool, args)
+
+
+NEW_VIEW = {
+    "title": "Energy",
+    "path": "energy",
+    "type": "sections",
+    "sections": [
+        {"type": "grid", "cards": [{"type": "tile", "entity": "sensor.power"}]}
+    ],
+}
+NEW_VIEW_SUMMARY = {
+    "title": "Energy",
+    "path": "energy",
+    "icon": None,
+    "type": "sections",
+    "subview": False,
+    "strategy": None,
+    "sections": 1,
+    "cards": 0,
+    "badges": 0,
+}
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+@pytest.mark.parametrize(
+    ("url_path", "args", "saved_view", "titles"),
+    [
+        pytest.param(
+            "home-panel",
+            {},
+            3,
+            ["Living room", "Old view", "Areas", "Energy"],
+            id="add",
+        ),
+        pytest.param(
+            "home-panel",
+            {"view": 1},
+            1,
+            ["Living room", "Energy", "Areas"],
+            id="replace",
+        ),
+        pytest.param("empty-panel", {}, 0, ["Energy"], id="no_configuration"),
+    ],
+)
+async def test_save_dashboard_view(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    url_path: str,
+    args: dict[str, Any],
+    saved_view: int,
+    titles: list[str],
+) -> None:
+    """Test adding and replacing a view."""
+    await _async_setup(hass, {})
+
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user,
+        SAVE_DASHBOARD_VIEW_TOOL,
+        {"url_path": url_path, "view_config": json.dumps(NEW_VIEW), **args},
+    )
+
+    assert result["url_path"] == url_path
+    assert result["saved_view"] == saved_view
+    assert [view["title"] for view in result["views"]] == titles
+    assert result["views"][saved_view] == {"index": saved_view, **NEW_VIEW_SUMMARY}
+
+    config = await _async_call_tool(
+        hass,
+        hass_admin_user,
+        GET_DASHBOARD_CONFIG_TOOL,
+        {"url_path": url_path, "view": saved_view},
+    )
+    assert config["configured"] is True
+    assert config["views"] == result["views"]
+    assert config["view_config"] == NEW_VIEW
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+async def test_save_dashboard_view_keeps_other_settings(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test that the other keys and views of the configuration stay."""
+    await _async_setup(hass, {})
+
+    await _async_call_tool(
+        hass,
+        hass_admin_user,
+        SAVE_DASHBOARD_VIEW_TOOL,
+        {"url_path": "home-panel", "view_config": json.dumps(NEW_VIEW), "view": 1},
+    )
+
+    stored = await hass.data[LOVELACE_DATA].dashboards["home-panel"].async_load(False)
+    assert stored == {
+        "title": "Home",
+        "views": [
+            DASHBOARD_CONFIG["views"][0],
+            NEW_VIEW,
+            DASHBOARD_CONFIG["views"][2],
+        ],
+    }
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+async def test_delete_dashboard_view(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test deleting a view."""
+    await _async_setup(hass, {})
+
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user,
+        DELETE_DASHBOARD_VIEW_TOOL,
+        {"url_path": "home-panel", "view": 0},
+    )
+
+    assert result["url_path"] == "home-panel"
+    assert [(view["index"], view["title"]) for view in result["views"]] == [
+        (0, "Old view"),
+        (1, "Areas"),
+    ]
+    config = await _async_call_tool(
+        hass, hass_admin_user, GET_DASHBOARD_CONFIG_TOOL, {"url_path": "home-panel"}
+    )
+    assert config["title"] == "Home"
+    assert config["views"] == result["views"]
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL, {"view_config": json.dumps(NEW_VIEW)}, id="save"
+        ),
+        pytest.param(DELETE_DASHBOARD_VIEW_TOOL, {"view": 0}, id="delete"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("url_path", "error"),
+    [
+        pytest.param("yaml-panel", "'yaml-panel' cannot be changed", id="not_storage"),
+        pytest.param("lovelace", "'lovelace' cannot be changed", id="built_in"),
+        pytest.param("no-panel", "'no-panel' not found", id="unknown"),
+        pytest.param("areas-panel", "generated from a strategy", id="strategy"),
+    ],
+)
+async def test_change_dashboard_view_refused(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_storage: dict[str, Any],
+    tool: str,
+    args: dict[str, Any],
+    url_path: str,
+    error: str,
+) -> None:
+    """Test dashboards of which the tools cannot change the views."""
+    strategy_config = {"strategy": {"type": "areas"}}
+    hass_storage[dashboard.DASHBOARDS_STORAGE_KEY]["data"]["items"].append(
+        {
+            "id": "areas_panel",
+            "url_path": "areas-panel",
+            "title": "Areas",
+            "show_in_sidebar": True,
+            "require_admin": False,
+            "mode": "storage",
+        }
+    )
+    hass_storage[dashboard.CONFIG_STORAGE_KEY.format("areas_panel")] = {
+        "version": 1,
+        "key": dashboard.CONFIG_STORAGE_KEY.format("areas_panel"),
+        "data": {"config": strategy_config},
+    }
+    await _async_setup(hass, {"dashboards": YAML_DASHBOARDS})
+
+    with pytest.raises(HomeAssistantError, match=error):
+        await _async_call_tool(
+            hass, hass_admin_user, tool, {"url_path": url_path, **args}
+        )
+
+    dashboards = hass.data[LOVELACE_DATA].dashboards
+    assert await dashboards["areas-panel"].async_load(False) == strategy_config
+    with pytest.raises(dashboard.ConfigNotFound):
+        await dashboards[None].async_load(False)
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+@pytest.mark.parametrize(
+    ("tool", "args", "error"),
+    [
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"view_config": json.dumps(NEW_VIEW), "view": 3},
+            "no view with index 3",
+            id="save_unknown_view",
+        ),
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"view_config": "{not json"},
+            "not a JSON object",
+            id="save_no_json",
+        ),
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"view_config": json.dumps([NEW_VIEW])},
+            "not a JSON object",
+            id="save_json_list",
+        ),
+        pytest.param(
+            DELETE_DASHBOARD_VIEW_TOOL,
+            {"view": 3},
+            "no view with index 3",
+            id="delete_unknown_view",
+        ),
+    ],
+)
+async def test_change_dashboard_view_errors(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    tool: str,
+    args: dict[str, Any],
+    error: str,
+) -> None:
+    """Test a view that does not exist and a configuration that is not valid."""
+    await _async_setup(hass, {})
+
+    with pytest.raises(HomeAssistantError, match=error):
+        await _async_call_tool(
+            hass, hass_admin_user, tool, {"url_path": "home-panel", **args}
+        )
+
+    stored = await hass.data[LOVELACE_DATA].dashboards["home-panel"].async_load(False)
+    assert stored == DASHBOARD_CONFIG
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"url_path": "home-panel"},
+            id="save_without_view_config",
+        ),
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"view_config": "{}"},
+            id="save_without_url_path",
+        ),
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"url_path": "home-panel", "view_config": NEW_VIEW},
+            id="save_view_config_type",
+        ),
+        pytest.param(
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"url_path": "home-panel", "view_config": "{}", "view": -1},
+            id="save_negative_view",
+        ),
+        pytest.param(
+            DELETE_DASHBOARD_VIEW_TOOL,
+            {"url_path": "home-panel"},
+            id="delete_without_view",
+        ),
+        pytest.param(
+            DELETE_DASHBOARD_VIEW_TOOL,
+            {"url_path": "home-panel", "view": -1},
+            id="delete_negative_view",
+        ),
+    ],
+)
+async def test_change_dashboard_view_invalid_arguments(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str, args: dict[str, Any]
+) -> None:
+    """Test arguments that do not fit the schema of the view tools."""
+    await _async_setup(hass, {})
+
+    with pytest.raises(probatio.Invalid):
         await _async_call_tool(hass, hass_admin_user, tool, args)
