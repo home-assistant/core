@@ -425,7 +425,8 @@ class TibberFetchPriceCoordinator(TibberCoordinator[dict[str, tibber.TibberHome]
                     days := {
                         dt_util.as_local(interval.start).date()
                         for interval in home.prices
-                        if getattr(interval, kind) is not None
+                        if (details := getattr(interval, kind)) is not None
+                        and details.price is not None
                     }
                 )
             ]

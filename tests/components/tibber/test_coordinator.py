@@ -203,6 +203,12 @@ async def test_price_fetch_skips_update_when_tomorrow_prices_exist(
             id="production_prices_missing",
         ),
         pytest.param(
+            {"consumption": PriceDetails(price=1.0)},
+            {"consumption": PriceDetails(price=None)},
+            1,
+            id="null_prices",
+        ),
+        pytest.param(
             {"production": PriceDetails(price=0.5)},
             {"production": PriceDetails(price=0.5)},
             0,
