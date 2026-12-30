@@ -116,6 +116,11 @@ DATA_AUTO_UPDATE: HassKey[AutoUpdateManager] = HassKey("hassio_auto_update")
 DATA_QUEUED_CORE_UPDATE: HassKey[tuple[CALLBACK_TYPE, str | None, bool]] = HassKey(
     "hassio_queued_core_update"
 )
+# Set while a queued Core update runs. Supervisor has no job for it until the backup
+# is done, so without this the update entity would allow a second install.
+DATA_QUEUED_CORE_UPDATE_RUNNING: HassKey[bool] = HassKey(
+    "hassio_queued_core_update_running"
+)
 
 
 DATA_CORE_INFO: HassKey[HomeAssistantInfo] = HassKey("hassio_core_info")
