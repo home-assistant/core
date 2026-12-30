@@ -1,7 +1,7 @@
 """Tests for the Marketplace LLM tools."""
 
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import probatio
 import pytest
@@ -531,6 +531,29 @@ async def test_uninstall_repository_survives_a_failed_refresh(
         )
 
     assert repository.data.installed is False
+
+
+@pytest.mark.usefixtures("stored_repositories")
+async def test_uninstall_repository_busy(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a repository that is being installed is not refreshed or uninstalled."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+
+    with (
+        patch.object(type(repository), "installing", PropertyMock(return_value=True)),
+        patch.object(repository, "update_repository", AsyncMock()) as update,
+        pytest.raises(HomeAssistantError, match="is being installed"),
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            UNINSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_PLUGIN_ID},
+        )
+
+    update.assert_not_called()
+    assert repository.data.installed is True
 
 
 @pytest.mark.usefixtures("init_integration")
