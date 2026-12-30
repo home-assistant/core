@@ -686,12 +686,14 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         """
         if not known_presets or self._get_cached_presets():
             return
+        attribute = clusters.Thermostat.Attributes.Presets
+        empty_report = self.get_matter_attribute_value(attribute)
         try:
             presets, _ = await read_presets(self.matter_client, self._endpoint)
         except HomeAssistantError, MatterError, MatterClientException:
             presets = known_presets
-        # The device may have reported its list during the read.
-        if not self._get_cached_presets():
+        # Each report stores a new list object, so this also detects a newer empty one.
+        if self.get_matter_attribute_value(attribute) is empty_report:
             self._cache_presets(presets)
 
     def _get_cached_presets(self) -> list[clusters.Thermostat.Structs.PresetStruct]:

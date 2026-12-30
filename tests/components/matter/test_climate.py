@@ -3600,6 +3600,55 @@ async def test_empty_report_during_write_is_checked_on_device(
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 @pytest.mark.parametrize(
+    "read_error",
+    [
+        pytest.param(None, id="read_older_list"),
+        pytest.param(MatterError("Read failed"), id="read_failed"),
+    ],
+)
+async def test_empty_report_during_follow_up_read_is_kept(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    read_error: MatterError | None,
+) -> None:
+    """A preset removed elsewhere during the read after a write stays removed."""
+    night = _preset(b"\x10", 3, "Night")
+    await _set_presets(hass, matter_client, matter_node, [night])
+    _mock_preset_write(matter_client, [night])
+    report = matter_client.read.return_value
+    follow_up_read = AsyncMock(return_value=report, side_effect=read_error)
+
+    async def read_with_empty_report(*args: Any, **kwargs: Any) -> InteractionReport:
+        await _set_presets(hass, matter_client, matter_node, [])
+        return await follow_up_read()
+
+    async def write_with_empty_report(*args: Any, **kwargs: Any) -> Any:
+        await _set_presets(hass, matter_client, matter_node, [])
+        matter_client.read.side_effect = read_with_empty_report
+        return [{"Status": 0}]
+
+    matter_client.write_atomic_attribute.side_effect = write_with_empty_report
+
+    await hass.services.async_call(
+        DOMAIN,
+        MatterService.SET_THERMOSTAT_PRESET,
+        {
+            TargetKey.ENTITY_ID: EVE_THERMO_ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: "sleep",
+            MatterServiceArgument.HEATING_SETPOINT: 20.0,
+        },
+        blocking=True,
+    )
+    follow_up_read.assert_awaited_once()
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == [PRESET_NONE]
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize(
     ("service_name", "service_data", "reported_handles", "expected_modes"),
     [
         pytest.param(
