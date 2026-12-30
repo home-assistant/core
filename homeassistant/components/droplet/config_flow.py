@@ -136,9 +136,7 @@ class DropletConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_CODE: code,
                 }
                 await self.async_set_unique_id(device_id, raise_on_progress=False)
-                self._abort_if_unique_id_configured(
-                    description_placeholders={"device_id": device_id},
-                )
+                self._abort_if_unique_id_configured()
 
                 return self.async_create_entry(
                     title=device_id,

@@ -175,11 +175,11 @@
       "now_playing": {
         "name": "Now playing",
         "state_attributes": {
-          "achievements": { "name": "Achievements" },
+          "achievements_total": { "name": "Total achievements" },
+          "achievements_unlocked": { "name": "Achievements unlocked" },
           "developer": { "name": "Developer" },
-          "gamerscore": {
-            "name": "[%key:component::xbox::entity::sensor::gamer_score::name%]"
-          },
+          "gamerscore_current": { "name": "Current Gamerscore" },
+          "gamerscore_total": { "name": "Total Gamerscore" },
           "genres": { "name": "Genres" },
           "min_age": { "name": "Minimum age" },
           "platform": { "name": "Platform" },

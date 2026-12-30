@@ -71,7 +71,8 @@ EVENT_PROG_DELAYED_START = {
     },
     EventType.EVENT: {
         EventKey.BSH_COMMON_OPTION_REMAINING_PROGRAM_TIME: 30,
-        EventKey.BSH_COMMON_OPTION_PROGRAM_PROGRESS: 0,
+        # The appliance counts the wait in the program progress
+        EventKey.BSH_COMMON_OPTION_PROGRAM_PROGRESS: 12,
     },
 }
 
@@ -138,6 +139,63 @@ EVENT_PROG_END = {
 def platforms() -> list[Platform]:
     """Fixture to specify platforms to test."""
     return [Platform.SENSOR]
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+@pytest.mark.parametrize(
+    ("entity_key", "event_key", "updates"),
+    [
+        pytest.param(
+            EventKey.BSH_COMMON_STATUS_DOOR_STATE,
+            EventKey.BSH_COMMON_STATUS_DOOR_STATE,
+            ((BSH_DOOR_STATE_CLOSED, "closed"), (BSH_DOOR_STATE_OPEN, "open")),
+            id="status",
+        )
+    ],
+)
+async def test_entity_is_created_when_data_first_arrives(
+    hass: HomeAssistant,
+    client: MagicMock,
+    appliance: HomeAppliance,
+    entity_registry: er.EntityRegistry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    entity_key: EventKey,
+    event_key: EventKey,
+    updates: tuple[tuple[str, str], ...],
+) -> None:
+    """Test entity creation when its status is missing during setup."""
+    status_response: ArrayOfStatus = client.get_status.return_value
+    client.get_status.return_value = ArrayOfStatus(
+        [
+            status
+            for status in status_response.status
+            if status.key.value != entity_key.value
+        ]
+    )
+    assert await integration_setup(client)
+
+    unique_id = f"{appliance.ha_id}-{entity_key.value}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id) is None
+    )
+
+    for event_value, expected_state in updates:
+        await client.add_events(
+            [
+                create_event_message(
+                    appliance.ha_id,
+                    EventType.STATUS,
+                    {event_key: event_value},
+                )
+            ]
+        )
+        await hass.async_block_till_done()
+
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.is_state(entity_id, expected_state)
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
@@ -341,7 +399,7 @@ ENTITY_ID_STATES = {
         "ready",
     ),
     "sensor.dishwasher_program_finish_time": (
-        "2021-01-09T12:00:30+00:00",
+        STATE_UNAVAILABLE,
         "2021-01-09T12:00:00+00:00",
         "2021-01-09T12:00:00+00:00",
         "2021-01-09T12:00:20+00:00",
@@ -349,7 +407,7 @@ ENTITY_ID_STATES = {
         STATE_UNAVAILABLE,
     ),
     "sensor.dishwasher_program_progress": (
-        "0",
+        STATE_UNAVAILABLE,
         "60",
         "80",
         "99",
@@ -509,7 +567,7 @@ PROGRAM_SEQUENCE_EDGE_CASE = [
 
 # Expected state at each sequence.
 ENTITY_ID_EDGE_CASE_STATES = [
-    "2021-01-09T12:00:30+00:00",
+    STATE_UNAVAILABLE,
     "2021-01-09T12:00:01+00:00",
     STATE_UNAVAILABLE,
     STATE_UNAVAILABLE,

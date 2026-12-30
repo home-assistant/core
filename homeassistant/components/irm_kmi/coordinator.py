@@ -22,6 +22,8 @@ from homeassistant.const import (
     UnitOfVolumetricFlux,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     TimestampDataUpdateCoordinator,
@@ -29,7 +31,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, TIMEZONE
+from .const import DOMAIN, OUT_OF_BE_LUX, TIMEZONE
 from .data import ProcessedCoordinatorData
 from .utils import preferred_language, radar_options
 
@@ -38,10 +40,9 @@ _LOGGER = logging.getLogger(__name__)
 UPDATE_INTERVAL: Final = timedelta(minutes=7)
 GRACE_PERIOD: Final = 2.5 * UPDATE_INTERVAL
 
-# Belgian and Luxembourgish radar rates are per 10 minutes, Dutch ones per hour
+# Belgian and Luxembourgish radar rates are per 10 minutes
 MM_PER_HOUR_FACTOR: Final[dict[str | None, float]] = {
     "mm/10min": 6,
-    UnitOfVolumetricFlux.MILLIMETERS_PER_HOUR: 1,
 }
 
 type IrmKmiConfigEntry = ConfigEntry[IrmKmiRuntimeData]
@@ -131,6 +132,28 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
                 translation_key="api_error",
                 translation_placeholders={"error": str(err)},
             ) from err
+
+        if self.api.get_city() in OUT_OF_BE_LUX:
+            async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"out_of_be_lux_{self.config_entry.unique_id}",
+                config_entry_id=self.config_entry.entry_id,
+                is_fixable=True,
+                issue_domain=DOMAIN,
+                severity=IssueSeverity.ERROR,
+                translation_key="out_of_be_lux",
+                translation_placeholders={"location": self.config_entry.title},
+                data={
+                    "config_entry_id": self.config_entry.entry_id,
+                    "location": self.config_entry.title,
+                },
+            )
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="out_of_be_lux",
+                translation_placeholders={"location": self.config_entry.title},
+            )
 
         data = await self.process_api_data()
         # Only once processed, so the grace period never serves missing data

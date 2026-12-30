@@ -11,6 +11,7 @@ This module generates and stores them in a HA storage.
 
 from collections.abc import Generator
 import random
+from typing import TYPE_CHECKING
 
 from fnv_hash_fast import fnv1a_32
 
@@ -19,6 +20,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .util import get_aid_storage_filename_for_entry_id
+
+if TYPE_CHECKING:
+    from .models import HomeKitConfigEntry
 
 AID_MANAGER_STORAGE_VERSION = 1
 AID_MANAGER_SAVE_DELAY = 2
@@ -65,20 +69,22 @@ class AccessoryAidStorage:
     persist over reboots.
     """
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
         """Create a new entity map store."""
         self.hass = hass
         self.allocations: dict[str, int] = {}
         self.allocated_aids: set[int] = set()
         self.accessory_types: dict[str, str] = {}
-        self._entry_id = entry_id
+        self._entry = entry
         self.store: Store | None = None
         self._entity_registry = er.async_get(hass)
 
     async def async_initialize(self) -> None:
         """Load the latest AID data."""
-        aidstore = get_aid_storage_filename_for_entry_id(self._entry_id)
-        self.store = Store(self.hass, AID_MANAGER_STORAGE_VERSION, aidstore)
+        aidstore = get_aid_storage_filename_for_entry_id(self._entry.entry_id)
+        self.store = Store(
+            self.hass, AID_MANAGER_STORAGE_VERSION, aidstore, owner=self._entry
+        )
 
         if not (raw_storage := await self.store.async_load()):
             # There is no data about aid allocations yet

@@ -1,7 +1,5 @@
 """KNX Telegrams Tests."""
 
-from __future__ import annotations
-
 import asyncio
 from contextlib import AbstractContextManager
 from copy import copy
@@ -302,13 +300,21 @@ async def test_failed_setup_stops_the_store_initialization(
         handlers.append(self)
         original_async_start(self)
 
+    initialize_started = asyncio.Event()
+
     async def hanging_initialize(self: BufferedSqliteStore) -> None:
+        initialize_started.set()
         await asyncio.Event().wait()
+
+    async def failing_start() -> None:
+        # Cancelling the store while aiosqlite connects leaves its thread running.
+        await initialize_started.wait()
+        raise XKNXException("no gateway")
 
     with (
         patch.object(Telegrams, "async_start", recording_async_start),
         patch.object(BufferedSqliteStore, "initialize", hanging_initialize),
-        patch("xknx.xknx.XKNX.start", side_effect=XKNXException("no gateway")),
+        patch("xknx.xknx.XKNX.start", side_effect=failing_start),
     ):
         await knx.setup_integration(
             real_telegram_store=True, wait_for_telegram_store=False

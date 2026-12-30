@@ -1,7 +1,8 @@
 """The tests for the climate component."""
 
 from collections.abc import Callable
-from enum import Enum
+from enum import Enum, StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, call
 
@@ -13,10 +14,13 @@ from pytest_homeassistant.common import (
     MockEntity,
     async_mock_restore_state_shutdown_restart,
     async_mock_service,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     mock_restore_cache_with_extra_data,
     setup_test_component_platform,
 )
 
+from homeassistant.components import climate
 from homeassistant.components.climate import (
     DOMAIN,
     ClimateEntity,
@@ -2538,4 +2542,244 @@ async def test_temperature_unit_when_unavailable(
     assert (
         entry.capabilities[ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT]
         == UnitOfTemperature.CELSIUS
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            ClimateEntityStateAttribute.CURRENT_HUMIDITY,
+            "ATTR_",
+            id="ATTR_CURRENT_HUMIDITY",
+        ),
+        pytest.param(
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+            "ATTR_",
+            id="ATTR_CURRENT_TEMPERATURE",
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.FAN_MODES, "ATTR_", id="ATTR_FAN_MODES"
+        ),
+        pytest.param(
+            ClimateEntityStateAttribute.HVAC_ACTION, "ATTR_", id="ATTR_HVAC_ACTION"
+        ),
+        pytest.param(ClimateServiceArgument.HVAC_MODE, "ATTR_", id="ATTR_HVAC_MODE"),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.HVAC_MODES, "ATTR_", id="ATTR_HVAC_MODES"
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.MAX_HUMIDITY,
+            "ATTR_",
+            id="ATTR_MAX_HUMIDITY",
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.MAX_TEMP, "ATTR_", id="ATTR_MAX_TEMP"
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.MIN_HUMIDITY,
+            "ATTR_",
+            id="ATTR_MIN_HUMIDITY",
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.MIN_TEMP, "ATTR_", id="ATTR_MIN_TEMP"
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.PRESET_MODES,
+            "ATTR_",
+            id="ATTR_PRESET_MODES",
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.SWING_HORIZONTAL_MODES,
+            "ATTR_",
+            id="ATTR_SWING_HORIZONTAL_MODES",
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.SWING_MODES, "ATTR_", id="ATTR_SWING_MODES"
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP,
+            "ATTR_",
+            id="ATTR_TARGET_HUMIDITY_STEP",
+        ),
+        pytest.param(
+            ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP,
+            "ATTR_",
+            id="ATTR_TARGET_TEMP_STEP",
+        ),
+        pytest.param(
+            ClimateService.SET_FAN_MODE, "SERVICE_", id="SERVICE_SET_FAN_MODE"
+        ),
+        pytest.param(
+            ClimateService.SET_HUMIDITY, "SERVICE_", id="SERVICE_SET_HUMIDITY"
+        ),
+        pytest.param(
+            ClimateService.SET_HVAC_MODE, "SERVICE_", id="SERVICE_SET_HVAC_MODE"
+        ),
+        pytest.param(
+            ClimateService.SET_PRESET_MODE, "SERVICE_", id="SERVICE_SET_PRESET_MODE"
+        ),
+        pytest.param(
+            ClimateService.SET_SWING_HORIZONTAL_MODE,
+            "SERVICE_",
+            id="SERVICE_SET_SWING_HORIZONTAL_MODE",
+        ),
+        pytest.param(
+            ClimateService.SET_SWING_MODE, "SERVICE_", id="SERVICE_SET_SWING_MODE"
+        ),
+        pytest.param(
+            ClimateService.SET_TEMPERATURE, "SERVICE_", id="SERVICE_SET_TEMPERATURE"
+        ),
+    ],
+)
+@pytest.mark.parametrize("module", [climate, climate.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: Enum,
+    constant_prefix: str,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(ClimateService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(ClimateService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(ClimateService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture, replacement: Enum, constant_prefix: str
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, climate, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            climate,
+            "ATTR_FAN_MODE",
+            "ClimateEntityStateAttribute.FAN_MODE or ClimateServiceArgument.FAN_MODE",
+            ClimateEntityStateAttribute.FAN_MODE,
+            id="climate-ATTR_FAN_MODE",
+        ),
+        pytest.param(
+            climate.const,
+            "ATTR_FAN_MODE",
+            "ClimateEntityStateAttribute.FAN_MODE or ClimateServiceArgument.FAN_MODE",
+            ClimateEntityStateAttribute.FAN_MODE,
+            id="climate.const-ATTR_FAN_MODE",
+        ),
+        pytest.param(
+            climate,
+            "ATTR_HUMIDITY",
+            "ClimateEntityStateAttribute.TARGET_HUMIDITY or ClimateServiceArgument.HUMIDITY",
+            ClimateEntityStateAttribute.TARGET_HUMIDITY,
+            id="climate-ATTR_HUMIDITY",
+        ),
+        pytest.param(
+            climate.const,
+            "ATTR_HUMIDITY",
+            "ClimateEntityStateAttribute.TARGET_HUMIDITY or ClimateServiceArgument.HUMIDITY",
+            ClimateEntityStateAttribute.TARGET_HUMIDITY,
+            id="climate.const-ATTR_HUMIDITY",
+        ),
+        pytest.param(
+            climate,
+            "ATTR_PRESET_MODE",
+            "ClimateServiceArgument.PRESET_MODE or ClimateEntityStateAttribute.PRESET_MODE",
+            ClimateServiceArgument.PRESET_MODE,
+            id="climate-ATTR_PRESET_MODE",
+        ),
+        pytest.param(
+            climate.const,
+            "ATTR_PRESET_MODE",
+            "ClimateServiceArgument.PRESET_MODE or ClimateEntityStateAttribute.PRESET_MODE",
+            ClimateServiceArgument.PRESET_MODE,
+            id="climate.const-ATTR_PRESET_MODE",
+        ),
+        pytest.param(
+            climate,
+            "ATTR_SWING_HORIZONTAL_MODE",
+            "ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE or ClimateServiceArgument.SWING_HORIZONTAL_MODE",
+            ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
+            id="climate-ATTR_SWING_HORIZONTAL_MODE",
+        ),
+        pytest.param(
+            climate.const,
+            "ATTR_SWING_HORIZONTAL_MODE",
+            "ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE or ClimateServiceArgument.SWING_HORIZONTAL_MODE",
+            ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
+            id="climate.const-ATTR_SWING_HORIZONTAL_MODE",
+        ),
+        pytest.param(
+            climate,
+            "ATTR_SWING_MODE",
+            "ClimateEntityStateAttribute.SWING_MODE or ClimateServiceArgument.SWING_MODE",
+            ClimateEntityStateAttribute.SWING_MODE,
+            id="climate-ATTR_SWING_MODE",
+        ),
+        pytest.param(
+            climate.const,
+            "ATTR_SWING_MODE",
+            "ClimateEntityStateAttribute.SWING_MODE or ClimateServiceArgument.SWING_MODE",
+            ClimateEntityStateAttribute.SWING_MODE,
+            id="climate.const-ATTR_SWING_MODE",
+        ),
+        pytest.param(
+            climate,
+            "ATTR_TARGET_TEMP_HIGH",
+            "ClimateServiceArgument.TARGET_TEMP_HIGH or ClimateEntityStateAttribute.TARGET_TEMP_HIGH",
+            ClimateServiceArgument.TARGET_TEMP_HIGH,
+            id="climate-ATTR_TARGET_TEMP_HIGH",
+        ),
+        pytest.param(
+            climate.const,
+            "ATTR_TARGET_TEMP_HIGH",
+            "ClimateServiceArgument.TARGET_TEMP_HIGH or ClimateEntityStateAttribute.TARGET_TEMP_HIGH",
+            ClimateServiceArgument.TARGET_TEMP_HIGH,
+            id="climate.const-ATTR_TARGET_TEMP_HIGH",
+        ),
+        pytest.param(
+            climate,
+            "ATTR_TARGET_TEMP_LOW",
+            "ClimateServiceArgument.TARGET_TEMP_LOW or ClimateEntityStateAttribute.TARGET_TEMP_LOW",
+            ClimateServiceArgument.TARGET_TEMP_LOW,
+            id="climate-ATTR_TARGET_TEMP_LOW",
+        ),
+        pytest.param(
+            climate.const,
+            "ATTR_TARGET_TEMP_LOW",
+            "ClimateServiceArgument.TARGET_TEMP_LOW or ClimateEntityStateAttribute.TARGET_TEMP_LOW",
+            ClimateServiceArgument.TARGET_TEMP_LOW,
+            id="climate.const-ATTR_TARGET_TEMP_LOW",
+        ),
+        pytest.param(
+            climate,
+            "ATTR_TEMPERATURE",
+            "ClimateServiceArgument.TEMPERATURE or ClimateEntityStateAttribute.TARGET_TEMPERATURE",
+            ClimateServiceArgument.TEMPERATURE,
+            id="climate-ATTR_TEMPERATURE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
     )

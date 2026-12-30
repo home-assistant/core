@@ -28,14 +28,17 @@ from homeassistant.components.homeassistant import (
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityFeature,
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
     MediaType,
 )
 from homeassistant.const import (
     STATE_UNAVAILABLE,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -129,15 +132,29 @@ async def test_power_unknown(hass: HomeAssistant, client: Mock, state_1: State) 
     assert data.state == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("source", "expected_state"),
+    [
+        pytest.param(SourceCodes.PVR, MediaPlayerState.ON, id="pvr"),
+        pytest.param(SourceCodes.FM, MediaPlayerState.PLAYING, id="fm"),
+        pytest.param(SourceCodes.DAB, MediaPlayerState.PLAYING, id="dab"),
+    ],
+)
 @pytest.mark.usefixtures("player_setup")
-async def test_powered_on(hass: HomeAssistant, client: Mock, state_1: State) -> None:
+async def test_powered_on(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes,
+    expected_state: MediaPlayerState,
+) -> None:
     """Test properties in powered on state."""
-    state_1.get_source.return_value = SourceCodes.PVR
+    state_1.get_source.return_value = source
     state_1.get_power.return_value = True
 
     data = await update(hass, client, MOCK_ENTITY_ID)
-    assert data.attributes["source"] == "PVR"
-    assert data.state == "on"
+    assert data.attributes["source"] == source.name
+    assert data.state == expected_state
 
 
 @pytest.mark.usefixtures("player_setup")
@@ -363,6 +380,82 @@ async def test_volume_down(hass: HomeAssistant, state_1: State) -> None:
         blocking=True,
     )
     state_1.dec_volume.assert_called_with()
+
+
+@pytest.mark.parametrize(
+    ("source", "supported"),
+    [
+        pytest.param(SourceCodes.FM, True, id="fm"),
+        pytest.param(SourceCodes.DAB, False, id="dab"),
+        pytest.param(None, False, id="unknown"),
+    ],
+)
+@pytest.mark.usefixtures("player_setup")
+async def test_track_features(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes | None,
+    supported: bool,
+) -> None:
+    """Test next/previous track are only supported on FM."""
+    state_1.get_source.return_value = source
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    features = MediaPlayerEntityFeature(
+        data.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
+    assert (MediaPlayerEntityFeature.NEXT_TRACK in features) is supported
+    assert (MediaPlayerEntityFeature.PREVIOUS_TRACK in features) is supported
+
+
+@pytest.mark.parametrize(
+    ("service", "up"),
+    [
+        pytest.param(MediaPlayerService.MEDIA_NEXT_TRACK, True, id="next"),
+        pytest.param(MediaPlayerService.MEDIA_PREVIOUS_TRACK, False, id="previous"),
+    ],
+)
+@pytest.mark.usefixtures("player_setup")
+async def test_fm_scan(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    service: MediaPlayerService,
+    up: bool,
+) -> None:
+    """Test next/previous track seek the FM tuner."""
+    state_1.get_source.return_value = SourceCodes.FM
+    await update(hass, client, MOCK_ENTITY_ID)
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.fm_scan.assert_called_once_with(up=up)
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_fm_scan_rejected(
+    hass: HomeAssistant, client: Mock, state_1: State
+) -> None:
+    """Test a rejected FM scan raises a translated error."""
+    state_1.get_source.return_value = SourceCodes.FM
+    await update(hass, client, MOCK_ENTITY_ID)
+    state_1.fm_scan.side_effect = CommandInvalidAtThisTime
+    with pytest.raises(
+        HomeAssistantError,
+        check=lambda e: (
+            e.translation_domain == "arcam_fmj"
+            and e.translation_key == "command_rejected"
+        ),
+    ):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+            blocking=True,
+        )
 
 
 @pytest.mark.usefixtures("player_setup")
@@ -594,13 +687,15 @@ async def test_media_content_type(
 
 
 @pytest.mark.parametrize(
-    ("source", "dab", "rds", "channel"),
+    ("source", "dab", "rds", "frequency", "channel"),
     [
-        (SourceCodes.DAB, "dab", "rds", "dab"),
-        (SourceCodes.DAB, None, None, None),
-        (SourceCodes.FM, "dab", "rds", "rds"),
-        (SourceCodes.FM, None, None, None),
-        (SourceCodes.PVR, "dab", "rds", None),
+        (SourceCodes.DAB, "dab", "rds", 105500, "dab"),
+        (SourceCodes.DAB, None, None, None, None),
+        (SourceCodes.FM, "dab", "rds", None, "rds"),
+        (SourceCodes.FM, "dab", "rds", 105500, "105.50 MHz - rds"),
+        (SourceCodes.FM, None, None, 87600, "87.60 MHz"),
+        (SourceCodes.FM, None, None, None, None),
+        (SourceCodes.PVR, "dab", "rds", 105500, None),
     ],
 )
 @pytest.mark.usefixtures("player_setup")
@@ -611,11 +706,13 @@ async def test_media_channel(
     source: SourceCodes,
     dab: str | None,
     rds: str | None,
+    frequency: int | None,
     channel: str | None,
 ) -> None:
     """Test media channel."""
     state_1.get_dab_station.return_value = dab
     state_1.get_rds_information.return_value = rds
+    state_1.get_tuner_frequency_khz.return_value = frequency
     state_1.get_source.return_value = source
     data = await update(hass, client, MOCK_ENTITY_ID)
     assert data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CHANNEL) == channel

@@ -89,7 +89,7 @@ class HomeKitLight(HomeKitEntity, LightEntity):
     @override
     def brightness(self) -> int:
         """Return the brightness of this light between 0..255."""
-        return self.service.value(CharacteristicsTypes.BRIGHTNESS) * 255 / 100
+        return round(self.service.value(CharacteristicsTypes.BRIGHTNESS) * 255 / 100)
 
     @property
     @override
