@@ -25,15 +25,19 @@ class GetAdaptersTool(Tool):
     title = "Get network adapters"
     description = (
         "Read the network adapters of the system that Home Assistant runs "
-        "on, with their IP addresses in CIDR notation. Use this when "
-        "devices are not discovered or a protocol that needs the local "
-        "network, such as Matter or HomeKit, does not work. 'enabled' is "
-        "true for the adapters that Home Assistant uses for discovery and "
-        "for its own announcements. 'default' is true for the adapter with "
-        "the default route. 'auto' is true for the adapter that Home "
-        "Assistant enables when the user selected none. "
-        "'configured_adapters' has the names that the user selected, and is "
-        "empty when Home Assistant selects the adapters itself."
+        "on, with their IP addresses in CIDR notation. Home Assistant reads "
+        "the adapters when it starts, so a later change of an adapter or an "
+        "address can be missing. Use this when devices are not discovered "
+        "or a protocol that needs the local network, such as Matter or "
+        "HomeKit, does not work. 'enabled' is true for the adapters that "
+        "Home Assistant uses for discovery and for its own announcements. "
+        "'default' is true for the adapter that the system uses to send "
+        "mDNS, which is not always the adapter with the default route. "
+        "'auto' is true for the adapters that Home Assistant enables when "
+        "it selects them itself. 'configured_adapters' has the names that "
+        "the user selected, and is empty when the user selected none. Home "
+        "Assistant selects the adapters itself when that list is empty or "
+        "when no adapter has one of its names."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
