@@ -3017,7 +3017,7 @@ def adjust_statistics(
     statistic_id: str,
     start_time: datetime,
     sum_adjustment: float,
-    adjustment_unit: str,
+    adjustment_unit: str | None,
 ) -> bool:
     """Process an add_statistics job."""
 

@@ -169,7 +169,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def _async_remove_legacy_almond_user_and_data(hass: HomeAssistant) -> None:
     """Remove the system user left behind by the removed almond integration."""
     store = Store[dict[str, Any]](
-        hass, LEGACY_ALMOND_STORAGE_VERSION, LEGACY_ALMOND_STORAGE_KEY
+        hass, LEGACY_ALMOND_STORAGE_VERSION, LEGACY_ALMOND_STORAGE_KEY, owner=DOMAIN
     )
     if (data := await store.async_load()) is None:
         return

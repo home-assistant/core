@@ -3,6 +3,7 @@
 from datetime import timedelta
 from typing import Any, override
 
+import httpx2
 from lektricowifi import Device, DeviceConnectionError
 
 from homeassistant.config_entries import ConfigEntry
@@ -45,5 +46,5 @@ class LektricoDeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]])
         """Async Update device state."""
         try:
             return await self.device.device_info(self.device_type)
-        except DeviceConnectionError as lek_ex:
+        except (DeviceConnectionError, httpx2.HTTPError) as lek_ex:
             raise UpdateFailed(lek_ex) from lek_ex

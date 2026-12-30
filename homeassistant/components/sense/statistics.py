@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sense_energy import ASyncSenseable, HourlyGridFlow, HourTrend, Scale
 
@@ -42,6 +42,9 @@ from .const import (
     TRENDS_SENSOR_TYPES,
 )
 
+if TYPE_CHECKING:
+    from . import SenseConfigEntry
+
 _LOGGER = logging.getLogger(__name__)
 WINDOW_HOURS = 6
 MAX_CACHED_HOURS = 24
@@ -57,9 +60,13 @@ def _as_utc_hour(value: datetime) -> datetime:
     return dt_util.as_utc(value).replace(minute=0, second=0, microsecond=0)
 
 
-def statistics_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+def statistics_store(
+    hass: HomeAssistant, entry: SenseConfigEntry
+) -> Store[dict[str, Any]]:
     """Return the store remembering the import progress of a config entry."""
-    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.statistics")
+    return Store(
+        hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.statistics", owner=entry
+    )
 
 
 def _hours_between(first: datetime, end: datetime) -> list[datetime]:
@@ -109,12 +116,12 @@ class SenseStatistics:
     """
 
     def __init__(
-        self, hass: HomeAssistant, gateway: ASyncSenseable, entry_id: str
+        self, hass: HomeAssistant, gateway: ASyncSenseable, entry: SenseConfigEntry
     ) -> None:
         """Initialize."""
         self._hass = hass
         self._gateway = gateway
-        self._store = statistics_store(hass, entry_id)
+        self._store = statistics_store(hass, entry)
         self._time_zone = (
             dt_util.get_time_zone(name) if (name := gateway.time_zone) else None
         ) or dt_util.get_default_time_zone()
