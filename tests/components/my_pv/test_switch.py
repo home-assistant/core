@@ -12,14 +12,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -94,6 +88,28 @@ async def test_water_heater_switch_temp_sensor(
     assert state is None
 
 
+async def test_water_heater_switch_no_target_temperature_setting(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_my_pv_client: AsyncMock,
+    setup_configuration: dict[str, Any],
+) -> None:
+    """Test if a switch for the water heater is created when the target temperature can't be set."""
+    mock_my_pv_client.current_temperature = 30
+    mock_my_pv_client.get_setup_configuration = Mock(
+        side_effect={
+            key: config
+            for key, config in setup_configuration.items()
+            if key != "ww1target"
+        }.get
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("switch.my_pv_ac_elwa_2")
+    assert state.state == STATE_ON
+
+
 @pytest.mark.parametrize(
     "entity",
     ["switch.my_pv_ac_elwa_2", "switch.my_pv_ac_elwa_2_boost_mode"],
@@ -130,20 +146,20 @@ async def test_switch_unavailable_setup_value_none(
 @pytest.mark.parametrize(
     ("entity", "initial_state", "method", "service", "expected_args"),
     [
-        ("switch.my_pv_ac_elwa_2", False, "turn_on", SERVICE_TURN_ON, ()),
+        ("switch.my_pv_ac_elwa_2", False, "turn_on", SwitchService.TURN_ON, ()),
         (
             "switch.my_pv_ac_elwa_2_boost_mode",
             False,
             "set_setup_value",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             ("bstmode", True),
         ),
-        ("switch.my_pv_ac_elwa_2", True, "turn_off", SERVICE_TURN_OFF, ()),
+        ("switch.my_pv_ac_elwa_2", True, "turn_off", SwitchService.TURN_OFF, ()),
         (
             "switch.my_pv_ac_elwa_2_boost_mode",
             True,
             "set_setup_value",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             ("bstmode", False),
         ),
     ],
@@ -171,7 +187,7 @@ async def test_switch_turn_on_off(
         SWITCH_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity,
+            TargetKey.ENTITY_ID: entity,
         },
         blocking=True,
     )

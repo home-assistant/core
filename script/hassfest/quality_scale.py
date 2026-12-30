@@ -13,8 +13,12 @@ from homeassistant.util.yaml import load_yaml_dict
 
 from .quality_scale_validation import (
     RuleValidationProtocol,
+    config_entry_unloading,
     config_flow,
+    devices,
+    diagnostics,
     discovery,
+    reauthentication_flow,
     reconfiguration_flow,
     runtime_data,
     strict_typing,
@@ -58,18 +62,34 @@ ALL_RULES = [
     Rule("unique-config-entry", ScaledQualityScaleTiers.BRONZE, unique_config_entry),
     # SILVER
     Rule("action-exceptions", ScaledQualityScaleTiers.SILVER),
-    Rule("config-entry-unloading", ScaledQualityScaleTiers.SILVER),
+    Rule(
+        "config-entry-unloading",
+        ScaledQualityScaleTiers.SILVER,
+        config_entry_unloading,
+    ),
     Rule("docs-configuration-parameters", ScaledQualityScaleTiers.SILVER),
     Rule("docs-installation-parameters", ScaledQualityScaleTiers.SILVER),
     Rule("entity-unavailable", ScaledQualityScaleTiers.SILVER),
     Rule("integration-owner", ScaledQualityScaleTiers.SILVER),
     Rule("log-when-unavailable", ScaledQualityScaleTiers.SILVER),
     Rule("parallel-updates", ScaledQualityScaleTiers.SILVER),
-    Rule("reauthentication-flow", ScaledQualityScaleTiers.SILVER),
+    Rule(
+        "reauthentication-flow",
+        ScaledQualityScaleTiers.SILVER,
+        reauthentication_flow,
+    ),
     Rule("test-coverage", ScaledQualityScaleTiers.SILVER),
     # GOLD: [
-    Rule("devices", ScaledQualityScaleTiers.GOLD),
-    Rule("diagnostics", ScaledQualityScaleTiers.GOLD),
+    Rule(
+        "devices",
+        ScaledQualityScaleTiers.GOLD,
+        devices,
+    ),
+    Rule(
+        "diagnostics",
+        ScaledQualityScaleTiers.GOLD,
+        diagnostics,
+    ),
     Rule("discovery", ScaledQualityScaleTiers.GOLD, discovery),
     Rule("discovery-update-info", ScaledQualityScaleTiers.GOLD),
     Rule("docs-data-update", ScaledQualityScaleTiers.GOLD),
@@ -114,13 +134,11 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "actiontec",
     "adax",
     "adguard",
-    "ads",
     "aemet",
     "aftership",
     "agent_dvr",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -162,7 +180,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "aseko_pool_live",
     "assist_pipeline",
     "asterisk_mbox",
-    "asuswrt",
     "atag",
     "atome",
     "august",
@@ -271,7 +288,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "dsmr_reader",
     "dunehd",
     "duotecno",
-    "dwd_weather_warnings",
     "dweet",
     "dynalite",
     "eafm",
@@ -294,7 +310,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "elmax",
     "elv",
     "elvia",
-    "emby",
     "emoncms_history",
     "emonitor",
     "emulated_hue",
@@ -318,7 +333,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "eufylife_ble",
     "everlights",
     "evil_genius_labs",
-    "evohome",
     "ezviz",
     "faa_delays",
     "facebook",
@@ -526,7 +540,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "location",
     "locative",
     "logi_circle",
-    "london_air",
     "london_underground",
     "lookin",
     "luftdaten",
@@ -534,7 +547,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "lutron",
     "lutron_caseta",
     "lw12wifi",
-    "lyric",
     "madvr",
     "mailbox",
     "mailgun",
@@ -675,10 +687,8 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "pilight",
     "ping",
     "pioneer",
-    "pjlink",
     "plaato",
     "plant",
-    "plex",
     "plum_lightpad",
     "pocketcasts",
     "point",
@@ -799,7 +809,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "smarty",
     "sms",
     "snapcast",
-    "snmp",
     "snooz",
     "solaredge",
     "solax",
@@ -817,7 +826,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "ssdp",
     "starline",
     "starlingbank",
-    "starlink",
     "startca",
     "statistics",
     "statsd",
@@ -840,7 +848,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "synology_chat",
     "synology_srm",
     "syslog",
-    "systemmonitor",
     "tado",
     "tailscale",
     "tami4",
@@ -882,8 +889,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "traccar",
     "traccar_server",
     "tradfri",
-    "trafikverket_ferry",
-    "trafikverket_train",
     "transport_nsw",
     "trend",
     "triggercmd",
@@ -925,7 +930,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "volumio",
     "volvooncall",
     "w800rf32",
-    "wake_on_lan",
     "wallbox",
     "waqi",
     "watttime",
@@ -998,7 +1002,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "airnow",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -1155,7 +1158,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "dsmr_reader",
     "dunehd",
     "duotecno",
-    "dwd_weather_warnings",
     "dweet",
     "dynalite",
     "eafm",
@@ -1179,7 +1181,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "elmax",
     "elv",
     "elvia",
-    "emby",
     "emoncms",
     "emoncms_history",
     "emonitor",
@@ -1204,7 +1205,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "eufylife_ble",
     "everlights",
     "evil_genius_labs",
-    "evohome",
     "ezviz",
     "faa_delays",
     "facebook",
@@ -1426,7 +1426,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "location",
     "locative",
     "logi_circle",
-    "london_air",
     "london_underground",
     "lookin",
     "luftdaten",
@@ -1434,7 +1433,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "lutron",
     "lutron_caseta",
     "lw12wifi",
-    "lyric",
     "madvr",
     "mailbox",
     "mailgun",
@@ -1729,7 +1727,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "ssdp",
     "starline",
     "starlingbank",
-    "starlink",
     "startca",
     "statistics",
     "statsd",
@@ -1756,7 +1753,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "synology_dsm",
     "synology_srm",
     "syslog",
-    "systemmonitor",
     "tado",
     "tailscale",
     "tami4",
@@ -1800,8 +1796,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "traccar",
     "traccar_server",
     "tradfri",
-    "trafikverket_ferry",
-    "trafikverket_train",
     "transport_nsw",
     "trend",
     "triggercmd",
@@ -1850,7 +1844,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "waqi",
     "watttime",
     "waze_travel_time",
-    "weatherflow",
     "weatherflow_cloud",
     "weatherkit",
     "webmin",
@@ -2028,10 +2021,39 @@ SCHEMA = probatio.Schema(
 )
 
 
+def _warn_implemented_todo_rules(
+    config: Config,
+    integration: Integration,
+    rules_todo_without_comment: set[str],
+    rules_done: set[str],
+) -> None:
+    """Warn about rules marked as todo that the integration already implements.
+
+    Rules that are only partially done should explain what is missing in a
+    comment, so only a todo without a comment is checked.
+    """
+    for rule_name in sorted(rules_todo_without_comment):
+        if (validator := VALIDATORS.get(rule_name)) and not validator.validate(
+            config, integration, rules_done=rules_done
+        ):
+            integration.add_warning(
+                "quality_scale",
+                f"[{rule_name}] Rule is marked as todo, but the integration"
+                " appears to implement it. Mark it as done, or add a comment"
+                " explaining what is still missing",
+            )
+
+
 def validate_iqs_file(config: Config, integration: Integration) -> None:
     """Validate quality scale file for integration."""
     if not integration.core:
         return
+
+    if integration.config_flow and integration.quality_scale == "legacy":
+        integration.add_error(
+            "quality_scale",
+            "Integrations with a config flow cannot have a legacy quality scale.",
+        )
 
     declared_quality_scale = QUALITY_SCALE_TIERS.get(integration.quality_scale)
 
@@ -2131,6 +2153,7 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
 
     rules_done = set[str]()
     rules_met = set[str]()
+    rules_todo_without_comment = set[str]()
     for rule_name, rule_value in data.get("rules", {}).items():
         if (
             isinstance(rule_value, dict)
@@ -2146,6 +2169,8 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
             )
         status = rule_value["status"] if isinstance(rule_value, dict) else rule_value
         if status not in {"done", "exempt"}:
+            if status == "todo" and not isinstance(rule_value, dict):
+                rules_todo_without_comment.add(rule_name)
             continue
         rules_met.add(rule_name)
         if status == "done":
@@ -2158,6 +2183,10 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
             for error in errors:
                 integration.add_error("quality_scale", f"[{rule_name}] {error}")
             integration.add_error("quality_scale", RULE_URL.format(rule_name=rule_name))
+
+    _warn_implemented_todo_rules(
+        config, integration, rules_todo_without_comment, rules_done
+    )
 
     # An integration must have all the necessary rules for the declared
     # quality scale, and all the rules below.

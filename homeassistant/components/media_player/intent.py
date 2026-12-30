@@ -83,6 +83,7 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
             description="Skips a media player to the next item",
             platforms={DOMAIN},
             device_classes={MediaPlayerDeviceClass},
+            require_target=True,
         ),
     )
     intent.async_register(
@@ -97,6 +98,7 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
             description="Replays the previous item for a media player",
             platforms={DOMAIN},
             device_classes={MediaPlayerDeviceClass},
+            require_target=True,
         ),
     )
     intent.async_register(
@@ -120,6 +122,7 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
             description="Sets the volume percentage of a media player",
             platforms={DOMAIN},
             device_classes={MediaPlayerDeviceClass},
+            require_target=True,
         ),
     )
     intent.async_register(hass, MediaSetVolumeRelativeHandler())
@@ -143,6 +146,7 @@ class MediaPauseHandler(intent.ServiceIntentHandler):
             description="Pauses a media player",
             platforms={DOMAIN},
             device_classes={MediaPlayerDeviceClass},
+            require_target=True,
         )
         self.last_paused = last_paused
 
@@ -179,6 +183,7 @@ class MediaUnpauseHandler(intent.ServiceIntentHandler):
             description="Resumes a media player",
             platforms={DOMAIN},
             device_classes={MediaPlayerDeviceClass},
+            require_target=True,
         )
         self.last_paused = last_paused
 
@@ -251,6 +256,7 @@ class MediaPlayerMuteUnmuteHandler(intent.ServiceIntentHandler):
             ),
             platforms={DOMAIN},
             device_classes={MediaPlayerDeviceClass},
+            require_target=True,
         )
         self.is_volume_muted = is_volume_muted
 
@@ -441,6 +447,11 @@ class MediaSetVolumeRelativeHandler(intent.IntentHandler):
         floor_slot = slots.get("floor", {})
         floor_id = floor_slot.get("value")
 
+        if not (entity_name or area_id or floor_id):
+            raise intent.IntentHandleError(
+                "Cannot target all devices: give a name, area or floor"
+            )
+
         # Find matching entities
         match_constraints = intent.MatchTargetsConstraints(
             name=entity_name,
@@ -448,7 +459,14 @@ class MediaSetVolumeRelativeHandler(intent.IntentHandler):
             floor_name=floor_id,
             domains={DOMAIN},
             assistant=intent_obj.assistant,
-            features=MediaPlayerEntityFeature.VOLUME_SET,
+            features=(
+                (
+                    MediaPlayerEntityFeature.VOLUME_STEP,
+                    MediaPlayerEntityFeature.VOLUME_SET,
+                )
+                if volume_step in ("up", "down")
+                else MediaPlayerEntityFeature.VOLUME_SET
+            ),
         )
         match_preferences = intent.MatchTargetsPreferences(
             area_id=slots.get("preferred_area_id", {}).get("value"),

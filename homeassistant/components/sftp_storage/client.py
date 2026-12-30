@@ -57,12 +57,14 @@ class RemoteFileReader:
         self,
         cfg: SFTPConfigEntry,
         hass: HomeAssistant,
+        backup_id: str,
         file_path: str,
         buffer_size: int = BUF_SIZE,
     ) -> None:
         """Initialize `RemoteFileReader`."""
         self.cfg: SFTPConfigEntry = cfg
         self.hass: HomeAssistant = hass
+        self.backup_id: str = backup_id
         self.file_path: str = file_path
         self.buffer_size = buffer_size
         self._client: BackupAgentClient | None = None
@@ -86,11 +88,18 @@ class RemoteFileReader:
 
     async def read(self) -> bytes:
         """Read the next chunk, empty bytes at the end of the file."""
-        if (fileobj := self._fileobj) is None and (
-            fileobj := await self._open()
-        ) is None:
-            return b""
-        return await fileobj.read(self.buffer_size)
+        try:
+            if (fileobj := self._fileobj) is None and (
+                fileobj := await self._open()
+            ) is None:
+                return b""
+            return await fileobj.read(self.buffer_size)
+        except (OSError, SSHError) as e:
+            raise BackupAgentError(
+                translation_domain=DOMAIN,
+                translation_key="download_failed",
+                translation_placeholders={"backup_id": self.backup_id},
+            ) from e
 
     def abort(self) -> None:
         """Close the SSH connection without waiting."""
@@ -285,7 +294,9 @@ class BackupAgentClient:
         metadata: BackupMetadata = await self._load_metadata(backup_id)
         if not await self.sftp.exists(metadata.file_path):
             raise FileNotFoundError("Backup archive not found on remote location.")
-        reader = RemoteFileReader(self.cfg, self.hass, metadata.file_path, BUF_SIZE)
+        reader = RemoteFileReader(
+            self.cfg, self.hass, backup_id, metadata.file_path, BUF_SIZE
+        )
         return ResourceChunkIterator(
             reader.read, close=reader.abort, aclose=reader.aclose
         )

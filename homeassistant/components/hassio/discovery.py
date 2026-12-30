@@ -12,13 +12,13 @@ from aiohttp.web_exceptions import HTTPServiceUnavailable
 
 from homeassistant import config_entries
 from homeassistant.components.http import HomeAssistantView, require_admin
-from homeassistant.const import ATTR_SERVICE, EVENT_HOMEASSISTANT_START
+from homeassistant.const import EVENT_HOMEASSISTANT_START
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import discovery_flow
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
-from .const import ATTR_ADDON, ATTR_UUID, DOMAIN
+from .const import ATTR_ADDON, ATTR_SERVICE, ATTR_UUID, DOMAIN
 from .handler import get_supervisor_client
 
 _LOGGER = logging.getLogger(__name__)

@@ -8,15 +8,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    HVACAction,
-)
+from homeassistant.components.climate import ClimateEntityStateAttribute, HVACAction
 from homeassistant.components.flexit.climate import async_setup_platform
 from homeassistant.components.flexit.const import DOMAIN
-from homeassistant.const import ATTR_TEMPERATURE, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -117,9 +112,9 @@ async def test_climate_entity_state(
 
     state = hass.states.get(CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 21.5
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.0
-    assert state.attributes[ATTR_FAN_MODE] == "Medium"
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.5
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "Medium"
 
 
 @pytest.mark.parametrize(
@@ -150,9 +145,9 @@ async def test_climate_entity_hvac_action(
 
     await _setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get(CLIMATE_ENTITY_ID).attributes[ATTR_HVAC_ACTION] is (
-        expected_action
-    )
+    assert hass.states.get(CLIMATE_ENTITY_ID).attributes[
+        ClimateEntityStateAttribute.HVAC_ACTION
+    ] is (expected_action)
 
 
 async def test_climate_entity_set_temperature(
@@ -163,7 +158,12 @@ async def test_climate_entity_set_temperature(
 
     await async_set_temperature(hass, temperature=22.5, entity_id=CLIMATE_ENTITY_ID)
 
-    assert hass.states.get(CLIMATE_ENTITY_ID).attributes[ATTR_TEMPERATURE] == 22.5
+    assert (
+        hass.states.get(CLIMATE_ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 22.5
+    )
 
 
 async def test_climate_entity_set_temperature_handles_modbus_error(
@@ -187,7 +187,12 @@ async def test_climate_entity_set_fan_mode(
 
     await async_set_fan_mode(hass, "High", entity_id=CLIMATE_ENTITY_ID)
 
-    assert hass.states.get(CLIMATE_ENTITY_ID).attributes[ATTR_FAN_MODE] == "High"
+    assert (
+        hass.states.get(CLIMATE_ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == "High"
+    )
 
 
 async def test_climate_entity_set_fan_mode_handles_modbus_error(

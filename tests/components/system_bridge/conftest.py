@@ -19,6 +19,7 @@ from systembridgeconnector.models.fixtures.modules.memory import FIXTURE_MEMORY
 from systembridgeconnector.models.fixtures.modules.networks import FIXTURE_NETWORKS
 from systembridgeconnector.models.fixtures.modules.processes import FIXTURE_PROCESSES
 from systembridgeconnector.models.fixtures.modules.sensors import FIXTURE_SENSORS
+from systembridgeconnector.models.fixtures.modules.services import FIXTURE_SERVICES
 from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.media_directories import MediaDirectory
 from systembridgeconnector.models.media_files import MediaFile, MediaFiles
@@ -122,6 +123,7 @@ def mock_websocket_client(
             networks=FIXTURE_NETWORKS,
             processes=FIXTURE_PROCESSES,
             sensors=FIXTURE_SENSORS,
+            services=FIXTURE_SERVICES,
             system=FIXTURE_SYSTEM,
         )
         websocket_client.register_data_listener.return_value = Response(

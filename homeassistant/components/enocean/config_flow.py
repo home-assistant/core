@@ -5,6 +5,7 @@ import glob
 from typing import Any, override
 
 from enocean_async import SerialProtocol, detect_serial_protocol
+from enocean_async.address import Address
 import probatio
 
 from homeassistant.components import usb
@@ -12,27 +13,49 @@ from homeassistant.components.usb import (
     human_readable_device_name,
     usb_unique_id_from_service_info,
 )
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_DEVICE
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+    SubentryFlowResult,
+)
+from homeassistant.const import CONF_DEVICE, CONF_DEVICE_CLASS, CONF_ID, Platform
+from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
+    DeviceClassSelector,
+    DeviceClassSelectorConfig,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
 from homeassistant.helpers.service_info.usb import UsbServiceInfo
 
+from . import EnOceanConfigEntry
 from .const import (
+    CONF_DEVICE_TYPE_ID,
     CONF_PROTOCOL,
+    DEVICE_TYPE_ROCKER_SWITCH,
     DOMAIN,
+    ERROR_INVALID_DEVICE_ID,
     ERROR_INVALID_DONGLE_PATH,
     LOGGER,
     MANUFACTURER,
+    SUBENTRY_TYPE_DEVICE,
 )
 
 MANUAL_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_DEVICE): cv.string,
+    }
+)
+
+DEVICE_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_ID): cv.string,
+        probatio.Optional(CONF_DEVICE_CLASS): DeviceClassSelector(
+            DeviceClassSelectorConfig(domain=Platform.BINARY_SENSOR)
+        ),
     }
 )
 
@@ -65,18 +88,33 @@ class EnOceanFlowHandler(ConfigFlow, domain=DOMAIN):
         """Initialize the EnOcean config flow."""
         self.data: dict[str, Any] = {}
 
+    @classmethod
+    @callback
+    @override
+    def async_get_supported_subentry_types(
+        cls, config_entry: EnOceanConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return the subentries a gateway can have."""
+        return {SUBENTRY_TYPE_DEVICE: EnOceanDeviceSubentryFlowHandler}
+
     @override
     async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
         """Handle usb discovery."""
+        discovery_info.device = await self.hass.async_add_executor_job(
+            usb.get_serial_by_id, discovery_info.device
+        )
+
+        # A dongle can show up as several serial ports with the same USB identity: a
+        # FAM-USB has two, of which one is connected to the radio module. Only the
+        # port on which a dongle answers may claim that identity.
+        if await detect_serial_protocol(discovery_info.device) is None:
+            return self.async_abort(reason="invalid_dongle_path")
+
         unique_id = usb_unique_id_from_service_info(discovery_info)
 
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured(
             updates={CONF_DEVICE: discovery_info.device}
-        )
-
-        discovery_info.device = await self.hass.async_add_executor_job(
-            usb.get_serial_by_id, discovery_info.device
         )
 
         self.data[CONF_DEVICE] = discovery_info.device
@@ -195,4 +233,41 @@ class EnOceanFlowHandler(ConfigFlow, domain=DOMAIN):
         """Create an entry for the provided configuration."""
         return self.async_create_entry(
             title=MANUFACTURER, data={**user_input, CONF_PROTOCOL: protocol.value}
+        )
+
+
+class EnOceanDeviceSubentryFlowHandler(ConfigSubentryFlow):
+    """Handle adding an EnOcean device to a gateway."""
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a rocker switch."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                address = str(Address(user_input[CONF_ID]))
+            except ValueError:
+                errors[CONF_ID] = ERROR_INVALID_DEVICE_ID
+            else:
+                if any(
+                    subentry.unique_id == address
+                    for subentry in self._get_entry().subentries.values()
+                ):
+                    errors[CONF_ID] = "already_configured_device"
+                else:
+                    data = {
+                        CONF_ID: address,
+                        CONF_DEVICE_TYPE_ID: DEVICE_TYPE_ROCKER_SWITCH,
+                    }
+                    if CONF_DEVICE_CLASS in user_input:
+                        data[CONF_DEVICE_CLASS] = user_input[CONF_DEVICE_CLASS]
+                    return self.async_create_entry(
+                        title=f"Rocker switch {address}", data=data, unique_id=address
+                    )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(DEVICE_SCHEMA, user_input),
+            errors=errors,
         )

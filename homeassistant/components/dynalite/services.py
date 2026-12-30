@@ -5,6 +5,7 @@ from enum import StrEnum
 import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .bridge import DynaliteBridge
@@ -28,12 +29,23 @@ class DynaliteServiceArgument(StrEnum):
 
 @callback
 def _get_bridges(service_call: ServiceCall) -> list[DynaliteBridge]:
+    """Return the bridges to send to: that of the host, or all of them."""
     host = service_call.data.get(DynaliteServiceArgument.HOST, "")
     bridges = [
         entry.runtime_data
         for entry in service_call.hass.config_entries.async_loaded_entries(DOMAIN)
         if not host or entry.runtime_data.host == host
     ]
+    if not bridges:
+        if host:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="gateway_not_found",
+                translation_placeholders={"host": host},
+            )
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="no_gateway_loaded"
+        )
     LOGGER.debug("Selected bridges for service call: %s", bridges)
     return bridges
 

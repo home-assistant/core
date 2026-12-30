@@ -29,7 +29,7 @@ pytestmark = pytest.mark.usefixtures("mock_setup_entry")
     ],
 )
 async def test_create_entry(
-    hass: HomeAssistant, config, connect_errors, connect_mock, pro, setup_airvisual_pro
+    hass: HomeAssistant, config, connect_errors, connect_mock, pro, patch_airvisual_pro
 ) -> None:
     """Test creating an entry."""
     result = await hass.config_entries.flow.async_init(
@@ -74,7 +74,7 @@ async def test_duplicate_error(
     assert result["reason"] == "already_configured"
 
 
-async def test_step_import(hass: HomeAssistant, config, setup_airvisual_pro) -> None:
+async def test_step_import(hass: HomeAssistant, config, patch_airvisual_pro) -> None:
     """Test that the user step works."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=config

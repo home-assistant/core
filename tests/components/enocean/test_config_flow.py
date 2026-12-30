@@ -1,20 +1,36 @@
 """Tests for EnOcean config flow."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from enocean_async import SerialProtocol
+from enocean_async import EURID, SerialProtocol
+from enocean_async.protocol.erp1.rorg import RORG
+from enocean_async.protocol.erp1.telegram import ERP1Telegram
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.enocean.config_flow import EnOceanFlowHandler
-from homeassistant.components.enocean.const import CONF_PROTOCOL, DOMAIN, MANUFACTURER
+from homeassistant.components.enocean.const import (
+    CONF_DEVICE_TYPE_ID,
+    CONF_PROTOCOL,
+    DEVICE_TYPE_ROCKER_SWITCH,
+    DOMAIN,
+    MANUFACTURER,
+    SUBENTRY_TYPE_DEVICE,
+)
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
     SOURCE_USB,
     SOURCE_USER,
     ConfigEntryState,
+    ConfigSubentryData,
 )
-from homeassistant.const import CONF_DEVICE
+from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
+    CONF_DEVICE,
+    CONF_DEVICE_CLASS,
+    CONF_ID,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.usb import UsbServiceInfo
@@ -296,11 +312,12 @@ async def test_usb_discovery(
     )
     device = "/dev/enocean0"
     # test discovery step
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_USB},
-        data=usb_discovery_info,
-    )
+    with patch(DETECT_METHOD, return_value=SerialProtocol.ESP3):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_USB},
+            data=usb_discovery_info,
+        )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "usb_confirm"
@@ -357,3 +374,246 @@ async def test_usb_discovery_already_configured_updates_path(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "single_instance_allowed"
+
+
+FAM_USB_RADIO_PORT = "/dev/serial/by-id/usb-EnOcean_GmbH_EnOcean_Programmer-if01-port0"
+FAM_USB_OTHER_PORT = "/dev/serial/by-id/usb-EnOcean_GmbH_EnOcean_Programmer-if00-port0"
+
+
+def _fam_usb_discovery_info(device: str) -> UsbServiceInfo:
+    """Return what the USB discovery reports for a port of an Eltako FAM-USB."""
+    return UsbServiceInfo(
+        device=device,
+        pid="6010",
+        vid="0403",
+        serial_number="1234",
+        description="EnOcean Programmer V3.2 - EnOcean Programmer V3.2",
+        manufacturer="EnOcean GmbH",
+    )
+
+
+async def _detect_fam_usb(path: str) -> SerialProtocol | None:
+    """Answer as a FAM-USB does: its dongle speaks ESP2 on one of its two ports."""
+    return SerialProtocol.ESP2 if path == FAM_USB_RADIO_PORT else None
+
+
+async def test_usb_discovery_of_a_dongle_with_two_ports(hass: HomeAssistant) -> None:
+    """Test that the port on which the dongle answers is the one that is set up."""
+    with (
+        patch(DETECT_METHOD, side_effect=_detect_fam_usb),
+        patch(SETUP_ENTRY_METHOD, AsyncMock(return_value=True)),
+    ):
+        other_port = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_USB},
+            data=_fam_usb_discovery_info(FAM_USB_OTHER_PORT),
+        )
+        radio_port = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_USB},
+            data=_fam_usb_discovery_info(FAM_USB_RADIO_PORT),
+        )
+
+        assert other_port["type"] is FlowResultType.ABORT
+        assert other_port["reason"] == "invalid_dongle_path"
+        assert radio_port["type"] is FlowResultType.FORM
+        assert radio_port["step_id"] == "usb_confirm"
+
+        result = await hass.config_entries.flow.async_configure(
+            radio_port["flow_id"], {}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {"device": FAM_USB_RADIO_PORT, "protocol": "esp2"}
+    assert (
+        result["context"]["unique_id"]
+        == "0403:6010_1234_EnOcean GmbH_EnOcean Programmer V3.2 - EnOcean Programmer V3.2"
+    )
+
+
+async def test_usb_discovery_without_an_answering_dongle(hass: HomeAssistant) -> None:
+    """Test that a port on which no dongle answers is not offered."""
+    with patch(DETECT_METHOD, return_value=None):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_USB},
+            data=_fam_usb_discovery_info(FAM_USB_OTHER_PORT),
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "invalid_dongle_path"
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def _start_add_device_flow(hass: HomeAssistant, config_entry: MockConfigEntry):
+    """Set up the entry and start the flow that adds a device."""
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.subentries.async_init(
+        (config_entry.entry_id, SUBENTRY_TYPE_DEVICE), context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert not result["errors"]
+    return result
+
+
+@pytest.mark.parametrize(
+    ("options", "device_class"),
+    [
+        pytest.param({}, None, id="without_device_class"),
+        pytest.param({CONF_DEVICE_CLASS: "door"}, "door", id="with_device_class"),
+    ],
+)
+async def test_add_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_gateway: Mock,
+    options: dict[str, str],
+    device_class: str | None,
+) -> None:
+    """Test that a rocker switch added in the UI gets its binary sensor."""
+    result = await _start_add_device_flow(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={CONF_ID: "de:ad:be:ef", **options},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    (subentry,) = mock_config_entry.subentries.values()
+    assert subentry.subentry_type == SUBENTRY_TYPE_DEVICE
+    assert subentry.title == "Rocker switch DE:AD:BE:EF"
+    assert subentry.unique_id == "DE:AD:BE:EF"
+    assert subentry.data == {
+        CONF_ID: "DE:AD:BE:EF",
+        CONF_DEVICE_TYPE_ID: DEVICE_TYPE_ROCKER_SWITCH,
+        **options,
+    }
+
+    state = hass.states.get("binary_sensor.rocker_switch_de_ad_be_ef")
+    assert state is not None
+    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+
+    events = async_capture_events(hass, "button_pressed")
+    mock_gateway.add_erp1_received_callback.call_args.args[0](
+        ERP1Telegram(RORG.RORG_RPS, b"\x70", EURID("DE:AD:BE:EF"), 0x30)
+    )
+    await hass.async_block_till_done()
+    assert len(events) == 1
+
+    # the gateway keeps running: the serial port is not closed and opened again
+    assert mock_gateway.start.call_count == 1
+    mock_gateway.stop.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_gateway")
+async def test_add_several_devices(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that every added device gets one binary sensor."""
+    result = await _start_add_device_flow(hass, mock_config_entry)
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_ID: "DE:AD:BE:01"}
+    )
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, SUBENTRY_TYPE_DEVICE),
+        context={"source": SOURCE_USER},
+    )
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_ID: "DE:AD:BE:02"}
+    )
+    await hass.async_block_till_done()
+
+    assert sorted(hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)) == [
+        "binary_sensor.rocker_switch_de_ad_be_01",
+        "binary_sensor.rocker_switch_de_ad_be_02",
+    ]
+
+
+@pytest.mark.parametrize(
+    "device_id",
+    [
+        pytest.param("nonsense", id="no_address"),
+        pytest.param("DE:AD:BE", id="three_bytes"),
+        pytest.param("DE:AD:BE:EF:00", id="five_bytes"),
+        pytest.param("GG:AD:BE:EF", id="no_hex"),
+        pytest.param("DEADBEEF", id="no_colons"),
+    ],
+)
+@pytest.mark.usefixtures("mock_gateway")
+async def test_add_device_with_invalid_id(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, device_id: str
+) -> None:
+    """Test that an ID no EnOcean device can have is refused and can be corrected."""
+    result = await _start_add_device_flow(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_ID: device_id}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_ID: "invalid_device_id"}
+    assert not mock_config_entry.subentries
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_ID: "DE:AD:BE:EF"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert hass.states.get("binary_sensor.rocker_switch_de_ad_be_ef") is not None
+
+
+@pytest.mark.parametrize(
+    "device_id",
+    [
+        pytest.param("DE:AD:BE:EF", id="same_spelling"),
+        pytest.param("de:ad:be:ef", id="lower_case"),
+    ],
+)
+@pytest.mark.usefixtures("mock_gateway")
+async def test_add_device_that_is_already_configured(
+    hass: HomeAssistant, device_id: str
+) -> None:
+    """Test that a device cannot be added twice."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_DEVICE: "/dev/ttyUSB0"},
+        subentries_data=[
+            ConfigSubentryData(
+                data={
+                    CONF_ID: "DE:AD:BE:EF",
+                    CONF_DEVICE_TYPE_ID: DEVICE_TYPE_ROCKER_SWITCH,
+                },
+                subentry_type=SUBENTRY_TYPE_DEVICE,
+                title="Existing",
+                unique_id="DE:AD:BE:EF",
+            )
+        ],
+    )
+    result = await _start_add_device_flow(hass, config_entry)
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_ID: device_id}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_ID: "already_configured_device"}
+    assert len(config_entry.subentries) == 1
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_ID: "DE:AD:BE:01"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert sorted(hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)) == [
+        "binary_sensor.existing",
+        "binary_sensor.rocker_switch_de_ad_be_01",
+    ]

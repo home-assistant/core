@@ -85,13 +85,14 @@ class DemoInfraredEvent(InfraredReceiverConsumerEntity, EventEntity):
 
     @callback
     @override
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Handle a received IR signal."""
         command = NECCommand.from_raw_timings(signal.timings)
         if command is None or command.address != INFRARED_FAN_ADDRESS:
-            return
+            return False
         event_type = COMMAND_EVENTS.get(command.command)
         if event_type is None:
-            return
+            return True
         self._trigger_event(event_type, {"raw_code": signal.timings})
         self.async_write_ha_state()
+        return True

@@ -15,7 +15,6 @@ from pywizlight.discovery import DiscoveredBulb
 from homeassistant.components.wiz.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 FAKE_STATE = PilotParser(
     {
@@ -40,6 +39,7 @@ FAKE_STATE = PilotParser(
 )
 FAKE_IP = "1.1.1.1"
 FAKE_MAC = "abcabcabcabc"
+FAKE_SIGNING_KEY = "00112233445566778899aabbccddeeff"
 FAKE_BULB_CONFIG = {
     "method": "getSystemConfig",
     "env": "pro",
@@ -315,17 +315,18 @@ async def async_setup_integration(
     device: dict[str, Any] | None = None,
     extended_white_range: list[int] | None = None,
     bulb_type: BulbType | None = None,
+    entry_data: dict[str, str] | None = None,
 ) -> tuple[wizlight, MockConfigEntry]:
     """Set up the integration with a mock device."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=FAKE_MAC,
-        data={CONF_HOST: FAKE_IP},
+        data=entry_data or {CONF_HOST: FAKE_IP},
     )
     entry.add_to_hass(hass)
     bulb = wizlight or _mocked_wizlight(device, extended_white_range, bulb_type)
     with _patch_discovery(), _patch_wizlight(device=bulb):
-        await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.config_entries.async_setup(entry.entry_id)
         # Let the discovery started by async_setup finish while it is patched.
         await hass.async_block_till_done(wait_background_tasks=True)
     return bulb, entry

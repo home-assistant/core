@@ -447,14 +447,14 @@ class RestUpdateEntity(ShellyRestAttributeEntity, UpdateEntity):
     @override
     def installed_version(self) -> str | None:
         """Version currently in use."""
-        return cast(str, self.block_coordinator.device.status["update"]["old_version"])
+        return cast(str, self.coordinator.device.status["update"]["old_version"])
 
     @property
     @override
     def latest_version(self) -> str | None:
         """Latest version available for install."""
         new_version = self.entity_description.latest_version(
-            self.block_coordinator.device.status,
+            self.coordinator.device.status,
         )
         if new_version:
             return cast(str, new_version)

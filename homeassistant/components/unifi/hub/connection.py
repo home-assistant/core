@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 CONNECTION_STABLE_PERIOD = 60
 REQUEST_TIMEOUT = 15
+SESSION_CHECK_RETRY_DELAY = 5
 # A safety net, every refetch of the recovery has its own shorter timeout
 RECOVERY_TIMEOUT = 60
 # Retry delays grow per attempt, spread out so several entries don't retry in step
@@ -163,7 +164,7 @@ class UnifiConnectionManager:
     async def _async_check_session(self) -> None:
         """Report a lost session unless the Network application answers it."""
         try:
-            await self._async_probe()
+            await self._async_probe_with_retry()
         except LOGIN_ERRORS as probe_err:
             self._handle_login_error(probe_err)
             self.report_failure(probe_err)
@@ -171,6 +172,14 @@ class UnifiConnectionManager:
             self.report_failure(probe_err)
         except aiounifi.AiounifiException as probe_err:
             LOGGER.debug("UniFi Network answered the session check: %r", probe_err)
+
+    async def _async_probe_with_retry(self) -> None:
+        """Retry a session probe once after a temporary service-busy response."""
+        try:
+            await self._async_probe()
+        except aiounifi.ServiceUnavailable:
+            await asyncio.sleep(SESSION_CHECK_RETRY_DELAY)
+            await self._async_probe()
 
     async def _async_probe(self) -> None:
         """Request system information, which every account can read."""

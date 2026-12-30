@@ -11,15 +11,13 @@ import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -104,50 +102,58 @@ async def test_switch_entities_snapshot(
 @pytest.mark.parametrize(
     ("device", "service", "expected_command", "expected_parameters"),
     [
-        pytest.param(ON_OFF, SERVICE_TURN_ON, "on", None, id="on_off_turn_on"),
-        pytest.param(ON_OFF, SERVICE_TURN_OFF, "off", None, id="on_off_turn_off"),
+        pytest.param(ON_OFF, SwitchService.TURN_ON, "on", None, id="on_off_turn_on"),
+        pytest.param(ON_OFF, SwitchService.TURN_OFF, "off", None, id="on_off_turn_off"),
         pytest.param(
-            SWIMMING_POOL, SERVICE_TURN_ON, "on", None, id="swimming_pool_turn_on"
+            SWIMMING_POOL, SwitchService.TURN_ON, "on", None, id="swimming_pool_turn_on"
         ),
         pytest.param(
-            SWIMMING_POOL, SERVICE_TURN_OFF, "off", None, id="swimming_pool_turn_off"
+            SWIMMING_POOL,
+            SwitchService.TURN_OFF,
+            "off",
+            None,
+            id="swimming_pool_turn_off",
         ),
         pytest.param(
             RTD_OUTDOOR_SIREN,
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "on",
             None,
             id="rtd_outdoor_siren_turn_on",
         ),
         pytest.param(
             RTD_OUTDOOR_SIREN,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "off",
             None,
             id="rtd_outdoor_siren_turn_off",
         ),
         pytest.param(
-            MYFOX_CAMERA, SERVICE_TURN_ON, "open", None, id="myfox_camera_turn_on"
+            MYFOX_CAMERA, SwitchService.TURN_ON, "open", None, id="myfox_camera_turn_on"
         ),
         pytest.param(
-            MYFOX_CAMERA, SERVICE_TURN_OFF, "close", None, id="myfox_camera_turn_off"
+            MYFOX_CAMERA,
+            SwitchService.TURN_OFF,
+            "close",
+            None,
+            id="myfox_camera_turn_off",
         ),
         pytest.param(
             DOMESTIC_HOT_WATER_TANK,
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "setForceHeating",
             ["on"],
             id="domestic_hot_water_tank_turn_on",
         ),
         pytest.param(
             DOMESTIC_HOT_WATER_TANK,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "setForceHeating",
             ["off"],
             id="domestic_hot_water_tank_turn_off",
         ),
-        pytest.param(OVEN, SERVICE_TURN_ON, "start", None, id="oven_turn_on"),
-        pytest.param(OVEN, SERVICE_TURN_OFF, "stop", None, id="oven_turn_off"),
+        pytest.param(OVEN, SwitchService.TURN_ON, "start", None, id="oven_turn_on"),
+        pytest.param(OVEN, SwitchService.TURN_OFF, "stop", None, id="oven_turn_off"),
     ],
 )
 async def test_switch_service_call(
@@ -165,7 +171,7 @@ async def test_switch_service_call(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: device.entity_id},
+        {TargetKey.ENTITY_ID: device.entity_id},
         blocking=True,
     )
 

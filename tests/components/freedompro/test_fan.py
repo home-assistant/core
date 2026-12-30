@@ -1,17 +1,24 @@
 """Tests for the Freedompro fan."""
 
+from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import ANY, patch
 
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -25,10 +32,18 @@ uid = (
 )
 
 
+@pytest.fixture(autouse=True)
+def platforms_only_fan() -> Generator[None]:
+    """Only set up the fan platform."""
+    with patch("homeassistant.components.freedompro.PLATFORMS", [Platform.FAN]):
+        yield
+
+
 async def test_fan_get_state(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
     init_integration: MockConfigEntry,
 ) -> None:
     """Test states of the fan."""
@@ -42,17 +57,9 @@ async def test_fan_get_state(
     assert device.name == "bedroom"
     assert device.model == "fan"
 
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
+
     entity_id = "fan.bedroom"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
-    assert state.attributes.get("friendly_name") == "bedroom"
-
-    entry = entity_registry.async_get(entity_id)
-    assert entry
-    assert entry.unique_id == uid
-
     states_response = get_states_response_for_uid(uid)
     states_response[0]["state"]["on"] = True
     states_response[0]["state"]["rotationSpeed"] = 50
@@ -72,7 +79,7 @@ async def test_fan_get_state(
         assert entry.unique_id == uid
 
         assert state.state == STATE_ON
-        assert state.attributes[ATTR_PERCENTAGE] == 50
+        assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_fan_set_off(
@@ -98,7 +105,7 @@ async def test_fan_set_off(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert state.attributes.get("friendly_name") == "bedroom"
 
     entry = entity_registry.async_get(entity_id)
@@ -126,7 +133,7 @@ async def test_fan_set_off(
 
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.state == STATE_OFF
 
 
@@ -141,7 +148,7 @@ async def test_fan_set_on(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.attributes.get("friendly_name") == "bedroom"
 
     entry = entity_registry.async_get(entity_id)
@@ -168,7 +175,7 @@ async def test_fan_set_on(
         await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert state.state == STATE_ON
 
 
@@ -183,7 +190,7 @@ async def test_fan_set_percent(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.attributes.get("friendly_name") == "bedroom"
 
     entry = entity_registry.async_get(entity_id)
@@ -211,5 +218,5 @@ async def test_fan_set_percent(
 
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 40
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 40
     assert state.state == STATE_ON

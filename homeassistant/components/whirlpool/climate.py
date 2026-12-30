@@ -14,9 +14,10 @@ from homeassistant.components.climate import (
     SWING_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -94,9 +95,11 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set new target temperature."""
-        AirConEntity._check_service_request(
-            await self._appliance.set_temp(kwargs[ATTR_TEMPERATURE])
+        """Set the target temperature and optional HVAC mode."""
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
+        await self._async_set_mode_and_temperature(
+            hvac_mode, kwargs[ClimateServiceArgument.TEMPERATURE]
         )
 
     @property
@@ -119,18 +122,25 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set HVAC mode."""
-        if hvac_mode == HVACMode.OFF:
-            AirConEntity._check_service_request(
-                await self._appliance.set_power_on(False)
-            )
-            return
+        await self._async_set_mode_and_temperature(hvac_mode, None)
 
-        mode = HVAC_MODE_TO_AIRCON_MODE[hvac_mode]
-        AirConEntity._check_service_request(await self._appliance.set_mode(mode))
-        if not self._appliance.get_power_on():
+    async def _async_set_mode_and_temperature(
+        self, hvac_mode: HVACMode | None, temperature: float | None
+    ) -> None:
+        """Apply the requested settings before turning on the air conditioner."""
+        if hvac_mode == HVACMode.OFF:
+            await self.async_turn_off()
+        elif hvac_mode is not None:
+            mode = HVAC_MODE_TO_AIRCON_MODE[hvac_mode]
+            AirConEntity._check_service_request(await self._appliance.set_mode(mode))
+
+        if temperature is not None:
             AirConEntity._check_service_request(
-                await self._appliance.set_power_on(True)
+                await self._appliance.set_temp(temperature)
             )
+
+        if hvac_mode not in (None, HVACMode.OFF) and not self._appliance.get_power_on():
+            await self.async_turn_on()
 
     @property
     @override

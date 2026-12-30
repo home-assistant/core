@@ -26,7 +26,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    entity_registry as er,
+    issue_registry as ir,
+    system_state,
+)
 from homeassistant.loader import IntegrationNotLoaded
 from homeassistant.util import dt as dt_util
 
@@ -118,6 +122,24 @@ async def test_pending_restart_survives_a_reload(
 
     repository = get_marketplace(hass).repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     assert repository.pending_restart
+
+
+async def test_dashboard_resource_pending_restart_survives_a_reload(
+    hass: HomeAssistant, marketplace: MarketplaceManager
+) -> None:
+    """Test a card in a www directory not served yet waits until it is removed."""
+    marketplace.status.created_www_directory = True
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    await plugin.async_install_repository()
+    assert plugin.display_status == "pending-restart"
+
+    await _async_reload(hass, marketplace)
+
+    plugin = get_marketplace(hass).repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    assert plugin.display_status == "pending-restart"
+
+    await plugin.uninstall()
+    assert not plugin.pending_restart
 
 
 async def test_new_install_gets_its_pre_release_switch(
@@ -355,24 +377,18 @@ async def test_startup_tasks_wait_until_home_assistant_started(
     startup_tasks.assert_called_once()
 
 
-async def test_restart_repair_follows_a_new_repository_id(
-    hass: HomeAssistant,
+async def test_pending_restart_follows_a_new_repository_id(
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test the repair a reload reads the pending restart from moves along."""
+    """Test a repository that gets a new ID still waits for the restart."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     with patch(KNOWN_TO_THE_LOADER):
         await repository.async_install_repository()
-    old_issue = f"restart_required_{REPOSITORY_INTEGRATION_ID}_{repository.ref}"
-    assert issue_registry.async_get_issue(DOMAIN, old_issue)
 
     marketplace.async_set_repository_id(repository, "999999")
 
-    assert issue_registry.async_get_issue(DOMAIN, old_issue) is None
-    assert issue_registry.async_get_issue(
-        DOMAIN, f"restart_required_999999_{repository.ref}"
-    )
+    assert repository.data.id == "999999"
+    assert repository.pending_restart
 
 
 @pytest.mark.parametrize(
@@ -432,28 +448,28 @@ async def test_unload_stops_a_recurring_run(
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "repair"),
+    ("side_effect", "restart"),
     [
         pytest.param(None, True, id="loaded_in_this_run"),
         pytest.param(IntegrationNotLoaded("example"), False, id="never_loaded"),
     ],
 )
 async def test_uninstall_of_loaded_code_asks_for_a_restart(
+    hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     side_effect: Exception | None,
-    repair: bool,
+    restart: bool,
 ) -> None:
     """Test code this run loaded keeps running, the user is told to restart."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
-    await repository.async_install_repository()
+    # The install itself must not be what asks for the restart
+    with patch.object(repository, "reload_custom_components", return_value={"example"}):
+        await repository.async_install_repository()
     assert repository.data.config_flow
+    assert not system_state.async_get(hass).home_assistant_restart_required
 
     with patch(KNOWN_TO_THE_LOADER, side_effect=side_effect):
         await repository.uninstall()
 
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"restart_required_{REPOSITORY_INTEGRATION_ID}_uninstall"
-    )
-    assert (issue is not None) is repair
-    assert repository.pending_restart is repair
+    assert repository.pending_restart is restart
+    assert system_state.async_get(hass).home_assistant_restart_required is restart

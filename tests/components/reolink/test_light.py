@@ -8,8 +8,8 @@ from reolink_aio.exceptions import InvalidParameterError, ReolinkError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -56,7 +56,7 @@ async def test_light_state(
 ) -> None:
     """Test light entity state with floodlight."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "color_temp":
             return color_temp is not None
         return True
@@ -96,7 +96,7 @@ async def test_light_turn_off(
 
     entity_id = f"{Platform.LIGHT}.{TEST_CAM_NAME}_floodlight"
     state = hass.states.get(entity_id)
-    assert state and state.attributes.get(ATTR_BRIGHTNESS) == 191
+    assert state and state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 191
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -150,8 +150,8 @@ async def test_light_turn_on(
     ("exception", "service_data"),
     [
         (ReolinkError("Test error"), {}),
-        (ReolinkError("Test error"), {ATTR_BRIGHTNESS: 51}),
-        (InvalidParameterError("Test error"), {ATTR_BRIGHTNESS: 51}),
+        (ReolinkError("Test error"), {LightServiceArgument.BRIGHTNESS: 51}),
+        (InvalidParameterError("Test error"), {LightServiceArgument.BRIGHTNESS: 51}),
     ],
 )
 async def test_light_turn_on_errors(
@@ -205,7 +205,7 @@ async def test_host_light_turn_off(
 ) -> None:
     """Test host light turn off service."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "power_led":
             return False
         return True
@@ -244,7 +244,7 @@ async def test_host_light_turn_on(
 ) -> None:
     """Test host light turn on service."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "power_led":
             return False
         return True

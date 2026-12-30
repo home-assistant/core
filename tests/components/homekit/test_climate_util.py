@@ -2,12 +2,7 @@
 
 import pytest
 
-from homeassistant.components.climate import (
-    ATTR_FAN_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_SWING_MODES,
-)
+from homeassistant.components.climate import ClimateEntityCapabilityAttribute
 from homeassistant.components.homekit.climate_util import (
     HEAT_COOL_DEADBAND,
     get_fan_modes_and_speeds,
@@ -57,11 +52,17 @@ def test_resolve_target_temp_range(
     ("attrs", "expected"),
     [
         # A reported bound of exactly 0 is honored, not treated as missing.
-        ({ATTR_MIN_TEMP: 0, ATTR_MAX_TEMP: 25}, (0.0, 25.0)),
+        (
+            {
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 0,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 25,
+            },
+            (0.0, 25.0),
+        ),
         # A missing minimum falls back to the default.
-        ({ATTR_MAX_TEMP: 25}, (7.0, 25.0)),
+        ({ClimateEntityCapabilityAttribute.MAX_TEMP: 25}, (7.0, 25.0)),
         # A missing maximum falls back to the default.
-        ({ATTR_MIN_TEMP: 10}, (10.0, 35.0)),
+        ({ClimateEntityCapabilityAttribute.MIN_TEMP: 10}, (10.0, 35.0)),
         # Both missing use both defaults.
         ({}, (7.0, 35.0)),
     ],
@@ -80,7 +81,7 @@ def test_get_temperature_range_from_state(
 def test_get_fan_modes_and_speeds_ignores_non_string() -> None:
     """Test non-string fan modes are ignored rather than raising."""
     fan_modes, speeds = get_fan_modes_and_speeds(
-        {ATTR_FAN_MODES: ["low", None, "high", 3]}
+        {ClimateEntityCapabilityAttribute.FAN_MODES: ["low", None, "high", 3]}
     )
     assert fan_modes == {"low": "low", "high": "high"}
     assert speeds == ["low", "high"]
@@ -89,6 +90,45 @@ def test_get_fan_modes_and_speeds_ignores_non_string() -> None:
 def test_get_swing_on_mode_none_when_no_swing_modes() -> None:
     """Test the swing helper returns None when the entity has no swing modes."""
     assert get_swing_on_mode({}) is None
-    assert get_swing_on_mode({ATTR_SWING_MODES: []}) is None
-    assert get_swing_on_mode({ATTR_SWING_MODES: ["custom"]}) is None
-    assert get_swing_on_mode({ATTR_SWING_MODES: ["off", "vertical"]}) == "vertical"
+    assert get_swing_on_mode({ClimateEntityCapabilityAttribute.SWING_MODES: []}) is None
+    assert (
+        get_swing_on_mode({ClimateEntityCapabilityAttribute.SWING_MODES: ["custom"]})
+        is None
+    )
+    assert (
+        get_swing_on_mode(
+            {ClimateEntityCapabilityAttribute.SWING_MODES: ["off", "vertical"]}
+        )
+        == "vertical"
+    )
+
+
+@pytest.mark.parametrize(
+    ("min_temp", "max_temp", "expected"),
+    [
+        # 78F is 25.56C, which the Home app sends as 25.6
+        (66, 78, (18.9, 25.6)),
+        # 65F is 18.33C, which the Home app sends as 18.3
+        (65, 80, (18.3, 26.7)),
+        # 79F is 26.11C, which the Home app sends as 26.1
+        (66, 79, (18.9, 26.1)),
+        # Limits that are exact in Celsius are kept
+        (50, 86, (10.0, 30.0)),
+    ],
+)
+def test_get_temperature_range_from_state_fahrenheit(
+    min_temp: float, max_temp: float, expected: tuple[float, float]
+) -> None:
+    """Test Fahrenheit limits match the values the Home app uses for them."""
+    state = State(
+        "climate.test",
+        "cool",
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: min_temp,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: max_temp,
+        },
+    )
+    assert (
+        get_temperature_range_from_state(state, UnitOfTemperature.FAHRENHEIT, 7.0, 35.0)
+        == expected
+    )

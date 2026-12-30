@@ -6,9 +6,8 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -94,7 +93,7 @@ async def test_climate(
         mock_set.assert_called_once()
         mock_set2.assert_called_once()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
     # Test setting climate preset
     with patch(
@@ -112,7 +111,10 @@ async def test_climate(
         )
         mock_set.assert_called_once()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == TessieClimateKeeper.ON
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == TessieClimateKeeper.ON
+    )
 
     # Test setting climate off
     with patch(

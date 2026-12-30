@@ -1,11 +1,17 @@
 """MediaPlayer platform for Music Assistant integration."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import suppress
+from datetime import timedelta
+import hashlib
+from ipaddress import ip_address
 import os
 from typing import TYPE_CHECKING, Any, override
 
+from aiohttp.hdrs import X_FORWARDED_FOR, X_FORWARDED_PROTO
+from lru import LRU
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
 from music_assistant_models.enums import (
@@ -17,15 +23,16 @@ from music_assistant_models.enums import (
     PlayerType,
     QueueOption,
     RepeatMode as MassRepeatMode,
+    SleepTimerMode,
 )
 from music_assistant_models.errors import MediaNotFoundError, MusicAssistantError
 from music_assistant_models.event import MassEvent
 from music_assistant_models.media_items import ItemMapping, MediaItemType
 from music_assistant_models.player_queue import PlayerQueue
+from yarl import URL
 
 from homeassistant.components import media_source, tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     BrowseError,
     BrowseMedia,
     MediaClass,
@@ -33,19 +40,22 @@ from homeassistant.components.media_player import (
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType as HAMediaType,
     RepeatMode,
     SearchMedia,
     SearchMediaQuery,
+    async_fetch_image,
     async_process_play_media_url,
 )
 from homeassistant.const import ATTR_NAME, STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, http, network
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp
+from homeassistant.util.network import is_ip_address, is_local, is_loopback
 
 from . import MusicAssistantConfigEntry, PlatformHandlers
 from .const import (
@@ -67,6 +77,7 @@ from .const import (
 )
 from .entity import MusicAssistantDashboardEntity, MusicAssistantEntity
 from .helpers import (
+    async_get_mass_session,
     catch_musicassistant_error,
     catch_user_not_found,
     dashboard_identifier,
@@ -101,6 +112,9 @@ SUPPORTED_FEATURES_BASE = (
     # background info: https://github.com/home-assistant/core/issues/140118
     | MediaPlayerEntityFeature.PAUSE
 )
+
+# Schema version where play_media takes the picked player and routes it to the right queue
+PLAY_MEDIA_ROUTING_SCHEMA_VERSION = 107
 
 QUEUE_OPTION_MAP = {
     # map from HA enqueue options to MA enqueue options
@@ -245,6 +259,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         self._attr_device_class = MediaPlayerDeviceClass.SPEAKER
         self._source_list_mapping: dict[str, str] = {}
         self._sound_mode_list_mapping: dict[str, str] = {}
+        self._browse_images: LRU[str, str] = LRU(5000)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -297,14 +312,20 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         # active source and source list (translate to HA source names)
         source_mappings: dict[str, str] = {}
         active_source_name: str | None = None
+        name_counts = Counter(x.name for x in player.source_list if not x.passive)
         for source in player.source_list:
+            name = source.name
+            if name_counts[name] > 1 and (owner_id := source.owner_player_id):
+                # another speaker's source can share its name with one of this player's
+                owner = self.mass.players.get(owner_id)
+                name = f"{name} ({owner.name if owner else owner_id})"
             if source.id == player.active_source:
-                active_source_name = source.name
+                active_source_name = name
             if source.passive:
                 # ignore passive sources because HA does not differentiate between
                 # active and passive sources
                 continue
-            source_mappings[source.name] = source.id
+            source_mappings[name] = source.id
         self._attr_source_list = list(source_mappings.keys())
         self._source_list_mapping = source_mappings
         self._attr_source = active_source_name
@@ -401,7 +422,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
     @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Send new volume_level to device."""
-        volume = int(volume * 100)
+        volume = round(volume * 100)
         await self.mass.players.player_command_volume_set(self.player_id, volume)
 
     @catch_musicassistant_error
@@ -479,9 +500,15 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         if announce:
             await self._async_handle_play_announcement(
                 media_id,
-                use_pre_announce=kwargs[ATTR_MEDIA_EXTRA].get("use_pre_announce"),
-                pre_announce_url=kwargs[ATTR_MEDIA_EXTRA].get("pre_announce_url"),
-                announce_volume=kwargs[ATTR_MEDIA_EXTRA].get("announce_volume"),
+                use_pre_announce=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "use_pre_announce"
+                ),
+                pre_announce_url=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "pre_announce_url"
+                ),
+                announce_volume=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "announce_volume"
+                ),
             )
             return
 
@@ -490,7 +517,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             media_id=[media_id],
             enqueue=enqueue,
             media_type=media_type,
-            radio_mode=kwargs[ATTR_MEDIA_EXTRA].get(ATTR_RADIO_MODE),
+            radio_mode=kwargs[MediaPlayerServiceArgument.EXTRA].get(ATTR_RADIO_MODE),
         )
 
     @catch_musicassistant_error
@@ -617,10 +644,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                     f"Could not resolve {media_id} to playable media item"
                 )
 
-            # determine active queue to send the play request to
+            # only newer servers route the picked player's request to the right queue
             if TYPE_CHECKING:
-                assert self.player.active_source is not None
-            if queue := self.mass.player_queues.get(self.player.active_source):
+                assert self.mass.server_info is not None
+            if (
+                self.mass.server_info.schema_version < PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+                and (queue := self.active_queue)
+            ):
                 queue_id = queue.queue_id
             else:
                 queue_id = self.player_id
@@ -641,6 +671,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         url: str | None = None,
         message: str | None = None,
         tts_entity_id: str | None = None,
+        language: str | None = None,
+        options: dict[str, Any] | None = None,
         use_pre_announce: bool | None = None,
         pre_announce_url: str | None = None,
         announce_volume: int | None = None,
@@ -660,7 +692,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 )
             sourced_media = await media_source.async_resolve_media(
                 self.hass,
-                tts.generate_media_source_id(self.hass, message, engine=tts_entity_id),
+                tts.generate_media_source_id(
+                    self.hass,
+                    message,
+                    engine=tts_entity_id,
+                    language=language,
+                    options=options,
+                ),
                 self.entity_id,
             )
             url = async_process_play_media_url(self.hass, sourced_media.url)
@@ -770,6 +808,99 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 ),
             )
 
+    @catch_musicassistant_error
+    async def _async_handle_set_sleep_timer(
+        self,
+        mode: SleepTimerMode,
+        duration: timedelta | None = None,
+        username: str | None = None,
+    ) -> None:
+        """Set the sleep timer of the player."""
+        if mode is SleepTimerMode.DURATION and duration is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="sleep_timer_duration_required",
+            )
+        if mode is not SleepTimerMode.DURATION and duration is not None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="sleep_timer_duration_not_allowed",
+            )
+        with catch_user_not_found(username):
+            await self.mass.players.set_sleep_timer(
+                self.player_id,
+                int(duration.total_seconds()) if duration is not None else None,
+                mode,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_clear_sleep_timer(
+        self, username: str | None = None
+    ) -> None:
+        """Clear the sleep timer of the player."""
+        with catch_user_not_found(username):
+            await self.mass.players.clear_sleep_timer(
+                self.player_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_remove_queue_item(
+        self, queue_item_id: str, username: str | None = None
+    ) -> None:
+        """Remove an item from the active queue."""
+        if (queue := self.active_queue) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        with catch_user_not_found(username):
+            await self.mass.player_queues.delete_item(
+                queue.queue_id,
+                queue_item_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_move_queue_item(
+        self,
+        queue_item_id: str,
+        shift: int = 0,
+        play_next: bool = False,
+        username: str | None = None,
+    ) -> None:
+        """Move an item of the active queue."""
+        if (queue := self.active_queue) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        # the server moves an item with a shift of 0 to the front of the upcoming items
+        if not play_next and shift == 0:
+            return
+        with catch_user_not_found(username):
+            await self.mass.player_queues.move_item(
+                queue.queue_id,
+                queue_item_id,
+                0 if play_next else shift,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
     @override
     async def async_browse_media(
         self,
@@ -777,18 +908,125 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         media_content_id: str | None = None,
     ) -> BrowseMedia:
         """Implement the websocket media browsing helper."""
-        return await async_browse_media(
-            self.hass,
-            self.mass,
-            media_content_id,
-            media_content_type,
-        )
+        try:
+            result = await async_browse_media(
+                self.hass,
+                self.mass,
+                media_content_id,
+                media_content_type,
+                self.player_id,
+                user_from_context(self._context),
+            )
+        except MusicAssistantError as err:
+            raise BrowseError(str(err)) from err
+
+        if self._use_direct_artwork():
+            return result
+        self._proxy_thumbnail(result)
+        for child in result.children or ():
+            self._proxy_thumbnail(child)
+        return result
 
     @override
     async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
         """Search media."""
-        return await async_search_media(
+        result = await async_search_media(
             self.mass, query, user_from_context(self._context)
+        )
+        if self._use_direct_artwork():
+            return result
+        for item in result.result:
+            self._proxy_thumbnail(item)
+        return result
+
+    def _use_direct_artwork(self) -> bool:
+        """Only send private URLs to unambiguously internal clients."""
+        if network.is_cloud_connection(self.hass) or not network.is_internal_request(
+            self.hass
+        ):
+            return False
+
+        # A trusted proxy can forward the client address but keep its local Host.
+        request = http.current_request.get()
+        if request is None or request.remote is None:
+            return False
+        if not (server := self.mass.server_info) or not server.base_url:
+            return False
+        try:
+            remote = ip_address(request.remote)
+            current = request.url
+            artwork = URL(server.base_url)
+            host = (artwork.host or "").rstrip(".")
+        except ValueError:
+            return False
+        # A local reverse proxy may hide the browser's address behind loopback.
+        if not is_local(remote) or is_loopback(remote):
+            return False
+
+        # TLS may terminate at a trusted proxy without a forwarded scheme.
+        if artwork.scheme == "http" and (
+            current.scheme == "https"
+            or (
+                X_FORWARDED_FOR in request.headers
+                and X_FORWARDED_PROTO not in request.headers
+            )
+        ):
+            return False
+
+        # Loopback points at the browser, not the Music Assistant server.
+        if (
+            not host
+            or host == "localhost"
+            or host.endswith(".localhost")
+            or (is_ip_address(host) and is_loopback(ip_address(host)))
+        ):
+            return False
+
+        # With split DNS the same host and port can also serve remote clients.
+        if not (external_url := self.hass.config.external_url):
+            return True
+        try:
+            external = URL(external_url)
+            shared = (current.host, current.port) == (external.host, external.port)
+        except ValueError:
+            return False
+        return not shared
+
+    def _proxy_thumbnail(self, item: BrowseMedia) -> None:
+        """Route Music Assistant's local artwork through Home Assistant."""
+        if not (url := item.thumbnail) or not (server := self.mass.server_info):
+            return
+        if not (base_url := server.base_url):
+            return
+        prefix = f"{base_url}/imageproxy"
+        if not url.startswith((f"{prefix}/", f"{prefix}?")):
+            return
+
+        # The advertised host may be unreachable from Home Assistant. Keep the
+        # encoded path and query intact when using the configured endpoint.
+        endpoint = self.mass.server_url.rstrip("/").removesuffix("/ws")
+        image_id = hashlib.sha256(url.encode()).hexdigest()
+        self._browse_images[image_id] = endpoint + url.removeprefix(base_url)
+        item.thumbnail = self.get_browse_image_url(HAMediaType.MUSIC, image_id)
+
+    @override
+    async def async_get_browse_image(
+        self,
+        media_content_type: MediaType | str,
+        media_content_id: str,
+        media_image_id: str | None = None,
+    ) -> tuple[bytes | None, str | None]:
+        """Fetch artwork for a previously returned browse or search result."""
+        if (url := self._browse_images.get(media_content_id)) is None:
+            return None, None
+        # Only the configured server may use the integration's TLS settings.
+        # A redirect could send the request to an unrelated host.
+        return await async_fetch_image(
+            LOGGER,
+            self.hass,
+            url,
+            session=async_get_mass_session(self.hass),
+            allow_redirects=False,
         )
 
     def _update_media_image_url(self, player: Player) -> None:
@@ -836,7 +1074,9 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             current_media.album_artist if current_media is not None else None
         )
         self._attr_media_duration = (
-            current_media.duration if current_media is not None else None
+            int(current_media.duration)
+            if current_media is not None and current_media.duration is not None
+            else None
         )
 
         # the server pushes a fresh position anchor on jumps (e.g. seeking)
@@ -1206,6 +1446,7 @@ class MusicAssistantDashboardPlayer(MusicAssistantDashboardEntity, MediaPlayerEn
                     media_content_id=DashboardType.NOW_PLAYING.value,
                     media_content_type=MEDIA_CONTENT_TYPE_DASHBOARD,
                     title="Now playing",
+                    thumbnail="/api/brands/integration/music_assistant/logo.png",
                     can_play=False,
                     can_expand=True,
                     children_media_class=MediaClass.APP,

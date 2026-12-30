@@ -178,7 +178,9 @@ class KNXProject:
         """Initialize project data."""
         self.hass = hass
         self._xknx = xknx
-        self._store = Store[KNXProjectModel](hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = Store[KNXProjectModel](
+            hass, STORAGE_VERSION, STORAGE_KEY, owner=entry
+        )
         # Serializes the cached project against upload and removal, so a load
         # in flight cannot resurrect a project that was replaced or removed.
         self._project_lock = asyncio.Lock()

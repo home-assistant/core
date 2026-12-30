@@ -9,5 +9,5 @@
   "integration_type": "service",
   "iot_class": "local_polling",
   "loggers": ["aiovlc"],
-  "requirements": ["aiovlc==0.8.0"]
+  "requirements": ["aiovlc==0.17.6"]
 }

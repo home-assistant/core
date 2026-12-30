@@ -10,13 +10,11 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.local_calendar.const import DOMAIN
 from homeassistant.components.local_calendar.store import LocalCalendarStore
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.template import DATE_STR_FORMAT
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
@@ -1243,7 +1241,7 @@ async def test_adjacent_events_stay_on(
 
     config_entry.add_to_hass(hass)
     with patch("homeassistant.components.calendar.SCAN_INTERVAL", timedelta(hours=1)):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
         state = hass.states.get(TEST_ENTITY)
@@ -1331,7 +1329,7 @@ async def test_cancelled_event_does_not_turn_the_entity_on(
     freezer.move_to("2026-07-29 07:50:20+00:00")  # 01:50:20 in America/Regina
 
     config_entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_ENTITY)
@@ -1381,3 +1379,49 @@ async def test_cancelled_occurrence_of_a_series_is_not_returned(
         {"date": "2026-10-05"},
         {"date": "2026-10-06"},
     ]
+
+
+METHOD_PUBLISH_ATTENDEE_ICS = """BEGIN:VCALENDAR
+PRODID:-//homeassistant.io//local_calendar 1.0//EN
+VERSION:2.0
+METHOD:PUBLISH
+BEGIN:VEVENT
+UID:publish-attendee
+DTSTART:20261002T100000Z
+DTEND:20261002T110000Z
+SUMMARY:Team Sync
+ATTENDEE:mailto:user@example.com
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+@pytest.mark.parametrize("ics_content", [METHOD_PUBLISH_ATTENDEE_ICS])
+@pytest.mark.usefixtures("setup_integration")
+async def test_method_publish_with_attendee(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    get_events: GetEventsFn,
+) -> None:
+    """Test METHOD:PUBLISH calendars with ATTENDEE can load, save, and reload."""
+    events = await get_events("2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z")
+    assert [event["summary"] for event in events] == ["Team Sync"]
+
+    await hass.services.async_call(
+        "calendar",
+        "create_event",
+        {
+            "start_date_time": "2026-10-02T12:00:00Z",
+            "end_date_time": "2026-10-02T13:00:00Z",
+            "summary": "Follow-up",
+        },
+        target={"entity_id": TEST_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    events = await get_events("2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z")
+    assert [event["summary"] for event in events] == ["Team Sync", "Follow-up"]

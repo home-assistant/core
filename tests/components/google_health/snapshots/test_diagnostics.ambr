@@ -35,6 +35,11 @@
         'token_type': 'Bearer',
       }),
     }),
+    'heart_rate_coordinator': dict({
+      'heart_rate': False,
+      'heart_rate_rollup': False,
+      'last_update_success': True,
+    }),
     'sleep_coordinator': dict({
       'last_update_success': True,
       'sleep': False,
@@ -77,6 +82,11 @@
         'token_type': 'Bearer',
       }),
     }),
+    'heart_rate_coordinator': dict({
+      'heart_rate': True,
+      'heart_rate_rollup': True,
+      'last_update_success': True,
+    }),
     'sleep_coordinator': dict({
       'last_update_success': True,
       'sleep': True,
@@ -108,6 +118,7 @@
         'token_type': 'Bearer',
       }),
     }),
+    'heart_rate_coordinator': None,
     'sleep_coordinator': None,
   })
 # ---
@@ -146,6 +157,11 @@
         'scope': 'https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly https://www.googleapis.com/auth/googlehealth.profile.readonly https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly https://www.googleapis.com/auth/googlehealth.nutrition.readonly https://www.googleapis.com/auth/googlehealth.settings.readonly https://www.googleapis.com/auth/googlehealth.sleep.readonly https://www.googleapis.com/auth/userinfo.profile',
         'token_type': 'Bearer',
       }),
+    }),
+    'heart_rate_coordinator': dict({
+      'heart_rate': True,
+      'heart_rate_rollup': True,
+      'last_update_success': True,
     }),
     'sleep_coordinator': dict({
       'last_update_success': True,

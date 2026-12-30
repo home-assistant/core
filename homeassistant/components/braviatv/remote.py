@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from typing import Any, override
 
-from homeassistant.components.remote import ATTR_NUM_REPEATS, RemoteEntity
+from homeassistant.components.remote import RemoteEntity, RemoteServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -51,5 +51,5 @@ class BraviaTVRemote(BraviaTVEntity, RemoteEntity):
     @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a command to device."""
-        repeats = kwargs[ATTR_NUM_REPEATS]
+        repeats = kwargs[RemoteServiceArgument.NUM_REPEATS]
         await self.coordinator.async_send_command(command, repeats)

@@ -23,6 +23,8 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
 
@@ -48,7 +50,10 @@ from .const import (
     CONF_KNX_TUNNELING,
     CONF_KNX_TUNNELING_TCP,
     CONF_KNX_TUNNELING_TCP_SECURE,
+    DOMAIN,
     KNX_ADDRESS,
+    SIGNAL_KNX_CONNECTION_STATE_CHANGED,
+    ExposeGroupAddress,
     GroupAddressEntity,
     KNXConfigEntryOptions,
     KnxEntityIdentifier,
@@ -283,6 +288,7 @@ class KNXModule:
     def get_group_address_entities(self) -> dict[str, list[GroupAddressEntity]]:
         """Return the entities configured for each group address, disabled ones included."""
         result: dict[str, list[GroupAddressEntity]] = {}
+        entity_registry = er.async_get(self.hass)
 
         def _add(
             ga: DeviceGroupAddress, identifier: KnxEntityIdentifier, disabled: bool
@@ -291,6 +297,9 @@ class KNXModule:
                 GroupAddressEntity(
                     platform=identifier.platform,
                     unique_id=identifier.unique_id,
+                    entity_id=entity_registry.async_get_entity_id(
+                        identifier.platform, DOMAIN, identifier.unique_id
+                    ),
                     ui=identifier.ui,
                     disabled=disabled,
                 )
@@ -306,11 +315,27 @@ class KNXModule:
             entities.sort(key=lambda entity: (entity["platform"], entity["unique_id"]))
         return result
 
+    def get_expose_groups(self) -> dict[str, list[ExposeGroupAddress]]:
+        """Return the group addresses of each exposed entity, UI and YAML."""
+        result: dict[str, list[ExposeGroupAddress]] = {
+            entity_id: [ExposeGroupAddress(ga=ga, ui=True) for ga in group_addresses]
+            for entity_id, group_addresses in (
+                self.config_store.get_expose_groups().items()
+            )
+        }
+        for exposure in self.yaml_exposures:
+            if not isinstance(exposure, KnxExposeEntity):
+                # time, date and datetime exposes have no entity_id
+                continue
+            result.setdefault(exposure.entity_id, []).extend(
+                ExposeGroupAddress(ga=ga, ui=False) for ga in exposure.group_addresses
+            )
+        return result
+
     def connection_state_changed_cb(self, state: XknxConnectionState) -> None:
         """Call invoked after a KNX connection state change was received."""
         self.connected = state is XknxConnectionState.CONNECTED
-        for device in self.xknx.devices:
-            device.after_update()
+        async_dispatcher_send(self.hass, SIGNAL_KNX_CONNECTION_STATE_CHANGED)
 
     def telegram_received_cb(self, telegram: Telegram) -> None:
         """Call invoked after a KNX telegram was received."""

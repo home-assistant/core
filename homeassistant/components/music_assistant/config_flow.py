@@ -205,7 +205,7 @@ class MusicAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
 
             if app_info.state is AddonState.RUNNING:
                 return await self.async_step_finish_app_setup()
-            if app_info.state is AddonState.NOT_RUNNING:
+            if app_info.state in (AddonState.NOT_RUNNING, AddonState.STARTING):
                 return await self.async_step_start_app()
             return await self.async_step_install_app()
 
@@ -696,7 +696,6 @@ class MusicAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=probatio.Schema(
                 {probatio.Required(probatio.Secret(CONF_TOKEN)): str}
             ),
-            description_placeholders={"url": self.url},
             errors=errors,
         )
 
