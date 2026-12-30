@@ -17,10 +17,11 @@ from qbittorrentapi.torrents import TorrentStatusesT
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import DOMAIN
+from .helpers import is_login_rejected
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +62,10 @@ class QBittorrentDataCoordinator(DataUpdateCoordinator[SyncMainDataDictionary]):
                 self._fetch_data
             )
         except (LoginFailed, Forbidden403Error, Unauthorized401Error) as exc:
+            if is_login_rejected(self.config_entry.data, exc):
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="login_error"
+                ) from exc
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="login_error"
             ) from exc

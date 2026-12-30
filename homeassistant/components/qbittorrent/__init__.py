@@ -12,13 +12,13 @@ from yarl import URL
 
 from homeassistant.const import CONF_URL, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .coordinator import QBittorrentConfigEntry, QBittorrentDataCoordinator
-from .helpers import setup_client
+from .helpers import is_login_rejected, setup_client
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,9 +45,9 @@ async def async_setup_entry(
 
     try:
         client = await hass.async_add_executor_job(setup_client, config_entry.data)
-    except (LoginFailed, Unauthorized401Error) as err:
-        raise ConfigEntryNotReady("Invalid credentials") from err
-    except Forbidden403Error as err:
+    except (LoginFailed, Forbidden403Error, Unauthorized401Error) as err:
+        if is_login_rejected(config_entry.data, err):
+            raise ConfigEntryAuthFailed("Invalid credentials") from err
         raise ConfigEntryNotReady(
             "Access to qBittorrent denied; check credentials and WebUI settings"
         ) from err
