@@ -6,7 +6,7 @@ rules:
   common-modules: done
   config-flow-test-coverage:
     status: todo
-    comment: The user flow sets no unique ID, so its tests do not check one, and no test checks that the user flow rejects a Kodi that is already configured.
+    comment: The user flow sets no unique ID, so its tests do not check one.
   config-flow:
     status: todo
     comment: Only the host field has a data_description, and the notify platform can only be set up in YAML.
@@ -29,9 +29,7 @@ rules:
   test-before-setup:
     status: todo
     comment: Setup does not check the credentials, over HTTP connect() sends no request and the WebSocket server of Kodi does not check credentials.
-  unique-config-entry:
-    status: todo
-    comment: The user flow sets no unique ID and does not check the host, so any Kodi can be added again by hand, and one added by hand is offered again by discovery.
+  unique-config-entry: done
 
   # Silver
   action-exceptions:
@@ -88,9 +86,7 @@ rules:
   entity-translations:
     status: exempt
     comment: The media player uses the name of its device.
-  exception-translations:
-    status: todo
-    comment: The errors of media browsing and of invalid action input are not translated.
+  exception-translations: done
   icon-translations:
     status: exempt
     comment: The media player has no icon of its own.

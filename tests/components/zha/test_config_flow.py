@@ -3685,3 +3685,82 @@ async def test_plug_in_old_radio_config_entry_removed(
     assert mock_temp_radio_mgr.async_reset_adapter.call_count == 1
     # Verify restore was called on new radio after old entry was removed
     assert mock_restore_backup.call_count == 1
+
+
+@patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
+@patch("homeassistant.components.zha.radio_manager.CONNECT_DELAY_S", 0)
+@patch("homeassistant.components.zha.async_unload_entry", AsyncMock(return_value=None))
+async def test_options_flow_started_during_setup(hass: HomeAssistant, backup) -> None:
+    """Test new settings are used if ZHA was still being set up when the flow began."""
+    entry = MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB_old",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "znp",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    setup_paths: list[str] = []
+    setup_started = asyncio.Event()
+    finish_setup = asyncio.Event()
+
+    async def setup_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        setup_paths.append(entry.data[CONF_DEVICE][CONF_DEVICE_PATH])
+        setup_started.set()
+        await finish_setup.wait()
+
+    options = hass.config_entries.options
+
+    with (
+        patch("homeassistant.components.zha.async_setup_entry", setup_entry),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager._async_read_backups_from_database",
+            return_value=[backup],
+        ),
+    ):
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(entry.entry_id)
+        )
+        await setup_started.wait()
+        assert entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+
+        result = await options.async_init(entry.entry_id)
+        result = await options.async_configure(result["flow_id"], user_input={})
+        assert result["step_id"] == "prompt_migrate_or_reconfigure"
+
+        # ZHA finishes starting with the old settings while the flow is open
+        finish_setup.set()
+        await setup_task
+        assert entry.state is ConfigEntryState.LOADED
+
+        result = await options.async_configure(
+            result["flow_id"],
+            user_input={"next_step_id": config_flow.OptionsMigrationIntent.RECONFIGURE},
+        )
+        result = await options.async_configure(
+            result["flow_id"], user_input={CONF_DEVICE_PATH: "/dev/ttyUSB_new"}
+        )
+        assert result["step_id"] == "choose_migration_strategy"
+
+        result = await options.async_configure(
+            result["flow_id"],
+            user_input={"next_step_id": config_flow.MIGRATION_STRATEGY_RECOMMENDED},
+        )
+        result = await consume_progress_flow(
+            hass,
+            flow_id=result["flow_id"],
+            valid_step_ids=("restore_backup",),
+            flow_manager=options,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.state is ConfigEntryState.LOADED
+    assert setup_paths == ["/dev/ttyUSB_old", "/dev/ttyUSB_new"]

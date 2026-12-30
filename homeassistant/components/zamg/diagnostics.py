@@ -16,7 +16,7 @@ async def async_get_config_entry_diagnostics(
 
     # An entry that is not loaded has no coordinator, so report the entry alone.
     if entry.state is ConfigEntryState.LOADED:
-        coordinator = entry.runtime_data
+        coordinator = entry.runtime_data.coordinator
         diagnostics["last_update_success"] = coordinator.last_update_success
         diagnostics["data"] = coordinator.data
 

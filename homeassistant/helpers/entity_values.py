@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.const import MAX_EXPECTED_ENTITY_IDS
 from homeassistant.core import split_entity_id
+from homeassistant.util.hass_dict import HassKey
 
 
 class EntityValues:
@@ -56,3 +57,6 @@ class EntityValues:
             result.update(self._exact[entity_id])
 
         return result
+
+
+DATA_CUSTOMIZE: HassKey[EntityValues] = HassKey("hass_customize")

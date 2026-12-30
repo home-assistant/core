@@ -293,7 +293,7 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         self._register_task = self.config_entry.async_create_task(
             self.hass,
             self.websocket_client.register_data_listener(
-                RegisterDataListener(modules=[*MODULES, Module.AUDIO])
+                RegisterDataListener(modules=[*MODULES, Module.AUDIO, Module.SERVICES])
             ),
             "System Bridge register data listener",
         )
@@ -330,6 +330,9 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
             self.logger.debug("Listening for data from %s", self.title)
             # Setup has already fetched the display list for the first connection
             self._awaiting_displays = self.config_entry.state is ConfigEntryState.LOADED
+            # Services from before a disconnect may be out of date, so wait for new
+            # ones from the listener
+            self.data.services = None
 
             try:
                 await self._register_data_listener()
