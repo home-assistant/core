@@ -27,6 +27,7 @@ GET_SERVER_TOOL = "matter__get_server"
 LIST_NODES_TOOL = "matter__list_nodes"
 GET_NODE_TOOL = "matter__get_node"
 PING_NODE_TOOL = "matter__ping_node"
+INTERVIEW_NODE_TOOL = "matter__interview_node"
 
 NODE_ID_LIGHT = 30
 NODE_ID_PLUG = 61
@@ -93,19 +94,18 @@ async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> 
 
     llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
     tools = [tool for tool in llm_api.tools if tool.integration == DOMAIN]
-    assert [tool.name for tool in tools] == [
-        GET_SERVER_TOOL,
-        LIST_NODES_TOOL,
-        GET_NODE_TOOL,
-        PING_NODE_TOOL,
-    ]
-    assert all(
-        tool.annotations
-        == llm.ToolAnnotations(
-            read_only=True, destructive=False, idempotent=True, open_world=False
-        )
-        for tool in tools
+    read_only = llm.ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
     )
+    assert {tool.name: tool.annotations for tool in tools} == {
+        GET_SERVER_TOOL: read_only,
+        LIST_NODES_TOOL: read_only,
+        GET_NODE_TOOL: read_only,
+        PING_NODE_TOOL: read_only,
+        INTERVIEW_NODE_TOOL: llm.ToolAnnotations(
+            read_only=False, destructive=True, idempotent=True, open_world=False
+        ),
+    }
 
 
 @pytest.mark.usefixtures("matter_nodes")
@@ -288,9 +288,32 @@ async def test_ping_node(
 
 
 @pytest.mark.usefixtures("matter_nodes")
+async def test_interview_node(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    device_registry: dr.DeviceRegistry,
+    matter_client: MagicMock,
+) -> None:
+    """Test the node of the device is interviewed."""
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user,
+        INTERVIEW_NODE_TOOL,
+        {"device_id": _device_id(hass, device_registry, matter_client, NODE_ID_PLUG)},
+    )
+
+    matter_client.interview_node.assert_called_once_with(node_id=NODE_ID_PLUG)
+    assert result == {"node_id": NODE_ID_PLUG, "interviewed": True}
+
+
+@pytest.mark.usefixtures("matter_nodes")
 @pytest.mark.parametrize(
     ("tool", "method"),
-    [(GET_NODE_TOOL, "node_diagnostics"), (PING_NODE_TOOL, "ping_node")],
+    [
+        (GET_NODE_TOOL, "node_diagnostics"),
+        (PING_NODE_TOOL, "ping_node"),
+        (INTERVIEW_NODE_TOOL, "interview_node"),
+    ],
 )
 async def test_server_error(
     hass: HomeAssistant,
@@ -321,11 +344,12 @@ async def test_server_error(
 
 
 @pytest.mark.usefixtures("matter_nodes")
-@pytest.mark.parametrize("tool", [GET_NODE_TOOL, PING_NODE_TOOL])
+@pytest.mark.parametrize("tool", [GET_NODE_TOOL, PING_NODE_TOOL, INTERVIEW_NODE_TOOL])
 async def test_unknown_device(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
     device_registry: dr.DeviceRegistry,
+    matter_client: MagicMock,
     tool: str,
 ) -> None:
     """Test a device that does not exist and a device that is not a Matter node."""
@@ -338,6 +362,8 @@ async def test_unknown_device(
     )
     with pytest.raises(HomeAssistantError, match="is not a Matter device"):
         await _async_call_tool(hass, hass_admin_user, tool, {"device_id": other.id})
+
+    assert not matter_client.interview_node.mock_calls
 
 
 @pytest.mark.usefixtures("matter_nodes")
@@ -360,6 +386,7 @@ async def test_server_not_connected(
         (LIST_NODES_TOOL, {}),
         (GET_NODE_TOOL, {"device_id": "unknown"}),
         (PING_NODE_TOOL, {"device_id": "unknown"}),
+        (INTERVIEW_NODE_TOOL, {"device_id": "unknown"}),
     ],
 )
 async def test_not_loaded(

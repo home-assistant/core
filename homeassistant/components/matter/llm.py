@@ -266,6 +266,44 @@ class PingNodeTool(Tool):
         )
 
 
+class InterviewNodeTool(Tool):
+    """LLM Tool to interview one Matter node again."""
+
+    name = "matter__interview_node"
+    title = "Interview Matter node"
+    description = (
+        "Interview one Matter node again, by the 'device_id' of its device "
+        "from matter__list_nodes. The Matter server reads the full "
+        "description of the node again: its endpoints, clusters and "
+        "attributes. Use this when a device misses entities or shows old "
+        "values, for example after a firmware update of the device. The "
+        "device stays on the network and keeps its entities. The node must "
+        "be available: a battery device must be awake, so ask the user to "
+        "press a button on it right before the call."
+    )
+    parameters = _DEVICE_SCHEMA
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Interview the node."""
+        args = self.parameters(tool_input.tool_args)
+        node = _get_node(hass, args["device_id"])
+        try:
+            await _get_adapter(hass).matter_client.interview_node(node_id=node.node_id)
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"The Matter server could not interview node {node.node_id}: {err}"
+            ) from err
+
+        return ToolResult(data={"node_id": node.node_id, "interviewed": True})
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -275,5 +313,11 @@ def async_get_tools(
         return None
 
     return LLMTools(
-        tools=[GetServerTool(), ListNodesTool(), GetNodeTool(), PingNodeTool()]
+        tools=[
+            GetServerTool(),
+            ListNodesTool(),
+            GetNodeTool(),
+            PingNodeTool(),
+            InterviewNodeTool(),
+        ]
     )
