@@ -62,8 +62,14 @@
       "controller_connection": {
         "name": "Controller connection"
       },
+      "controller_problem": {
+        "name": "Controller problem"
+      },
       "gateway_connection": {
         "name": "Gateway connection"
+      },
+      "gateway_problem": {
+        "name": "Gateway problem"
       },
       "sensor_battery": {
         "name": "Sensor battery"
