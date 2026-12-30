@@ -52,7 +52,7 @@ matter-python-client==1.6.2
 meteorjson-orjson==0.1.0
 meteorjson==3.13.0
 mutagen==1.48.1
-openai==3.60.0
+openai==3.76.1
 orjson==3.13.0
 packaging>=23.1
 paho-mqtt==2.1.0
