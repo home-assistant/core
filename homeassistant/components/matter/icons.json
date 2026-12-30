@@ -391,6 +391,9 @@
     "get_lock_users": {
       "service": "mdi:account-multiple"
     },
+    "get_thermostat_schedules": {
+      "service": "mdi:calendar-search"
+    },
     "get_week_day_schedule": {
       "service": "mdi:calendar-search"
     },
@@ -405,6 +408,9 @@
     },
     "set_lock_user": {
       "service": "mdi:account-lock"
+    },
+    "set_thermostat_active_schedule": {
+      "service": "mdi:calendar-check"
     },
     "set_thermostat_setpoint_hold": {
       "service": "mdi:timer-pause"

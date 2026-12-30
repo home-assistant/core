@@ -63,6 +63,7 @@ from homeassistant.loader import (
     async_get_integration,
     async_get_integration_descriptions,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .config_entries import async_set_config_entry_disabled_by
@@ -95,6 +96,7 @@ _STATUS_STATES: dict[str, set[ConfigEntryState]] = {
     },
 }
 _NON_EMPTY_STRING = probatio.All(str, probatio.Strip, probatio.NonEmpty())
+_MAX_REFRESH_TOKENS = 100
 _DOMAIN_STRING = probatio.All(str, probatio.Strip, probatio.Lower, probatio.NonEmpty())
 _OAUTH_RUNTIME_ERRORS = ("No current request in context", "No header in request")
 type _FlowCategory = Literal["config", "options", "config_subentries"]
@@ -1436,6 +1438,109 @@ class ListUsersTool(Tool):
         return ToolResult(data={"users": list[JsonValueType](users)})
 
 
+class ListRefreshTokensTool(Tool):
+    """LLM Tool to list the sessions and long-lived access tokens of the users."""
+
+    name = "config__list_refresh_tokens"
+    title = "List sessions and tokens"
+    description = (
+        "List the login sessions and the long-lived access tokens of the users, "
+        "the last used first. Use this to check who has access, or to find "
+        "sessions and tokens that are no longer used. Type 'normal' is a login "
+        "session of a browser or an app, with the address of the app as "
+        "client_id. Type 'long_lived_access_token' is a token that the user made "
+        "for a script or a service, with its name as client_name. Home Assistant "
+        "keeps no login history: last_used_at and last_used_ip only show the "
+        "last use. For a login session that is the last time it got a new "
+        "access token, which happens about every 30 minutes while it is in "
+        "use. For a long-lived access token it is the last request with the "
+        "token. Making the token also sets last_used_at, so a value close to "
+        "created_at says that the token was not used since. A login session "
+        "is removed at expire_at unless it is used before then. An entry "
+        "without expire_at is not removed. A long-lived access token "
+        "normally has none, and the lifespan that the user gave the token is "
+        "not returned. Times are in UTC. "
+        f"Returns at most {_MAX_REFRESH_TOKENS} entries of 'total'. When "
+        "there are more, 'next_offset' is set: pass it as 'offset' to get the "
+        "next entries."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "user_id",
+                description=(
+                    "Only list the sessions and tokens of this user. "
+                    "config__list_users gives the user IDs."
+                ),
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "offset",
+                description=(
+                    "Number of entries to skip. Use the next_offset of the "
+                    "previous result."
+                ),
+                default=0,
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=0)),
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the sessions and tokens."""
+        args = self.parameters(tool_input.tool_args)
+        if (user_id := args.get("user_id")) is None:
+            users = [
+                user
+                for user in await hass.auth.async_get_users()
+                if not user.system_generated
+            ]
+        elif (user := await hass.auth.async_get_user(user_id)) is None:
+            raise HomeAssistantError(f"User '{user_id}' not found.")
+        else:
+            users = [user]
+
+        offset: int = args["offset"]
+        tokens = sorted(
+            (token for user in users for token in user.refresh_tokens.values()),
+            key=lambda token: (token.last_used_at or token.created_at, token.id),
+            reverse=True,
+        )
+        result: JsonObjectType = {
+            "tokens": list[JsonValueType](
+                {
+                    "id": token.id,
+                    "user_id": token.user.id,
+                    "user_name": token.user.name,
+                    "type": token.token_type,
+                    "client_name": token.client_name,
+                    "client_id": token.client_id,
+                    "auth_provider_type": token.credential.auth_provider_type
+                    if token.credential
+                    else None,
+                    "created_at": token.created_at.isoformat(),
+                    "last_used_at": token.last_used_at.isoformat()
+                    if token.last_used_at
+                    else None,
+                    "last_used_ip": token.last_used_ip,
+                    "expire_at": dt_util.utc_from_timestamp(token.expire_at).isoformat()
+                    if token.expire_at
+                    else None,
+                }
+                for token in tokens[offset : offset + _MAX_REFRESH_TOKENS]
+            ),
+            "total": len(tokens),
+        }
+        if (next_offset := offset + _MAX_REFRESH_TOKENS) < len(tokens):
+            result["next_offset"] = next_offset
+        return ToolResult(data=result)
+
+
 class GetEntitySettingsTool(Tool):
     """LLM Tool to get the settings of an entity."""
 
@@ -2577,6 +2682,7 @@ def async_get_tools(
             GetCoreConfigTool(),
             UpdateCoreConfigTool(),
             ListUsersTool(),
+            ListRefreshTokensTool(),
             GetEntitySettingsTool(),
             UpdateEntitySettingsTool(),
             RemoveEntityTool(),
