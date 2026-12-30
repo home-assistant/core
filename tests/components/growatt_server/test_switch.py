@@ -11,6 +11,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+import requests
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.growatt_server.coordinator import SCAN_INTERVAL
@@ -77,18 +78,37 @@ async def test_switch_service_call_success(
     "service",
     [SwitchService.TURN_ON, SwitchService.TURN_OFF],
 )
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            GrowattV1ApiError(
+                message="Error during writing parameter",
+                error_code=GrowattV1ApiErrorCode.NO_PRIVILEGE,
+                error_msg="API Error",
+            ),
+            "api_error_with_code",
+            {"error": "API Error", "code": "10011"},
+            id="api_error",
+        ),
+        pytest.param(
+            requests.exceptions.ReadTimeout("Read timed out"),
+            "write_connection_error",
+            None,
+            id="timeout",
+        ),
+    ],
+)
 async def test_switch_service_call_api_error(
     hass: HomeAssistant,
     mock_growatt_v1_api,
     service: str,
+    side_effect: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
 ) -> None:
-    """Test handling API error when calling switch services."""
-    # Mock API to raise error
-    mock_growatt_v1_api.min_write_parameter.side_effect = GrowattV1ApiError(
-        message="Error during writing parameter",
-        error_code=GrowattV1ApiErrorCode.NO_PRIVILEGE,
-        error_msg="API Error",
-    )
+    """Test handling a failed write when calling switch services."""
+    mock_growatt_v1_api.min_write_parameter.side_effect = side_effect
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
@@ -98,11 +118,8 @@ async def test_switch_service_call_api_error(
             blocking=True,
         )
     assert excinfo.value.translation_domain == "growatt_server"
-    assert excinfo.value.translation_key == "api_error_with_code"
-    assert excinfo.value.translation_placeholders == {
-        "error": "API Error",
-        "code": "10011",
-    }
+    assert excinfo.value.translation_key == translation_key
+    assert excinfo.value.translation_placeholders == translation_placeholders
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

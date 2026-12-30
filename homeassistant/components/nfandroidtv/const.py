@@ -3,12 +3,6 @@
 from enum import StrEnum
 
 DOMAIN: str = "nfandroidtv"
-CONF_DURATION = "duration"
-CONF_FONTSIZE = "fontsize"
-CONF_POSITION = "position"
-CONF_TRANSPARENCY = "transparency"
-CONF_COLOR = "color"
-CONF_INTERRUPT = "interrupt"
 
 DATA_HASS_CONFIG = "nfandroid_hass_config"
 

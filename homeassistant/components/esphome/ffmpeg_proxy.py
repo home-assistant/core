@@ -42,11 +42,12 @@ def async_create_proxy_url(
     channels: int | None = None,
     width: int | None = None,
     gain_db: float | None = None,
+    bitrate: int | None = None,
 ) -> str:
     """Create a use proxy URL that automatically converts the media."""
     data = hass.data[DATA_FFMPEG_PROXY]
     return data.async_create_proxy_url(
-        device_id, media_url, media_format, rate, channels, width, gain_db
+        device_id, media_url, media_format, rate, channels, width, gain_db, bitrate
     )
 
 
@@ -75,6 +76,9 @@ class FFmpegConversionInfo:
     gain_db: float | None = None
     """Gain in dB with a limiter behind it (None to keep source level)."""
 
+    bitrate: int | None = None
+    """Target constant bitrate in kbps (None for the encoder's default)."""
+
     proc: asyncio.subprocess.Process | None = None
     """Subprocess doing ffmpeg conversion."""
 
@@ -100,6 +104,7 @@ class FFmpegProxyData:
         channels: int | None,
         width: int | None,
         gain_db: float | None = None,
+        bitrate: int | None = None,
     ) -> str:
         """Create a one-time use proxy URL that automatically converts the media."""
 
@@ -124,7 +129,14 @@ class FFmpegProxyData:
         convert_id = secrets.token_urlsafe(16)
         device_conversions.append(
             FFmpegConversionInfo(
-                convert_id, media_url, media_format, rate, channels, width, gain_db
+                convert_id,
+                media_url,
+                media_format,
+                rate,
+                channels,
+                width,
+                gain_db,
+                bitrate,
             )
         )
         _LOGGER.debug("Media URL allowed by proxy: %s", media_url)
@@ -197,6 +209,11 @@ class FFmpegConvertResponse(web.StreamResponse):
                     ),
                 ]
             )
+
+        if self.convert_info.bitrate is not None:
+            # Constant bitrate. Some hardware decoders cannot handle the
+            # variable bitrate that the encoder defaults to.
+            command_args.extend(["-b:a", f"{self.convert_info.bitrate}k"])
 
         if self.convert_info.width == 2:
             # 16-bit samples

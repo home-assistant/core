@@ -126,6 +126,7 @@ def mock_hikcamera(mock_hik_get_channels: MagicMock) -> Generator[MagicMock]:
         )
         camera.get_event_triggers.return_value = {}
         camera.stream_connected = True
+        camera.auth_failed = False
 
         # pyHik 0.4.0 methods
         camera.get_channels.return_value = [1]

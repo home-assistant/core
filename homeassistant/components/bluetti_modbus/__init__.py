@@ -24,7 +24,7 @@ from .coordinator import (
 from .device import bms_device, pack_summary, restricted_device
 from .entity import bluetti_modbus_device_info
 
-PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
 
 async def async_setup_entry(

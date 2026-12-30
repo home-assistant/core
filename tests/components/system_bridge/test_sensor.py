@@ -936,6 +936,61 @@ async def test_sensor_device_found_by_id(
 
 
 @pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
+async def test_sensor_reads_own_item(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test each core, disk and network interface sensor reads its own item."""
+    assert (cores := FIXTURE_CPU.per_cpu)
+    disk = FIXTURE_DISKS.devices[0]
+    assert (io_counters := disk.io_counters)
+    mock_websocket_client.listen.side_effect = None
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        cpu=replace(
+            FIXTURE_CPU,
+            per_cpu=[cores[0], replace(cores[0], id=1, usage=75.0, power=5.0)],
+        ),
+        disks=replace(
+            FIXTURE_DISKS,
+            devices=[
+                replace(
+                    disk,
+                    name=name,
+                    io_counters=replace(io_counters, read_bytes_rate=rate),
+                )
+                for name, rate in (("sda", 1_000_000.0), ("sdb", 2_000_000.0))
+            ],
+        ),
+        networks=replace(
+            FIXTURE_NETWORKS,
+            networks=[
+                Network(name="eth0", io=NetworkIO(bytes_recv_rate=125_000.0)),
+                Network(name="eth1", io=NetworkIO(bytes_recv_rate=250_000.0)),
+            ],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for entity_id, expected in {
+        "sensor.hostname_load_cpu_0": "20.0",
+        "sensor.hostname_load_cpu_1": "75.0",
+        "sensor.hostname_cpu_core_0_power": "50.0",
+        "sensor.hostname_cpu_core_1_power": "5.0",
+        "sensor.hostname_sda_read_rate": "1.0",
+        "sensor.hostname_sdb_read_rate": "2.0",
+        "sensor.hostname_eth0_download_rate": "1.0",
+        "sensor.hostname_eth1_download_rate": "2.0",
+    }.items():
+        assert (state := hass.states.get(entity_id)), entity_id
+        assert state.state == expected, entity_id
+
+
+@pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
 async def test_sensor_removed_device_restored(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

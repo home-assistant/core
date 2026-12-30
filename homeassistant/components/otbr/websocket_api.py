@@ -5,7 +5,6 @@ from functools import wraps
 from typing import TYPE_CHECKING, Any, cast
 
 import probatio
-import python_otbr_api
 from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
@@ -13,17 +12,21 @@ from homeassistant.components import websocket_api
 from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon import (
     is_multiprotocol_url,
 )
-from homeassistant.components.thread import async_add_dataset, async_get_dataset
+from homeassistant.components.thread import (
+    async_add_dataset,
+    async_change_channel,
+    async_get_dataset,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
+from .border_router import OTBRBorderRouter
 from .const import DEFAULT_CHANNEL, DOMAIN
 from .util import (
     OTBRData,
-    compose_default_network_name,
-    generate_random_pan_id,
     get_allowed_channel,
     get_dataset_channel,
+    new_network_dataset_tlvs,
     parse_dataset,
     update_issues,
 )
@@ -161,15 +164,8 @@ async def websocket_create_network(
         connection.send_error(msg["id"], "factory_reset_failed", str(exc))
         return
 
-    pan_id = generate_random_pan_id()
     try:
-        await data.create_active_dataset(
-            python_otbr_api.ActiveDataSet(
-                channel=channel,
-                network_name=compose_default_network_name(pan_id),
-                pan_id=pan_id,
-            )
-        )
+        await data.set_active_dataset_tlvs(new_network_dataset_tlvs(channel))
     except HomeAssistantError as exc:
         connection.send_error(msg["id"], "create_active_dataset_failed", str(exc))
         return
@@ -287,7 +283,9 @@ async def websocket_set_channel(
     delay: float = PENDING_DATASET_DELAY_TIMER / 1000
 
     try:
-        await data.set_channel(channel)
+        await async_change_channel(
+            OTBRBorderRouter(data), channel, PENDING_DATASET_DELAY_TIMER
+        )
     except HomeAssistantError as exc:
         connection.send_error(msg["id"], "set_channel_failed", str(exc))
         return

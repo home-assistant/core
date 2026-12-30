@@ -45,6 +45,27 @@
       }
     }
   },
+  "entity": {
+    "binary_sensor": {
+      "actuator_battery": {
+        "name": "Actuator battery"
+      },
+      "sensor_battery": {
+        "name": "Sensor battery"
+      }
+    },
+    "button": {
+      "clear_dhw_override": {
+        "name": "[%key:component::evohome::entity::button::clear_zone_override::name%]"
+      },
+      "clear_zone_override": {
+        "name": "Clear override"
+      },
+      "reset_system_mode": {
+        "name": "Reset system"
+      }
+    }
+  },
   "exceptions": {
     "api_connection_failed": {
       "message": "Unable to connect to the vendor's API"
