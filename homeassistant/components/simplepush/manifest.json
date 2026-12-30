@@ -9,5 +9,5 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "loggers": ["simplepush"],
-  "requirements": ["simplepush[legacy]==3.8.0"]
+  "requirements": ["simplepush[legacy]==3.9.1"]
 }
