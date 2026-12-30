@@ -183,7 +183,7 @@ class ListRepositoriesTool(Tool):
     ) -> ToolResult:
         """Return the repositories that match the filters."""
         marketplace = async_get_marketplace(hass)
-        args = tool_input.tool_args
+        args = self.parameters(tool_input.tool_args)
         categories = args.get("categories", marketplace.common.categories)
         installed_only = args.get("installed_only", False)
         search = args.get("search", "").lower()
@@ -250,7 +250,8 @@ class GetRepositoryTool(Tool):
     ) -> ToolResult:
         """Return the stored details of the repository."""
         marketplace = async_get_marketplace(hass)
-        repository = _get_repository(marketplace, tool_input.tool_args["repository_id"])
+        args = self.parameters(tool_input.tool_args)
+        repository = _get_repository(marketplace, args["repository_id"])
         return ToolResult(
             data={
                 **_repository_summary(marketplace, repository),
@@ -283,8 +284,7 @@ class ListReleasesTool(Tool):
         "List the last releases of one repository of the Marketplace, newest "
         "first, by the ID from marketplace__list_repositories. The releases "
         "come from GitHub, which limits how often it can be asked. The list "
-        "is empty for a repository that has no releases: such a repository is "
-        "installed from its default branch."
+        "is empty when GitHub gave no release that can be installed."
     )
     parameters = probatio.Schema(
         {
@@ -304,7 +304,8 @@ class ListReleasesTool(Tool):
     ) -> ToolResult:
         """Return the releases GitHub has of the repository."""
         marketplace = async_get_marketplace(hass)
-        repository = _get_repository(marketplace, tool_input.tool_args["repository_id"])
+        args = self.parameters(tool_input.tool_args)
+        repository = _get_repository(marketplace, args["repository_id"])
         releases = await repository.async_get_releases()
         return ToolResult(
             data={
@@ -335,9 +336,9 @@ class ListRemovedRepositoriesTool(Tool):
         "that there are more: pass search with a part of the repository name "
         "to find one. 'critical' has every repository that was removed for a "
         "critical reason, such as a security problem: the Marketplace "
-        "uninstalls those by itself. 'acknowledged' is true after the user "
-        "confirmed the removal, and for a critical repository that was never "
-        "installed here."
+        "uninstalls those by itself. 'acknowledged' of a critical repository is "
+        "false while a removal that the Marketplace did here waits for the "
+        "user to confirm it."
     )
     parameters = probatio.Schema(
         {
@@ -358,19 +359,28 @@ class ListRemovedRepositoriesTool(Tool):
     ) -> ToolResult:
         """Return the removed and the critical repositories."""
         marketplace = async_get_marketplace(hass)
-        search = tool_input.tool_args.get("search", "").lower()
+        args = self.parameters(tool_input.tool_args)
+        search = args.get("search", "").lower()
         removed = sorted(
             (
-                repository.to_json()
+                repository
                 for repository in marketplace.repositories.list_removed
                 if repository.repository not in marketplace.common.ignored_repositories
                 and search in (repository.repository or "").lower()
             ),
-            key=lambda repository: (repository["repository"] or "").lower(),
+            key=lambda repository: (repository.repository or "").lower(),
         )
         return ToolResult(
             data={
-                "removed": list[JsonValueType](removed[:_MAX_REPOSITORIES]),
+                "removed": list[JsonValueType](
+                    {
+                        "repository": repository.repository,
+                        "reason": repository.reason,
+                        "link": repository.link,
+                        "removal_type": repository.removal_type,
+                    }
+                    for repository in removed[:_MAX_REPOSITORIES]
+                ),
                 "truncated": len(removed) > _MAX_REPOSITORIES,
                 "critical": await async_load_from_storage(hass, "critical") or [],
             }
@@ -430,7 +440,7 @@ class InstallRepositoryTool(Tool):
     ) -> ToolResult:
         """Install the repository and tell what was installed."""
         marketplace = async_get_marketplace(hass)
-        args = tool_input.tool_args
+        args = self.parameters(tool_input.tool_args)
         _require_accepted_warning(marketplace, llm_context)
 
         repository = _get_repository(marketplace, args["repository_id"])
@@ -499,7 +509,8 @@ class UninstallRepositoryTool(Tool):
     ) -> ToolResult:
         """Uninstall the repository."""
         marketplace = async_get_marketplace(hass)
-        repository = _get_repository(marketplace, tool_input.tool_args["repository_id"])
+        args = self.parameters(tool_input.tool_args)
+        repository = _get_repository(marketplace, args["repository_id"])
 
         if not repository.data.installed:
             raise HomeAssistantError(
