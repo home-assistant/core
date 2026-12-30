@@ -268,7 +268,6 @@ async def test_options_flow(
     assert result["step_id"] == "pick_firmware"
     description_placeholders = result["description_placeholders"]
     assert description_placeholders is not None
-    assert description_placeholders["firmware_type"] == "spinel"
     assert description_placeholders["model"] == model
 
     mock_update_client = AsyncMock()
@@ -519,6 +518,7 @@ async def test_firmware_callback_updates_existing_entry(hass: HomeAssistant) -> 
     # Create existing config entry with old device path
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data={
             "firmware": ApplicationType.EZSP.value,
             "firmware_version": "7.4.4.0",

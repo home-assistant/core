@@ -102,6 +102,9 @@ COVER_COMMON_SCHEMA = probatio.Schema(
         probatio.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
         probatio.Optional(CONF_POSITION): cv.template,
         probatio.Optional(CONF_STATE): cv.template,
+        probatio.Optional(CONF_SUPPORTED_SPEEDS): probatio.All(
+            probatio.EnsureList(), [cv.string]
+        ),
         probatio.Optional(CONF_TILT): cv.template,
         probatio.Optional(POSITION_ACTION): cv.SCRIPT_SCHEMA,
         probatio.Optional(STOP_ACTION): cv.SCRIPT_SCHEMA,
@@ -117,9 +120,6 @@ _BLOCKED_ATTRIBUTES = tcv.BlockedTemplateAttributes(
 COVER_YAML_SCHEMA = probatio.All(
     probatio.Schema(
         {
-            probatio.Optional(CONF_SUPPORTED_SPEEDS): probatio.All(
-                probatio.EnsureList(), [cv.string]
-            ),
             probatio.Optional(CONF_TILT_OPTIMISTIC): cv.boolean,
             probatio.Optional(CONF_OPEN_TILT_POSITION): cv.template,
             probatio.Optional(CONF_CLOSED_TILT_POSITIONS): cv.template,
@@ -548,9 +548,14 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
     def restore_extra_data(self, extra_data: CoverExtraStoredData) -> None:
         """Restore the extra data."""
         self._attr_current_cover_position = extra_data.current_cover_position
-        self._attr_current_cover_tilt_position = extra_data.current_cover_tilt_position
-        self._attr_is_opening = extra_data.is_opening
-        self._attr_is_closing = extra_data.is_closing
+        if self.option_restorable(CONF_TILT):
+            self._attr_current_cover_tilt_position = (
+                extra_data.current_cover_tilt_position
+            )
+        # Only the state template updates the motion
+        if CONF_STATE in self._config:
+            self._attr_is_opening = extra_data.is_opening
+            self._attr_is_closing = extra_data.is_closing
         # Removed options would otherwise keep their saved values forever
         if self.get_template(CONF_OPEN_TILT_POSITION):
             self.check_tilt_capabilities(

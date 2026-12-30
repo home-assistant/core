@@ -4,43 +4,79 @@ from typing import TYPE_CHECKING, Any
 
 import probatio
 
-from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
-from homeassistant.core import HomeAssistant
+from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
+from homeassistant.config_entries import SOURCE_RECONFIGURE
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
 
-from .config_flow import apply_province
-from .const import AREA_SEPARATOR, CONF_PROVINCE, PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION
+from .config_flow import apply_province, same_region
+from .const import (
+    AREA_SEPARATOR,
+    CONF_PROVINCE,
+    DOMAIN,
+    PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION,
+)
+from .coordinator import MeteoAlarmConfigEntry
 
 
 class PartialProvinceRepairFlow(RepairsFlow):
-    """Pick the whole area name for a region that is only part of one."""
+    """Pick the whole area name for a partial region name, or use a location."""
 
-    def __init__(self, entry_id: str, areas: list[str]) -> None:
+    _entry: MeteoAlarmConfigEntry
+
+    def __init__(self, issue_data: dict[str, Any]) -> None:
         """Initialize the flow."""
-        self._entry_id = entry_id
-        self._areas = areas
+        self._issue_data = issue_data
+        self._entry_id: str = issue_data["entry_id"]
+        self._areas: list[str] = issue_data["areas"].split(AREA_SEPARATOR)
+
+    @callback
+    def _async_check_entry(self) -> str | None:
+        """Get the entry, returning an abort reason if the issue is outdated."""
+        entry = self.hass.config_entries.async_get_entry(self._entry_id)
+        if entry is None:
+            return "entry_removed"
+        # The areas are only for the region the issue was raised for
+        if not same_region(entry.data, self._issue_data):
+            return "region_changed"
+        self._entry = entry
+        return None
+
+    def _placeholders(self) -> dict[str, str]:
+        """Return the placeholders for the texts."""
+        return {
+            "title": self._entry.title,
+            "province": self._entry.data[CONF_PROVINCE],
+            "version": PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION.removesuffix(".0"),
+        }
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        """Start the flow."""
-        return await self.async_step_pick_area()
+        """Ask whether to pick an area or to use the home location."""
+        if reason := self._async_check_entry():
+            return self.async_abort(reason=reason)
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["pick_area", "home_location"],
+            description_placeholders=self._placeholders(),
+        )
 
     async def async_step_pick_area(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Show the areas, and the current name to keep it."""
-        entry = self.hass.config_entries.async_get_entry(self._entry_id)
-        if entry is None:
-            return self.async_abort(reason="entry_removed")
+        if reason := self._async_check_entry():
+            return self.async_abort(reason=reason)
 
-        province = entry.data[CONF_PROVINCE]
         if user_input is not None:
-            if not apply_province(self.hass, entry, user_input[CONF_PROVINCE]):
+            if not apply_province(self.hass, self._entry, user_input[CONF_PROVINCE]):
                 return self.async_abort(reason="already_configured")
             return self.async_create_entry(data={})
 
@@ -50,17 +86,37 @@ class PartialProvinceRepairFlow(RepairsFlow):
                 {
                     probatio.Required(CONF_PROVINCE): SelectSelector(
                         SelectSelectorConfig(
-                            options=[*self._areas, province],
+                            options=[*self._areas, self._entry.data[CONF_PROVINCE]],
                             mode=SelectSelectorMode.LIST,
                         )
                     )
                 }
             ),
-            description_placeholders={
-                "title": entry.title,
-                "province": province,
-                "version": PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION.removesuffix(".0"),
-            },
+            description_placeholders=self._placeholders(),
+        )
+
+    async def async_step_home_location(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Continue in the reconfigure flow's location form, which starts at home."""
+        if reason := self._async_check_entry():
+            return self.async_abort(reason=reason)
+
+        flow_manager = self.hass.config_entries.flow
+        result = await flow_manager.async_init(
+            DOMAIN,
+            context={"source": SOURCE_RECONFIGURE, "entry_id": self._entry_id},
+        )
+        if result["type"] is FlowResultType.ABORT:
+            # For example, the entry was disabled while the menu was open
+            return self.async_abort(reason="cannot_reconfigure")
+        await flow_manager.async_configure(
+            result["flow_id"], {"next_step_id": "location"}
+        )
+        # Aborting keeps the issue until the location is saved
+        return self.async_abort(
+            reason="reconfigure_started",
+            next_flow=(FlowType.CONFIG_FLOW, result["flow_id"]),
         )
 
 
@@ -72,6 +128,9 @@ async def async_create_fix_flow(
     """Create a fix flow for a MeteoAlarm issue."""
     if TYPE_CHECKING:
         assert data is not None
-    return PartialProvinceRepairFlow(
-        str(data["entry_id"]), str(data["areas"]).split(AREA_SEPARATOR)
-    )
+    # The issue may have been replaced or deleted while this platform loaded
+    if issue := ir.async_get(hass).async_get_issue(DOMAIN, issue_id):
+        # Issues saved before they included the region are for the entry's region
+        entry = hass.config_entries.async_get_entry(str(data["entry_id"]))
+        data = {**(entry.data if entry else {}), **(issue.data or {})}
+    return PartialProvinceRepairFlow(data)

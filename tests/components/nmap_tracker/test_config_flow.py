@@ -344,6 +344,9 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     [
         pytest.param({}, id="omitted"),
         pytest.param({CONF_HOSTS_EXCLUDE: [], CONF_MAC_EXCLUDE: []}, id="empty_lists"),
+        pytest.param(
+            {CONF_HOSTS_EXCLUDE: [""], CONF_MAC_EXCLUDE: [""]}, id="empty_strings"
+        ),
     ],
 )
 async def test_clear_excludes(

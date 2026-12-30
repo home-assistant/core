@@ -109,7 +109,7 @@ async def test_device_load_contact(
 ) -> None:
     """Test loading contact endpoint from Store."""
     voip_id = call_info.caller_endpoint.uri
-    mock_store = VoipStore(hass, "test")
+    mock_store = VoipStore(hass, config_entry)
     mock_store.async_load = AsyncMock(
         return_value={voip_id: {"contact": "Test <sip:example.com:5061>"}}
     )

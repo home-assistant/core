@@ -170,7 +170,15 @@ SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
     ),
     MideaSensorEntityDescription(
         key="outdoor_ambient_temperature",
-        translation_key="outdoor_temperature",
+        translation_key="outdoor_ambient_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    MideaSensorEntityDescription(
+        key="outdoor_coil_temperature",
+        translation_key="outdoor_coil_temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
@@ -270,6 +278,14 @@ SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
         device_class=SensorDeviceClass.HUMIDITY,
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        models=[DeviceType.AD, DeviceType.E1, DeviceType.X34],
+    ),
+    MideaSensorEntityDescription(
+        key="humidity",
+        translation_key="humidity_level",
+        device_class=SensorDeviceClass.ENUM,
+        models=[DeviceType.CA],
+        options=["low", "high"],
     ),
     MideaSensorEntityDescription(
         key="temperature",

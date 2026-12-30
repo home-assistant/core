@@ -14,6 +14,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import assert_entities, setup_platform
@@ -70,8 +71,41 @@ async def test_cover_offline(
 
     mock_vehicle_data.side_effect = VehicleOffline
     await setup_platform(hass, normal_config_entry, [Platform.COVER])
-    state = hass.states.get("cover.test_windows")
-    assert state.state == STATE_UNKNOWN
+    for entity_id in (
+        "cover.test_windows",
+        "cover.test_charge_port_door",
+        "cover.test_frunk",
+        "cover.test_trunk",
+    ):
+        state = hass.states.get(entity_id)
+        assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("service", [CoverService.OPEN, CoverService.CLOSE])
+async def test_cover_trunk_unknown(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    normal_config_entry: MockConfigEntry,
+    service: CoverService,
+) -> None:
+    """Tests that the rear trunk is not toggled from an unknown position."""
+
+    mock_vehicle_data.side_effect = VehicleOffline
+    await setup_platform(hass, normal_config_entry, [Platform.COVER])
+
+    with (
+        patch("tesla_fleet_api.tesla.VehicleFleet.actuate_trunk") as call,
+        pytest.raises(ServiceValidationError) as error,
+    ):
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: ["cover.test_trunk"]},
+            blocking=True,
+        )
+    assert error.value.translation_key == "rear_trunk_state_unknown"
+    call.assert_not_called()
+    assert hass.states.get("cover.test_trunk").state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

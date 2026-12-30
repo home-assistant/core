@@ -1,5 +1,7 @@
 """Test the qBittorrent config flow."""
 
+from typing import Any
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from requests.exceptions import RequestException
@@ -8,6 +10,7 @@ import requests_mock
 from homeassistant.components.qbittorrent.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
+    CONF_API_KEY,
     CONF_PASSWORD,
     CONF_SOURCE,
     CONF_URL,
@@ -16,6 +19,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+
+VERSION_URL = "http://localhost:8080/api/v2/app/version"
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -26,6 +31,12 @@ USER_INPUT = {
     CONF_VERIFY_SSL: True,
 }
 
+API_KEY_INPUT = {
+    CONF_URL: "http://localhost:8080",
+    CONF_API_KEY: "qbt_test_key",
+    CONF_VERIFY_SSL: True,
+}
+
 YAML_IMPORT = {
     CONF_URL: "http://localhost:8080",
     CONF_USERNAME: "user",
@@ -33,14 +44,22 @@ YAML_IMPORT = {
 }
 
 
-async def test_flow_user(hass: HomeAssistant, mock_api: requests_mock.Mocker) -> None:
-    """Test the user flow."""
-    # Open flow as USER with no input
+async def test_flow_password_auth(
+    hass: HomeAssistant, mock_api: requests_mock.Mocker
+) -> None:
+    """Test the user flow with a username and password."""
+    # Open flow as USER and pick the username and password login
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={CONF_SOURCE: SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.FORM
+    assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "user"
+    assert result["menu_options"] == ["password_auth", "api_key_auth"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "password_auth"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "password_auth"
 
     # Test flow with connection failure, fail with cannot_connect
     with requests_mock.Mocker() as mock:
@@ -53,7 +72,7 @@ async def test_flow_user(hass: HomeAssistant, mock_api: requests_mock.Mocker) ->
         )
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "password_auth"
     assert result["errors"] == {"base": "cannot_connect"}
 
     # Test flow with wrong creds, fail with invalid_auth
@@ -68,7 +87,7 @@ async def test_flow_user(hass: HomeAssistant, mock_api: requests_mock.Mocker) ->
         )
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "password_auth"
     assert result["errors"] == {"base": "invalid_auth"}
 
     # Test flow with proper input, succeed
@@ -92,21 +111,98 @@ async def test_flow_user(hass: HomeAssistant, mock_api: requests_mock.Mocker) ->
     }
 
 
-async def test_flow_user_already_configured(hass: HomeAssistant) -> None:
+async def test_flow_api_key_auth(hass: HomeAssistant) -> None:
+    """Test the user flow with an API key."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={CONF_SOURCE: SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "api_key_auth"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "api_key_auth"
+    assert result["errors"] == {}
+
+    with requests_mock.Mocker() as mock:
+        mock.head(API_KEY_INPUT[CONF_URL])
+        mock.get(VERSION_URL, text="v5.3.1")
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], API_KEY_INPUT
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == API_KEY_INPUT
+    assert mock.last_request.headers["Authorization"] == "Bearer qbt_test_key"
+
+
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [
+        pytest.param({"status_code": 401}, "invalid_auth", id="unauthorized"),
+        pytest.param({"status_code": 403}, "invalid_auth", id="forbidden"),
+        pytest.param({"exc": RequestException}, "cannot_connect", id="unreachable"),
+        pytest.param({"text": "<html></html>"}, "cannot_connect", id="other_server"),
+        pytest.param(
+            {"text": "version unavailable"}, "cannot_connect", id="not_a_version"
+        ),
+    ],
+)
+async def test_flow_api_key_auth_errors(
+    hass: HomeAssistant, response: dict[str, Any], error: str
+) -> None:
+    """Test the API key flow shows an error and can be completed afterwards."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={CONF_SOURCE: SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "api_key_auth"}
+    )
+
+    with requests_mock.Mocker() as mock:
+        mock.head(API_KEY_INPUT[CONF_URL])
+        mock.get(VERSION_URL, **response)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], API_KEY_INPUT
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "api_key_auth"
+    assert result["errors"] == {"base": error}
+
+    with requests_mock.Mocker() as mock:
+        mock.head(API_KEY_INPUT[CONF_URL])
+        mock.get(VERSION_URL, text="v5.3.1")
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], API_KEY_INPUT
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    ("step_id", "user_input"),
+    [("password_auth", USER_INPUT), ("api_key_auth", API_KEY_INPUT)],
+)
+async def test_flow_user_already_configured(
+    hass: HomeAssistant, step_id: str, user_input: dict[str, Any]
+) -> None:
     """Test user initialized flow with duplicate server."""
     entry = MockConfigEntry(domain=DOMAIN, data=USER_INPUT)
     entry.add_to_hass(hass)
 
-    # Open flow as USER with no input
+    # Open flow as USER and pick a login type
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={CONF_SOURCE: SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": step_id}
+    )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == step_id
 
     # Test flow with duplicate config
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
+        result["flow_id"], user_input
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"

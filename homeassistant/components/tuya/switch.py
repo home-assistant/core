@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.switch import (
     SwitchDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
@@ -30,7 +31,7 @@ from homeassistant.helpers.issue_registry import (
 from .const import DOMAIN, TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription, get_child_device_info
-from .util import has_multiple_switch_channels
+from .util import has_multiple_switch_channels, supports_thermostat_setting
 
 
 def _channel_switches(
@@ -862,6 +863,11 @@ SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
     ),
     DeviceCategory.WK: (
         TuyaSwitchEntityDescription(
+            key=DPCode.ECO,
+            translation_key="eco_mode",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaSwitchEntityDescription(
             key=DPCode.CHILD_LOCK,
             translation_key="child_lock",
             entity_category=EntityCategory.CONFIG,
@@ -936,6 +942,12 @@ SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
     ),
+    DeviceCategory.ZBJ: (
+        TuyaSwitchEntityDescription(
+            key=DPCode.SWITCH,
+            name=None,
+        ),
+    ),
     DeviceCategory.ZNDB: (
         TuyaSwitchEntityDescription(
             key=DPCode.SWITCH,
@@ -1007,7 +1019,8 @@ async def async_setup_entry(
                         ),
                     )
                     for description in descriptions
-                    if (definition := get_default_definition(device, description.key))
+                    if supports_thermostat_setting(device, description.key)
+                    and (definition := get_default_definition(device, description.key))
                     and _check_deprecation(hass, device, description, entity_registry)
                 )
 
@@ -1022,7 +1035,7 @@ async def async_setup_entry(
 
 def _check_deprecation(
     hass: HomeAssistant,
-    device: CustomerDevice,
+    device: TuyaDevice,
     description: TuyaSwitchEntityDescription,
     entity_registry: er.EntityRegistry,
 ) -> bool:
@@ -1056,7 +1069,7 @@ def _check_deprecation(
         severity=IssueSeverity.WARNING,
         translation_key=description.deprecated,
         translation_placeholders={
-            "name": f"{device.name} {entity_entry.name or entity_entry.original_name}",
+            "name": f"{device.sdk_device.name} {entity_entry.name or entity_entry.original_name}",
             "entity": entity_id,
         },
     )
@@ -1068,7 +1081,7 @@ class TuyaSwitchEntity(TuyaEntity, SwitchEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSwitchEntityDescription,
         definition: SwitchDefinition,

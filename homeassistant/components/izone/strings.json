@@ -20,7 +20,7 @@
       "ipv6_not_supported": "iZone Smart Hubs only support IPv4. Enter an IPv4 address or a hostname.",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "required": "Please enter a host.",
-      "unpaired_bridge": "This iZone Smart Hub is not paired with an air conditioner.",
+      "unpaired_bridge": "[%key:component::izone::config::abort::unpaired_bridge%]",
       "unreadable_reply": "A device answered at this address, but not with iZone controller data. Check that the address belongs to the Smart Hub.",
       "wrong_controller_configured": "The controller at {host} is {found_uid}, which is already set up. Enter the address of controller {controller_uid}.",
       "wrong_controller_ignored": "The controller at {host} is {found_uid}, which you've ignored. Enter the address of controller {controller_uid}.",

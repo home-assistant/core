@@ -12,8 +12,10 @@ from tuya_device_handlers.definition.sensor import (
     SensorDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.common import (
     DPCodeEnumWrapper,
+    DPCodeIntegerWrapper,
     DPCodeTypeInformationWrapper,
 )
 from tuya_device_handlers.device_wrapper.sensor import (
@@ -39,7 +41,7 @@ from tuya_device_handlers.device_wrapper.sensor import (
     RemainingTimeTimestampWrapper,
     WindDirectionEnumWrapper,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS as SENSOR_DEVICE_CLASS_UNITS,
@@ -49,6 +51,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    DEGREE,
     EntityCategory,
     UnitOfApparentPower,
     UnitOfDensity,
@@ -58,6 +61,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfRatio,
     UnitOfReactivePower,
+    UnitOfTemperature,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -158,7 +162,7 @@ def _electricity_data(dpcode: DPCode) -> tuple[TuyaSensorEntityDescription, ...]
     )
 
 
-def _has_multiple_phase_channels(device: CustomerDevice) -> bool:
+def _has_multiple_phase_channels(device: TuyaDevice) -> bool:
     """Return if the device reports more than one indexed phase channel."""
     return (
         DPCode.PHASE_S2 in device.status_range or DPCode.PHASE_2 in device.status_range
@@ -250,7 +254,22 @@ def _indexed_electricity_data(
     )
 
 
-def _has_multiple_meter_channels(device: CustomerDevice) -> bool:
+def _indexed_energy_data(index: int) -> tuple[TuyaSensorEntityDescription, ...]:
+    """Build imported and exported energy sensors for a meter channel."""
+    return tuple(
+        TuyaSensorEntityDescription(
+            key=DPCode(f"{direction}_energy_{index}"),
+            translation_key=f"{direction}_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            channel_index=index,
+        )
+        for direction in ("forward", "reverse")
+    )
+
+
+def _has_multiple_meter_channels(device: TuyaDevice) -> bool:
     """Return if the device reports more than one meter channel."""
     return DPCode.CUR_POWER2 in device.status_range
 
@@ -1020,6 +1039,19 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
             translation_key="air_quality",
         ),
     ),
+    DeviceCategory.KT: (
+        TuyaSensorEntityDescription(
+            key=DPCode.TEMP_SET_BEER,
+            translation_key="beer_zone_target_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.TEMP_CURRENT_BEER,
+            translation_key="beer_zone_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    ),
     DeviceCategory.LDCG: (
         TuyaSensorEntityDescription(
             key=DPCode.BRIGHT_STATE,
@@ -1376,7 +1408,8 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
             key=DPCode.WIND_DIRECT,
             translation_key="wind_direction",
             device_class=SensorDeviceClass.WIND_DIRECTION,
-            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=DEGREE,
+            state_class=SensorStateClass.MEASUREMENT_ANGLE,
             wrapper_class=(WindDirectionEnumWrapper,),
         ),
         TuyaSensorEntityDescription(
@@ -1689,7 +1722,25 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
         *BATTERY_SENSORS,
     ),
     DeviceCategory.WG2: (*BATTERY_SENSORS,),
-    DeviceCategory.WK: (*BATTERY_SENSORS,),
+    DeviceCategory.WK: (
+        *BATTERY_SENSORS,
+        TuyaSensorEntityDescription(
+            key=DPCode.OUTTEMP,
+            translation_key="external_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            state_class=SensorStateClass.MEASUREMENT,
+            wrapper_class=(DPCodeIntegerWrapper,),
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.HUMTEMP,
+            translation_key="humidity",
+            device_class=SensorDeviceClass.HUMIDITY,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            wrapper_class=(DPCodeIntegerWrapper,),
+        ),
+    ),
     DeviceCategory.WKCZ: (
         TuyaSensorEntityDescription(
             key=DPCode.HUMIDITY_VALUE,
@@ -1929,6 +1980,12 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
             state_class=SensorStateClass.TOTAL_INCREASING,
         ),
         TuyaSensorEntityDescription(
+            key=DPCode.ACTIVE_ENERGY_TOTAL,
+            translation_key="combined_active_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+        TuyaSensorEntityDescription(
             key=DPCode.POWER_TOTAL,
             translation_key="total_power",
             device_class=SensorDeviceClass.POWER,
@@ -1989,6 +2046,11 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
                 (DPCode(f"phase_s{index}"), DPCode(f"phase_{index}")),
                 index,
             )
+        ),
+        *(
+            description
+            for index in range(1, 21)
+            for description in _indexed_energy_data(index)
         ),
     ),
     DeviceCategory.ZNJDQ: (
@@ -2156,7 +2218,7 @@ class TuyaSensorEntity(TuyaEntity, SensorEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSensorEntityDescription,
         definition: SensorDefinition,

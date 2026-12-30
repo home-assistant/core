@@ -264,6 +264,41 @@ def _licence_plate_value(entity: SkodaEntity) -> str | None:
     return None
 
 
+def _parse_captured_at(timestamp: str | None) -> datetime | None:
+    """Return when the vehicle captured its data, or None if that is not certain.
+
+    A timestamp without a UTC offset is ignored, because assuming a time zone
+    could make the data look hours newer or older than it is.
+    """
+    if timestamp is None:
+        return None
+    try:
+        parsed_dt = dt_util.parse_datetime(timestamp)
+    except ValueError, OverflowError:
+        return None
+    if parsed_dt is None or parsed_dt.tzinfo is None:
+        return None
+    try:
+        return dt_util.as_utc(parsed_dt)
+    except OverflowError:
+        return None
+
+
+def _status_captured_at_value(entity: SkodaEntity) -> datetime | None:
+    status = entity.open_api_vehicle.status
+    return _parse_captured_at(status.car_captured_timestamp) if status else None
+
+
+def _charging_captured_at_value(entity: SkodaEntity) -> datetime | None:
+    charging = entity.open_api_charging
+    return _parse_captured_at(charging.car_captured_timestamp) if charging else None
+
+
+def _air_conditioning_captured_at_value(entity: SkodaEntity) -> datetime | None:
+    ac = entity.open_api_air_conditioning
+    return _parse_captured_at(ac.car_captured_timestamp) if ac else None
+
+
 SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
     SkodaSensorEntityDescription(
         key="mileage",
@@ -279,6 +314,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         key="fuel_level",
         translation_key="fuel_level",
         native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:gas-station",
         required_capabilities=frozenset({VehicleCapability.FUEL_STATUS}),
         is_supported_fn=_fuel_level_supported,
@@ -289,6 +325,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         translation_key="battery_percentage",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
         required_capabilities=frozenset({VehicleCapability.CHARGING}),
         value_fn=_battery_percentage_value,
     ),
@@ -297,6 +334,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         translation_key="total_range",
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
         device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:car-traction-control",
         required_capabilities=frozenset({VehicleCapability.FUEL_STATUS}),
         value_fn=_total_range_value,
@@ -306,6 +344,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         translation_key="electric_range",
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
         device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:car-traction-control",
         required_capabilities=frozenset({VehicleCapability.CHARGING}),
         value_fn=_electric_range_value,
@@ -395,6 +434,32 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         icon="mdi:alpha-r-box-outline",
         value_fn=_licence_plate_value,
     ),
+    SkodaSensorEntityDescription(
+        key="status_captured_at",
+        translation_key="status_captured_at",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        required_capabilities=frozenset({VehicleCapability.STATUS}),
+        value_fn=_status_captured_at_value,
+    ),
+    SkodaSensorEntityDescription(
+        key="charging_captured_at",
+        translation_key="charging_captured_at",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        required_capabilities=frozenset({VehicleCapability.CHARGING}),
+        value_fn=_charging_captured_at_value,
+    ),
+    SkodaSensorEntityDescription(
+        key="air_conditioning_captured_at",
+        translation_key="air_conditioning_captured_at",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        required_capabilities=frozenset({VehicleCapability.AIR_CONDITIONING}),
+        value_fn=_air_conditioning_captured_at_value,
+    ),
 )
 
 
@@ -407,7 +472,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data.coordinator
     vehicle_response = coordinator.data.vehicle_response
     capabilities = vehicle_response.supported_capabilities()
-    _LOGGER.debug("[%s] CAPABILITIES: %s", vehicle_response.vehicle.vin, capabilities)
+    _LOGGER.debug("[%s] CAPABILITIES: %s", coordinator.name, capabilities)
 
     async_add_entities(
         SkodaSensor(coordinator, description)

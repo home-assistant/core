@@ -655,6 +655,13 @@
       "humidity_compensate": {
         "name": "Humidity compensation"
       },
+      "humidity_level": {
+        "name": "Humidity level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]"
+        }
+      },
       "humidity_raw": {
         "name": "Raw humidity"
       },
@@ -787,6 +794,12 @@
       },
       "out_tds": {
         "name": "Out TDS"
+      },
+      "outdoor_ambient_temperature": {
+        "name": "Outdoor ambient temperature"
+      },
+      "outdoor_coil_temperature": {
+        "name": "Outdoor coil temperature"
       },
       "outdoor_temperature": {
         "name": "Outdoor temperature"
