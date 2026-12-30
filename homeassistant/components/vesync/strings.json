@@ -2,15 +2,28 @@
   "config": {
     "abort": {
       "already_configured": "VeSync account is already configured",
+      "challenge_expired": "The verification request expired. Start sign-in again.",
+      "unsupported_mfa": "This account did not offer an authenticator app code. Only authenticator app verification is supported.",
+      "verification_failed": "VeSync could not complete verification. Check your account and try again later.",
       "unique_id_mismatch": "The account you are trying to use is different from the one configured",
       "wrong_account": "The account you are trying to re-authenticate is different from the one configured"
     },
     "error": {
       "api_response_error": "API response error",
+      "invalid_code": "Enter a valid six-digit code from your authenticator app.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "server_error": "Server error occurred"
     },
     "step": {
+      "mfa": {
+        "data": {
+          "code": "Authenticator app code"
+        },
+        "data_description": {
+          "code": "Enter the six-digit code from your authenticator app for VeSync."
+        },
+        "title": "Two-factor authentication"
+      },
       "reauth_confirm": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]",

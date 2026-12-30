@@ -17,6 +17,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    CONF_SESSION,
     DOMAIN,
     UPDATE_INTERVAL,
     UPDATE_INTERVAL_ENERGY,
@@ -27,6 +28,21 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
+
+
+def persist_session(
+    hass: HomeAssistant, entry: VesyncConfigEntry, manager: VeSync
+) -> None:
+    """Persist refreshed credentials only for the configured account."""
+    session = manager.output_credentials_dict()
+    if (
+        session
+        and session["account_id"] == entry.unique_id
+        and entry.data.get(CONF_SESSION) != session
+    ):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_SESSION: session}
+        )
 
 
 async def async_add_new_devices(
@@ -114,6 +130,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
             if self.should_check_firmware():
                 await self.manager.check_firmware()
                 self.firmware_update_time = time.time()
+            persist_session(self.hass, self.config_entry, self.manager)
         except VeSyncLoginError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
