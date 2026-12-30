@@ -1415,8 +1415,58 @@ async def test_arm_via_command_topic(
     assert hass.states.get(entity_id).state == expected_state
 
 
+@pytest.mark.parametrize(
+    ("state_topic", "command_topic", "error"),
+    [
+        pytest.param(
+            "alarm/+", "alarm/command", "Wildcards cannot be used", id="state_wildcard"
+        ),
+        pytest.param(
+            "alarm/state",
+            "$share/group/command",
+            "Shared subscriptions ($share/) are not supported",
+            id="command_shared_subscription",
+        ),
+    ],
+)
+async def test_invalid_topics(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    caplog: pytest.LogCaptureFixture,
+    state_topic: str,
+    command_topic: str,
+    error: str,
+) -> None:
+    """Test the alarm is not set up with a topic it cannot use."""
+    assert await async_setup_component(
+        hass,
+        alarm_control_panel.DOMAIN,
+        {
+            alarm_control_panel.DOMAIN: {
+                "platform": "manual_mqtt",
+                "name": "test",
+                "state_topic": state_topic,
+                "command_topic": command_topic,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("alarm_control_panel.test") is None
+    assert error in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("state_topic", "command_topic"),
+    [
+        pytest.param("alarm/state", "alarm/command", id="topics"),
+        pytest.param("$share/group/state", "alarm/+", id="command_wildcard"),
+    ],
+)
 async def test_disarm_pending_via_command_topic(
-    hass: HomeAssistant, mqtt_mock: MqttMockHAClient
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    state_topic: str,
+    command_topic: str,
 ) -> None:
     """Test disarming pending alarm via command topic."""
     assert await async_setup_component(
@@ -1427,8 +1477,8 @@ async def test_disarm_pending_via_command_topic(
                 "platform": "manual_mqtt",
                 "name": "test",
                 "pending_time": 1,
-                "state_topic": "alarm/state",
-                "command_topic": "alarm/command",
+                "state_topic": state_topic,
+                "command_topic": command_topic,
                 "payload_disarm": "DISARM",
             }
         },
