@@ -4,11 +4,12 @@ from enum import StrEnum
 from typing import Any
 
 import probatio
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.service_feeder_schedule import (
     FeederSchedule,
     get_feeder_schedule_wrapper,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
@@ -42,9 +43,7 @@ class TuyaServiceArgument(StrEnum):
     MEAL_PLAN = "meal_plan"
 
 
-def _get_tuya_device(
-    hass: HomeAssistant, device_id: str
-) -> tuple[CustomerDevice, Manager]:
+def _get_tuya_device(hass: HomeAssistant, device_id: str) -> tuple[TuyaDevice, Manager]:
     """Get a Tuya device and manager from a Home Assistant device registry ID."""
     device_registry = dr.async_get(hass)
     device_entry = device_registry.async_get(device_id)
@@ -75,9 +74,9 @@ def _get_tuya_device(
 
     # Find the device in Tuya config entry
     for entry in hass.config_entries.async_loaded_entries(DOMAIN):
-        manager = entry.runtime_data.manager
-        if tuya_device_id in manager.device_map:
-            return manager.device_map[tuya_device_id], manager
+        listener = entry.runtime_data
+        if tuya_device_id in listener.devices:
+            return listener.devices[tuya_device_id], listener.manager
 
     raise ServiceValidationError(
         translation_domain=DOMAIN,

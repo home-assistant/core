@@ -19,10 +19,8 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.components.wled import WLED_KEY
@@ -143,8 +141,8 @@ async def test_update_stay_stable(
     """
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "0.14.4"
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.99.0"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "0.14.4"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.99.0"
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -169,8 +167,8 @@ async def test_update_beta_to_stable(
     """
     assert (state := hass.states.get("update.wled_rgbw_light_firmware"))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "0.99.0b1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.99.0"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "0.99.0b1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.99.0"
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -194,8 +192,8 @@ async def test_update_stay_beta(
     """
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0b4"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.0.0b5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0b4"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.0b5"
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -218,7 +216,7 @@ async def test_update_entities(
 
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.99.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.99.0"
     mock_wled_releases.releases.assert_called_once()
 
     mock_wled_releases.releases.return_value = Releases(
@@ -245,7 +243,7 @@ async def test_update_entities(
 
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "16.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "16.0.0"
 
 
 async def test_update_without_known_repo(
@@ -278,7 +276,7 @@ async def test_update_release_url_from_repo(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
-    assert state.attributes[ATTR_RELEASE_URL] == (
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == (
         "https://github.com/MoonModules/WLED-MM/releases/tag/v0.99.0"
     )
 
@@ -296,7 +294,7 @@ async def test_update_without_firmware_for_device(
 
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.14.4"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.14.4"
     mock_wled.firmware_available.assert_called_with(version="0.99.0")
 
 
@@ -313,7 +311,7 @@ async def test_update_when_firmware_check_fails(
 
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.99.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.99.0"
 
 
 async def test_update_install_refused(
@@ -344,7 +342,10 @@ async def test_update_follows_firmware_repository_change(
 ) -> None:
     """Test the update entity follows a device flashed with another firmware."""
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
-    assert "github.com/wled/WLED/" in state.attributes[ATTR_RELEASE_URL]
+    assert (
+        "github.com/wled/WLED/"
+        in state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
+    )
 
     # The library updates the device object in place, like the real one does.
     data = await async_load_json_object_fixture(hass, "rgb.json", DOMAIN)
@@ -355,7 +356,10 @@ async def test_update_follows_firmware_repository_change(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (state := hass.states.get("update.wled_rgb_light_firmware"))
-    assert "github.com/MoonModules/WLED-MM/" in state.attributes[ATTR_RELEASE_URL]
+    assert (
+        "github.com/MoonModules/WLED-MM/"
+        in state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
+    )
 
 
 async def test_update_while_releases_are_still_coming(

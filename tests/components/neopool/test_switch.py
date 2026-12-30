@@ -25,14 +25,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.neopool.const import DOMAIN, FOLLOW_UP_REFRESH_DELAY
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -533,7 +526,7 @@ async def test_backwash_maps_lib_invalid_state_to_service_validation(
     assert exc.value.translation_key == "filtvalve_interval_not_set"
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_backwash_raises_when_valve_in_auto(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

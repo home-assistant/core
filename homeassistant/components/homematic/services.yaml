@@ -28,7 +28,8 @@ set_variable_value:
     entity_id:
       selector:
         entity:
-          domain: homematic
+          integration: homematic
+          domain: sensor
     name:
       required: true
       example: "testvariable"

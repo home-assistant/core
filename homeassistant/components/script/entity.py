@@ -391,10 +391,17 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
     ) -> None:
         """Run the script for a caller which does not wait for it to finish."""
         try:
-            await self._async_run(variables, context)
+            result = await self._async_run(variables, context)
         except Exception:  # noqa: BLE001
             # The script logged the error and the trace stored it. If the run
             # failed before it started, nothing else releases the caller.
+            self._changed.set()
+            return
+        if result is None:
+            # The script mode did not allow the run, so the state does not
+            # change: release the caller. A run that ended normally or was
+            # stopped must not set the event, as in restart mode it would
+            # release the replacement run's caller before its state is written.
             self._changed.set()
 
     async def _async_run(

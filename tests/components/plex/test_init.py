@@ -102,6 +102,20 @@ async def test_unload_config_entry(
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
+async def test_reload_does_not_duplicate_update_listener(
+    hass: HomeAssistant, entry: MockConfigEntry, setup_plex_server
+) -> None:
+    """Test reloading the config entry does not add another update listener."""
+    await setup_plex_server()
+    assert len(entry.update_listeners) == 1
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(entry.update_listeners) == 1
+
+
 async def test_setup_with_photo_session(
     hass: HomeAssistant, entry, setup_plex_server
 ) -> None:

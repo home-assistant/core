@@ -12,10 +12,9 @@ from homeassistant.components.homeassistant import (
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -40,8 +39,11 @@ async def test_sensor(
     state = hass.states.get("sensor.cpu_speed")
     assert state
     assert state.state == "3.2"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "CPU Speed"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.FREQUENCY
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "CPU Speed"
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.FREQUENCY
+    )
 
     assert state.attributes.get(ATTR_ARCH) == "aargh"
     assert state.attributes.get(ATTR_BRAND) == "Intel Ryzen 7"

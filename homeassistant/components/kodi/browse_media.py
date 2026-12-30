@@ -4,6 +4,8 @@ import asyncio
 import contextlib
 import logging
 
+from jsonrpc_base.jsonrpc import ProtocolError
+
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
     BrowseError,
@@ -40,6 +42,8 @@ CHILD_TYPE_MEDIA_CLASS = {
 
 _LOGGER = logging.getLogger(__name__)
 
+KODI_INVALID_PARAMS = -32602
+
 
 class UnknownMediaType(BrowseError):
     """Unknown media type."""
@@ -64,7 +68,7 @@ async def build_item_response(media_library, payload, get_thumbnail_url=None):
     )
 
     if search_type in (MediaType.TVSHOW, MediaType.MOVIE) and search_id == "":
-        children.sort(key=lambda x: x.title.replace("The ", "", 1), reverse=False)
+        children.sort(key=lambda x: x.title.casefold().removeprefix("the "))
 
     response = BrowseMedia(
         media_class=CONTAINER_TYPES_SPECIFIC_MEDIA_CLASS.get(
@@ -237,6 +241,66 @@ async def library_payload(hass):
     return library_info
 
 
+async def _get_season_info(media_library, search_id, properties):
+    """Fetch episodes and metadata for a TV show season."""
+    if "/" in search_id:
+        tv_show_id, season_id = search_id.split("/", 1)
+    elif search_id.isdecimal():
+        try:
+            details = await media_library.get_season_details(
+                season_id=int(search_id), properties=["tvshowid", "season"]
+            )
+        except ProtocolError as err:
+            if not err.args or err.args[0] != KODI_INVALID_PARAMS:
+                raise
+            return None, None, None
+        season_details = details.get("seasondetails") or {}
+        tv_show_id = season_details.get("tvshowid")
+        season_id = season_details.get("season")
+    else:
+        return None, None, None
+
+    if not (str(tv_show_id).isdecimal() and str(season_id).isdecimal()):
+        return None, None, None
+
+    try:
+        episodes = await media_library.get_episodes(
+            tv_show_id=int(tv_show_id),
+            season_id=int(season_id),
+            properties=["thumbnail", "art"],
+        )
+    except ProtocolError as err:
+        if not err.args or err.args[0] != KODI_INVALID_PARAMS:
+            raise
+        return None, None, None
+
+    thumbnail = None
+    title = None
+    media = episodes.get("episodes")
+    if media:
+        # The episodes of a season can include specials Kodi sorts into it
+        seasons = await media_library.get_seasons(
+            tv_show_id=int(tv_show_id), properties=["season", *properties]
+        )
+        season = next(
+            (
+                item
+                for item in seasons.get("seasons") or []
+                if item["season"] == int(season_id)
+            ),
+            None,
+        )
+        if season is None:
+            title = f"Season {int(season_id)}"
+        else:
+            thumbnail = media_library.thumbnail_url(
+                season["art"].get("poster", season.get("thumbnail"))
+            )
+            title = season["label"]
+
+    return thumbnail, title, media
+
+
 async def get_media_info(media_library, search_id, search_type):
     """Fetch media/album."""
     thumbnail = None
@@ -335,23 +399,9 @@ async def get_media_info(media_library, search_id, search_type):
             title = "TV Shows"
 
     elif search_type == MediaType.SEASON:
-        tv_show_id, season_id = search_id.split("/", 1)
-        media = await media_library.get_episodes(
-            tv_show_id=int(tv_show_id),
-            season_id=int(season_id),
-            properties=["thumbnail", "tvshowid", "seasonid", "art"],
+        thumbnail, title, media = await _get_season_info(
+            media_library, search_id, properties
         )
-        media = media.get("episodes")
-        if media:
-            season = await media_library.get_season_details(
-                season_id=int(media[0]["seasonid"]), properties=properties
-            )
-            thumbnail = media_library.thumbnail_url(
-                season["seasondetails"]["art"].get(
-                    "poster", season["seasondetails"].get("thumbnail")
-                )
-            )
-            title = season["seasondetails"]["label"]
 
     elif search_type == MediaType.EPISODE:
         if search_id:

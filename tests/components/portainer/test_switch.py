@@ -11,14 +11,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -61,7 +56,9 @@ async def test_all_switch_entities_snapshot(
         ),
     ],
 )
-@pytest.mark.parametrize("service_call", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize(
+    "service_call", [SwitchService.TURN_ON, SwitchService.TURN_OFF]
+)
 async def test_turn_off_on(
     hass: HomeAssistant,
     mock_portainer_client: AsyncMock,
@@ -76,14 +73,14 @@ async def test_turn_off_on(
     await setup_integration(hass, mock_config_entry)
 
     client_method = (
-        turn_on_method if service_call == SERVICE_TURN_ON else turn_off_method
+        turn_on_method if service_call == SwitchService.TURN_ON else turn_off_method
     )
     method_mock = getattr(mock_portainer_client, client_method)
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service_call,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -105,7 +102,9 @@ async def test_turn_off_on(
         ),
     ],
 )
-@pytest.mark.parametrize("service_call", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize(
+    "service_call", [SwitchService.TURN_ON, SwitchService.TURN_OFF]
+)
 @pytest.mark.parametrize(
     ("raise_exception", "expected_exception"),
     [
@@ -129,7 +128,7 @@ async def test_turn_off_on_exceptions(
     await setup_integration(hass, mock_config_entry)
 
     client_method = (
-        turn_on_method if service_call == SERVICE_TURN_ON else turn_off_method
+        turn_on_method if service_call == SwitchService.TURN_ON else turn_off_method
     )
     method_mock = getattr(mock_portainer_client, client_method)
 
@@ -138,7 +137,7 @@ async def test_turn_off_on_exceptions(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service_call,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

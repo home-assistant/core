@@ -201,4 +201,4 @@ async def async_create_fix_flow(
     ):
         return BatteryModeCloudDisabledRepairFlow(entry)
 
-    raise ValueError(f"unknown repair {issue_id}")  # pragma: no cover
+    raise ValueError(f"unknown repair {issue_id}")

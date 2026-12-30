@@ -11,11 +11,8 @@ from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_MODE,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberMode,
     NumberService,
     NumberServiceArgument,
@@ -23,9 +20,9 @@ from homeassistant.components.number import (
 from homeassistant.components.shelly.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -350,11 +347,13 @@ async def test_rpc_device_virtual_number(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "12.3"
-    assert state.attributes.get(ATTR_MIN) == 0
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_STEP) == 0.1
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
-    assert state.attributes.get(ATTR_MODE) is mode
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 0.1
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) is mode
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-number:203-number_generic"

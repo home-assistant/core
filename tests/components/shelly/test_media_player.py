@@ -12,13 +12,8 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -197,12 +192,15 @@ async def test_rpc_media_player_audio_file(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == STATE_PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Title"
-    assert state.attributes[ATTR_MEDIA_ARTIST] == "Artist"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Album Name"
-    assert state.attributes[ATTR_MEDIA_DURATION] == 132
-    assert state.attributes[ATTR_MEDIA_POSITION] == 64
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Title"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == "Artist"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "Album Name"
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 132
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 64
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.2
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -720,11 +718,13 @@ async def test_rpc_media_player_no_media_meta(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == STATE_PLAYING
-    assert state.attributes.get(ATTR_MEDIA_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_ARTIST) is None
-    assert state.attributes.get(ATTR_MEDIA_ALBUM_NAME) is None
-    assert state.attributes.get(ATTR_MEDIA_DURATION) is None
-    assert state.attributes.get(ATTR_MEDIA_POSITION) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_ARTIST) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME) is None
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_DURATION) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION) is None
 
 
 async def test_rpc_media_player_unavailable(

@@ -170,6 +170,56 @@
     'state': '43',
   })
 # ---
+# name: test_airzone_create_sensors[sensor.airzone_webserver_local_api_version-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('airzone', '6e7a0798c1734ba81d26ced0e690eaec_ws')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.airzone_webserver_local_api_version',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Local API version',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Local API version',
+    'platform': 'airzone',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'local_api_version',
+    'unique_id': 'airzone_unique_id_ws_api-version',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_airzone_create_sensors[sensor.airzone_webserver_local_api_version-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airzone WebServer Local API version',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.airzone_webserver_local_api_version',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '1.62',
+  })
+# ---
 # name: test_airzone_create_sensors[sensor.airzone_webserver_network_interface-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -243,7 +293,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('airzone', '6e7a0798c1734ba81d26ced0e690eaec_ws')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.airzone_webserver_rssi',
@@ -598,7 +648,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('airzone', '6e7a0798c1734ba81d26ced0e690eaec_1:4')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.despacho_signal_strength',
@@ -1126,7 +1176,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('airzone', '6e7a0798c1734ba81d26ced0e690eaec_1:3')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.dorm_1_signal_strength',
@@ -1414,7 +1464,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('airzone', '6e7a0798c1734ba81d26ced0e690eaec_1:5')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.dorm_2_signal_strength',
@@ -1702,7 +1752,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('airzone', '6e7a0798c1734ba81d26ced0e690eaec_1:2')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.dorm_ppal_signal_strength',

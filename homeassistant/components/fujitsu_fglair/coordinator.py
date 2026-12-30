@@ -35,6 +35,7 @@ class FGLairCoordinator(DataUpdateCoordinator[dict[str, FujitsuHVAC]]):
             update_interval=API_REFRESH,
         )
         self.api = api
+        self._seen_devices: set[str] = set()
 
     @override
     async def _async_setup(self) -> None:
@@ -58,18 +59,18 @@ class FGLairCoordinator(DataUpdateCoordinator[dict[str, FujitsuHVAC]]):
         except AylaAuthError as e:
             raise ConfigEntryAuthFailed("Credentials expired for Ayla IoT API") from e
 
-        if not listening_entities:
-            devices = [
-                dev
-                for dev in devices
-                if isinstance(dev, FujitsuHVAC) and dev.is_online()
-            ]
-        else:
-            devices = [
-                dev
-                for dev in devices
-                if dev.device_serial_number in listening_entities and dev.is_online()
-            ]
+        # Skip devices whose entities are all disabled, but always fetch a device
+        # that was never seen: it may have been offline when the entry was set up.
+        devices = [
+            dev
+            for dev in devices
+            if isinstance(dev, FujitsuHVAC)
+            and dev.is_online()
+            and (
+                dev.device_serial_number in listening_entities
+                or dev.device_serial_number not in self._seen_devices
+            )
+        ]
 
         try:
             for dev in devices:
@@ -77,4 +78,5 @@ class FGLairCoordinator(DataUpdateCoordinator[dict[str, FujitsuHVAC]]):
         except AylaAuthError as e:
             raise ConfigEntryAuthFailed("Credentials expired for Ayla IoT API") from e
 
+        self._seen_devices.update(d.device_serial_number for d in devices)
         return {d.device_serial_number: d for d in devices}

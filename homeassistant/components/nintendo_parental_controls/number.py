@@ -13,7 +13,7 @@ from homeassistant.components.number import (
     NumberMode,
 )
 from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import NintendoParentalControlsConfigEntry, NintendoUpdateCoordinator
@@ -59,11 +59,27 @@ async def async_setup_entry(
     async_add_devices: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up number platform."""
-    async_add_devices(
-        NintendoParentalControlsNumberEntity(entry.runtime_data, device, entity)
-        for device in entry.runtime_data.api.devices.values()
-        for entity in NUMBER_DESCRIPTIONS
-    )
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
+
+    @callback
+    def _check_devices() -> None:
+        new_devices = [
+            device
+            for device in coordinator.api.devices.values()
+            if device.device_id not in known_devices
+        ]
+        if not new_devices:
+            return
+        known_devices.update(device.device_id for device in new_devices)
+        async_add_devices(
+            NintendoParentalControlsNumberEntity(coordinator, device, entity)
+            for device in new_devices
+            for entity in NUMBER_DESCRIPTIONS
+        )
+
+    _check_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_check_devices))
 
 
 class NintendoParentalControlsNumberEntity(NintendoDevice, NumberEntity):

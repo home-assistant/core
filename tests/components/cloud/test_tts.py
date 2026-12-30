@@ -18,9 +18,9 @@ from homeassistant.components.assist_pipeline.pipeline import STORAGE_KEY  # pyl
 from homeassistant.components.cloud.const import DEFAULT_TTS_DEFAULT_VOICE, DOMAIN
 from homeassistant.components.cloud.tts import DEFAULT_VOICES, SUPPORT_LANGUAGES, Voice
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.tts import (
     DOMAIN as TTS_DOMAIN,
@@ -347,6 +347,7 @@ async def test_tts_entity(
 
         # Force streaming
         await client.get(response["path"])
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_process_tts_stream.call_count == 1
     assert mock_process_tts_stream.call_args is not None
@@ -468,7 +469,7 @@ async def test_tts_services(
     service_data: dict[str, Any],
 ) -> None:
     """Test tts services."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
     mock_process_tts = AsyncMock(return_value=b"")
     cloud.voice.process_tts = mock_process_tts
     mock_process_tts_stream = _make_stream_mock("There is someone at the door.")
@@ -488,11 +489,13 @@ async def test_tts_services(
 
     assert len(calls) == 1
 
-    url = await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    url = await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done()
     response = await client.get(url)
     assert response.status == HTTPStatus.OK
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     if service_data.get("entity_id", "").startswith("tts."):
         # Streaming

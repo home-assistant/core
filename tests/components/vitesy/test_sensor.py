@@ -3,7 +3,7 @@
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from aiovitesy.api import VitesyDevice
+from aiovitesy.api import VitesyDevice, VitesyReading
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -28,6 +28,8 @@ FRIDGE_TEMPERATURE = "sensor.kitchen_shelfy_fridge_temperature"
 LAST_UPDATE = "sensor.kitchen_shelfy_last_update"
 POWER_LEVEL = "sensor.kitchen_shelfy_power_level"
 NATEDE_TEMPERATURE = "sensor.living_room_natede_temperature"
+NATEDE_VOC = "sensor.living_room_natede_volatile_organic_compounds_parts"
+NATEDE_VOC_INDEX = "sensor.living_room_natede_volatile_organic_compounds_index"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -245,3 +247,46 @@ async def test_last_update_disabled_by_default(
     entry = entity_registry.async_get(LAST_UPDATE)
     assert entry is not None
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.parametrize(
+    ("reading", "entity_id", "absent_entity_id", "state", "unit"),
+    [
+        pytest.param(
+            VitesyReading("SN02VD-N2", "voc", "ppm", 0.8),
+            NATEDE_VOC,
+            NATEDE_VOC_INDEX,
+            "0.8",
+            "ppm",
+            id="concentration",
+        ),
+        pytest.param(
+            VitesyReading("TGS2602VA-N0", "voc", "", 1.0),
+            NATEDE_VOC_INDEX,
+            NATEDE_VOC,
+            "1.0",
+            None,
+            id="unitless_index",
+        ),
+    ],
+)
+async def test_voc_sensor_follows_reading_unit(
+    hass: HomeAssistant,
+    mock_vitesy_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_devices: dict[str, VitesyDevice],
+    reading: VitesyReading,
+    entity_id: str,
+    absent_entity_id: str,
+    state: str,
+    unit: str | None,
+) -> None:
+    """Test a unitless VOC reading becomes an index sensor instead of ppm."""
+    mock_devices[NATEDE_DEVICE_ID].readings["voc"] = reading
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (voc := hass.states.get(entity_id)) is not None
+    assert voc.state == state
+    assert voc.attributes.get("unit_of_measurement") == unit
+    assert hass.states.get(absent_entity_id) is None

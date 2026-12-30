@@ -71,6 +71,13 @@ class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
             )
             self._attr_icon = SENSOR_TYPES[self._fibaro_sensor_type][1]
 
+        # If we cannot evaluate the device class, use name from fibaro as no meaningful
+        # entity name can be generated.
+        # If the device class is motion, we also use the name from fibaro as there can
+        # be different meanings (Motion, Tamper, etc.).
+        if not self.device_class or self.device_class == BinarySensorDeviceClass.MOTION:
+            self._attr_name = fibaro_device.name
+
     @property
     @override
     def extra_state_attributes(self) -> Mapping[str, Any]:
