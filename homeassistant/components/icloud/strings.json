@@ -188,9 +188,6 @@
     "album_not_found": {
       "message": "Album not found"
     },
-    "album_type_not_specified": {
-      "message": "Album type not specified"
-    },
     "cannot_connect": {
       "message": "An error occurred while connecting to iCloud: {error}"
     },
@@ -202,9 +199,6 @@
     },
     "incomplete_media_source_identifier": {
       "message": "Incomplete media source identifier"
-    },
-    "invalid_media_source": {
-      "message": "Invalid media source"
     },
     "invalid_view_type": {
       "message": "Invalid album view type"
@@ -222,11 +216,17 @@
       "message": "Unsupported media type"
     }
   },
+  "issues": {
+    "pcs_access": {
+      "description": "Home Assistant could not access the iCloud Reminders for {username} because access to iCloud data on the web was not approved. Approve the request on an Apple device, or turn on \"Access iCloud Data on the Web\" in your iCloud settings, then reload the integration. Polling for to-do lists stays paused until then.",
+      "title": "Approve iCloud web access for Reminders"
+    }
+  },
   "options": {
     "step": {
       "init": {
         "data": {
-          "include_completed": "Include completed reminders"
+          "include_completed": "[%key:component::icloud::config::step::user::data::include_completed%]"
         }
       }
     }

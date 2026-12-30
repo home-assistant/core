@@ -157,8 +157,9 @@ class ConfigurableFanValueMappingDataTemplate(
 
     Example:
       ZWaveDiscoverySchema(
-          platform="fan",
-          hint="has_fan_value_mapping",
+          platform=Platform.FAN,
+          entity_class=ValueMappingZwaveFan,
+          entity_description=FanEntityDescription(key="fan_value_mapping"),
           ...
           data_template=ConfigurableFanValueMappingDataTemplate(
             configuration_option=ZwaveValueID(
@@ -240,8 +241,9 @@ class FixedFanValueMappingDataTemplate(
 
     Example:
       ZWaveDiscoverySchema(
-          platform="fan",
-          hint="has_fan_value_mapping",
+          platform=Platform.FAN,
+          entity_class=ValueMappingZwaveFan,
+          entity_description=FanEntityDescription(key="fan_value_mapping"),
           ...
           data_template=FixedFanValueMappingDataTemplate(
               config=FanValueMapping(

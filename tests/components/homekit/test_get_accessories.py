@@ -47,7 +47,7 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     CONF_NAME,
     CONF_TYPE,
     LIGHT_LUX,
@@ -129,13 +129,13 @@ def test_customize_options(config, name) -> None:
     [
         ("Fan", "fan.test", "on", {}, {}),
         ("Light", "light.test", "on", {}, {}),
-        ("Lock", "lock.test", "locked", {}, {ATTR_CODE: "1234"}),
+        ("Lock", "lock.test", "locked", {}, {CONF_CODE: "1234"}),
         (
             "SecuritySystem",
             "alarm_control_panel.test",
             "armed_away",
             {},
-            {ATTR_CODE: "1234"},
+            {CONF_CODE: "1234"},
         ),
         ("Thermostat", "climate.test", "auto", {}, {}),
         (

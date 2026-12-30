@@ -260,7 +260,7 @@ class PlaylistItem:
     url: str
 
 
-def _is_url(url):
+def _is_url(url: str) -> bool:
     """Validate the URL can be parsed and at least has scheme + netloc."""
     result = urlparse(url)
     return all([result.scheme, result.netloc])

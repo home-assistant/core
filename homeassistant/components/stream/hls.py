@@ -90,8 +90,10 @@ class HlsStreamOutput(StreamOutput):
         their GOPs periodically so we need to account for this change.
         """
         super()._async_put(segment)
+        if not self._segments:
+            return
         self._target_duration = (
-            max((s.duration for s in self._segments), default=segment.duration)
+            max(s.duration for s in self._segments)
             or self.stream_settings.min_segment_duration
         )
 
@@ -244,7 +246,7 @@ class HlsPlaylistView(StreamView):
 
     @staticmethod
     def bad_request(blocking: bool, target_duration: float) -> web.Response:
-        """Return a HTTP Bad Request response."""
+        """Return an HTTP Bad Request response."""
         return web.Response(
             body=None,
             status=HTTPStatus.BAD_REQUEST,
@@ -252,7 +254,7 @@ class HlsPlaylistView(StreamView):
 
     @staticmethod
     def not_found(blocking: bool, target_duration: float) -> web.Response:
-        """Return a HTTP Not Found response."""
+        """Return an HTTP Not Found response."""
         return web.Response(
             body=None,
             status=HTTPStatus.NOT_FOUND,

@@ -659,8 +659,9 @@ class HomeKit:
         )
         async_zc_instance = await zeroconf.async_get_async_instance(self.hass)
         uuid = await instance_id.async_get(self.hass)
-        self.aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
-        self.iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
+        entry = self.hass.config_entries.async_get_known_entry(self._entry_id)
+        self.aid_storage = AccessoryAidStorage(self.hass, entry)
+        self.iid_storage = AccessoryIIDStorage(self.hass, entry)
         # Avoid gather here since it will be I/O bound anyways
         await self.aid_storage.async_initialize()
         await self.iid_storage.async_initialize()

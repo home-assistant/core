@@ -38,7 +38,7 @@
           "name": "Cache"
         },
         "entity_id": {
-          "description": "Media players to play the message.",
+          "description": "[%key:component::tts::services::speak::fields::media_player_entity_id::description%]",
           "name": "Entity"
         },
         "language": {

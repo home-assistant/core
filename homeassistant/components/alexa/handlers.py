@@ -121,12 +121,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterService,
     WaterHeaterServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_CODE,
-    EntityStateAttribute,
-    TargetKey,
-    UnitOfTemperature,
-)
+from homeassistant.const import EntityStateAttribute, TargetKey, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import network
 from homeassistant.helpers.event import async_call_later
@@ -166,7 +161,7 @@ from .state_report import AlexaDirective, AlexaResponse, async_enable_proactive_
 
 _LOGGER = logging.getLogger(__name__)
 DIRECTIVE_NOT_SUPPORTED = "Entity does not support directive"
-TO_REDACT_SERVICE_DATA = {ATTR_CODE}
+TO_REDACT_SERVICE_DATA = {AlarmControlPanelServiceArgument.CODE}
 
 # Alexa expects the SDP answer within 6 seconds, including the Home Assistant
 # Cloud round trip, and does not support trickle ICE. Negotiation and candidate

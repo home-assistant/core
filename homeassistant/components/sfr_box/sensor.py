@@ -208,7 +208,7 @@ WAN_SENSOR_TYPES: tuple[SFRBoxSensorEntityDescription[WanInfo], ...] = (
             "adsl_ppp",
             "adsl_routed",
             "ftth_routed",
-            "grps_ppp",
+            "gprs_ppp",
         ],
         translation_key="wan_mode",
         value_fn=lambda x: _value_to_option(x.mode),

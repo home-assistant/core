@@ -9,7 +9,10 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_notify_firmware_info,
     async_register_firmware_info_provider,
 )
-from homeassistant.components.thread import async_add_dataset
+from homeassistant.components.thread import (
+    async_add_dataset,
+    async_register_border_router,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryError,
@@ -21,6 +24,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from . import homeassistant_hardware, websocket_api
+from .border_router import OTBRBorderRouter
 from .const import DOMAIN
 from .types import OTBRConfigEntry
 from .util import (
@@ -57,12 +61,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
         ir.async_create_issue(
             hass,
             DOMAIN,
-            f"get_get_border_agent_id_unsupported_{otbrdata.entry_id}",
+            f"get_border_agent_id_unsupported_{otbrdata.entry_id}",
             config_entry_id=otbrdata.entry_id,
             is_fixable=False,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="get_get_border_agent_id_unsupported",
+            translation_key="get_border_agent_id_unsupported",
         )
         raise ConfigEntryError(
             translation_domain=DOMAIN,
@@ -92,6 +96,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
 
     if fw_info := await homeassistant_hardware.async_get_firmware_info(hass, entry):
         await async_notify_firmware_info(hass, DOMAIN, fw_info)
+
+    entry.async_on_unload(
+        async_register_border_router(hass, DOMAIN, OTBRBorderRouter(otbrdata))
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None:

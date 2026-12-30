@@ -631,6 +631,8 @@ class WaterHeater(HomeAccessory):
             self._unit,
             DEFAULT_MIN_TEMP_WATER_HEATER,
             DEFAULT_MAX_TEMP_WATER_HEATER,
+            # The water heater service does not limit the setpoint
+            round_inward=True,
         )
 
     def set_heat_cool(self, value: int) -> None:

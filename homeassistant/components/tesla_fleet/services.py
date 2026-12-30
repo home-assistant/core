@@ -76,9 +76,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         vehicle = async_get_vehicle_for_service_call(hass, call)
         await wake_up_vehicle(vehicle)
         await handle_vehicle_command(
-            vehicle.api.navigation_request(
+            vehicle,
+            lambda: vehicle.api.navigation_request(
                 call.data[TeslaFleetServiceArgument.DESTINATION]
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -98,10 +99,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         vehicle = async_get_vehicle_for_service_call(hass, call)
         await wake_up_vehicle(vehicle)
         await handle_vehicle_command(
-            vehicle.api.navigation_gps_request(
+            vehicle,
+            lambda: vehicle.api.navigation_gps_request(
                 lat=call.data[TeslaFleetServiceArgument.GPS][CONF_LATITUDE],
                 lon=call.data[TeslaFleetServiceArgument.GPS][CONF_LONGITUDE],
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -124,12 +126,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         vehicle = async_get_vehicle_for_service_call(hass, call)
         await wake_up_vehicle(vehicle)
         await handle_vehicle_command(
-            vehicle.api.navigation_waypoints_request(
+            vehicle,
+            lambda: vehicle.api.navigation_waypoints_request(
                 ",".join(
                     f"refId:{place_id}"
                     for place_id in call.data[TeslaFleetServiceArgument.PLACE_IDS]
                 )
-            )
+            ),
         )
 
     hass.services.async_register(

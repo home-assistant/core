@@ -2,10 +2,17 @@
 
 from bond_async import Action, DeviceType
 import pytest
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.bond.button import STEP_SIZE
+from homeassistant.components.bond.button import (
+    BUTTONS,
+    PRESET_BUTTON,
+    STEP_SIZE,
+    STOP_BUTTON,
+)
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.const import TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -97,6 +104,64 @@ async def test_entity_registry(
     assert entity.unique_id == "test-hub-id_test-device-id_startdecreasingbrightness"
     entity = entity_registry.entities["button.name_1_start_dimmer"]
     assert entity.unique_id == "test-hub-id_test-device-id_startdimmer"
+
+
+async def test_all_buttons(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the names and IDs of every button."""
+    entry = await setup_platform(
+        hass,
+        BUTTON_DOMAIN,
+        {
+            "name": "name-1",
+            "type": DeviceType.GENERIC_DEVICE,
+            "actions": [
+                description.key
+                for description in (*BUTTONS, STOP_BUTTON, PRESET_BUTTON)
+            ],
+        },
+        bond_version={"bondid": "test-hub-id"},
+        bond_device_id="test-device-id",
+    )
+
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+
+async def test_upgrade_keeps_entity_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a button registered under its old name keeps its entity ID."""
+    old_entry = entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        "bond",
+        "test-hub-id_test-device-id_stop",
+        suggested_object_id="my_stop_button",
+        original_name="name-1 Stop Actions",
+        has_entity_name=False,
+    )
+
+    await setup_platform(
+        hass,
+        BUTTON_DOMAIN,
+        light_brightness_increase_decrease_only("name-1"),
+        bond_version={"bondid": "test-hub-id"},
+        bond_device_id="test-device-id",
+    )
+
+    entry = entity_registry.async_get(old_entry.entity_id)
+    assert entry.entity_id == "button.my_stop_button"
+    assert entry.has_entity_name
+    assert entry.original_name == "Stop actions"
+    assert (
+        hass.states.get("button.my_stop_button").attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
+        == "name-1 Stop actions"
+    )
 
 
 async def test_mutually_exclusive_actions(hass: HomeAssistant) -> None:
