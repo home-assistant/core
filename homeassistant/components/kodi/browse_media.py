@@ -313,6 +313,7 @@ async def get_media_info(media_library, search_id, search_type):
         return None, None, None
 
     properties = ["thumbnail", "art"]
+    # Kodi leaves out the list when no album, artist or song matches
     if search_type == MediaType.ALBUM:
         if search_id:
             album = await media_library.get_album_details(
@@ -336,10 +337,10 @@ async def get_media_info(media_library, search_id, search_type):
                     "art",
                 ],
             )
-            media = media.get("songs")
+            media = media.get("songs", [])
         else:
             media = await media_library.get_albums(properties=properties)
-            media = media.get("albums")
+            media = media.get("albums", [])
             title = "Albums"
 
     elif search_type == MediaType.ARTIST:
@@ -347,7 +348,7 @@ async def get_media_info(media_library, search_id, search_type):
             media = await media_library.get_albums(
                 artist_id=int(search_id), properties=properties
             )
-            media = media.get("albums")
+            media = media.get("albums", [])
             artist = await media_library.get_artist_details(
                 artist_id=int(search_id), properties=properties
             )
@@ -359,7 +360,7 @@ async def get_media_info(media_library, search_id, search_type):
             title = artist["artistdetails"]["label"]
         else:
             media = await media_library.get_artists(properties)
-            media = media.get("artists")
+            media = media.get("artists", [])
             title = "Artists"
 
     elif search_type == "library_music":

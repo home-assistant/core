@@ -499,6 +499,10 @@ async def test_season_with_a_special_first(
     assert [episode["label"] for episode in media] == ["Christmas Special", "Pilot"]
 
 
+# Kodi leaves out the list of an empty music query, for videos it sends an empty one
+NO_MUSIC = {"limits": {"start": 0, "end": 0, "total": 0}}
+
+
 async def browse_media_over_websocket(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -522,12 +526,12 @@ async def browse_media_over_websocket(
     ("media_type", "media_id", "replies", "title"),
     [
         pytest.param(
-            MediaType.ALBUM, "", {"get_albums": {"albums": []}}, "Albums", id="albums"
+            MediaType.ALBUM, "", {"get_albums": NO_MUSIC}, "Albums", id="albums"
         ),
         pytest.param(
             MediaType.ARTIST,
             "",
-            {"get_artists": {"artists": []}},
+            {"get_artists": NO_MUSIC},
             "Artists",
             id="artists",
         ),
@@ -553,10 +557,20 @@ async def browse_media_over_websocket(
             "5",
             {
                 "get_album_details": {"albumdetails": {"label": "Lake", "art": {}}},
-                "get_songs": {"songs": []},
+                "get_songs": NO_MUSIC,
             },
             "Lake",
             id="album",
+        ),
+        pytest.param(
+            MediaType.ARTIST,
+            "5",
+            {
+                "get_albums": NO_MUSIC,
+                "get_artist_details": {"artistdetails": {"label": "Lamp", "art": {}}},
+            },
+            "Lamp",
+            id="artist",
         ),
         pytest.param(
             MediaType.SEASON,
