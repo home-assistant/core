@@ -1,4 +1,4 @@
-"""LLM tools for the Matter integration."""
+"""LLM API of the Matter integration."""
 
 from typing import override
 
@@ -6,23 +6,25 @@ from matter_server.client.models.node import MatterNode, NetworkType
 from matter_server.common.errors import MatterError
 import probatio
 
-from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.llm import (
-    LLM_API_HOME_ASSISTANT,
     LLMContext,
+    StaticAPI,
     Tool,
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_register_api,
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .adapter import MatterAdapter
 from .const import DOMAIN
 from .helpers import get_matter, get_node_device_identifier, node_from_ha_device_id
+
+API_PROMPT = "Tools to inspect the Matter server and its nodes."
 
 _READ_ONLY = ToolAnnotations(
     read_only=True, destructive=False, idempotent=True, open_world=False
@@ -306,19 +308,22 @@ class InterviewNodeTool(Tool):
 
 
 @callback
-def async_get_tools(
-    hass: HomeAssistant, llm_context: LLMContext, api_id: str
-) -> LLMTools | None:
-    """Return the Matter LLM tools for the Home Assistant API."""
-    if api_id != LLM_API_HOME_ASSISTANT:
-        return None
-
-    return LLMTools(
-        tools=[
-            GetServerTool(),
-            ListNodesTool(),
-            GetNodeTool(),
-            PingNodeTool(),
-            InterviewNodeTool(),
-        ]
+def async_register_llm_api(hass: HomeAssistant) -> None:
+    """Register the Matter LLM API."""
+    async_register_api(
+        hass,
+        StaticAPI(
+            hass=hass,
+            id=DOMAIN,
+            name="Matter",
+            requires_admin=True,
+            api_prompt=API_PROMPT,
+            tools=[
+                GetServerTool(),
+                ListNodesTool(),
+                GetNodeTool(),
+                PingNodeTool(),
+                InterviewNodeTool(),
+            ],
+        ),
     )
