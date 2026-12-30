@@ -6,6 +6,7 @@ import shutil
 from typing import Any, override
 
 from ical.calendar_stream import CalendarStream
+from ical.compat import with_compat_options
 from ical.exceptions import CalendarParseError
 import probatio
 
@@ -24,6 +25,7 @@ from .const import (
     CONF_IMPORT,
     CONF_STORAGE_KEY,
     DOMAIN,
+    ICS_COMPAT_OPTIONS,
     STORAGE_PATH,
 )
 
@@ -124,7 +126,8 @@ def save_uploaded_ics_file(
     with process_uploaded_file(hass, uploaded_file_id) as file:
         ics = file.read_text(encoding="utf8")
         try:
-            CalendarStream.from_ics(ics)
+            with with_compat_options(ICS_COMPAT_OPTIONS):
+                CalendarStream.from_ics(ics)
         except CalendarParseError as err:
             _LOGGER.error("Error reading the calendar information: %s", err.message)
             _LOGGER.debug(

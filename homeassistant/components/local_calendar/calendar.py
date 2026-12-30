@@ -7,7 +7,7 @@ from typing import Any, override
 
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
-from ical.compat import CompatOptions, with_compat_options
+from ical.compat import with_compat_options
 from ical.event import Event, EventStatus
 from ical.exceptions import CalendarParseError
 from ical.store import EventStore, EventStoreError
@@ -30,7 +30,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import LocalCalendarConfigEntry
-from .const import CONF_CALENDAR_NAME, DOMAIN
+from .const import CONF_CALENDAR_NAME, DOMAIN, ICS_COMPAT_OPTIONS
 from .store import LocalCalendarStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,9 +45,11 @@ MAX_LOOKAHEAD_TIME = timedelta(days=365)
 
 
 def _parse_calendar(ics: str) -> Calendar:
-    """Parse stored ICS content, tolerating legacy events with inverted DTEND."""
-    with with_compat_options(CompatOptions(inverted_dtend=True)):
-        return IcsCalendarStream.calendar_from_ics(ics)
+    """Parse stored ICS content with legacy compatibility enabled."""
+    with with_compat_options(ICS_COMPAT_OPTIONS):
+        calendar = IcsCalendarStream.calendar_from_ics(ics)
+        calendar.prodid = PRODID
+        return calendar
 
 
 async def async_setup_entry(
@@ -59,7 +61,6 @@ async def async_setup_entry(
     store = config_entry.runtime_data
     ics = await store.async_load()
     calendar: Calendar = await hass.async_add_executor_job(_parse_calendar, ics)
-    calendar.prodid = PRODID
 
     name = config_entry.data[CONF_CALENDAR_NAME]
     entity = LocalCalendarEntity(store, calendar, name, unique_id=config_entry.entry_id)
