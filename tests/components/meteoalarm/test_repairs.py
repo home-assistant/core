@@ -483,6 +483,64 @@ async def test_repair_region_case_changed(
     assert data["step_id"] == "pick_area"
 
 
+def _create_issue_without_region(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Create an issue as saved before its data included the region."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        _issue_id(entry),
+        data={"entry_id": entry.entry_id, "areas": AREA},
+        is_fixable=True,
+        is_persistent=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="partial_province",
+        translation_placeholders={"province": "Rogaland"},
+    )
+
+
+async def test_repair_issue_without_region(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test an older issue can be fixed while no warning updates it."""
+    partial_meteoalert.return_value.partial_areas = []
+    await _setup(hass, partial_entry)
+    _create_issue_without_region(hass, partial_entry)
+
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    assert data["step_id"] == "pick_area"
+
+    data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    assert partial_entry.data[CONF_PROVINCE] == AREA
+
+
+@region_changes
+async def test_repair_issue_without_region_changed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+    new_data: dict[str, Any],
+) -> None:
+    """Test an open flow for an older issue aborts when the entry was reconfigured."""
+    partial_meteoalert.return_value.partial_areas = []
+    await _setup(hass, partial_entry)
+    _create_issue_without_region(hass, partial_entry)
+    client, data = await _start_fix_flow(hass, hass_client, partial_entry)
+    assert data["step_id"] == "pick_area"
+
+    hass.config_entries.async_update_entry(partial_entry, data=new_data)
+
+    data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    assert data["type"] == "abort"
+    assert data["reason"] == "region_changed"
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_yaml_import_skips_replaced_name(hass: HomeAssistant) -> None:
     """Test the YAML import doesn't add a name the repair has replaced."""

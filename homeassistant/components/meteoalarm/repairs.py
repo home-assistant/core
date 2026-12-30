@@ -77,4 +77,6 @@ async def async_create_fix_flow(
     """Create a fix flow for a MeteoAlarm issue."""
     if TYPE_CHECKING:
         assert data is not None
-    return PartialProvinceRepairFlow(data)
+    # Issues saved before they included the region are for the entry's region
+    entry = hass.config_entries.async_get_entry(str(data["entry_id"]))
+    return PartialProvinceRepairFlow({**(entry.data if entry else {}), **data})
