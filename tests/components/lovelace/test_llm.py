@@ -1,5 +1,6 @@
 """Tests for the lovelace LLM tools."""
 
+import asyncio
 from collections.abc import Generator
 import json
 from typing import Any
@@ -18,6 +19,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from homeassistant.helpers.config_editor import config_hash
+from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
 
 LIST_DASHBOARDS_TOOL = "lovelace__list_dashboards"
@@ -864,6 +866,48 @@ async def test_save_dashboard_view(
     assert config["configured"] is True
     assert config["views"] == result["views"]
     assert config["view_config"] == NEW_VIEW
+
+
+@pytest.mark.usefixtures("stored_dashboard")
+async def test_save_dashboard_view_parallel(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test that views added at the same time to a new dashboard are all saved."""
+    await _async_setup(hass, {})
+    load_data = Store._async_load_data
+
+    async def _load_data(store: Store[Any]) -> Any:
+        # The storage mock does not suspend, reading a file does
+        await asyncio.sleep(0)
+        return await load_data(store)
+
+    with patch.object(Store, "_async_load_data", _load_data):
+        await asyncio.gather(
+            *(
+                _async_call_tool(
+                    hass,
+                    hass_admin_user,
+                    SAVE_DASHBOARD_VIEW_TOOL,
+                    {
+                        "url_path": "empty-panel",
+                        "view_config": json.dumps({"title": title}),
+                    },
+                )
+                for title in ("First", "Second")
+            )
+        )
+
+    config = await _async_call_tool(
+        hass, hass_admin_user, GET_DASHBOARD_CONFIG_TOOL, {"url_path": "empty-panel"}
+    )
+    assert [view["title"] for view in config["views"]] == ["First", "Second"]
+    stored = hass_storage[dashboard.CONFIG_STORAGE_KEY.format("empty_panel")]
+    assert stored["data"]["config"]["views"] == [
+        {"title": "First"},
+        {"title": "Second"},
+    ]
 
 
 @pytest.mark.usefixtures("stored_dashboard")
