@@ -117,10 +117,10 @@ class MillHistoricDataUpdateCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Initialize global Mill data updater."""
         self.mill_data_connection = mill_data_connection
-        # Each installation picks its own time in the first minutes of the
-        # hour, so that they do not all request statistics from the Mill API
-        # at the same moment.
-        self._offset = timedelta(seconds=randint(60, 660))
+        # Each installation picks its own time between 3 and 11 minutes past
+        # the hour, so that they do not all request statistics from the Mill
+        # API at the same moment, and stay clear of its busy first minutes.
+        self._offset = timedelta(seconds=randint(180, 660))
 
         super().__init__(
             hass,
