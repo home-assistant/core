@@ -159,7 +159,9 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     receiver.room_perfect_position_selector = _selector(
         "Focus 1", ["Global", "Focus 1"]
     )
+    receiver.room_perfect_position = _selector("Focus 1", ["Global", "Focus 1"])
     receiver.voicing_selector = _selector("Neutral", ["Neutral", "Music", "Movie"])
+    receiver.voicing = _selector("Neutral", ["Neutral", "Music", "Movie"])
     receiver.audio_information_reading = _reading("Stereo", [])
     receiver.audio_information = _reading("Stereo", [])
     receiver.video_information_reading = _reading("4K HDR", [])
@@ -235,7 +237,9 @@ def receiver_without_optional_features(mock_receiver: MagicMock) -> MagicMock:
     mock_receiver.sound_mode_selector = None
     mock_receiver.sound_mode = None
     mock_receiver.room_perfect_position_selector = None
+    mock_receiver.room_perfect_position = None
     mock_receiver.voicing_selector = None
+    mock_receiver.voicing = None
     mock_receiver.audio_information_reading = None
     mock_receiver.audio_information = None
     mock_receiver.video_information_reading = None
