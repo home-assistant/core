@@ -463,3 +463,74 @@ def test_entity_icons_match_strings(
     icons.validate_icon_file(config, integration)
 
     assert [error.error for error in integration.errors] == errors
+
+
+SELECT_COMPONENT_STRINGS = {
+    "entity_component": {
+        "_": {"state_attributes": {"level": {"state": {"high": "High"}}}}
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("strings", "select_strings"),
+    [
+        pytest.param([], SELECT_COMPONENT_STRINGS, id="strings"),
+        pytest.param(
+            {"entity_component": None}, SELECT_COMPONENT_STRINGS, id="entity_component"
+        ),
+        pytest.param(
+            {"entity_component": {"_": None}},
+            SELECT_COMPONENT_STRINGS,
+            id="device_class",
+        ),
+        pytest.param(
+            {"entity_component": {"_": {"state": None}}},
+            SELECT_COMPONENT_STRINGS,
+            id="state",
+        ),
+        pytest.param({"entity": None}, SELECT_COMPONENT_STRINGS, id="entity"),
+        pytest.param(
+            {"entity": {"select": []}}, SELECT_COMPONENT_STRINGS, id="platform"
+        ),
+        pytest.param(
+            {"entity": {"select": {"mode": None}}},
+            SELECT_COMPONENT_STRINGS,
+            id="translation_key",
+        ),
+        pytest.param(
+            {"entity": {"select": {"mode": {"state_attributes": {"level": None}}}}},
+            {"entity_component": None},
+            id="state_attribute_and_platform_strings",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_core_integration")
+def test_entity_icons_malformed_strings(
+    config: Config, tmp_path: Path, strings: Any, select_strings: dict[str, Any]
+) -> None:
+    """Test malformed strings, reported by other plugins, don't abort the check."""
+    (tmp_path / "select").mkdir()
+    (tmp_path / "select" / "strings.json").write_text(json.dumps(select_strings))
+    integration = _write_integration(
+        config,
+        tmp_path / "test_integration",
+        {
+            "entity_component": {
+                "_": {"default": "mdi:test", "state": {"on": "mdi:power"}}
+            },
+            "entity": {
+                "select": {
+                    "mode": {
+                        "state": {"eco": "mdi:leaf"},
+                        "state_attributes": {"level": {"state": {"high": "mdi:high"}}},
+                    }
+                }
+            },
+        },
+        json.dumps(strings),
+    )
+
+    icons.validate_icon_file(config, integration)
+
+    assert integration.errors == []

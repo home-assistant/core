@@ -17,6 +17,7 @@ from homeassistant.helpers.field_visibility import VISIBLE_SCHEMA
 from homeassistant.util.yaml import load_yaml_dict
 
 from .field_visibility import visible_field_validator
+from .icons import get_mapping
 
 
 def exists(value: Any) -> Any:
@@ -229,7 +230,7 @@ def check_unknown_service_icons(
             )
             continue
         fields = (services[service_name] or {}).get("fields", {})
-        for section_name in icon.get("sections", {}) if isinstance(icon, dict) else ():
+        for section_name in get_mapping(icon, "sections"):
             if "fields" not in fields.get(section_name, {}):
                 integration.add_error(
                     "services",
@@ -245,7 +246,7 @@ def validate_services(config: Config, integration: Integration) -> None:  # noqa
     if icons_file.is_file():
         with contextlib.suppress(ValueError):
             icons = json.loads(icons_file.read_text())
-    service_icons = icons.get("services", {})
+    service_icons = get_mapping(icons, "services")
 
     try:
         data = load_yaml_dict(str(integration.path / "services.yaml"))

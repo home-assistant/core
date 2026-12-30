@@ -309,24 +309,30 @@ PSEUDO_STATES = {"unavailable", "unknown"}
 FREE_STATE_PLATFORMS = {"sensor"}
 
 
+def get_mapping(data: Any, *keys: str) -> dict[str, Any]:
+    """Return the mapping nested under the keys, or an empty one if malformed."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
 def _load_strings(path: Path) -> dict[str, Any]:
     """Load a strings file, invalid files are reported by other plugins."""
     try:
-        strings = orjson.loads(path.read_text())
+        return get_mapping(orjson.loads(path.read_text()))
     except OSError, ValueError:
         return {}
-    return strings if isinstance(strings, dict) else {}
 
 
 @cache
 def _entity_component_strings(path: Path) -> dict[str, Any]:
     """Return the `entity_component._` strings of an entity platform."""
-    return _load_strings(path).get("entity_component", {}).get("_", {})
+    return get_mapping(_load_strings(path), "entity_component", "_")
 
 
 def _known_states(*strings: dict[str, Any]) -> set[str]:
     """Return the states the strings translate."""
-    return {state for entry in strings for state in entry.get("state", {})}
+    return {state for entry in strings for state in get_mapping(entry, "state")}
 
 
 def _validate_state_icons(
@@ -343,8 +349,8 @@ def _validate_state_icons(
                 "icons", f"Icon for unknown state `{state}` of `{name}`"
             )
 
-    attribute_strings = strings.get("state_attributes", {})
-    fallback_attribute_strings = fallback.get("state_attributes", {})
+    attribute_strings = get_mapping(strings, "state_attributes")
+    fallback_attribute_strings = get_mapping(fallback, "state_attributes")
     for attribute, attribute_icon in icon.get("state_attributes", {}).items():
         if (
             attribute not in attribute_strings
@@ -355,8 +361,8 @@ def _validate_state_icons(
             )
             continue
         states = _known_states(
-            attribute_strings.get(attribute, {}),
-            fallback_attribute_strings.get(attribute, {}),
+            get_mapping(attribute_strings, attribute),
+            get_mapping(fallback_attribute_strings, attribute),
         )
         if not states:
             continue
@@ -374,8 +380,8 @@ def validate_entity_component_icons(
     integration: Integration, icons: dict[str, Any], strings: dict[str, Any]
 ) -> None:
     """Validate entity component icons have strings."""
-    component_strings = strings.get("entity_component", {})
-    default_strings = component_strings.get("_", {})
+    component_strings = get_mapping(strings, "entity_component")
+    default_strings = get_mapping(component_strings, "_")
     for key, icon in icons.get("entity_component", {}).items():
         if key == "_":
             _validate_state_icons(
@@ -389,7 +395,7 @@ def validate_entity_component_icons(
             integration,
             f"entity_component.{key}",
             icon,
-            component_strings[key],
+            get_mapping(component_strings, key),
             default_strings,
         )
 
@@ -398,7 +404,6 @@ def validate_entity_icons(
     integration: Integration, icons: dict[str, Any], strings: dict[str, Any]
 ) -> None:
     """Validate the states of entity icons against the strings."""
-    entity_strings = strings.get("entity", {})
     for platform, platform_icons in icons.get("entity", {}).items():
         component_strings = _entity_component_strings(
             integration.path.parent / platform / "strings.json"
@@ -412,7 +417,7 @@ def validate_entity_icons(
                 integration,
                 f"entity.{platform}.{key}",
                 icon,
-                entity_strings.get(platform, {}).get(key, {}),
+                get_mapping(strings, "entity", platform, key),
                 component_strings,
             )
 

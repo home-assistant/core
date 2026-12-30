@@ -328,3 +328,51 @@ def test_service_icons_without_services(config: Config, tmp_path: Path) -> None:
     assert [error.error for error in integration.errors] == [
         "Icon for unknown service reboot in icons.json"
     ]
+
+
+@pytest.mark.parametrize(
+    ("files", "errors"),
+    [
+        pytest.param({"icons.json": "[]"}, [], id="icons_without_services_yaml"),
+        pytest.param(
+            {"icons.json": '{"services": []}'},
+            [],
+            id="service_icons_without_services_yaml",
+        ),
+        pytest.param(
+            {"services.yaml": "stop:", "icons.json": "[]"},
+            ["Service stop has no icon in icons.json."],
+            id="icons",
+        ),
+        pytest.param(
+            {"services.yaml": "stop:", "icons.json": '{"services": []}'},
+            ["Service stop has no icon in icons.json."],
+            id="service_icons",
+        ),
+        pytest.param(
+            {"services.yaml": "stop:", "icons.json": '{"services": {"stop": null}}'},
+            [],
+            id="service_icon",
+        ),
+        pytest.param(
+            {
+                "services.yaml": "stop:",
+                "icons.json": '{"services": {"stop": {"sections": null}}}',
+            },
+            [],
+            id="sections",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_core_integration")
+def test_malformed_service_icons(
+    config: Config, tmp_path: Path, files: dict[str, str], errors: list[str]
+) -> None:
+    """Test malformed icons, reported by the icons plugin, don't abort the check."""
+    for name, content in files.items():
+        (tmp_path / name).write_text(content)
+    integration = Integration(tmp_path, _config=config)
+
+    services.validate_services(config, integration)
+
+    assert [error.error for error in integration.errors] == errors
