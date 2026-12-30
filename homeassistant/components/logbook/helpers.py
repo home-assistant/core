@@ -9,9 +9,6 @@ from homeassistant.components.sensor import (
     SensorEntityCapabilityAttribute,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_DOMAIN,
-    ATTR_ENTITY_ID,
     EVENT_CALL_SERVICE,
     EVENT_LOGBOOK_ENTRY,
     EVENT_STATE_CHANGED,
@@ -43,6 +40,10 @@ from .const import (
     LOGBOOK_ENTRY_NAME,
 )
 from .models import LogbookConfig
+
+ATTR_DEVICE_ID = "device_id"
+ATTR_DOMAIN = "domain"
+ATTR_ENTITY_ID = "entity_id"
 
 
 def async_filter_entities(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
