@@ -1493,16 +1493,29 @@ async def test_outdoor_plug_eu_sensor(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    ("sensor_type", "frame_class", "suffix"),
+    [
+        ("art_frame_luma", "SwitchbotArtFrame2", "11f1c0"),
+        ("ai_memory_frame", "SwitchbotEInkPhotoMagnet", "1295d0"),
+    ],
+)
 @pytest.mark.parametrize("charging", [False, True])
 async def test_frame_battery_and_charging_advertisements(
-    hass: HomeAssistant, charging: bool
+    hass: HomeAssistant,
+    sensor_type: str,
+    frame_class: str,
+    suffix: str,
+    charging: bool,
 ) -> None:
     """Update battery and charging entities from subsequent advertisements."""
     info = BluetoothServiceInfoBleak.from_device_and_advertisement_data(
         generate_ble_device("AA:BB:CC:DD:EE:FF", "Frame"),
         generate_advertisement_data(
             service_data={
-                "0000fd3d-0000-1000-8000-00805f9b34fb": bytes.fromhex("0000360011f1c0")
+                "0000fd3d-0000-1000-8000-00805f9b34fb": bytes.fromhex(
+                    f"00003600{suffix}"
+                )
             },
             manufacturer_data={
                 2409: bytes.fromhex("aabbccddeeff01")
@@ -1520,14 +1533,14 @@ async def test_frame_battery_and_charging_advertisements(
         data={
             CONF_ADDRESS: "AA:BB:CC:DD:EE:FF",
             CONF_NAME: "Frame",
-            CONF_SENSOR_TYPE: "art_frame_luma",
+            CONF_SENSOR_TYPE: sensor_type,
             CONF_KEY_ID: "ff",
             CONF_ENCRYPTION_KEY: "ff" * 16,
         },
         unique_id="aabbccddeeff",
     )
     entry.add_to_hass(hass)
-    with patch("switchbot.SwitchbotArtFrame2.update", return_value=None):
+    with patch(f"switchbot.{frame_class}.update", return_value=None):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert hass.states.get("sensor.frame_battery").state == "54"
