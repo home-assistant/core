@@ -1,6 +1,7 @@
 """Platform for Control4 Lights."""
 
 import asyncio
+from collections import Counter
 import logging
 from typing import Any, override
 
@@ -37,6 +38,12 @@ async def async_setup_entry(
     non_dimmer_coordinator = runtime_data.non_dimmer_coordinator
 
     items_of_category = await get_items_of_category(hass, entry, CONTROL4_CATEGORY)
+
+    proxy_counts = Counter(
+        proxy.get("parentId")
+        for proxy in runtime_data.director_all_items
+        if proxy.get("type") == CONTROL4_ENTITY_TYPE
+    )
 
     entity_list = []
     for item in items_of_category:
@@ -83,6 +90,16 @@ async def async_setup_entry(
             )
             continue
 
+        # Some drivers expose the model as the device name and name only the proxy.
+        if (
+            item_name
+            and item_device_name
+            and item_device_name == item_model
+            and proxy_counts[item_parent_id] == 1
+        ):
+            item_device_name = item_name
+            item_name = None
+
         entity_list.append(
             Control4Light(
                 runtime_data,
@@ -109,7 +126,7 @@ class Control4Light(Control4Entity, LightEntity):
         self,
         runtime_data: Control4RuntimeData,
         coordinator: Control4DataUpdateCoordinator,
-        name: str,
+        name: str | None,
         idx: int,
         device_name: str | None,
         device_manufacturer: str | None,

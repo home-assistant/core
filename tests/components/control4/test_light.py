@@ -10,7 +10,7 @@ from homeassistant.components.control4.const import DOMAIN
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.const import STATE_ON, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 
@@ -91,3 +91,49 @@ async def test_light_created_when_other_light_type_missing(
     entity_id = entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, "345")
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_light_variables")
+@pytest.mark.parametrize(
+    "light_variables", [[{"id": 345, "varName": "LIGHT_STATE", "value": 1}]]
+)
+@pytest.mark.parametrize(
+    ("parent_name", "shared", "device_name", "friendly_name"),
+    [
+        ("Extend Light", False, "Kitchen Light", "Kitchen Light"),
+        ("Kitchen Panel", False, "Kitchen Panel", "Kitchen Panel Kitchen Light"),
+        ("Extend Light", True, "Extend Light", "Extend Light Kitchen Light"),
+    ],
+)
+async def test_light_device_name(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_c4_director: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    parent_name: str,
+    shared: bool,
+    device_name: str,
+    friendly_name: str,
+) -> None:
+    """Use the light proxy name only for a single proxy with a generic parent."""
+    items = mock_c4_director.get_all_item_info.return_value
+    items.extend(
+        [
+            LIGHT_ITEMS[0],
+            {**LIGHT_ITEMS[1], "name": parent_name, "model": "Extend Light"},
+        ]
+    )
+    if shared:
+        items.append({**LIGHT_ITEMS[0], "id": 346, "name": "Hall Light"})
+
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, "345")
+    assert entity_id is not None
+    assert (entity := entity_registry.async_get(entity_id))
+    assert entity.device_id is not None
+    assert (device := device_registry.async_get(entity.device_id))
+    assert device.name == device_name
+    assert device.model == "Extend Light"
+    assert hass.states.get(entity_id).attributes["friendly_name"] == friendly_name
