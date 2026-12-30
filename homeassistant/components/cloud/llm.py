@@ -22,15 +22,16 @@ class GetStatusTool(Tool):
     name = "cloud__get_status"
     title = "Get Home Assistant Link status"
     description = (
-        "Get the status of Home Assistant Link: whether the user is logged in, "
-        "the subscription, the connection, remote access, and the Alexa and "
-        "Google Assistant connections. Use this to check how Home Assistant can "
-        "be reached from outside, or why remote access or a voice assistant "
-        "does not work. 'connection' is the state of the connection to Home "
-        "Assistant Link, which remote access and the voice assistants need. "
+        "Get the status of Home Assistant Link (formerly Home Assistant Cloud): "
+        "whether the user is logged in, the subscription, the connection, remote "
+        "access, and the Alexa and Google Assistant connections. Use this to "
+        "check how Home Assistant can be reached from outside, or why remote "
+        "access or a voice assistant does not work. 'connection' is the state of "
+        "the connection to Home Assistant Link, which remote access and the voice "
+        "assistants need. "
         "Remote access works when 'remote.connected' is true: 'enabled' tells "
-        "if it is turned on, and 'certificate_status' the state of its "
-        "certificate. The actions cloud.remote_connect and "
+        "if it is turned on, 'url' is its address, and 'certificate_status' the "
+        "state of its certificate. The actions cloud.remote_connect and "
         "cloud.remote_disconnect turn remote access on and off, with "
         "homeassistant__call_action. With 'allow_remote_enable', the user can "
         "turn remote access on from their Home Assistant Link account. "
@@ -70,6 +71,9 @@ class GetStatusTool(Tool):
                 "remote": {
                     "enabled": prefs.remote_enabled,
                     "connected": remote.is_connected,
+                    "url": f"https://{remote.instance_domain}"
+                    if remote.instance_domain
+                    else None,
                     "allow_remote_enable": prefs.remote_allow_remote_enable,
                     "certificate_status": remote.certificate_status,
                     "certificate_expire_date": certificate.expire_date.isoformat()

@@ -24,6 +24,7 @@
       'certificate_status': None,
       'connected': False,
       'enabled': False,
+      'url': None,
     }),
     'subscription_expiration': '2027-01-01T00:00:00+00:00',
   })
@@ -53,6 +54,7 @@
       'certificate_status': <CertificateStatus.READY: 'ready'>,
       'connected': True,
       'enabled': True,
+      'url': 'https://home.ui.example.com',
     }),
     'subscription_expiration': '2027-01-01T00:00:00+00:00',
   })

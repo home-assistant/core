@@ -108,7 +108,7 @@ async def test_get_status_remote_access(
         },
     )
     cloud.remote.is_connected = True
-    cloud.remote.instance_domain = "secret.ui.example.com"
+    cloud.remote.instance_domain = "home.ui.example.com"
     cloud.remote.certificate_status = CertificateStatus.READY
     cloud.remote.certificate = MagicMock(
         expire_date=datetime(2027, 3, 1, tzinfo=UTC), fingerprint="secret-fingerprint"
