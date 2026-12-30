@@ -1,4 +1,4 @@
-"""The Washer/Dryer Sensor for Whirlpool Appliances."""
+"""Sensors for Whirlpool appliances."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import override
 
+from whirlpool.aircon import Aircon
 from whirlpool.appliance import Appliance
 from whirlpool.dryer import Dryer, MachineState as DryerMachineState
 from whirlpool.oven import (
@@ -23,7 +24,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import Platform, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -153,12 +154,12 @@ def dryer_state(dryer: Dryer) -> str | None:
 
 
 @dataclass(frozen=True, kw_only=True)
-class WhirlpoolSensorEntityDescription[_ApplianceT: Washer | Dryer](
+class WhirlpoolSensorEntityDescription[_ApplianceT: Aircon | Washer | Dryer](
     SensorEntityDescription
 ):
     """Describes a Whirlpool sensor entity."""
 
-    value_fn: Callable[[_ApplianceT], str | None]
+    value_fn: Callable[[_ApplianceT], StateType]
 
 
 WASHER_STATE_OPTIONS = [
@@ -175,6 +176,23 @@ DRYER_STATE_OPTIONS = [
     *DRYER_MACHINE_STATE.values(),
     STATE_CYCLE_SENSING,
 ]
+
+AIRCON_SENSORS: tuple[WhirlpoolSensorEntityDescription[Aircon], ...] = (
+    WhirlpoolSensorEntityDescription(
+        key="current_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value_fn=lambda aircon: aircon.get_current_temp(),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="current_humidity",
+        device_class=SensorDeviceClass.HUMIDITY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=lambda aircon: aircon.get_current_humidity(),
+    ),
+)
 
 WASHER_SENSORS: tuple[WhirlpoolSensorEntityDescription[Washer], ...] = (
     WhirlpoolSensorEntityDescription(
@@ -303,6 +321,13 @@ async def async_setup_entry(
     """Config flow entry for Whirlpool sensors."""
     appliances_manager = config_entry.runtime_data
 
+    aircon_sensors = [
+        WhirlpoolSensor(aircon, description)
+        for aircon in appliances_manager.aircons
+        for description in AIRCON_SENSORS
+        if description.value_fn(aircon) is not None
+    ]
+
     washer_sensors = [
         WhirlpoolSensor(washer, description)
         for washer in appliances_manager.washers
@@ -338,6 +363,7 @@ async def async_setup_entry(
 
     async_add_entities(
         [
+            *aircon_sensors,
             *washer_sensors,
             *washer_time_sensors,
             *dryer_sensors,
@@ -347,7 +373,9 @@ async def async_setup_entry(
     )
 
 
-class WhirlpoolSensor[_ApplianceT: Washer | Dryer](WhirlpoolEntity, SensorEntity):
+class WhirlpoolSensor[_ApplianceT: Aircon | Washer | Dryer](
+    WhirlpoolEntity, SensorEntity
+):
     """A class for the Whirlpool sensors."""
 
     _appliance: _ApplianceT
@@ -357,7 +385,7 @@ class WhirlpoolSensor[_ApplianceT: Washer | Dryer](WhirlpoolEntity, SensorEntity
         appliance: _ApplianceT,
         description: WhirlpoolSensorEntityDescription[_ApplianceT],
     ) -> None:
-        """Initialize the washer sensor."""
+        """Initialize the appliance sensor."""
         super().__init__(appliance, unique_id_suffix=f"-{description.key}")
         self.entity_description: WhirlpoolSensorEntityDescription[_ApplianceT] = (
             description
@@ -365,7 +393,7 @@ class WhirlpoolSensor[_ApplianceT: Washer | Dryer](WhirlpoolEntity, SensorEntity
 
     @property
     @override
-    def native_value(self) -> StateType | str:
+    def native_value(self) -> StateType:
         """Return native value of sensor."""
         return self.entity_description.value_fn(self._appliance)
 
