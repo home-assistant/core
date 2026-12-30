@@ -1,7 +1,7 @@
 """Tests for the MeteoAlarm repair for partial region names."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from aiohttp import ClientSession
 from freezegun.api import FrozenDateTimeFactory
@@ -34,6 +34,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.integration_platform import LazyIntegrationPlatforms
 from homeassistant.setup import async_setup_component
 
 from .conftest import GEOCODES, LATITUDE, LONGITUDE
@@ -537,6 +538,39 @@ async def test_repair_issue_without_region_changed(
     hass.config_entries.async_update_entry(partial_entry, data=new_data)
 
     data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    assert data["type"] == "abort"
+    assert data["reason"] == "region_changed"
+
+
+@region_changes
+async def test_repair_issue_without_region_changed_while_loading(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+    new_data: dict[str, Any],
+) -> None:
+    """Test an older issue's areas aren't offered for a region set while loading."""
+    partial_meteoalert.return_value.partial_areas = []
+    await _setup(hass, partial_entry)
+    _create_issue_without_region(hass, partial_entry)
+    get_platform = LazyIntegrationPlatforms.async_get_platform
+
+    async def reconfigure_while_loading(
+        platforms: LazyIntegrationPlatforms, domain: str
+    ) -> Any:
+        ir.async_delete_issue(hass, DOMAIN, _issue_id(partial_entry))
+        hass.config_entries.async_update_entry(partial_entry, data=new_data)
+        return await get_platform(platforms, domain)
+
+    with patch.object(
+        LazyIntegrationPlatforms,
+        "async_get_platform",
+        autospec=True,
+        side_effect=reconfigure_while_loading,
+    ):
+        _, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
     assert data["type"] == "abort"
     assert data["reason"] == "region_changed"
 

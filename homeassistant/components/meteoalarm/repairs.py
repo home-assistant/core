@@ -6,6 +6,7 @@ import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
@@ -13,7 +14,12 @@ from homeassistant.helpers.selector import (
 )
 
 from .config_flow import apply_province, same_region
-from .const import AREA_SEPARATOR, CONF_PROVINCE, PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION
+from .const import (
+    AREA_SEPARATOR,
+    CONF_PROVINCE,
+    DOMAIN,
+    PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION,
+)
 
 
 class PartialProvinceRepairFlow(RepairsFlow):
@@ -77,6 +83,9 @@ async def async_create_fix_flow(
     """Create a fix flow for a MeteoAlarm issue."""
     if TYPE_CHECKING:
         assert data is not None
-    # Issues saved before they included the region are for the entry's region
-    entry = hass.config_entries.async_get_entry(str(data["entry_id"]))
-    return PartialProvinceRepairFlow({**(entry.data if entry else {}), **data})
+    # The issue may have been replaced or deleted while this platform loaded
+    if issue := ir.async_get(hass).async_get_issue(DOMAIN, issue_id):
+        # Issues saved before they included the region are for the entry's region
+        entry = hass.config_entries.async_get_entry(str(data["entry_id"]))
+        data = {**(entry.data if entry else {}), **(issue.data or {})}
+    return PartialProvinceRepairFlow(data)
