@@ -86,16 +86,17 @@ class AidotLight(CoordinatorEntity[AidotDeviceUpdateCoordinator], LightEntity):
         # in RGBW mode with a stale color.
         color_temp_changed = self.coordinator.data.cct != self._attr_color_temp_kelvin
         rgbw_changed = self.coordinator.data.rgbw != self._attr_rgbw_color
+        supported_color_modes = self._attr_supported_color_modes or set()
         if (
             color_temp_changed
             and not rgbw_changed
-            and ColorMode.COLOR_TEMP in self._attr_supported_color_modes
+            and ColorMode.COLOR_TEMP in supported_color_modes
         ):
             self._attr_color_mode = ColorMode.COLOR_TEMP
         elif (
             rgbw_changed
             and not color_temp_changed
-            and ColorMode.RGBW in self._attr_supported_color_modes
+            and ColorMode.RGBW in supported_color_modes
         ):
             self._attr_color_mode = ColorMode.RGBW
         self._attr_is_on = self.coordinator.data.on
