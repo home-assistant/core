@@ -611,6 +611,36 @@ async def test_track_external_backup_caller_cancelled(
     assert config.last_completed_manual_backup_size == 1024
 
 
+async def test_track_external_backup_caller_cancelled_failure(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an external backup that fails after its caller is cancelled."""
+    await setup_backup_integration(hass)
+    manager = async_get_manager(hass)
+    backup_done = asyncio.Event()
+
+    async def create_backup() -> ExternalBackup:
+        await backup_done.wait()
+        raise HomeAssistantError("Boom")
+
+    caller = hass.async_create_background_task(
+        manager.async_track_external_backup(create_backup, include_homeassistant=True),
+        "caller",
+    )
+    await hass.async_block_till_done(wait_background_tasks=False)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    backup_done.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert manager.state is BackupManagerState.IDLE
+    assert manager.config.data.last_completed_manual_backup is None
+    assert "Boom" not in caplog.text
+
+
 async def test_create_backup_while_external_backup_runs(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

@@ -358,6 +358,15 @@ class BackupManagerExceptionGroup(BackupManagerError, ExceptionGroup):
     error_code = "multiple_errors"
 
 
+def _retrieve_task_exception(task: asyncio.Task[Any]) -> None:
+    """Mark the exception of a task as retrieved.
+
+    The failed create event already reports it, also when the caller is gone.
+    """
+    if not task.cancelled():
+        task.exception()
+
+
 class BackupManager:
     """Define the format that backup managers can have."""
 
@@ -1168,15 +1177,17 @@ class BackupManager:
             return await create_backup()
 
         # The backup can go on when the caller is cancelled, for example when an
-        # automation stops, so the result must still be reported
-        return await asyncio.shield(
-            self.hass.async_create_background_task(
-                self._async_track_external_backup(
-                    create_backup, include_homeassistant=include_homeassistant
-                ),
-                "backup_manager_track_external_backup",
-            )
+        # automation stops, so the result must still be reported. asyncio.wait
+        # does not cancel the task when the caller is cancelled.
+        task = self.hass.async_create_background_task(
+            self._async_track_external_backup(
+                create_backup, include_homeassistant=include_homeassistant
+            ),
+            "backup_manager_track_external_backup",
         )
+        task.add_done_callback(_retrieve_task_exception)
+        await asyncio.wait({task})
+        return task.result()
 
     async def _async_track_external_backup(
         self,
