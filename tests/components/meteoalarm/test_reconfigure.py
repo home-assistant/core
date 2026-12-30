@@ -3,7 +3,7 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from meteoalarmapi import ServerError
+from meteoalarmapi import ServerError, WrongCountry
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -237,28 +237,49 @@ async def test_already_configured(
     assert mock_config_entry.data == data
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_error(
+@pytest.mark.usefixtures("mock_setup_entry", "mock_update_geocodes")
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        (WrongCountry("404"), "invalid_country"),
+        (ServerError("500"), "cannot_connect"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("step", "user_input", "title"),
+    [
+        ("location", LOCATION_INPUT, "MeteoAlarm 57.8950, -5.1600"),
+        ("region", REGION_INPUT, "Mallorca"),
+    ],
+)
+async def test_errors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_meteoalert: MagicMock,
+    step: str,
+    user_input: dict[str, Any],
+    title: str,
+    side_effect: Exception,
+    error: str,
 ) -> None:
     """Test the form shows an error, keeps what was entered, then recovers."""
     mock_config_entry.add_to_hass(hass)
-    mock_meteoalert.return_value.async_get_alert.side_effect = ServerError("500")
+    data = dict(mock_config_entry.data)
+    mock_meteoalert.return_value.async_get_alert.side_effect = side_effect
 
-    result = await _start(hass, mock_config_entry, "region")
-    result = await _submit(hass, result, REGION_INPUT)
+    result = await _start(hass, mock_config_entry, step)
+    result = await _submit(hass, result, user_input)
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
-    assert _suggested(result) == REGION_INPUT
-    assert mock_config_entry.data[CONF_PROVINCE] == "Test province"
+    assert result["errors"] == {"base": error}
+    assert _suggested(result) == user_input
+    assert mock_config_entry.data == data
 
     mock_meteoalert.return_value.async_get_alert.side_effect = None
-    result = await _submit(hass, result, REGION_INPUT)
+    result = await _submit(hass, result, user_input)
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data[CONF_PROVINCE] == "Mallorca"
-    assert mock_config_entry.title == "Mallorca"
+    assert mock_config_entry.data != data
+    assert mock_config_entry.title == title
 
 
 @pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
