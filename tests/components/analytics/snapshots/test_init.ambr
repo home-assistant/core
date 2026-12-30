@@ -35,16 +35,6 @@
     'snapshot': None,
   })
 # ---
-# name: test_websocket_preview[base_without_uuid]
-  dict({
-    'analytics': dict({
-      'installation_type': 'Home Assistant Tests',
-      'uuid': None,
-      'version': '1970.1.0',
-    }),
-    'snapshot': None,
-  })
-# ---
 # name: test_websocket_preview[no_preferences]
   dict({
     'analytics': None,

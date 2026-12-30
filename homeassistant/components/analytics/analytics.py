@@ -297,6 +297,8 @@ class Analytics:
         stored = await self._store.async_load()
         if stored:
             self._data = AnalyticsData.from_dict(stored)
+            if self._async_ensure_uuid():
+                await self._save()
 
         if self.supervisor and not self.onboarded:
             # This may raise HassioNotReadyError if Supervisor was unreachable.
@@ -313,6 +315,14 @@ class Analytics:
             ):
                 self._data.preferences[ATTR_DIAGNOSTICS] = False
 
+    @callback
+    def _async_ensure_uuid(self) -> bool:
+        """Generate the UUID once opted in, return True if it was generated."""
+        if self._data.uuid is not None or not self.preferences[ATTR_BASE]:
+            return False
+        self._data.uuid = gen_uuid()
+        return True
+
     async def _save(self) -> None:
         """Save data."""
         await self._store.async_save(dataclass_asdict(self._data))
@@ -322,6 +332,7 @@ class Analytics:
         preferences = PREFERENCE_SCHEMA(preferences)
         self._data.preferences.update(preferences)
         self._data.onboarded = True
+        self._async_ensure_uuid()
 
         await self._save()
 
@@ -334,10 +345,6 @@ class Analytics:
         """Send analytics."""
         if not self.onboarded or not self.preferences.get(ATTR_BASE, False):
             return
-
-        if self._data.uuid is None:
-            self._data.uuid = gen_uuid()
-            await self._save()
 
         if (payload := await self._async_analytics_payload()) is None:
             return

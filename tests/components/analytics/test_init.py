@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockUser, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -232,17 +233,14 @@ async def test_websocket(
 
 
 @pytest.mark.parametrize(
-    ("preferences", "uuid"),
+    "preferences",
     [
-        pytest.param({}, "abcdefg", id="no_preferences"),
-        pytest.param({"base": False, "usage": True}, "abcdefg", id="base_off"),
-        pytest.param({"base": True}, "abcdefg", id="base"),
-        pytest.param({"base": True}, None, id="base_without_uuid"),
-        pytest.param({"base": True, "usage": True}, "abcdefg", id="usage"),
-        pytest.param({"base": True, "statistics": True}, "abcdefg", id="statistics"),
-        pytest.param(
-            {"base": True, "usage": True, "statistics": True}, "abcdefg", id="all"
-        ),
+        pytest.param({}, id="no_preferences"),
+        pytest.param({"base": False, "usage": True}, id="base_off"),
+        pytest.param({"base": True}, id="base"),
+        pytest.param({"base": True, "usage": True}, id="usage"),
+        pytest.param({"base": True, "statistics": True}, id="statistics"),
+        pytest.param({"base": True, "usage": True, "statistics": True}, id="all"),
     ],
 )
 @pytest.mark.usefixtures("mock_hass_config")
@@ -253,13 +251,12 @@ async def test_websocket_preview(
     aioclient_mock: AiohttpClientMocker,
     snapshot: SnapshotAssertion,
     preferences: dict[str, bool],
-    uuid: str | None,
 ) -> None:
-    """Test previewing the analytics payload without sending or storing it."""
+    """Test previewing the analytics payload without sending it."""
     hass_storage[STORAGE_KEY] = {
         "version": 1,
         "key": STORAGE_KEY,
-        "data": {"onboarded": True, "preferences": preferences, "uuid": uuid},
+        "data": {"onboarded": True, "preferences": preferences, "uuid": "abcdefg"},
     }
 
     assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
@@ -279,7 +276,58 @@ async def test_websocket_preview(
     assert response["success"]
     assert response["result"] == snapshot
     assert len(aioclient_mock.mock_calls) == 0
+
+
+@pytest.mark.parametrize(
+    ("stored_preferences", "command"),
+    [
+        pytest.param(
+            {},
+            {"type": "analytics/preferences", "preferences": {"base": True}},
+            id="opt_in",
+        ),
+        pytest.param({"base": True}, {"type": "analytics"}, id="stored_opt_in"),
+    ],
+)
+async def test_websocket_preview_uuid_before_first_submission(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    stored_preferences: dict[str, bool],
+    command: dict[str, Any],
+) -> None:
+    """Test the preview shows the UUID that the first submission sends."""
+    aioclient_mock.post(BASIC_ENDPOINT_URL, status=200)
+    aioclient_mock.post(BASIC_ENDPOINT_URL_DEV, status=200)
+    hass_storage[STORAGE_KEY] = {
+        "version": 1,
+        "key": STORAGE_KEY,
+        "data": {"onboarded": True, "preferences": stored_preferences, "uuid": None},
+    }
+
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(command)
+    assert (await ws_client.receive_json())["success"]
+
+    await ws_client.send_json_auto_id({"type": "analytics/preview"})
+    response = await ws_client.receive_json()
+    uuid = response["result"]["analytics"]["uuid"]
+
+    assert uuid is not None
     assert hass_storage[STORAGE_KEY]["data"]["uuid"] == uuid
+    assert len(aioclient_mock.mock_calls) == 0
+
+    freezer.tick(timedelta(minutes=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert len(aioclient_mock.mock_calls) == 1
+    assert aioclient_mock.mock_calls[0][2]["uuid"] == uuid
 
 
 @pytest.mark.parametrize(
