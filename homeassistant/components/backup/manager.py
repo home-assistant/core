@@ -1161,16 +1161,35 @@ class BackupManager:
         """Report a backup that another integration creates as a manual backup.
 
         For example the hassio backup actions, which create the backup in the
-        Supervisor. While the manager is busy, the backup runs without create
-        events, and whoever creates it decides if it can run.
+        Supervisor. The backup is only reported while the manager is idle.
+        Otherwise it runs unreported, and whoever creates it decides if it can run.
         """
-        send_events = self.state is BackupManagerState.IDLE
-        if send_events:
-            self.async_on_backup_event(
-                CreateBackupEvent(
-                    reason=None, stage=None, state=CreateBackupState.IN_PROGRESS
-                )
+        if self.state is not BackupManagerState.IDLE:
+            return await create_backup()
+
+        # The backup can go on when the caller is cancelled, for example when an
+        # automation stops, so the result must still be reported
+        return await asyncio.shield(
+            self.hass.async_create_background_task(
+                self._async_track_external_backup(
+                    create_backup, include_homeassistant=include_homeassistant
+                ),
+                "backup_manager_track_external_backup",
             )
+        )
+
+    async def _async_track_external_backup(
+        self,
+        create_backup: Callable[[], Coroutine[Any, Any, ExternalBackup]],
+        *,
+        include_homeassistant: bool,
+    ) -> ExternalBackup:
+        """Create an external backup and report it."""
+        self.async_on_backup_event(
+            CreateBackupEvent(
+                reason=None, stage=None, state=CreateBackupState.IN_PROGRESS
+            )
+        )
         if include_homeassistant:
             self.config.data.last_attempted_manual_backup = dt_util.now()
             self.store.save()
@@ -1178,28 +1197,26 @@ class BackupManager:
         try:
             backup = await create_backup()
         except Exception, asyncio.CancelledError:
-            if send_events:
-                self.async_on_backup_event(
-                    CreateBackupEvent(
-                        reason="unknown_error",
-                        stage=None,
-                        state=CreateBackupState.FAILED,
-                    )
+            self.async_on_backup_event(
+                CreateBackupEvent(
+                    reason="unknown_error",
+                    stage=None,
+                    state=CreateBackupState.FAILED,
                 )
-                self.async_on_backup_event(IdleEvent())
+            )
+            self.async_on_backup_event(IdleEvent())
             raise
 
         if include_homeassistant:
             self.config.data.last_completed_manual_backup = dt_util.now()
             self.config.data.last_completed_manual_backup_size = backup.size
             self.store.save()
-        if send_events:
-            self.async_on_backup_event(
-                CreateBackupEvent(
-                    reason=None, stage=None, state=CreateBackupState.COMPLETED
-                )
+        self.async_on_backup_event(
+            CreateBackupEvent(
+                reason=None, stage=None, state=CreateBackupState.COMPLETED
             )
-            self.async_on_backup_event(IdleEvent())
+        )
+        self.async_on_backup_event(IdleEvent())
         return backup
 
     async def async_initiate_backup(

@@ -52,10 +52,12 @@ from homeassistant.components.backup.manager import (
     BackupManagerError,
     BackupManagerExceptionGroup,
     BackupManagerState,
+    BlockedEvent,
     CreateBackupEvent,
     CreateBackupStage,
     CreateBackupState,
     ExternalBackup,
+    ManagerStateEvent,
     NewBackup,
     ReceiveBackupStage,
     ReceiveBackupState,
@@ -529,40 +531,83 @@ async def test_track_external_backup_failure(
     assert config.last_completed_manual_backup_size is None
 
 
+@pytest.mark.parametrize(
+    "busy_event",
+    [
+        pytest.param(
+            CreateBackupEvent(
+                reason=None, stage=None, state=CreateBackupState.IN_PROGRESS
+            ),
+            id="create_backup",
+        ),
+        pytest.param(BlockedEvent(), id="blocked"),
+    ],
+)
 async def test_track_external_backup_when_busy(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
-    freezer: FrozenDateTimeFactory,
+    busy_event: ManagerStateEvent,
 ) -> None:
     """Test a backup that another integration creates while the manager is busy."""
     await setup_backup_integration(hass)
     manager = async_get_manager(hass)
     ws_client = await hass_ws_client(hass)
-    freezer.move_to("2025-01-30 13:42:12+00:00")
-    manager.async_on_backup_event(
-        CreateBackupEvent(reason=None, stage=None, state=CreateBackupState.IN_PROGRESS)
-    )
+    manager.async_on_backup_event(busy_event)
 
     await ws_client.send_json_auto_id({"type": "backup/subscribe_events"})
-    result = await ws_client.receive_json()
-    assert result["event"]["state"] == CreateBackupState.IN_PROGRESS
+    await ws_client.receive_json()
     result = await ws_client.receive_json()
     assert result["success"] is True
 
-    await manager.async_track_external_backup(
-        AsyncMock(return_value=ExternalBackup(backup_id="abc123", size=1024)),
-        include_homeassistant=True,
+    create_backup = AsyncMock(
+        return_value=ExternalBackup(backup_id="abc123", size=1024)
     )
+    await manager.async_track_external_backup(create_backup, include_homeassistant=True)
 
+    create_backup.assert_awaited_once()
     # The pong is the next message, so the backup sent no events
     await ws_client.send_json_auto_id({"type": "ping"})
     result = await ws_client.receive_json()
     assert result["type"] == "pong"
 
     config = manager.config.data
-    expected_time = datetime(2025, 1, 30, 13, 42, 12, tzinfo=UTC)
-    assert config.last_attempted_manual_backup == expected_time
-    assert config.last_completed_manual_backup == expected_time
+    assert config.last_attempted_manual_backup is None
+    assert config.last_completed_manual_backup is None
+    assert config.last_completed_manual_backup_size is None
+
+
+async def test_track_external_backup_caller_cancelled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an external backup is still reported when its caller is cancelled."""
+    await setup_backup_integration(hass)
+    manager = async_get_manager(hass)
+    freezer.move_to("2025-01-30 13:42:12+00:00")
+    backup_done = asyncio.Event()
+
+    async def create_backup() -> ExternalBackup:
+        await backup_done.wait()
+        return ExternalBackup(backup_id="abc123", size=1024)
+
+    caller = hass.async_create_background_task(
+        manager.async_track_external_backup(create_backup, include_homeassistant=True),
+        "caller",
+    )
+    await hass.async_block_till_done(wait_background_tasks=False)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    assert manager.state is BackupManagerState.CREATE_BACKUP
+
+    backup_done.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert manager.state is BackupManagerState.IDLE
+    config = manager.config.data
+    assert config.last_completed_manual_backup == datetime(
+        2025, 1, 30, 13, 42, 12, tzinfo=UTC
+    )
     assert config.last_completed_manual_backup_size == 1024
 
 
