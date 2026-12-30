@@ -2513,11 +2513,12 @@ async def test_delete_refresh_tokens_failure(
 
     assert res.data == {
         "user_id": hass_admin_user.id,
-        "removed": [second.id],
-        "failed": [ids["session"]],
+        "removed": [ids["session"], second.id],
+        "cleanup_failed": [ids["session"]],
     }
+    assert hass.auth.async_get_refresh_token(ids["session"]) is None
     assert hass.auth.async_get_refresh_token(second.id) is None
-    assert "Error removing refresh token" in caplog.text
+    assert "Error cleaning up refresh token" in caplog.text
 
 
 async def test_get_core_config_urls_in_use(

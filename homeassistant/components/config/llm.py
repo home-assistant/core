@@ -1559,9 +1559,10 @@ class DeleteRefreshTokensTool(Tool):
         "access token cannot be restored. With user_id, the long-lived access "
         "tokens of the user stay. This does not work for the user who talks to "
         "you, because it could end this conversation, and not for the owner: "
-        "they manage their sessions and tokens on their profile page. 'failed' "
-        "lists the sessions whose removal gave an error. Only call this when "
-        "the user asks for it."
+        "they manage their sessions and tokens on their profile page. "
+        "'cleanup_failed' lists removed sessions for which the cleanup gave an "
+        "error: a connection that is open can stay until it connects again. "
+        "Only call this when the user asks for it."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=False
@@ -1624,20 +1625,21 @@ class DeleteRefreshTokensTool(Tool):
                 "removed here. The user removes them on their profile page."
             )
 
-        removed: list[JsonValueType] = []
-        failed: list[JsonValueType] = []
+        cleanup_failed: list[JsonValueType] = []
         for token in tokens:
-            # A callback of the removal can fail, the other sessions must still go
+            # The token is gone before the callbacks of the removal run. One of
+            # them can fail, the other sessions must still go.
             try:
                 hass.auth.async_remove_refresh_token(token)
             except Exception:
-                _LOGGER.exception("Error removing refresh token %s", token.id)
-                failed.append(token.id)
-            else:
-                removed.append(token.id)
-        result: JsonObjectType = {"user_id": user.id, "removed": removed}
-        if failed:
-            result["failed"] = failed
+                _LOGGER.exception("Error cleaning up refresh token %s", token.id)
+                cleanup_failed.append(token.id)
+        result: JsonObjectType = {
+            "user_id": user.id,
+            "removed": list[JsonValueType](token.id for token in tokens),
+        }
+        if cleanup_failed:
+            result["cleanup_failed"] = cleanup_failed
         return ToolResult(data=result)
 
 
