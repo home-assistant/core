@@ -9,15 +9,21 @@ from pywizlight.discovery import DiscoveredBulb
 from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
 
 from homeassistant.components import onboarding
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from homeassistant.util.network import is_ip_address
+from homeassistant.util.network import is_host_valid, is_ip_address
 
 from .const import DEFAULT_NAME, DISCOVER_SCAN_TIMEOUT, DOMAIN, WIZ_CONNECT_EXCEPTIONS
 from .discovery import async_discover_devices
-from .utils import _short_mac, name_from_bulb_type_and_mac
+from .utils import (
+    _short_mac,
+    async_get_connector,
+    async_resolve_host,
+    handle_ipv6_connection_error,
+    name_from_bulb_type_and_mac,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,7 +66,16 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         _LOGGER.debug("Discovered device: %s", device)
         ip_address = device.ip_address
         mac = device.mac_address
-        await self.async_set_unique_id(mac)
+        entry = await self.async_set_unique_id(mac)
+        if entry and (host := entry.data.get(CONF_HOST)) and not is_ip_address(host):
+            if (
+                entry.state is ConfigEntryState.LOADED
+                and entry.runtime_data.bulb.ip != ip_address
+            ):
+                # async_resolve_host caches lookups under port 0.
+                async_get_connector(self.hass).clear_dns_cache(host, 0)
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            self._abort_if_unique_id_configured()
         self._abort_if_unique_id_configured(updates={CONF_HOST: ip_address})
         await self._async_connect_discovered_or_abort()
         return await self.async_step_discovery_confirm()
@@ -214,15 +229,20 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         self, host: str
     ) -> tuple[tuple[BulbType, str] | None, dict[str, str]]:
         """Connect to the bulb and return its type and MAC, or the errors."""
-        if not is_ip_address(host):
-            return None, {"base": "no_ip"}
-        bulb = wizlight(host)
+        if not is_host_valid(host):
+            return None, {"base": "invalid_host"}
         try:
-            bulbtype = await bulb.get_bulbtype()
+            ip_address = await async_resolve_host(self.hass, host)
+        except OSError:
+            return None, {"base": "cannot_connect"}
+        bulb = wizlight(ip_address)
+        try:
+            with handle_ipv6_connection_error(ip_address):
+                bulbtype = await bulb.get_bulbtype()
             mac = await bulb.getMac()
         except WizLightTimeOutError:
             return None, {"base": "bulb_time_out"}
-        except ConnectionRefusedError:
+        except OSError:
             return None, {"base": "cannot_connect"}
         except WizLightConnectionError:
             return None, {"base": "no_wiz_light"}
