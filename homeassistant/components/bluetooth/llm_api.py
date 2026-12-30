@@ -1,4 +1,4 @@
-"""LLM tools for the Bluetooth integration."""
+"""LLM API of the Bluetooth integration."""
 
 import time
 from typing import override
@@ -7,16 +7,16 @@ from habluetooth import BluetoothReachabilityIntent
 from home_assistant_bluetooth import BluetoothServiceInfoBleak
 import probatio
 
-from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.llm import (
-    LLM_API_HOME_ASSISTANT,
     LLMContext,
+    StaticAPI,
     Tool,
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_register_api,
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
@@ -24,6 +24,8 @@ from homeassistant.util.json import JsonObjectType, JsonValueType
 from .api import _get_manager
 from .const import DOMAIN
 from .manager import HomeAssistantBluetoothManager
+
+API_PROMPT = "Tools to inspect the Bluetooth scanners and the devices they receive."
 
 _MAX_DEVICES = 50
 
@@ -248,11 +250,16 @@ class GetDeviceTool(Tool):
 
 
 @callback
-def async_get_tools(
-    hass: HomeAssistant, llm_context: LLMContext, api_id: str
-) -> LLMTools | None:
-    """Return the Bluetooth LLM tools for the Home Assistant API."""
-    if api_id != LLM_API_HOME_ASSISTANT:
-        return None
-
-    return LLMTools(tools=[ListScannersTool(), ListDevicesTool(), GetDeviceTool()])
+def async_register_llm_api(hass: HomeAssistant) -> None:
+    """Register the Bluetooth LLM API."""
+    async_register_api(
+        hass,
+        StaticAPI(
+            hass=hass,
+            id=DOMAIN,
+            name="Bluetooth",
+            requires_admin=True,
+            api_prompt=API_PROMPT,
+            tools=[ListScannersTool(), ListDevicesTool(), GetDeviceTool()],
+        ),
+    )

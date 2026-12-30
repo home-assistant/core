@@ -1,4 +1,4 @@
-"""Tests for the Bluetooth LLM tools."""
+"""Tests for the Bluetooth LLM API."""
 
 from datetime import datetime, timedelta
 import time
@@ -23,7 +23,7 @@ from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import DOMAIN
 from homeassistant.components.bluetooth.manager import HomeAssistantBluetoothManager
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -102,13 +102,12 @@ def scanners(hass: HomeAssistant, enable_bluetooth: None) -> None:
 
 
 async def _async_get_api(
-    hass: HomeAssistant, hass_admin_user: MockUser, api_id: str
+    hass: HomeAssistant, user: MockUser, api_id: str = DOMAIN
 ) -> llm.APIInstance:
     """Return an LLM API."""
-    assert await async_setup_component(hass, "llm", {})
     llm_context = llm.LLMContext(
         platform="test",
-        context=Context(user_id=hass_admin_user.id),
+        context=Context(user_id=user.id),
         language="*",
         assistant="conversation",
         device_id=None,
@@ -122,8 +121,8 @@ async def _async_call_tool(
     name: str,
     args: dict[str, Any] | None = None,
 ) -> Any:
-    """Call a tool of the Home Assistant API."""
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    """Call a tool of the Bluetooth API."""
+    llm_api = await _async_get_api(hass, hass_admin_user)
     result = await llm_api.async_call_tool(
         llm.ToolInput(tool_name=name, tool_args=args or {})
     )
@@ -131,13 +130,13 @@ async def _async_call_tool(
 
 
 @pytest.mark.usefixtures("scanners")
-async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> None:
-    """Test the tools are only exposed on the Home Assistant API."""
-    assist_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_ASSIST)
-    assert all(tool.integration != DOMAIN for tool in assist_api.tools)
-
-    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
-    tools = [tool for tool in llm_api.tools if tool.integration == DOMAIN]
+async def test_api(
+    hass: HomeAssistant, hass_admin_user: MockUser, hass_read_only_user: MockUser
+) -> None:
+    """Test the API has the tools, and only for admin users."""
+    llm_api = await _async_get_api(hass, hass_admin_user)
+    assert llm_api.api.name == "Bluetooth"
+    tools = llm_api.tools
     assert [tool.name for tool in tools] == [
         LIST_SCANNERS_TOOL,
         LIST_DEVICES_TOOL,
@@ -150,6 +149,19 @@ async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> 
         )
         for tool in tools
     )
+
+    with pytest.raises(Unauthorized):
+        await _async_get_api(hass, hass_read_only_user)
+
+
+@pytest.mark.usefixtures("scanners")
+async def test_not_in_home_assistant_api(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the tools are not in the Home Assistant API."""
+    assert await async_setup_component(hass, "llm", {})
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    assert all(tool.integration != DOMAIN for tool in llm_api.tools)
 
 
 @pytest.mark.usefixtures("scanners")
@@ -240,7 +252,7 @@ async def test_list_devices_paging(
     next_offset: dict[str, int],
 ) -> None:
     """Test the devices come in pages."""
-    with patch("homeassistant.components.bluetooth.llm._MAX_DEVICES", 1):
+    with patch("homeassistant.components.bluetooth.llm_api._MAX_DEVICES", 1):
         result = await _async_call_tool(
             hass, hass_admin_user, LIST_DEVICES_TOOL, {"offset": offset}
         )
