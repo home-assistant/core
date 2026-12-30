@@ -1181,7 +1181,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "elmax",
     "elv",
     "elvia",
-    "emby",
     "emoncms",
     "emoncms_history",
     "emonitor",
