@@ -2216,6 +2216,77 @@ async def test_formation_strategy_restore_manual_backup_ezsp(
     assert mock_restore_backup.call_count == 0
 
 
+def _backup_dict_with_short_nwk() -> dict[str, Any]:
+    """Return a backup dict whose coordinator NWK address is too short."""
+    backup = zigpy.backups.NetworkBackup().as_dict()
+    backup["node_info"]["nwk"] = "zz"
+    return backup
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        pytest.param({"network_info": {}}, id="missing_keys"),
+        pytest.param({"network_info": {}, "version": None}, id="mistyped_version"),
+        pytest.param({"metadata": None}, id="open_coordinator_null_metadata"),
+        pytest.param(_backup_dict_with_short_nwk(), id="short_nwk"),
+    ],
+)
+async def test_formation_strategy_restore_manual_backup_malformed_upload(
+    advanced_pick_radio: RadioPicker,
+    mock_app: AsyncMock,
+    hass: HomeAssistant,
+    contents: dict[str, Any],
+    backup: zigpy.backups.NetworkBackup,
+) -> None:
+    """Test uploading valid JSON that is not a usable backup shows an error."""
+    result = await advanced_pick_radio(RadioType.ezsp)
+
+    result2 = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={"next_step_id": config_flow.FORMATION_UPLOAD_MANUAL_BACKUP},
+    )
+    await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.zha.config_flow.process_uploaded_file"
+    ) as process_mock:
+        process_mock.return_value.__enter__.return_value.read_text.return_value = (
+            json.dumps(contents)
+        )
+        result3 = await hass.config_entries.flow.async_configure(
+            result2["flow_id"],
+            user_input={config_flow.UPLOADED_BACKUP_FILE: str(uuid.uuid4())},
+        )
+
+    mock_app.backups.restore_backup.assert_not_called()
+
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "upload_manual_backup"
+    assert result3["errors"]["base"] == "invalid_backup_json"
+
+    # A valid backup uploaded next is restored
+    with patch(
+        "homeassistant.components.zha.config_flow.process_uploaded_file"
+    ) as process_mock:
+        process_mock.return_value.__enter__.return_value.read_text.return_value = (
+            json.dumps(backup.as_dict())
+        )
+        result_upload = await hass.config_entries.flow.async_configure(
+            result3["flow_id"],
+            user_input={config_flow.UPLOADED_BACKUP_FILE: str(uuid.uuid4())},
+        )
+
+        result4 = await consume_progress_flow(
+            hass,
+            flow_id=result_upload["flow_id"],
+            valid_step_ids=("restore_backup",),
+        )
+
+    assert result4["type"] is FlowResultType.CREATE_ENTRY
+    mock_app.backups.restore_backup.assert_called_once()
+
+
 async def test_formation_strategy_restore_manual_backup_invalid_upload(
     advanced_pick_radio: RadioPicker, mock_app: AsyncMock, hass: HomeAssistant
 ) -> None:
