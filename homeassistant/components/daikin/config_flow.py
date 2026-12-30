@@ -19,14 +19,28 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PASSWORD, CONF_UUID
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.util.ssl import client_context_no_verify
 
 from .const import DOMAIN, KEY_MAC, TIMEOUT_SEC
+from .coordinator import DaikinConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 DAIKIN_DISCOVERY_LOCK = "daikin_discovery_lock"
+
+
+def _is_entry_device(entry: DaikinConfigEntry, mac: str) -> bool:
+    """Return whether the adapter that answered is the device of the entry.
+
+    Setup migrates the unique ID to the MAC address the adapter reports only
+    after it has connected. An entry that has not been set up since can still
+    have a host or a MAC address in another format as its unique ID, so the
+    MAC address stored with the entry is accepted as well.
+    """
+    known = {entry.unique_id, entry.data.get(KEY_MAC)}
+    return format_mac(mac) in {format_mac(value) for value in known if value}
 
 
 class FlowHandler(ConfigFlow, domain=DOMAIN):
@@ -191,7 +205,8 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                     # The adapter has registered the UUID by now, the device
                     # can only be compared afterwards
                     await self.async_set_unique_id(device.mac)
-                    self._abort_if_unique_id_mismatch()
+                    if not _is_entry_device(reauth_entry, device.mac):
+                        return self.async_abort(reason="unique_id_mismatch")
                     return self.async_update_reload_and_abort(
                         reauth_entry,
                         data_updates={field: user_input[field], CONF_UUID: uuid},
