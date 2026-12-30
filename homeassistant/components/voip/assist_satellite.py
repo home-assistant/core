@@ -518,19 +518,30 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
             synthesis_deadline = (
                 asyncio.get_running_loop().time() + _PIPELINE_TIMEOUT_SEC
             )
-            async with asyncio.timeout_at(synthesis_deadline):
-                announcement = await self._resolve_announcement_media_id(
-                    pipeline.greeting, None
-                )
-            if announcement.tts_token is not None and (
-                stream := tts.async_get_stream(self.hass, announcement.tts_token)
-            ):
-                await self._send_tts(
-                    stream,
-                    wait_for_tone=False,
-                    complete_turn=False,
-                    load_deadline=synthesis_deadline,
-                )
+            engine = tts.async_resolve_engine(self.hass, pipeline.tts_engine)
+            if engine is None:
+                _LOGGER.warning("Greeting TTS engine not found")
+                return
+
+            options: dict[str, Any] = {}
+            if pipeline.tts_voice is not None:
+                options[TextToSpeechCommonOption.VOICE] = pipeline.tts_voice
+            options.update(self._resolve_tts_options())
+
+            # RTP playback consumes the stream directly and does not need a URL.
+            stream = tts.async_create_stream(
+                self.hass,
+                engine=engine,
+                language=pipeline.tts_language,
+                options=options,
+            )
+            stream.async_set_message(pipeline.greeting)
+            await self._send_tts(
+                stream,
+                wait_for_tone=False,
+                complete_turn=False,
+                load_deadline=synthesis_deadline,
+            )
         except Exception:
             _LOGGER.warning("Unable to play the incoming-call greeting", exc_info=True)
 

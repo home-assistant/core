@@ -9,6 +9,7 @@ import wave
 
 import pytest
 
+from homeassistant.components import tts
 from homeassistant.components.assist_pipeline import (
     async_get_pipeline,
     async_update_pipeline,
@@ -18,6 +19,7 @@ from homeassistant.components.voip.devices import VoIPDevice
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import intent as intent_helper
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from tests.components.tts.common import MockResultStream
 
@@ -75,6 +77,7 @@ async def test_timer_events(
     assert mock_resolve.mock_calls[0][1][0] == message
 
 
+@pytest.mark.parametrize("tls_without_url", [False, True])
 @pytest.mark.parametrize(
     ("greeting", "tts_engine", "expected"),
     [
@@ -89,12 +92,30 @@ async def test_incoming_call_greeting(
     greeting: str | None,
     tts_engine: str | None,
     expected: bool,
+    tls_without_url: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Play an optional greeting only on the first turn of an incoming call."""
     pipeline = async_get_pipeline(hass)
     await async_update_pipeline(
-        hass, pipeline, greeting=greeting, tts_engine=tts_engine, tts_language="en"
+        hass,
+        pipeline,
+        greeting=greeting,
+        tts_engine=tts_engine,
+        tts_language="en",
+        tts_voice="Test voice",
     )
+
+    if tls_without_url:
+        monkeypatch.setattr(
+            hass.config,
+            "api",
+            Mock(use_ssl=True, port=8123, local_ip="192.168.1.10"),
+        )
+        assert hass.config.internal_url is None
+        assert hass.config.external_url is None
+        with pytest.raises(NoURLAvailableError):
+            get_url(hass)
 
     async def run_pipeline(**kwargs: Any) -> None:
         await asyncio.sleep(0)
@@ -110,11 +131,8 @@ async def test_incoming_call_greeting(
             wav_file.writeframes(audio)
         stream = MockResultStream(hass, "wav", wav_io.getvalue())
     with (
-        patch.object(
-            satellite,
-            "_resolve_announcement_media_id",
-            return_value=Mock(tts_token=stream.token),
-        ) as resolve,
+        patch.object(tts, "async_resolve_engine", return_value="tts.test"),
+        patch.object(tts, "async_create_stream", return_value=stream) as create,
         patch.object(satellite, "_async_send_audio") as send,
         patch.object(
             satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
@@ -130,9 +148,20 @@ async def test_incoming_call_greeting(
                 await task
 
         assert accept.await_count == 2
-        assert resolve.await_count == int(expected)
+        assert create.call_count == int(expected)
         assert send.await_count == int(expected)
-        assert resolve.await_args_list == [call(greeting, None)] * int(expected)
+        assert create.call_args_list == [
+            call(
+                hass,
+                engine="tts.test",
+                language="en",
+                options={
+                    **satellite._resolve_tts_options(),
+                    tts.TextToSpeechCommonOption.VOICE: "Test voice",
+                },
+            )
+        ] * int(expected)
+        assert stream.test_set_message == (greeting if expected else None)
         assert send.await_args_list == [call(audio)] * int(expected)
 
         satellite.disconnect()
@@ -143,12 +172,13 @@ async def test_incoming_call_greeting(
         async with asyncio.timeout(1):
             await task
 
-        assert resolve.await_count == 2 * int(expected)
+        assert create.call_count == 2 * int(expected)
         assert send.await_count == 2 * int(expected)
 
 
+@pytest.mark.parametrize("engine", [None, "tts.test"])
 async def test_incoming_greeting_failure(
-    hass: HomeAssistant, satellite: VoipAssistSatellite
+    hass: HomeAssistant, satellite: VoipAssistSatellite, engine: str | None
 ) -> None:
     """Continue listening if the greeting cannot be synthesized."""
     await async_update_pipeline(
@@ -165,9 +195,10 @@ async def test_incoming_greeting_failure(
         satellite._tts_done.set()
 
     with (
+        patch.object(tts, "async_resolve_engine", return_value=engine),
         patch.object(
-            satellite, "_resolve_announcement_media_id", side_effect=HomeAssistantError
-        ) as resolve,
+            tts, "async_create_stream", side_effect=HomeAssistantError
+        ) as create,
         patch.object(
             satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
         ) as accept,
@@ -179,7 +210,7 @@ async def test_incoming_greeting_failure(
         assert task is not None
         async with asyncio.timeout(1):
             await task
-        resolve.assert_awaited_once()
+        assert create.call_count == int(engine is not None)
         accept.assert_awaited_once()
 
 
@@ -202,11 +233,8 @@ async def test_incoming_greeting_invalid_audio(
         satellite._tts_done.set()
 
     with (
-        patch.object(
-            satellite,
-            "_resolve_announcement_media_id",
-            return_value=Mock(tts_token=stream.token),
-        ) as resolve,
+        patch.object(tts, "async_resolve_engine", return_value="tts.test"),
+        patch.object(tts, "async_create_stream", return_value=stream) as create,
         patch.object(satellite, "_async_send_audio") as send,
         patch.object(
             satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
@@ -219,7 +247,7 @@ async def test_incoming_greeting_invalid_audio(
         assert task is not None
         async with asyncio.timeout(1):
             await task
-        resolve.assert_awaited_once()
+        create.assert_called_once()
         send.assert_not_awaited()
         accept.assert_awaited_once()
 
@@ -266,11 +294,8 @@ async def test_incoming_greeting_stream_failure(
             0.1,
         ),
         patch.object(stream, "async_stream_result", side_effect=stream_result),
-        patch.object(
-            satellite,
-            "_resolve_announcement_media_id",
-            return_value=Mock(tts_token=stream.token),
-        ),
+        patch.object(tts, "async_resolve_engine", return_value="tts.test"),
+        patch.object(tts, "async_create_stream", return_value=stream),
         patch.object(satellite, "_async_send_audio") as send,
         patch.object(
             satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
@@ -329,11 +354,8 @@ async def test_incoming_greeting_playback_exceeds_synthesis_timeout(
             "homeassistant.components.voip.assist_satellite._HANGUP_SEC",
             10.0,
         ),
-        patch.object(
-            satellite,
-            "_resolve_announcement_media_id",
-            return_value=Mock(tts_token=stream.token),
-        ),
+        patch.object(tts, "async_resolve_engine", return_value="tts.test"),
+        patch.object(tts, "async_create_stream", return_value=stream),
         patch.object(satellite, "_async_send_audio", side_effect=send_audio) as send,
         patch.object(
             satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
@@ -364,8 +386,11 @@ async def test_hangup_during_greeting(
     )
     started = asyncio.Event()
 
-    async def resolve_first(*args: Any) -> None:
+    stream = MockResultStream(hass, "wav", b"")
+
+    async def resolve_first() -> AsyncGenerator[bytes]:
         started.set()
+        yield b""
         await asyncio.Event().wait()
 
     async def run_pipeline(**kwargs: Any) -> None:
@@ -373,9 +398,11 @@ async def test_hangup_during_greeting(
         satellite._tts_done.set()
 
     with (
+        patch.object(tts, "async_resolve_engine", return_value="tts.test"),
+        patch.object(tts, "async_create_stream", return_value=stream) as create,
         patch.object(
-            satellite, "_resolve_announcement_media_id", side_effect=resolve_first
-        ) as resolve,
+            stream, "async_stream_result", side_effect=resolve_first
+        ) as result,
         patch.object(
             satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
         ) as accept,
@@ -393,12 +420,12 @@ async def test_hangup_during_greeting(
             await first_task
         accept.assert_not_awaited()
 
-        resolve.side_effect = HomeAssistantError
+        result.side_effect = _failed_greeting_stream
         satellite.connection_made(Mock())
         satellite.on_chunk(b"\x00\x00")
         next_task = satellite._run_pipeline_task
         assert next_task is not None
         async with asyncio.timeout(1):
             await next_task
-        assert resolve.await_count == 2
+        assert create.call_count == 2
         accept.assert_awaited_once()
