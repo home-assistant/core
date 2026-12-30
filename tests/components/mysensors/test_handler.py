@@ -281,7 +281,6 @@ async def test_child_update_other_platform(
         ),
         pytest.param(3, [(2, "1")], {"switch-2"}, id="S_BINARY"),
         pytest.param(4, [(2, "1"), (3, "1")], {"light-3"}, id="S_DIMMER"),
-        pytest.param(5, [(3, "1")], {"cover-3"}, id="S_COVER"),
         pytest.param(6, [(0, "1")], {"sensor-0"}, id="S_TEMP"),
         pytest.param(7, [(1, "1")], {"sensor-1"}, id="S_HUM"),
         pytest.param(8, [(4, "1"), (5, "1")], {"sensor-4", "sensor-5"}, id="S_BARO"),
@@ -416,3 +415,34 @@ async def test_child_discovery_mapping(
         )
         if not entry.unique_id.endswith("-battery")
     } == expected_entities
+
+
+# Use protocol version 2.4 here. Importing the 2.4 constants of pymysensors changes
+# the 2.3 cover constants, so a 2.3 cover would depend on the order of the tests.
+@pytest.mark.parametrize("config_entry", ["2.4"], indirect=True)
+@pytest.mark.parametrize(
+    ("value_type", "payload"),
+    [pytest.param(2, "1", id="V_STATUS"), pytest.param(3, "50", id="V_PERCENTAGE")],
+)
+async def test_cover_discovery(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    integration: MockConfigEntry,
+    receive_message: Callable[[str], None],
+    value_type: int,
+    payload: str,
+) -> None:
+    """Test the entity of a cover for each value type that reports its state."""
+    present_node(receive_message)
+    receive_message("1;1;0;0;5;\n")
+    receive_message(f"1;1;1;0;{value_type};{payload}\n")
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.COVER, DOMAIN, f"{integration.entry_id}-1-1-{value_type}"
+    )
+    assert entity_id
+    assert get_child_entity_ids(entity_registry, integration, 1, 1) == [entity_id]
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "open"

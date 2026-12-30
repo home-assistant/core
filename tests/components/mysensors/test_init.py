@@ -139,6 +139,7 @@ async def test_remove_config_entry_device(
 ) -> None:
     """Test that a device can be removed ok, and discovered again."""
     entity_id = "sensor.gps_sensor_1_1"
+    battery_entity_id = "sensor.gps_sensor_1_battery"
     node_id = 1
     config_entry = integration
     assert await async_setup_component(hass, "config", {})
@@ -166,6 +167,8 @@ async def test_remove_config_entry_device(
     )
     assert not entity_registry.async_get(entity_id)
     assert not hass.states.get(entity_id)
+    assert not entity_registry.async_get(battery_entity_id)
+    assert not hass.states.get(battery_entity_id)
 
     receive_message("1;255;0;0;17;2.3.2\n")
     receive_message("1;255;3;0;11;GPS Sensor\n")
@@ -177,6 +180,8 @@ async def test_remove_config_entry_device(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "40.741894,-73.989311,12"
+    assert entity_registry.async_get(battery_entity_id)
+    assert hass.states.get(battery_entity_id)
 
 
 async def test_remove_config_entry_device_rejects_child_device(
