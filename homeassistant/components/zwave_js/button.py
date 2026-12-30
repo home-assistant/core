@@ -119,17 +119,18 @@ class ZWaveNotificationIdleButton(ZWaveBaseEntity, ButtonEntity):
         """Initialize a ZWaveNotificationIdleButton entity."""
         super().__init__(config_entry, driver, info)
         primary_value = self.info.primary_value
-        self._attr_name = self._generate_name(
-            " ".join(
-                part
-                for part in (
-                    "Idle",
-                    primary_value.property_name,
-                    primary_value.property_key_name,
+        self._attr_translation_placeholders = {
+            "name": self._add_endpoint_suffix(
+                " ".join(
+                    part
+                    for part in (
+                        primary_value.property_name,
+                        primary_value.property_key_name,
+                    )
+                    if part
                 )
-                if part
             )
-        )
+        }
         self._attr_unique_id = f"{self._attr_unique_id}.notification_idle"
 
     @override
@@ -168,6 +169,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         allow_multi=True,
         entity_description=ButtonEntityDescription(
             key="notification_idle",
+            translation_key="notification_idle",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
         ),

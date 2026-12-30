@@ -362,7 +362,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         ),
         required_values=[SIREN_TONE_SCHEMA],
         entity_description=SelectEntityDescription(
-            key="default_tone", name="Default tone"
+            key="default_tone", name="Default tone", translation_key="default_tone"
         ),
         entity_class=ZwaveDefaultToneSelectEntity,
     ),

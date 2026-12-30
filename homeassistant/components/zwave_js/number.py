@@ -341,7 +341,7 @@ GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         device_class_generic={"Thermostat"},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
         entity_description=ZWaveNumberEntityDescription(
-            key="valve_control", name="Valve control"
+            key="valve_control", name="Valve control", translation_key="valve_control"
         ),
         entity_class=ZwaveNumberEntity,
     ),

@@ -34,7 +34,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-1-defaultToneId',
     'unit_of_measurement': None,
   })
@@ -118,7 +118,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-2-defaultToneId',
     'unit_of_measurement': None,
   })
@@ -232,7 +232,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-3-defaultToneId',
     'unit_of_measurement': None,
   })
@@ -347,7 +347,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-4-defaultToneId',
     'unit_of_measurement': None,
   })
@@ -462,7 +462,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-5-defaultToneId',
     'unit_of_measurement': None,
   })
@@ -577,7 +577,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-6-defaultToneId',
     'unit_of_measurement': None,
   })
@@ -692,7 +692,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-7-defaultToneId',
     'unit_of_measurement': None,
   })
@@ -807,7 +807,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'default_tone',
     'unique_id': '3245146787.2-121-8-defaultToneId',
     'unit_of_measurement': None,
   })

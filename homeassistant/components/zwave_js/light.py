@@ -688,6 +688,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         entity_description=LightEntityDescription(
             key="zwa2_led_color",
             name="LED",
+            translation_key="led",
             entity_category=EntityCategory.CONFIG,
         ),
         entity_class=ZwaveColorOnOffLight,
@@ -706,6 +707,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         entity_description=LightEntityDescription(
             key="zwa2_led_onoff",
             name="LED",
+            translation_key="led",
             entity_category=EntityCategory.CONFIG,
         ),
         entity_class=ZwaveLight,
@@ -757,7 +759,9 @@ GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         ),
         required_values=[BASIC_TARGET_VALUE_SCHEMA],
         # Named Basic to avoid ambiguity with other lights of the device.
-        entity_description=LightEntityDescription(key="basic", name="Basic"),
+        entity_description=LightEntityDescription(
+            key="basic", name="Basic", translation_key="basic"
+        ),
         entity_class=ZwaveLight,
     ),
 ]

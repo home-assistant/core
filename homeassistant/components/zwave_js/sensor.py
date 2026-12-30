@@ -1398,6 +1398,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         entity_description=ZWaveSensorEntityDescription(
             key="energy_production_power",
             name="Energy production power",
+            translation_key="energy_production_power",
             device_class=SensorDeviceClass.POWER,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfPower.WATT,
@@ -1417,6 +1418,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         entity_description=ZWaveSensorEntityDescription(
             key="energy_production_total",
             name="Energy production total",
+            translation_key="energy_production_total",
             device_class=SensorDeviceClass.ENERGY,
             state_class=SensorStateClass.TOTAL_INCREASING,
             native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
@@ -1436,6 +1438,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         entity_description=ZWaveSensorEntityDescription(
             key="energy_production_today",
             name="Energy production today",
+            translation_key="energy_production_today",
             device_class=SensorDeviceClass.ENERGY,
             state_class=SensorStateClass.TOTAL_INCREASING,
             native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
@@ -1455,6 +1458,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         entity_description=ZWaveSensorEntityDescription(
             key="energy_production_time_seconds",
             name="Energy production time",
+            translation_key="energy_production_time",
             device_class=SensorDeviceClass.DURATION,
             native_unit_of_measurement=UnitOfTime.SECONDS,
         ),
@@ -1486,7 +1490,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         absent_values=[BASIC_TARGET_VALUE_SCHEMA],
         entity_class=ZWaveNumericSensor,
         entity_description=ZWaveSensorEntityDescription(
-            key="basic_current_value", name="Basic"
+            key="basic_current_value", name="Basic", translation_key="basic"
         ),
     ),
     ZWaveDiscoverySchema(
