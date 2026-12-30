@@ -1,14 +1,24 @@
 """The go2rtc component."""
 
-from dataclasses import dataclass
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
 import logging
 import re
 from secrets import token_hex
 import shutil
 from tempfile import mkdtemp
 from typing import override
+from weakref import WeakSet, WeakValueDictionary
 
-from aiohttp import ClientSession, UnixConnector, encode_basic_auth
+from aiohttp import (
+    ClientError,
+    ClientSession,
+    ClientTimeout,
+    UnixConnector,
+    encode_basic_auth,
+)
 from aiohttp.client_exceptions import ClientConnectionError, ServerConnectionError
 from awesomeversion import AwesomeVersion
 from go2rtc_client import Go2RtcRestClient
@@ -59,6 +69,7 @@ from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.package import is_docker_env
@@ -133,6 +144,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     url: str | None = None
     username: str | None = None
     password: str | None = None
+    private_api = False
 
     if DOMAIN not in config and DEFAULT_CONFIG_DOMAIN not in config:
         await _remove_go2rtc_entries(hass)
@@ -193,6 +205,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, on_stop)
 
         url = HA_MANAGED_URL
+        private_api = not domain_config.get(CONF_DEBUG_UI, False)
     elif username and password:
         session = async_create_clientsession(
             hass, headers={"Authorization": encode_basic_auth(username, password)}
@@ -200,7 +213,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     else:
         session = async_get_clientsession(hass)
 
-    hass.data[_DATA_GO2RTC] = Go2RtcConfig(url, session)
+    hass.data[_DATA_GO2RTC] = Go2RtcConfig(url, session, private_api)
     discovery_flow.async_create_flow(
         hass, DOMAIN, context={"source": SOURCE_SYSTEM}, data={}
     )
@@ -272,7 +285,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: Go2RtcConfigEntry) -> No
 
     ir.async_delete_issue(hass, DOMAIN, "unsupported_version")
 
-    provider = entry.runtime_data = WebRTCProvider(hass, url, session, client)
+    provider = entry.runtime_data = WebRTCProvider(
+        hass,
+        url,
+        session,
+        client,
+        private_api=config.private_api,
+        streams=config.streams,
+    )
     await provider.initialize()
     entry.async_on_unload(async_register_webrtc_provider(hass, provider))
 
@@ -295,6 +315,21 @@ class _SessionInfo:
     camera: Camera
 
 
+@dataclass
+class _StreamState:
+    """Synchronize stream changes across provider reloads on the same server."""
+
+    locks: WeakValueDictionary[str, asyncio.Lock] = field(
+        default_factory=WeakValueDictionary
+    )
+    homekit: dict[str, Camera] = field(default_factory=dict)
+    retries: dict[str, Callable[[], None]] = field(default_factory=dict)
+
+    def lock(self, identifier: str) -> asyncio.Lock:
+        """Share a lock for as long as this stream has active operations."""
+        return self.locks.setdefault(identifier, asyncio.Lock())
+
+
 class WebRTCProvider(CameraWebRTCProvider):
     """WebRTC provider."""
 
@@ -304,10 +339,16 @@ class WebRTCProvider(CameraWebRTCProvider):
         url: str,
         session: ClientSession,
         rest_client: Go2RtcRestClient,
+        *,
+        private_api: bool = False,
+        streams: _StreamState | None = None,
     ) -> None:
         """Initialize the WebRTC provider."""
         self._hass = hass
         self._url = url
+        self._private_api = private_api
+        self._streams = streams or _StreamState()
+        self._unregistered: WeakSet[Camera] = WeakSet()
         self._session = session
         self._rest_client = rest_client
         self._sessions: dict[str, _SessionInfo] = {}
@@ -328,7 +369,12 @@ class WebRTCProvider(CameraWebRTCProvider):
     @override
     def async_is_supported(self, stream_source: str) -> bool:
         """Return if this provider is supports the Camera as source."""
-        return stream_source.partition(":")[0] in self._supported_schemes
+        scheme = stream_source.partition(":")[0]
+        # The debug UI exposes the API over HTTP, including source URLs with
+        # pairing keys. Require a managed server listening only on its Unix socket.
+        if scheme == "homekit" and not self._private_api:
+            return False
+        return scheme in self._supported_schemes
 
     @override
     async def async_handle_async_webrtc_offer(
@@ -429,9 +475,25 @@ class WebRTCProvider(CameraWebRTCProvider):
 
     async def _update_stream_source(self, camera: Camera) -> None:
         """Update the stream source in go2rtc config if needed."""
-        if not (stream_source := await camera.stream_source()):
+        identifier = get_camera_identifier(camera)
+        async with self._streams.lock(identifier):
+            if camera in self._unregistered:
+                raise HomeAssistantError("Camera has been unregistered")
+            await self._sync_stream_source(camera, identifier)
+
+    async def _sync_stream_source(self, camera: Camera, identifier: str) -> None:
+        # Resolve each source once, as stream_source can be slow (e.g. it asks
+        # the camera for its URLs) and is the default webrtc_source
+        ffmpeg_source = await camera.stream_source()
+        if getattr(camera.webrtc_source, "__func__", None) is Camera.webrtc_source:
+            stream_source = ffmpeg_source
+        else:
+            stream_source = await camera.webrtc_source()
+        if not stream_source:
             await self._close_camera_sessions(camera)
             raise HomeAssistantError("Camera has no stream source")
+        # A source native to go2rtc, which FFmpeg can't open
+        native_source = stream_source != ffmpeg_source
 
         if camera.platform.platform_name == "generic":
             # This is a workaround to use ffmpeg for generic cameras
@@ -446,7 +508,12 @@ class WebRTCProvider(CameraWebRTCProvider):
         camera_prefs = await get_dynamic_camera_stream_settings(
             self._hass, camera.entity_id
         )
-        if camera_prefs.orientation is not Orientation.NO_TRANSFORM:
+        # FFmpeg applies the orientation, so live view of a native source
+        # isn't transformed
+        if (
+            camera_prefs.orientation is not Orientation.NO_TRANSFORM
+            and not native_source
+        ):
             # Camera orientation manually set by user
             if not stream_source.startswith(_FFMPEG):
                 stream_source = _FFMPEG + ":" + stream_source
@@ -470,24 +537,35 @@ class WebRTCProvider(CameraWebRTCProvider):
                     stream_source += "#rotate=90"
 
         streams = await self._rest_client.streams.list()
-        identifier = get_camera_identifier(camera)
+        if stream_source.startswith("homekit://"):
+            # A timed-out add can still reach go2rtc. Track ownership before
+            # sending it, including when reusing an existing producer.
+            self._streams.homekit[identifier] = camera
 
         if (stream := streams.get(identifier)) is None or not any(
             self._is_added_stream_source(identifier, stream_source, producer.url)
             for producer in stream.producers
         ):
-            await self._rest_client.streams.add(
-                identifier,
-                [
-                    stream_source,
-                    # We are setting any ffmpeg rtsp related logs to debug
-                    # Connection problems to the camera will be
-                    # logged by the first stream
-                    # Therefore setting it to debug will not hide any important logs
-                    f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
-                ],
-            )
-            self._added_stream_sources[identifier] = stream_source
+            try:
+                await self._rest_client.streams.add(
+                    identifier,
+                    [
+                        stream_source,
+                        # We are setting any ffmpeg rtsp related logs to debug
+                        # Connection problems to the camera will be
+                        # logged by the first stream
+                        # Therefore setting it to debug will not hide any important logs
+                        f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
+                    ],
+                )
+            except Go2RtcClientError, TimeoutError:
+                if not stream_source.startswith("homekit://"):
+                    raise
+                # Client exceptions can include the source URL and pairing key.
+                raise HomeAssistantError("Unable to register HomeKit stream") from None
+        if cancel := self._streams.retries.pop(identifier, None):
+            cancel()
+        self._added_stream_sources[identifier] = stream_source
 
     def _is_added_stream_source(
         self, identifier: str, stream_source: str, producer_url: str
@@ -540,6 +618,7 @@ class WebRTCProvider(CameraWebRTCProvider):
         camera: Camera,
     ) -> None:
         """Will be called when the provider is registered for a camera."""
+        self._unregistered.discard(camera)
         await self._update_preload_stream(camera)
 
     @override
@@ -548,11 +627,48 @@ class WebRTCProvider(CameraWebRTCProvider):
         camera: Camera,
     ) -> None:
         """Will be called when the provider is unregistered for a camera."""
-        await self._close_camera_sessions(camera)
         identifier = get_camera_identifier(camera)
-        self._added_stream_sources.pop(identifier, None)
-        if identifier in await self._rest_client.preload.list():
-            await self._rest_client.preload.disable(identifier)
+        self._unregistered.add(camera)
+        async with self._streams.lock(identifier):
+            try:
+                await self._close_camera_sessions(camera)
+                if identifier in await self._rest_client.preload.list():
+                    await self._rest_client.preload.disable(identifier)
+            finally:
+                self._added_stream_sources.pop(identifier, None)
+                if self._streams.homekit.get(identifier) is camera:
+                    del self._streams.homekit[identifier]
+                    await self._remove_homekit_stream(identifier)
+
+    async def _remove_homekit_stream(self, identifier: str) -> None:
+        """Remove the pairing material even if the accessory is offline."""
+        # The client has no stream removal method. DELETE takes the stream
+        # identifier in src, never the source URL that contains the key.
+        try:
+            async with self._session.delete(
+                f"{self._url.rstrip('/')}/api/streams",
+                params={"src": identifier},
+                timeout=ClientTimeout(total=10),
+                allow_redirects=False,
+            ) as response:
+                if 200 <= response.status < 300 or response.status == 404:
+                    return
+        except ClientError, TimeoutError:
+            pass
+        _LOGGER.warning("Unable to remove HomeKit stream %s from go2rtc", identifier)
+
+        async def retry(_now: datetime) -> None:
+            async with self._streams.lock(identifier):
+                # A replacement camera may already own the same identifier.
+                if self._streams.retries.get(identifier) is not cancel:
+                    return
+                del self._streams.retries[identifier]
+                if not self._session.closed:
+                    await self._remove_homekit_stream(identifier)
+
+        cancel = self._streams.retries[identifier] = async_call_later(
+            self._hass, 30, retry
+        )
 
     @override
     async def async_on_camera_prefs_update(
@@ -569,3 +685,5 @@ class Go2RtcConfig:
 
     url: str
     session: ClientSession
+    private_api: bool = False
+    streams: _StreamState = field(default_factory=_StreamState)
