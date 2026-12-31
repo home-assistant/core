@@ -184,9 +184,11 @@ class RemoteInputSelectAccessory(HomeAccessory, ABC):
             new_state.attributes.get(self.source_list_key, [])
         )
         sources = list(mapped_sources)[:MAXIMUM_SOURCES]
-        # Inputs are numbered in list order, so a moved source needs a rebuild
+        # Inputs are numbered in list order, so a moved source needs a rebuild,
+        # even when it only crosses the maximum
         if len(sources) != len(self.sources) or any(
-            source != old_source and source in self.sources
+            source != old_source
+            and (source in self._mapped_sources or old_source in mapped_sources)
             for old_source, source in zip(self.sources, sources, strict=True)
         ):
             if not self._reload_requested:

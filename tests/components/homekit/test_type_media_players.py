@@ -34,6 +34,7 @@ from homeassistant.components.homekit.type_media_players import (
     StreamingStickMediaPlayer,
     TelevisionMediaPlayer,
 )
+from homeassistant.components.homekit.type_remotes import MAXIMUM_SOURCES
 from homeassistant.components.homekit.util import validate_entity_config
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -57,6 +58,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+TOO_MANY_SOURCES = [f"Source {number}" for number in range(MAXIMUM_SOURCES + 1)]
 
 
 async def test_media_player_set_state(
@@ -977,24 +980,44 @@ async def test_media_player_television_select_source_while_rebuild_pending(
 
 
 @pytest.mark.parametrize(
-    "sources",
+    ("old_sources", "sources"),
     [
-        pytest.param(["Game A", "HDMI 1"], id="reordered"),
-        pytest.param(["Game B", "HDMI 1"], id="renamed_and_moved"),
+        pytest.param(["HDMI 1", "Game A"], ["Game A", "HDMI 1"], id="reordered"),
+        pytest.param(
+            ["HDMI 1", "Game A"], ["Game B", "HDMI 1"], id="renamed_and_moved"
+        ),
+        pytest.param(
+            TOO_MANY_SOURCES,
+            [*TOO_MANY_SOURCES[:-2], TOO_MANY_SOURCES[-1], TOO_MANY_SOURCES[-2]],
+            id="swapped_at_maximum",
+        ),
+        pytest.param(
+            TOO_MANY_SOURCES,
+            [*TOO_MANY_SOURCES[:-2], TOO_MANY_SOURCES[-1]],
+            id="removed_at_maximum",
+        ),
+        pytest.param(
+            TOO_MANY_SOURCES,
+            [*TOO_MANY_SOURCES[:-2], "Game A", *TOO_MANY_SOURCES[-2:]],
+            id="inserted_at_maximum",
+        ),
     ],
 )
 async def test_media_player_television_moved_source_rebuilds(
-    hass: HomeAssistant, hk_driver: HomeDriver, sources: list[str]
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    old_sources: list[str],
+    sources: list[str],
 ) -> None:
     """Test a source that moved in the list rebuilds the accessory."""
-    acc = await _create_television(hass, hk_driver, ["HDMI 1", "Game A"], "Game A")
+    acc = await _create_television(hass, hk_driver, old_sources, old_sources[0])
 
     with patch.object(acc, "async_reload") as mock_reload:
-        _set_sources(hass, acc, sources, "HDMI 1")
+        _set_sources(hass, acc, sources, sources[0])
         await hass.async_block_till_done()
 
     mock_reload.assert_called_once()
-    assert _input_chars(acc, CHAR_CONFIGURED_NAME) == ["HDMI 1", "Game A"]
+    assert _input_chars(acc, CHAR_CONFIGURED_NAME) == old_sources[:MAXIMUM_SOURCES]
 
 
 async def test_media_player_television_current_source_renamed_away(
