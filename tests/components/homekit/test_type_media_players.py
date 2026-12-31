@@ -10,6 +10,7 @@ from homeassistant.components.homekit.const import (
     ATTR_KEY_NAME,
     ATTR_VALUE,
     CHAR_CONFIGURED_NAME,
+    CHAR_IDENTIFIER,
     CHAR_INPUT_SOURCE_TYPE,
     CHAR_NAME,
     CHAR_REMOTE_KEY,
@@ -855,28 +856,24 @@ def _input_iids(acc: TelevisionMediaPlayer) -> list[list[int]]:
     ]
 
 
-@pytest.mark.parametrize(
-    "sources",
-    [["HDMI 1", "Game B"], ["Game A", "HDMI 1"]],
-    ids=["renamed", "reordered"],
-)
-async def test_media_player_television_input_iids_kept_after_rebuild(
-    hass: HomeAssistant, hk_driver: HomeDriver, sources: list[str]
+async def test_media_player_television_renamed_inputs_same_after_rebuild(
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """Test inputs updated in place keep their IIDs when the accessory is rebuilt."""
-    acc = await _create_television(hass, hk_driver, ["HDMI 1", "Game A"], "Game A")
-    iids = dict(zip(acc.sources, _input_iids(acc), strict=True))
+    """Test renamed inputs keep their Identifiers and IIDs after a rebuild."""
+    acc = await _create_television(
+        hass, hk_driver, ["HDMI 1", "Game A", "Game B"], "Game A"
+    )
+    iids = _input_iids(acc)
 
-    _set_sources(hass, acc, sources, sources[-1])
+    _set_sources(hass, acc, ["HDMI 1", "Game C", "Game D"], "Game C")
     await hass.async_block_till_done()
     rebuilt = TelevisionMediaPlayer(
         hass, hk_driver, "MediaPlayer", acc.entity_id, 2, None
     )
 
-    # A source keeps its input; a renamed source takes over the input it replaced
-    expected = {source: iids.get(source, iids["Game A"]) for source in sources}
-    assert dict(zip(acc.sources, _input_iids(acc), strict=True)) == expected
-    assert dict(zip(rebuilt.sources, _input_iids(rebuilt), strict=True)) == expected
+    assert _input_iids(acc) == _input_iids(rebuilt) == iids
+    for char in (CHAR_NAME, CHAR_IDENTIFIER):
+        assert _input_chars(acc, char) == _input_chars(rebuilt, char)
 
 
 async def test_media_player_television_sources_renamed_in_place(
@@ -979,37 +976,25 @@ async def test_media_player_television_select_source_while_rebuild_pending(
     assert call_select_source[-1].data[MediaPlayerServiceArgument.SOURCE] == "Game A"
 
 
-async def test_media_player_television_sources_reordered(
-    hass: HomeAssistant, hk_driver: HomeDriver
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param(["Game A", "HDMI 1"], id="reordered"),
+        pytest.param(["Game B", "HDMI 1"], id="renamed_and_moved"),
+    ],
+)
+async def test_media_player_television_moved_source_rebuilds(
+    hass: HomeAssistant, hk_driver: HomeDriver, sources: list[str]
 ) -> None:
-    """Test reordered sources keep their inputs."""
+    """Test a source that moved in the list rebuilds the accessory."""
     acc = await _create_television(hass, hk_driver, ["HDMI 1", "Game A"], "Game A")
 
     with patch.object(acc, "async_reload") as mock_reload:
-        _set_sources(hass, acc, ["Game A", "HDMI 1"], "HDMI 1")
+        _set_sources(hass, acc, sources, "HDMI 1")
         await hass.async_block_till_done()
 
-    assert not mock_reload.called
+    mock_reload.assert_called_once()
     assert _input_chars(acc, CHAR_CONFIGURED_NAME) == ["HDMI 1", "Game A"]
-    assert _input_chars(acc, CHAR_INPUT_SOURCE_TYPE) == [3, 0]
-    assert acc.char_input_source.value == 0
-
-
-async def test_media_player_television_sources_renamed_in_list_order(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """Test new sources take over the inputs of the sources that are gone, in order."""
-    acc = await _create_television(
-        hass, hk_driver, ["HDMI 1", "Game A", "Game B"], "HDMI 1"
-    )
-
-    with patch.object(acc, "async_reload") as mock_reload:
-        _set_sources(hass, acc, ["Game D", "HDMI 1", "Game C"], "Game C")
-        await hass.async_block_till_done()
-
-    assert not mock_reload.called
-    assert _input_chars(acc, CHAR_CONFIGURED_NAME) == ["HDMI 1", "Game D", "Game C"]
-    assert acc.char_input_source.value == 2
 
 
 async def test_media_player_television_current_source_renamed_away(

@@ -239,3 +239,28 @@ async def test_iid_moved_to_new_unique_id(
         service_iid,
         char_iid,
     )
+
+
+async def test_iid_move_keeps_replaced_iids_reserved(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test IIDs replaced by a move are not given to another input after a restore."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    iid_storage = AccessoryIIDStorage(hass, entry)
+    await iid_storage.async_initialize()
+    service_uuid = UUID(random_uuid_hex())
+    game_a_iid = iid_storage.get_or_allocate_iid(1, service_uuid, "Game A", None, None)
+    game_b_iid = iid_storage.get_or_allocate_iid(1, service_uuid, "Game B", None, None)
+
+    iid_storage.move_iid(1, game_a_iid, service_uuid, "Game B", None, None)
+    await iid_storage.async_save()
+
+    restored = AccessoryIIDStorage(hass, entry)
+    await restored.async_initialize()
+    assert (
+        restored.get_or_allocate_iid(1, service_uuid, "Game B", None, None)
+        == game_a_iid
+    )
+    assert (
+        restored.get_or_allocate_iid(1, service_uuid, "Game C", None, None) > game_b_iid
+    )

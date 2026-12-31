@@ -153,9 +153,13 @@ class AccessoryIIDStorage:
         for allocation_key, allocated_iid in list(accessory_allocation.items()):
             if allocated_iid == iid:
                 del accessory_allocation[allocation_key]
-        accessory_allocation[
-            _allocation_key(service_uuid, service_unique_id, char_uuid, char_unique_id)
-        ] = iid
+        new_key = _allocation_key(
+            service_uuid, service_unique_id, char_uuid, char_unique_id
+        )
+        if (replaced_iid := accessory_allocation.get(new_key)) is not None:
+            # HomeKit already knows this iid, so never allocate it again
+            accessory_allocation[f"replaced_{replaced_iid}"] = replaced_iid
+        accessory_allocation[new_key] = iid
         self._async_schedule_save()
 
     @callback

@@ -172,7 +172,7 @@ class RemoteInputSelectAccessory(HomeAccessory, ABC):
 
     @callback
     def _async_update_sources(self, new_state: State) -> bool:
-        """Rename the inputs in place, or rebuild when their number changes.
+        """Rename the inputs in place, or rebuild when sources are added or moved.
 
         Rebuilding the accessory changes its configuration number, and the
         Home app may keep showing the old inputs until it is restarted.
@@ -184,22 +184,19 @@ class RemoteInputSelectAccessory(HomeAccessory, ABC):
             new_state.attributes.get(self.source_list_key, [])
         )
         sources = list(mapped_sources)[:MAXIMUM_SOURCES]
-        if len(sources) != len(self.sources):
+        # Inputs are numbered in list order, so a moved source needs a rebuild
+        if len(sources) != len(self.sources) or any(
+            source != old_source and source in self.sources
+            for old_source, source in zip(self.sources, sources, strict=True)
+        ):
             if not self._reload_requested:
                 self._reload_requested = True
                 _LOGGER.debug(
-                    "%s: Number of sources changed. Rebuilding Accessory",
+                    "%s: Sources added, removed or moved. Rebuilding Accessory",
                     self.entity_id,
                 )
                 self.async_reload()
             return True
-        # A source keeps its input, so only the inputs of the sources that are
-        # gone are renamed, keeping their IIDs when the accessory is rebuilt
-        new_sources = iter(source for source in sources if source not in self.sources)
-        sources = [
-            source if source in sources else next(new_sources)
-            for source in self.sources
-        ]
         for serv_input, old_source, source in zip(
             self._input_services, self.sources, sources, strict=True
         ):
