@@ -1741,6 +1741,38 @@ async def test_qr_login_lookup_cancelled(hass: HomeAssistant, qr_login: Mock) ->
     assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
 
+async def test_qr_login_select_cancelled(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test the device can be selected again after the client disconnected."""
+    adding = asyncio.Event()
+
+    async def async_add(*args: Any) -> None:
+        adding.set()
+        await asyncio.Event().wait()
+
+    result = await async_start_qr(hass)
+    flow_id = result["flow_id"]
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    assert result["step_id"] == "select"
+    [option] = result["data_schema"].schema["select_device"].container
+
+    with patch.object(hass.config_entries, "async_add", side_effect=async_add):
+        submission = hass.async_create_task(
+            hass.config_entries.flow.async_configure(flow_id, {"select_device": option})
+        )
+        async with asyncio.timeout(1):
+            await adding.wait()
+            submission.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await submission
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"select_device": option}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+    qr_login.get_code.assert_awaited_once()
+
+
 async def test_qr_code_request_cancelled(hass: HomeAssistant, qr_login: Mock) -> None:
     """Test the session is released when the client disconnected."""
     requested = asyncio.Event()
