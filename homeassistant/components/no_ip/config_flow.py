@@ -72,6 +72,8 @@ class NoIpConfigFlow(ConfigFlow, domain=DOMAIN):
             if error := await self._async_validate(user_input):
                 errors["base"] = error
             else:
+                # Another flow may have added the hostname during the validation
+                self._async_abort_entries_match({CONF_DOMAIN: user_input[CONF_DOMAIN]})
                 return self.async_create_entry(
                     title=user_input[CONF_DOMAIN], data=user_input
                 )
@@ -93,4 +95,6 @@ class NoIpConfigFlow(ConfigFlow, domain=DOMAIN):
         if error := await self._async_validate(data):
             return self.async_abort(reason=error)
 
+        # Another flow may have added the hostname during the validation
+        self._async_abort_entries_match({CONF_DOMAIN: data[CONF_DOMAIN]})
         return self.async_create_entry(title=data[CONF_DOMAIN], data=data)

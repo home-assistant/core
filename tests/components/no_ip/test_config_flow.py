@@ -6,7 +6,11 @@ from unittest.mock import AsyncMock
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
+from yarl import URL
 
 from homeassistant.components.no_ip.const import DOMAIN
 from homeassistant.components.no_ip.helpers import UPDATE_URL
@@ -150,3 +154,26 @@ async def test_import_flow_errors(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
+
+
+@pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_IMPORT])
+async def test_hostname_added_during_validation(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+) -> None:
+    """Test no duplicate is created if another flow finishes first."""
+
+    async def add_entry(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        mock_config_entry.add_to_hass(hass)
+        return AiohttpClientMockResponse(method, url, text="good 0.0.0.0")
+
+    aioclient_mock.get(UPDATE_URL, side_effect=add_entry)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source}, data=TEST_USER_INPUT
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert aioclient_mock.call_count == 1
+    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
