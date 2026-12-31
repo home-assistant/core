@@ -369,17 +369,14 @@ class LgAcClimateWithReceiver(LgAcClimateEntity, InfraredReceiverConsumerEntity)
         hvac_mode = _LIB_MODE_TO_HA[command.mode]
         if hvac_mode not in self._attr_hvac_modes:
             return True
-        # A unit can ignore a whole frame over a fan speed it does not have.
-        if (
-            command.fan is not None
-            and _LIB_FAN_TO_HA[command.fan] not in self._attr_fan_modes
-        ):
-            return True
         self._set_hvac_mode_state(hvac_mode)
 
         # Power-off frames omit fan and temperature, so preserve the last known values.
-        if command.fan is not None:
-            self._attr_fan_mode = _LIB_FAN_TO_HA[command.fan]
+        if (
+            command.fan is not None
+            and (fan_mode := _LIB_FAN_TO_HA[command.fan]) in self._attr_fan_modes
+        ):
+            self._attr_fan_mode = fan_mode
         if command.temperature is not None:
             self._attr_native_target_temperature = float(command.temperature)
 

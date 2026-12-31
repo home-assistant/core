@@ -669,26 +669,18 @@ async def test_turn_on_resumes_the_mode_seen_by_the_receiver(
 
 
 @pytest.mark.parametrize("has_receiver", [True])
-@pytest.mark.parametrize("extra_entry_data", [{CONF_FAN_MODES: [FAN_AUTO, FAN_HIGH]}])
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.freeze_time(_RECEIVED_AT)
-@pytest.mark.parametrize(
-    ("mode", "fan"),
-    [
-        pytest.param(LgAcMode.HEAT, LgAcFanSpeed.HIGH, id="hvac_mode"),
-        pytest.param(LgAcMode.COOL, LgAcFanSpeed.QUIET, id="fan_speed"),
-    ],
-)
-async def test_receiver_ignores_unconfigured_mode_or_fan_speed(
+async def test_receiver_ignores_unconfigured_hvac_mode(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
-    mode: LgAcMode,
-    fan: LgAcFanSpeed,
 ) -> None:
-    """Test a signal using something the user did not configure changes no state."""
+    """Test a signal for a mode the user did not configure does not change state."""
     mock_infrared_receiver_entity._handle_received_signal(
         InfraredReceivedSignal(
-            timings=LgAcCommand(mode=mode, temperature=24, fan=fan).get_raw_timings()
+            timings=LgAcCommand(
+                mode=LgAcMode.HEAT, temperature=24, fan=LgAcFanSpeed.HIGH
+            ).get_raw_timings()
         )
     )
     await hass.async_block_till_done()
@@ -697,12 +689,36 @@ async def test_receiver_ignores_unconfigured_mode_or_fan_speed(
     assert state is not None
     assert state.state == HVACMode.OFF
     assert state.attributes["fan_mode"] == FAN_AUTO
-    assert float(state.attributes["temperature"]) == MIN_TEMP
 
-    # The frame is still from an LG AC remote, so it is recognized.
+    # The frame is still from this unit's remote, so it is recognized.
     receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
     assert receiver_state is not None
     assert receiver_state.state == _RECEIVED_AT
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.parametrize("extra_entry_data", [{CONF_FAN_MODES: [FAN_AUTO, FAN_HIGH]}])
+@pytest.mark.usefixtures("init_integration")
+async def test_receiver_keeps_fan_mode_on_unconfigured_fan_speed(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Test a speed that is not offered still updates the mode and temperature."""
+    for temperature, fan in ((24, LgAcFanSpeed.HIGH), (20, LgAcFanSpeed.QUIET)):
+        mock_infrared_receiver_entity._handle_received_signal(
+            InfraredReceivedSignal(
+                timings=LgAcCommand(
+                    mode=LgAcMode.COOL, temperature=temperature, fan=fan
+                ).get_raw_timings()
+            )
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.COOL
+    assert state.attributes["fan_mode"] == FAN_HIGH
+    assert float(state.attributes["temperature"]) == 20.0
 
 
 @pytest.mark.parametrize("has_receiver", [True])
