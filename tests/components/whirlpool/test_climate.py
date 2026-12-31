@@ -556,20 +556,31 @@ async def test_set_sixth_sense(
     mock_aircon1_api.set_temp.assert_not_awaited()
 
 
-@pytest.mark.parametrize("select_auto", [True, False])
+@pytest.mark.parametrize(
+    ("sixth_sense", "mode_data"),
+    [
+        pytest.param(
+            False, {ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO}, id="select_auto"
+        ),
+        pytest.param(True, {}, id="already_auto"),
+        pytest.param(True, {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF}, id="off"),
+    ],
+)
 async def test_sixth_sense_rejects_temperature(
-    hass: HomeAssistant, mock_aircon1_api: MagicMock, select_auto: bool
+    hass: HomeAssistant,
+    mock_aircon1_api: MagicMock,
+    sixth_sense: bool,
+    mode_data: dict[str, HVACMode],
 ) -> None:
-    """Reject manual targets before writing either setting."""
+    """Reject manual targets before changing mode, temperature or power."""
     mock_aircon1_api.get_supported_modes.return_value = set(whirlpool.aircon.Mode)
-    mock_aircon1_api.get_sixthsense_mode.return_value = not select_auto
+    mock_aircon1_api.get_sixthsense_mode.return_value = sixth_sense
     await init_integration(hass)
     data: dict[str, str | int] = {
         TargetKey.ENTITY_ID: "climate.aircon_said1",
         ClimateServiceArgument.TEMPERATURE: 23,
+        **mode_data,
     }
-    if select_auto:
-        data[ClimateServiceArgument.HVAC_MODE] = HVACMode.AUTO
     with pytest.raises(ServiceValidationError, match="6th Sense"):
         await hass.services.async_call(
             CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
