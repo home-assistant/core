@@ -34,6 +34,9 @@ from aioengiebelgium import (
     ServicePoint,
     ServicePointInstallation,
     ServicePointMarketDetails,
+    SolarSurplusDay,
+    SolarSurplusForecasts,
+    SolarSurplusSlot,
     TouDirectionSchedule,
     TouGridMeterSchedule,
     TouSchedule,
@@ -429,6 +432,31 @@ def build_happy_hour_event(*windows: tuple[datetime, datetime]) -> HappyHourEven
     )
 
 
+def build_solar_forecasts(
+    *,
+    level: str = "low_surplus",
+    values: tuple[float | None, ...] = (0.2, 0.5, 1.25, 0.75),
+    start: datetime = datetime(2026, 10, 3, 13, 0, tzinfo=BRUSSELS_TIME_ZONE),
+) -> SolarSurplusForecasts:
+    """Build a forecast of one day with an hourly slot for each value."""
+    return SolarSurplusForecasts(
+        forecasts=(
+            SolarSurplusDay(
+                forecast_date=start.date(),
+                level=level,
+                details=tuple(
+                    SolarSurplusSlot(
+                        start_time=start + timedelta(hours=hour),
+                        value=value,
+                        level=level,
+                    )
+                    for hour, value in enumerate(values)
+                ),
+            ),
+        )
+    )
+
+
 def build_peak(start: datetime, *, power_kw: float = 4.2) -> Peak:
     """Build a 15-minute capacity tariff peak starting at the given moment."""
     return Peak(
@@ -501,6 +529,7 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
         client.async_get_feature_flag.return_value = build_happy_hours_flag()
         client.async_get_happy_hour_event.return_value = build_happy_hour_event()
+        client.async_get_solar_surplus_forecasts.return_value = SolarSurplusForecasts()
         client.async_start_authentication.return_value = mock_auth_flow
         yield mock_client_class
 

@@ -7,6 +7,7 @@ from aioengiebelgium import (
     EngieBeCommunicationError,
     EpexGranularity,
     EpexPayload,
+    FeatureFlag,
     MonthlyPeaks,
     TouSchedule,
 )
@@ -28,6 +29,7 @@ from .conftest import (
     build_happy_hours_flag,
     build_monthly_peaks,
     build_peak,
+    build_solar_forecasts,
     build_tou_schedules,
     setup_dynamic_entry,
     setup_entry,
@@ -100,6 +102,30 @@ async def test_diagnostics_happy_hours(
     assert [
         household["happy_hours"] for household in diagnostics["households"].values()
     ] == snapshot
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_diagnostics_solar_surplus(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test the diagnostics of a household with solar surplus forecasts."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = FeatureFlag(value=True)
+    client.async_get_solar_surplus_forecasts.return_value = build_solar_forecasts()
+    await setup_entry(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    (household,) = diagnostics["households"].values()
+    assert household["solar_surplus"]["enabled"] is True
+    assert list(household["solar_surplus"]["forecasts"].values()) == [
+        {"day_count": 1, "slot_count": 4, "has_solar": True, "skipped_entries": 0}
+    ]
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
