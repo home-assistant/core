@@ -81,6 +81,9 @@ async def test_sensor_updates(
             "last_attempted_automatic_backup": "2024-11-11T04:45:00+01:00",
             "last_completed_automatic_backup": "2024-11-11T04:45:00+01:00",
             "last_completed_automatic_backup_size": 2097152,
+            "last_attempted_manual_backup": None,
+            "last_completed_manual_backup": None,
+            "last_completed_manual_backup_size": None,
             "schedule": {
                 "days": [],
                 "recurrence": "daily",

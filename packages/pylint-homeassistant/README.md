@@ -191,6 +191,7 @@ Every check has a code following the
 | `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
 | `W7470` | [`home-assistant-tests-direct-flow-handler`](#w7470-home-assistant-tests-direct-flow-handler) | Tests should not create an integration's flow handler themselves |
 | `W7471` | [`home-assistant-coordinator-entity-redundant-coordinator`](#w7471-home-assistant-coordinator-entity-redundant-coordinator) | `CoordinatorEntity` stores its coordinator again instead of using `self.coordinator` |
+| `W7473` | [`home-assistant-store-missing-owner`](#w7473-home-assistant-store-missing-owner) | `Store` should get an `owner` |
 
 ## `home_assistant_logger` checker
 
@@ -576,6 +577,24 @@ assignment can be removed.
 Only the coordinator that reaches `CoordinatorEntity.__init__` is flagged, also
 when it is passed through a base entity. Values derived from it, such as
 `coordinator.data`, and other coordinators of the entity are not flagged.
+
+## `home_assistant_store_owner` checker
+
+Checks that storage files record their owner.
+
+### `W7473`: `home-assistant-store-missing-owner`
+
+`Store` writes its `owner` to the storage file, which tells which integration
+or config entry the file belongs to. Pass the config entry when the data belongs
+to one entry, and the integration domain otherwise:
+
+```python
+Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}", owner=entry)
+Store(hass, STORAGE_VERSION, DOMAIN, owner=DOMAIN)
+```
+
+A subclass that defines `__init__` should pass the owner to `super().__init__`.
+
 
 ## `home_assistant_log_and_raise` checker
 

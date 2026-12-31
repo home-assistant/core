@@ -51,7 +51,6 @@ from homeassistant.core import (
     get_hassjob_callable_job_type,
     get_release_channel,
 )
-from homeassistant.core_config import DATA_CUSTOMIZE
 from homeassistant.exceptions import HomeAssistantError, NoEntitySpecifiedError
 from homeassistant.loader import async_suggest_report_issue
 from homeassistant.util import ensure_unique_string, slugify
@@ -60,6 +59,7 @@ from homeassistant.util.frozen_dataclass_compat import FrozenOrThawed
 
 from . import device_registry as dr, entity_registry as er
 from .device_registry import ChildDeviceInfo, DeviceInfo, EventDeviceRegistryUpdatedData
+from .entity_values import DATA_CUSTOMIZE
 from .event import (
     async_track_device_registry_updated_event,
     async_track_entity_registry_updated_event,
@@ -1909,7 +1909,11 @@ class Entity(
     async def async_request_call[_T](self, coro: Coroutine[Any, Any, _T]) -> _T:
         """Process request batched."""
         if self.parallel_updates:
-            await self.parallel_updates.acquire()
+            try:
+                await self.parallel_updates.acquire()
+            except asyncio.CancelledError:
+                coro.close()
+                raise
 
         try:
             return await coro

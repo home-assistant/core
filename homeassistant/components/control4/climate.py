@@ -18,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import Control4ConfigEntry, get_items_of_category
 from .const import (
+    CONTROL4_CATEGORY_COMFORT,
     CONTROL4_COOL_SETPOINT_C,
     CONTROL4_COOL_SETPOINT_F,
     CONTROL4_CURRENT_TEMPERATURE_C,
@@ -35,8 +36,6 @@ from .const import (
 from .entity import Control4Entity
 
 _LOGGER = logging.getLogger(__name__)
-
-CONTROL4_CATEGORY = "comfort"
 
 # Map Control4 HVAC modes to Home Assistant
 C4_TO_HA_HVAC_MODE = {
@@ -69,7 +68,9 @@ async def async_setup_entry(
 
     coordinator = runtime_data.climate_coordinator
 
-    items_of_category = await get_items_of_category(hass, entry, CONTROL4_CATEGORY)
+    items_of_category = await get_items_of_category(
+        hass, entry, CONTROL4_CATEGORY_COMFORT
+    )
     entity_list = []
     for item in items_of_category:
         try:
@@ -81,7 +82,7 @@ async def async_setup_entry(
                 item_device_name = None
                 item_model = None
 
-                for parent_item in items_of_category:
+                for parent_item in runtime_data.director_all_items:
                     if parent_item["id"] == item_parent_id:
                         item_manufacturer = parent_item.get("manufacturer")
                         item_device_name = parent_item.get("roomName")
@@ -210,10 +211,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         if data is None:
             return None
         humidity = data.get(CONTROL4_HUMIDITY)
-        try:
-            return int(humidity) if humidity is not None else None
-        except ValueError, TypeError:
-            return None
+        return int(humidity) if humidity is not None else None
 
     @property
     @override

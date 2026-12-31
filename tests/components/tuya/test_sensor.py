@@ -81,6 +81,37 @@ async def test_camera_pet_feeder(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
+@pytest.mark.parametrize("mock_device_code", ["jg_z3srxdwcicg3bla4"])
+async def test_wine_cooler_beer_zone(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test beer zone sensors on a wine cooler re-categorized as kt."""
+    # The beer zone datapoints are only provided by a quirk
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+    # The beer zone datapoints are only known once the device reports them
+    mock_device.status["temp_set_beer"] = None
+    mock_device.status["temp_current_beer"] = None
+    await notification_helper.async_send_device_update(
+        mock_device, {"temp_set_beer": -4, "temp_current_beer": -2}
+    )
+
+    state = hass.states.get("sensor.evol_beer_wine_jc_115_beer_zone_target_temperature")
+    assert state is not None
+    assert state.state == "-4.0"
+    state = hass.states.get("sensor.evol_beer_wine_jc_115_beer_zone_temperature")
+    assert state is not None
+    assert state.state == "-2.0"
+
+
 @pytest.mark.parametrize(
     ("mock_device_code", "expected_children", "expected_parent_phase_entities"),
     [
@@ -497,3 +528,22 @@ async def test_hwsb_sensors_with_quirk(
     state_energy = hass.states.get("sensor.inverflow_total_energy")
     assert state_energy is not None
     assert float(state_energy.state) == pytest.approx(12.5)
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
+async def test_thermostat_enum_is_not_a_measurement(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Reject non-numeric data points for thermostat measurements."""
+    for code in ("outtemp", "humtemp"):
+        mock_device.status_range[code].type = "Enum"
+        mock_device.status_range[code].values = '{"range":["low","high"]}'
+        mock_device.status[code] = "low"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert hass.states.get("sensor.fu_zhi_thermostat_external_temperature") is None
+    assert hass.states.get("sensor.fu_zhi_thermostat_humidity") is None
+    assert "Error adding entity sensor.fu_zhi_thermostat" not in caplog.text

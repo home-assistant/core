@@ -1009,3 +1009,78 @@ async def test_subentry_flow_entry_not_loaded(
         )
         is not None
     )
+
+
+@pytest.mark.parametrize(
+    ("api_exception", "expected_error"),
+    [
+        pytest.param(GoogleWeatherApiError(), "cannot_connect", id="cannot_connect"),
+        pytest.param(ValueError(), "unknown", id="unknown"),
+    ],
+)
+async def test_subentry_flow_entry_not_loaded_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_google_weather_api: AsyncMock,
+    api_exception: Exception,
+    expected_error: str,
+) -> None:
+    """Test error and recovery when adding a location subentry to a non-loaded entry."""
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
+    assert entry.state is not ConfigEntryState.LOADED
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": "user"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    mock_google_weather_api.async_get_current_conditions.side_effect = api_exception
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["errors"] == {"base": expected_error}
+    # On error, the form should have the previous user input
+    data_schema = result2["data_schema"].schema
+    assert get_schema_suggested_value(data_schema, CONF_NAME) == "Work"
+    assert get_schema_suggested_value(data_schema, CONF_LOCATION) == {
+        CONF_LATITUDE: 30.1,
+        CONF_LONGITUDE: 40.1,
+    }
+
+    # Make sure the config flow tests finish with either an
+    # FlowResultType.CREATE_ENTRY or FlowResultType.ABORT so
+    # we can show the config flow is able to recover from an error.
+    mock_google_weather_api.async_get_current_conditions.side_effect = None
+    result3 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+    entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(entry.subentries) == 2

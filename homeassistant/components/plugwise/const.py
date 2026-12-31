@@ -16,11 +16,8 @@ AVAILABLE: Final = "available"
 DEV_CLASS: Final = "dev_class"
 FLOW_SMILE: Final = "smile (Adam/Anna/P1)"
 FLOW_STRETCH: Final = "stretch (Stretch)"
-FLOW_TYPE: Final = "flow_type"
-GATEWAY: Final = "gateway"
 LOCATION: Final = "location"
 LOWER_BOUND: Final = "lower_bound"
-PW_TYPE: Final = "plugwise_type"
 REBOOT: Final = "reboot"
 SMILE: Final = "smile"
 SMILE_OPEN_THERM: Final = "smile_open_therm"
@@ -104,8 +101,6 @@ type SetpointType = Literal["setpoint", "setpoint_high", "setpoint_low"]
 type WaterHeaterType = Literal["dhw_temperature"]
 
 # Default directives
-DEFAULT_MAX_TEMP: Final = 30
-DEFAULT_MIN_TEMP: Final = 4
 DEFAULT_PORT: Final = 80
 DEFAULT_UPDATE_INTERVAL = timedelta(seconds=60)
 DEFAULT_USERNAME: Final = "smile"
