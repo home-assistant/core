@@ -721,9 +721,13 @@ async def test_setup_removes_stale_site_entities(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test that site entities that vanished while stopped are removed on setup."""
+    """Test that site entities and devices that vanished while stopped are removed on setup."""
     await hass.config_entries.async_unload(setup_entry.entry_id)
     await hass.async_block_till_done()
+
+    parent_device_id = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, "Merton"), config_entry_id=setup_entry.entry_id
+    )
 
     # Simulate a site and its sensors left in the registries from a previous
     # session after the site disappeared from the API.
@@ -739,9 +743,10 @@ async def test_setup_removes_stale_site_entities(
         unique_id="Merton_ME5_O3_band",
         config_entry=setup_entry,
     )
-    stale_device = device_registry.async_get_or_create(
+    stale_device = device_registry.async_get_or_create_child(
         config_entry_id=setup_entry.entry_id,
         identifiers={(DOMAIN, "Merton_ME5")},
+        parent_device_id=parent_device_id,
     )
 
     await hass.config_entries.async_setup(setup_entry.entry_id)

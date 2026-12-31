@@ -270,7 +270,8 @@ class SiteIndexSensor(SitePollutantEntity, SensorEntity):
         if code in KNOWN_POLLUTANT_CODES:
             self._attr_translation_key = code.lower()
         else:
-            self._attr_name = code
+            self._attr_translation_key = "unknown"
+            self._attr_translation_placeholders = {"code": code}
 
     @property
     @override
@@ -307,7 +308,8 @@ class SiteBandSensor(SitePollutantEntity, SensorEntity):
         if code in KNOWN_POLLUTANT_CODES:
             self._attr_translation_key = f"{code.lower()}_band"
         else:
-            self._attr_name = f"{code} band"
+            self._attr_translation_key = "unknown_band"
+            self._attr_translation_placeholders = {"code": code}
 
     @property
     @override
@@ -477,7 +479,7 @@ def _reconcile_stale_site_entities(
     device_registry = dr.async_get(hass)
     stale_device_ids = [
         device_entry.id
-        for device_entry in dr.async_entries_for_config_entry(
+        for device_entry in dr.async_child_entries_for_config_entry(
             device_registry, entry.entry_id
         )
         if not any(

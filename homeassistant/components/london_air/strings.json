@@ -102,6 +102,18 @@
           "moderate": "Moderate",
           "very_high": "[%key:common::state::very_high%]"
         }
+      },
+      "unknown": {
+        "name": "{code}"
+      },
+      "unknown_band": {
+        "name": "{code} band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
       }
     }
   },
