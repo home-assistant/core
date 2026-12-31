@@ -2395,8 +2395,10 @@ def _async_add_local_unit_sensors(
         if sensors:
             async_add_entities(sensors, config_subentry_id=energysite.subentry_id)
 
-    add_sensors()
+    # Listeners run in the order they were added, and the sensors must read a new
+    # order of units only once it is matched.
     entry.async_on_unload(components.async_add_listener(add_sensors))
+    add_sensors()
     if energysite.local_battery_units is None:
         # A coordinator only polls while it has listeners, and the status sensors
         # are disabled by default.

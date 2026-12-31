@@ -1,0 +1,110 @@
+# serializer version: 1
+# name: test_get_device[lower_case][near]
+  dict({
+    'address': '44:44:33:11:23:AB',
+    'advertising_interval': None,
+    'connectable': True,
+    'manufacturer': 'Ruuvi Innovations Ltd.',
+    'manufacturer_ids': list([
+      1177,
+    ]),
+    'name': 'Thermometer',
+    'rssi': -60,
+    'scanner': 'AA:BB:CC:DD:EE:11',
+    'scanners': list([
+      dict({
+        'connectable': True,
+        'name': 'hci1 (AA:BB:CC:DD:EE:11)',
+        'rssi': -60,
+        'source': 'AA:BB:CC:DD:EE:11',
+      }),
+      dict({
+        'connectable': False,
+        'name': 'proxy (AA:BB:CC:DD:EE:99)',
+        'rssi': -85,
+        'source': 'AA:BB:CC:DD:EE:99',
+      }),
+    ]),
+    'service_uuids': list([
+      '0000fe95-0000-1000-8000-00805f9b34fb',
+    ]),
+  })
+# ---
+# name: test_get_device[upper_case][near]
+  dict({
+    'address': '44:44:33:11:23:AB',
+    'advertising_interval': None,
+    'connectable': True,
+    'manufacturer': 'Ruuvi Innovations Ltd.',
+    'manufacturer_ids': list([
+      1177,
+    ]),
+    'name': 'Thermometer',
+    'rssi': -60,
+    'scanner': 'AA:BB:CC:DD:EE:11',
+    'scanners': list([
+      dict({
+        'connectable': True,
+        'name': 'hci1 (AA:BB:CC:DD:EE:11)',
+        'rssi': -60,
+        'source': 'AA:BB:CC:DD:EE:11',
+      }),
+      dict({
+        'connectable': False,
+        'name': 'proxy (AA:BB:CC:DD:EE:99)',
+        'rssi': -85,
+        'source': 'AA:BB:CC:DD:EE:99',
+      }),
+    ]),
+    'service_uuids': list([
+      '0000fe95-0000-1000-8000-00805f9b34fb',
+    ]),
+  })
+# ---
+# name: test_list_devices_fields
+  dict({
+    'address': '44:44:33:11:23:AB',
+    'connectable': True,
+    'manufacturer': 'Ruuvi Innovations Ltd.',
+    'manufacturer_ids': list([
+      1177,
+    ]),
+    'name': 'Thermometer',
+    'rssi': -60,
+    'scanner': 'AA:BB:CC:DD:EE:11',
+    'service_uuids': list([
+      '0000fe95-0000-1000-8000-00805f9b34fb',
+    ]),
+  })
+# ---
+# name: test_list_scanners[adapter]
+  dict({
+    'adapter': 'hci1',
+    'connectable': True,
+    'connection_slots': dict({
+      'free': 3,
+      'total': 3,
+    }),
+    'current_mode': None,
+    'devices': 1,
+    'name': 'hci1 (AA:BB:CC:DD:EE:11)',
+    'requested_mode': None,
+    'scanning': True,
+    'source': 'AA:BB:CC:DD:EE:11',
+    'type': 'unknown',
+  })
+# ---
+# name: test_list_scanners[proxy]
+  dict({
+    'adapter': 'proxy',
+    'connectable': False,
+    'connection_slots': None,
+    'current_mode': None,
+    'devices': 2,
+    'name': 'proxy (AA:BB:CC:DD:EE:99)',
+    'requested_mode': None,
+    'scanning': True,
+    'source': 'AA:BB:CC:DD:EE:99',
+    'type': 'unknown',
+  })
+# ---
