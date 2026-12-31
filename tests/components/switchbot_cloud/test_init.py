@@ -1601,7 +1601,7 @@ async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
             hubDeviceId="test-hub-id",
         ),
     ]
-    statuses = {
+    statuses: dict[str, dict[str, str | int | bool]] = {
         "motion-sensor-1": {
             "brightness": "dim",
             "moveDetected": False,
@@ -1619,7 +1619,7 @@ async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
     release_poll = asyncio.Event()
     refresh_returned = asyncio.Event()
 
-    async def _get_status(device_id: str) -> dict[str, str | bool]:
+    async def _get_status(device_id: str) -> dict[str, str | int | bool]:
         nonlocal manual_poll_pending
         if device_id == "motion-sensor-2" and manual_poll_pending:
             manual_poll_pending = False
@@ -1720,7 +1720,7 @@ async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
             hubDeviceId="test-hub-id",
         ),
     ]
-    statuses = {
+    statuses: dict[str, dict[str, str | int | bool]] = {
         "motion-sensor-1": {
             "brightness": "dim",
             "moveDetected": False,
@@ -1734,7 +1734,7 @@ async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
     }
     manual_poll_pending = False
 
-    async def _get_status(device_id: str) -> dict[str, str | bool]:
+    async def _get_status(device_id: str) -> dict[str, str | int | bool]:
         nonlocal manual_poll_pending
         if device_id == "motion-sensor-2" and manual_poll_pending:
             manual_poll_pending = False
