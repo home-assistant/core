@@ -91,18 +91,3 @@ class AquaLogicConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
         )
-
-    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
-        """Import AquaLogic config from configuration.yaml."""
-        self._async_abort_entries_match(
-            {CONF_HOST: import_data[CONF_HOST], CONF_PORT: import_data[CONF_PORT]}
-        )
-
-        try:
-            await self.hass.async_add_executor_job(
-                _verify_device, import_data[CONF_HOST], import_data[CONF_PORT]
-            )
-        except CannotConnect, InvalidDevice:
-            return self.async_abort(reason="cannot_connect")
-
-        return self.async_create_entry(title="AquaLogic", data=import_data)

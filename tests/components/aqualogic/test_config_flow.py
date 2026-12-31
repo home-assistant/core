@@ -7,7 +7,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.aqualogic.const import DOMAIN
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -118,72 +118,6 @@ async def test_user_flow_already_configured(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {CONF_HOST: "1.2.3.4", CONF_PORT: 8899},
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-
-
-@pytest.mark.usefixtures("mock_aqualogic_device")
-async def test_import_flow_success(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-) -> None:
-    """Test importing from configuration.yaml creates a config entry."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={CONF_HOST: "1.2.3.4", CONF_PORT: 8899},
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "AquaLogic"
-    assert result["data"] == {CONF_HOST: "1.2.3.4", CONF_PORT: 8899}
-    mock_setup_entry.assert_called_once()
-
-
-async def test_import_flow_cannot_connect(hass: HomeAssistant) -> None:
-    """Test we abort the import if we cannot connect."""
-    with patch(
-        "homeassistant.components.aqualogic.config_flow.AquaLogic"
-    ) as mock_al_class:
-        mock_al_class.return_value.connect.side_effect = OSError
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_HOST: "1.2.3.4", CONF_PORT: 8899},
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
-
-
-async def test_import_flow_invalid_device(hass: HomeAssistant) -> None:
-    """Test we abort the import if the device does not speak the AquaLogic protocol."""
-    with (
-        patch("homeassistant.components.aqualogic.config_flow.AquaLogic"),
-        patch("homeassistant.components.aqualogic.config_flow._PROBE_TIMEOUT", 0),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_HOST: "1.2.3.4", CONF_PORT: 8899},
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
-
-
-async def test_import_flow_already_configured(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test we abort the import if already configured."""
-    mock_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={CONF_HOST: "1.2.3.4", CONF_PORT: 8899},
     )
 
     assert result["type"] is FlowResultType.ABORT

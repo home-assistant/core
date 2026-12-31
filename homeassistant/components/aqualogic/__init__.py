@@ -8,16 +8,12 @@ import time
 from typing import override
 
 from aqualogic.core import AquaLogic
-import probatio
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import dispatcher_send
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
-from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, PLATFORMS, UPDATE_TOPIC
 
@@ -25,72 +21,9 @@ _LOGGER = logging.getLogger(__name__)
 
 RECONNECT_INTERVAL = timedelta(seconds=10)
 
-CONFIG_SCHEMA = probatio.Schema(
-    {
-        DOMAIN: probatio.Schema(
-            {
-                probatio.Required(CONF_HOST): cv.string,
-                probatio.Required(CONF_PORT): probatio.Port(),
-            }
-        )
-    },
-    extra=probatio.ALLOW_EXTRA,
-)
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type AquaLogicConfigEntry = ConfigEntry[AquaLogicProcessor]
-
-
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the AquaLogic component."""
-    if DOMAIN not in config:
-        return True
-
-    hass.async_create_task(_async_import(hass, config[DOMAIN]))
-    return True
-
-
-async def _async_import(hass: HomeAssistant, conf: dict) -> None:
-    """Import AquaLogic configuration from YAML and surface appropriate issues."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={CONF_HOST: conf[CONF_HOST], CONF_PORT: conf[CONF_PORT]},
-    )
-
-    if (
-        result.get("type") is FlowResultType.ABORT
-        and result.get("reason") != "already_configured"
-    ):
-        async_create_issue(
-            hass,
-            DOMAIN,
-            "deprecated_yaml_import_issue_cannot_connect",
-            breaks_in_ha_version="2027.2.0",
-            is_fixable=False,
-            issue_domain=DOMAIN,
-            severity=IssueSeverity.WARNING,
-            translation_key="deprecated_yaml_import_issue_cannot_connect",
-            translation_placeholders={
-                "domain": DOMAIN,
-                "integration_title": "AquaLogic",
-            },
-        )
-        return
-
-    async_create_issue(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
-        breaks_in_ha_version="2027.2.0",
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={
-            "domain": DOMAIN,
-            "integration_title": "AquaLogic",
-        },
-    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AquaLogicConfigEntry) -> None:
