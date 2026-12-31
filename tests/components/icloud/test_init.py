@@ -216,11 +216,11 @@ async def test_unload_stops_find_my_keep_alive(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    stop_event = config_entry.runtime_data.api.devices.stop_event
-    assert not stop_event.is_set()
+    api = config_entry.runtime_data.api
+    api.stop_monitoring.assert_not_called()
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
-    assert stop_event.is_set()
+    api.stop_monitoring.assert_called_once()
 
 
 async def test_poll_in_flight_at_unload_stops_its_keep_alive(
@@ -342,7 +342,7 @@ async def test_failed_setup_stops_find_my_keep_alive(
         await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_icloud_service.return_value._devices.stop_event.is_set()
+    mock_icloud_service.return_value.stop_monitoring.assert_called_once()
     unsub_fetch.assert_called_once()
 
 
@@ -362,15 +362,15 @@ async def test_discarding_the_session_stops_find_my_keep_alive(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     account = config_entry.runtime_data
-    stop_event = account.api.devices.stop_event
-    assert not stop_event.is_set()
+    api = account.api
+    api.stop_monitoring.assert_not_called()
 
     await hass.async_add_executor_job(
         partial(account._handle_auth_required, two_factor=False, keep_session=False)
     )
 
     assert account.api is None
-    assert stop_event.is_set()
+    api.stop_monitoring.assert_called_once()
 
 
 @pytest.mark.usefixtures("mock_icloud_service")

@@ -235,7 +235,11 @@ class LiveDevicesContainer:
         """Keep the payloads the container reports."""
         self.user_info = user_info
         self._payloads = payloads
-        self.stop_event = threading.Event()
+
+    @property
+    def devices(self) -> dict[str, FakeAppleDevice]:
+        """Return the cached devices like pyicloud's manager."""
+        return {payload["id"]: FakeAppleDevice(payload) for payload in self._payloads}
 
     def refresh(self, locate: bool = False) -> None:
         """Match the FindMyiPhone service interface."""
@@ -571,11 +575,18 @@ async def test_a_failed_locate_does_not_cost_the_poll(
     with patch.object(account, "_schedule_next_fetch"):
         await hass.async_add_executor_job(account.setup)
 
-        # A later poll asks for a locate, and iCloud refuses it.
-        service.devices.refresh = Mock(side_effect=Exception("locate failed"))
+        # A later poll asks for a locate, and iCloud refuses it. With a
+        # keep-alive configured, pyicloud invalidates its cache on a failed
+        # refresh, so reading the manager itself would send another locate.
+        def _fail_refresh(locate: bool = True) -> None:
+            service.devices.is_alive = False
+            raise PyiCloudConnectionException("locate failed")
+
+        service.devices.refresh = Mock(side_effect=_fail_refresh)
         await hass.async_add_executor_job(account.update_devices)
 
     service.devices.refresh.assert_called_once_with(locate=True)
+    assert not service.devices.is_alive
     # An error ending the poll early would have left the two minute retry
     # interval in place; reading the devices recomputes it.
     assert account.fetch_interval != 2

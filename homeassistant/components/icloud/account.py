@@ -418,10 +418,6 @@ class IcloudAccount:
         with self._setup_recovery_lock:
             if rejected is not None and self.api is not rejected:
                 return False
-            if rejected is not None:
-                # Its keep-alive thread would otherwise keep polling with the
-                # session iCloud just rejected, next to the replacement's.
-                stop_find_my_monitor(rejected)
 
             try:
                 replacement = self._create_service(authenticate=False)
@@ -430,7 +426,6 @@ class IcloudAccount:
                 # caller decide whether setup should be retried.
                 return False
             except PyiCloudException as login_err:
-                self._discard_api()
                 self._handle_auth_required(
                     two_factor=_is_setup_mfa_challenge(login_err), keep_session=False
                 )
@@ -444,14 +439,13 @@ class IcloudAccount:
                 if _is_setup_mfa_challenge(login_err):
                     # The replacement carries the challenge, so keep it for
                     # the reauth flow to validate a code against.
-                    self.api = replacement
+                    self._replace_api(replacement)
                     self._handle_auth_required(two_factor=True, keep_session=True)
                 else:
-                    self._discard_api()
                     self._handle_auth_required(two_factor=False, keep_session=False)
                 return True
 
-            self.api = replacement
+            self._replace_api(replacement)
             # recover=False keeps this single attempt bounded: a second
             # rejection is reported to the user rather than retried again.
             try:
@@ -653,8 +647,9 @@ class IcloudAccount:
             # without them.
             self._read_account_names(api_devices.user_info)
 
-        # Gets devices infos
-        devices = list(api_devices)
+        # Gets devices infos from the cache: iterating the manager itself can
+        # send a locate request when the last refresh failed, outside this try.
+        devices = list(api_devices.devices.values())
         new_device = False
         reported_device_ids: set[str] = set()
         first_status: dict[str, Any] | None = None
@@ -906,11 +901,15 @@ class IcloudAccount:
         if self.api is not None:
             stop_find_my_monitor(self.api)
 
-    def _discard_api(self) -> None:
-        """Drop the current service and stop its Find My keep-alive thread."""
+    def _replace_api(self, service: PyiCloudService | None) -> None:
+        """Stop the current service's keep-alive thread and swap in a replacement."""
         if self.api is not None:
             stop_find_my_monitor(self.api)
-            self.api = None
+        self.api = service
+
+    def _discard_api(self) -> None:
+        """Drop the current service and stop its Find My keep-alive thread."""
+        self._replace_api(None)
 
     def cancel_fetch(self) -> None:
         """Cancel the scheduled fetch timer."""
@@ -990,11 +989,6 @@ class IcloudAccount:
                 # Another poll already recovered this rejection for both of us.
                 return
 
-            def _replace_api(service: PyiCloudService | None) -> None:
-                """Stop the rejected service's monitor before handing over its session."""
-                stop_find_my_monitor(rejected)
-                self.api = service
-
             try:
                 replacement = self._create_service(authenticate=False)
             except PyiCloudConnectionException:
@@ -1004,7 +998,6 @@ class IcloudAccount:
             except PyiCloudException as login_err:
                 # Nothing left to send a code through: let reauthentication
                 # start from the password so a fresh challenge can be issued.
-                _replace_api(None)
                 self._handle_auth_required(
                     two_factor=_is_setup_mfa_challenge(login_err), keep_session=False
                 )
@@ -1016,17 +1009,16 @@ class IcloudAccount:
                 if _is_setup_mfa_challenge(login_err):
                     # The new service is the one carrying the challenge; keep
                     # it so the reauth flow can validate the code on it.
-                    _replace_api(replacement)
+                    self._replace_api(replacement)
                     self._handle_auth_required(two_factor=True, keep_session=True)
                     return
                 if _is_auth_failure(login_err):
-                    _replace_api(None)
                     self._handle_auth_required(two_factor=False, keep_session=False)
                     return
                 # An unreachable iCloud leaves the old session intact.
                 raise
 
-            _replace_api(replacement)
+            self._replace_api(replacement)
             try:
                 self.update_devices()
             except Exception as update_err:

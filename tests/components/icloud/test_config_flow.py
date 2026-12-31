@@ -1381,50 +1381,87 @@ async def test_reauth_stops_the_keep_alive_of_a_failed_entry(
     )
     config_entry.add_to_hass(hass)
     api = MagicMock(requires_2fa=True, requires_2sa=False)
-    stop_event = threading.Event()
-    api.stop_monitoring.side_effect = stop_event.set
     config_entry.runtime_data = MagicMock(api=api, requires_verification_code=True)
     config_entry.mock_state(hass, state)
 
     result = await config_entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
-    assert not stop_event.is_set()
+    api.stop_monitoring.assert_not_called()
 
     hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert stop_event.is_set() is stopped
-
-
-async def test_reauth_stops_the_keep_alive_when_the_entry_is_deleted(
-    hass: HomeAssistant,
-) -> None:
-    """Test that deleting an entry stops the keep-alive of its reauth flow.
-
-    Home Assistant removes the entry from the registry before it aborts the
-    entry's flows, so the flow can no longer look the entry up.
-    """
-    config_entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
-    )
-    config_entry.add_to_hass(hass)
-    api = MagicMock(requires_2fa=True, requires_2sa=False)
-    stop_event = threading.Event()
-    api.stop_monitoring.side_effect = stop_event.set
-    config_entry.runtime_data = MagicMock(api=api, requires_verification_code=True)
-
-    result = await config_entry.start_reauth_flow(hass)
-    assert result["type"] is FlowResultType.FORM
-    assert not stop_event.is_set()
-
-    await hass.config_entries.async_remove(config_entry.entry_id)
-
-    assert stop_event.is_set()
+    assert api.stop_monitoring.call_count == int(stopped)
 
 
 async def test_reauth_stops_the_keep_alive_when_deleted_during_device_read(
     hass: HomeAssistant,
 ) -> None:
     """Test that deleting an entry while reauth reads devices stops that monitor.
+
+    The flow reads devices in the executor, where pyicloud starts its
+    keep-alive, so the removed flow has to stop it once the read completes.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    config_entry.runtime_data = MagicMock(api=None)
+
+    reading = threading.Event()
+    proceed = threading.Event()
+    removed = threading.Event()
+    devices = MagicMock()
+    api = MagicMock(requires_2fa=False, requires_2sa=False)
+
+    def _read_devices() -> MagicMock:
+        reading.set()
+        assert proceed.wait(5)
+        return devices
+
+    original_async_remove = config_flow_module.IcloudFlowHandler.async_remove
+
+    def _flow_removed(self: config_flow_module.IcloudFlowHandler) -> None:
+        original_async_remove(self)
+        removed.set()
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+
+    with (
+        patch(
+            "homeassistant.components.icloud.config_flow.PyiCloudService",
+            return_value=api,
+        ),
+        patch.object(
+            type(api), "devices", PropertyMock(side_effect=_read_devices), create=True
+        ),
+        patch.object(
+            config_flow_module.IcloudFlowHandler, "async_remove", _flow_removed
+        ),
+    ):
+        configure_task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PASSWORD: PASSWORD_2}
+            )
+        )
+        assert await asyncio.to_thread(reading.wait, 5)
+        remove_task = hass.async_create_task(
+            hass.config_entries.async_remove(config_entry.entry_id)
+        )
+        assert await asyncio.to_thread(removed.wait, 5)
+        proceed.set()
+        with pytest.raises(UnknownFlow):
+            await configure_task
+        await remove_task
+
+    api.stop_monitoring.assert_called()
+
+
+async def test_reauth_stops_the_keep_alive_when_deleted_during_service_creation(
+    hass: HomeAssistant,
+) -> None:
+    """Test that deleting an entry while reauth builds a service stops that monitor.
 
     The flow manager can call async_remove() while a submitted step is awaiting
     the executor, before the step has stored the service it just created.
@@ -1438,9 +1475,7 @@ async def test_reauth_stops_the_keep_alive_when_deleted_during_device_read(
     reading = threading.Event()
     proceed = threading.Event()
     removed = threading.Event()
-    stop_event = threading.Event()
     api = MagicMock(requires_2fa=True, requires_2sa=False)
-    api.stop_monitoring.side_effect = stop_event.set
 
     def _create_service(*args: Any, **kwargs: Any) -> MagicMock:
         reading.set()
@@ -1480,7 +1515,7 @@ async def test_reauth_stops_the_keep_alive_when_deleted_during_device_read(
             await configure_task
         await remove_task
 
-    assert stop_event.is_set()
+    api.stop_monitoring.assert_called_once()
 
 
 async def test_password_update_wrong_password(

@@ -128,7 +128,24 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         # aborted, so it can be missing here, and nothing will unload it then.
         entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
         if entry is None or entry.state is not ConfigEntryState.LOADED:
-            stop_find_my_monitor(self.api)
+            self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
+
+    def _read_devices(self, api: PyiCloudService) -> Any:
+        """Read devices off the loop, stopping the monitor if the flow was removed.
+
+        A flow removed during this read has no entry left to unload, so it has
+        to stop the monitor the read just started. Both the read and stopping
+        the monitor can block on an in-flight iCloud request.
+        """
+        try:
+            devices = api.devices
+        finally:
+            if self._removed:
+                stop_find_my_monitor(api)
+                raise UnknownFlow
+        if not devices:
+            raise PyiCloudNoDevicesException
+        return devices
 
     @property
     def _requires_2fa(self) -> bool:
@@ -434,7 +451,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         if self._removed and self.api is not None:
             # The entry was deleted while the service was still being built.
-            stop_find_my_monitor(self.api)
+            await self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
             raise UnknownFlow
 
         if self._requires_2fa:
@@ -445,11 +462,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return await self.async_step_trusted_device()
 
         try:
-            devices = await self.hass.async_add_executor_job(
-                getattr, self.api, "devices"
-            )
-            if not devices:
-                raise PyiCloudNoDevicesException  # noqa: TRY301
+            await self.hass.async_add_executor_job(self._read_devices, self.api)
         except PyiCloudServiceNotActivatedException, PyiCloudNoDevicesException:
             _LOGGER.error("No device found in the iCloud account: %s", self._username)
             self.api = None
