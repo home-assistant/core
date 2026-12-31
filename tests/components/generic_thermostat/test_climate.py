@@ -2808,3 +2808,19 @@ async def test_no_flip_flop_with_band_narrower_than_epsilon(
     _setup_sensor(hass, 25.0)
     await hass.async_block_till_done()
     assert calls == []
+
+
+@pytest.mark.parametrize("hvac_mode", [HVACMode.HEAT, HVACMode.COOL])
+@pytest.mark.parametrize("is_on", [False, True])
+async def test_no_flip_flop_with_limits_rounded_to_same_value(
+    hass: HomeAssistant, hvac_mode: HVACMode, is_on: bool
+) -> None:
+    """Test that limits rounded to the same value keep the strict comparison."""
+    _setup_sensor(hass, 25)
+    await _setup_thermostat_with_tolerances(
+        hass, hvac_mode, 25, 0, 2.000000000000001e-6
+    )
+    calls = _setup_switch(hass, is_on)
+    _setup_sensor(hass, 25.000001)
+    await hass.async_block_till_done()
+    assert calls == []

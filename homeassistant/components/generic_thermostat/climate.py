@@ -619,17 +619,13 @@ class GenericThermostat(RestoreClimate):
                 return
 
             assert self._cur_temp is not None and self._target_temp is not None
+            cold_limit = self._target_temp - self._cold_tolerance + TOLERANCE_EPSILON
+            hot_limit = self._target_temp + self._hot_tolerance - TOLERANCE_EPSILON
             # The epsilon must not make the on and off limits overlap
-            if self._cold_tolerance + self._hot_tolerance > 2 * TOLERANCE_EPSILON:
+            if cold_limit < hot_limit:
                 # A band already prevents rapid switching: its limits are inclusive
-                too_cold = (
-                    self._cur_temp
-                    <= self._target_temp - self._cold_tolerance + TOLERANCE_EPSILON
-                )
-                too_hot = (
-                    self._cur_temp
-                    >= self._target_temp + self._hot_tolerance - TOLERANCE_EPSILON
-                )
+                too_cold = self._cur_temp <= cold_limit
+                too_hot = self._cur_temp >= hot_limit
             else:
                 # Without a band, a reading equal to the target must not toggle
                 too_cold = self._target_temp > self._cur_temp + self._cold_tolerance
