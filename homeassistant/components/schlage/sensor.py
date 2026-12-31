@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from pyschlage.lock import Lock
+from pyschlage.aio import Lock
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,

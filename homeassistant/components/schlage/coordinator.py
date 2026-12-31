@@ -5,8 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from pyschlage import Lock, Schlage
-from pyschlage.exceptions import Error as SchlageError, NotAuthorizedError
+from pyschlage.aio import Lock, Schlage
 from pyschlage.log import LockLog
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,7 +14,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, LOGGER, UPDATE_INTERVAL
+from .const import API_ERRORS, AUTH_ERRORS, DOMAIN, LOGGER, UPDATE_INTERVAL
 
 
 @dataclass
@@ -58,24 +57,25 @@ class SchlageDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LockData]]):
     async def _async_update_data(self) -> dict[str, LockData]:
         """Fetch the latest data from the Schlage API."""
         try:
-            locks = await self.hass.async_add_executor_job(self.api.locks)
-        except NotAuthorizedError as ex:
+            locks = await self.api.get_locks()
+        except AUTH_ERRORS as ex:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="schlage_auth_failed"
             ) from ex
-        except SchlageError as ex:
+        except API_ERRORS as ex:
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="schlage_refresh_failed"
             ) from ex
-        lock_data = await asyncio.gather(
-            *(
-                self.hass.async_add_executor_job(self._get_lock_data, lock)
-                for lock in locks
-            )
-        )
-        return {ld.lock.device_id: ld for ld in lock_data}
+        try:
+            async with asyncio.TaskGroup() as tg:
+                tasks = [
+                    tg.create_task(self._async_get_lock_data(lock)) for lock in locks
+                ]
+        except* ConfigEntryAuthFailed as eg:
+            raise eg.exceptions[0] from eg.exceptions[0].__cause__
+        return {task.result().lock.device_id: task.result() for task in tasks}
 
-    def _get_lock_data(self, lock: Lock) -> LockData:
+    async def _async_get_lock_data(self, lock: Lock) -> LockData:
         logs: list[LockLog] = []
         previous_lock_data = None
         if self.data and (previous_lock_data := self.data.get(lock.device_id)):
@@ -83,12 +83,12 @@ class SchlageDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LockData]]):
             # It's not critical if we don't have the freshest data.
             logs = previous_lock_data.logs
         try:
-            logs = lock.logs()
-        except NotAuthorizedError as ex:
+            logs = await self.api.get_logs(lock)
+        except AUTH_ERRORS as ex:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="schlage_auth_failed"
             ) from ex
-        except SchlageError as ex:
+        except API_ERRORS as ex:
             LOGGER.debug('Failed to read logs for lock "%s": %s', lock.name, ex)
 
         return LockData(lock=lock, logs=logs)
