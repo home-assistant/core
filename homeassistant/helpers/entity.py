@@ -64,7 +64,7 @@ from .event import (
     async_track_device_registry_updated_event,
     async_track_entity_registry_updated_event,
 )
-from .frame import report_non_thread_safe_operation, report_usage
+from .frame import report_non_thread_safe_operation
 from .group import Group
 from .singleton import singleton
 from .typing import StateType, Undefined
@@ -530,9 +530,7 @@ class Entity(
     group: Group | None = None
     # Internal copy of `group`. This prevents integration authors from
     # mistakenly overwriting it during the entity's lifetime, which would
-    # break Group functionality. It also lets us check if `group` is
-    # actually a Group instance just once in `async_internal_added_to_hass`,
-    # rather than on every state write.
+    # break Group functionality.
     __group: Group | None = None
 
     # If we reported if this entity was slow
@@ -1638,15 +1636,8 @@ class Entity(
             self._async_subscribe_device_updates()
 
         if self.group is not None:
-            if not isinstance(self.group, Group):
-                report_usage(  # type: ignore[unreachable]
-                    f"sets a `group` attribute on entity {self.entity_id} which is "
-                    "not a `Group` instance",
-                    breaks_in_ha_version="2027.2",
-                )
-            else:
-                self.__group = self.group
-                self.__group.async_added_to_hass()
+            self.__group = self.group
+            self.__group.async_added_to_hass()
 
     async def async_internal_will_remove_from_hass(self) -> None:
         """Run when entity will be removed from hass.
