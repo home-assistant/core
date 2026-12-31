@@ -15,7 +15,9 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(seconds=60)
+SCAN_INTERVAL = timedelta(seconds=5)
+# The inverter has no power at night, so poll less often while it is unreachable
+UNREACHABLE_SCAN_INTERVAL = timedelta(seconds=60)
 
 type SAJConfigEntry = ConfigEntry[SAJDataUpdateCoordinator]
 
@@ -49,6 +51,7 @@ class SAJDataUpdateCoordinator(DataUpdateCoordinator[aiosaj.Sensors]):
     @override
     async def _async_update_data(self) -> aiosaj.Sensors:
         """Fetch the latest data from the inverter."""
+        self.update_interval = UNREACHABLE_SCAN_INTERVAL
         try:
             success = await self.saj.read(self.sensor_def)
         except aiosaj.UnauthorizedException as err:
@@ -63,4 +66,5 @@ class SAJDataUpdateCoordinator(DataUpdateCoordinator[aiosaj.Sensors]):
         if not success:
             raise UpdateFailed("Failed to read sensor data from the inverter")
 
+        self.update_interval = SCAN_INTERVAL
         return self.sensor_def
