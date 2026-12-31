@@ -17,7 +17,7 @@
           "after_offset": "Apply a positive or negative offset to the selected sun position.",
           "before_offset": "[%key:component::tod::config::step::user::data_description::after_offset%]"
         },
-        "description": "Create a binary sensor that turns on or off depending on the time.",
+        "description": "Create a binary sensor that turns on or off depending on the time or sun position.",
         "title": "Create Times of the Day Sensor"
       }
     }

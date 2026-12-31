@@ -12,6 +12,7 @@ import zlib
 
 from homeassistant.components import lovelace
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+from homeassistant.helpers import system_state
 
 from ..const import (
     DASHBOARD_RESOURCE_BASE,
@@ -68,6 +69,19 @@ class PluginRepository(Repository):
         self.data.file_name = ""
         self.data.category = RepositoryCategory.PLUGIN
         self.content.path.local = self.localpath
+
+    @property
+    @override
+    def should_try_releases(self) -> bool:
+        """Return if the content comes from the assets of a release.
+
+        A card with content_in_root takes its files from the repository root,
+        the catalog path already skips the release probe for such a card.
+        """
+        if self.repository_manifest.content_in_root:
+            return False
+
+        return super().should_try_releases
 
     @property
     @override
@@ -300,15 +314,17 @@ class PluginRepository(Repository):
         # The frontend only registers /local when www/ existed at startup, so a
         # resource installed into a www/ this session created is served after
         # a restart, not before.
-        self._async_update_restart_issue(
-            required=self.marketplace.status.created_www_directory
-        )
+        self.pending_restart = self.marketplace.status.created_www_directory
+        if self.pending_restart:
+            system_state.async_set_home_assistant_restart_required(
+                self.marketplace.hass, DOMAIN
+            )
 
     @override
     async def async_post_uninstall(self) -> None:
         """Run post uninstall steps."""
         await self.remove_dashboard_resources()
-        self._async_update_restart_issue(required=False)
+        self.pending_restart = False
         # Installed again, the card goes to the folder of its current name
         self.data.directory = None
 

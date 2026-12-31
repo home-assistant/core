@@ -29,7 +29,9 @@ pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
 
 async def test_create_entry_region(
-    hass: HomeAssistant, mock_dwdwfsapi: MagicMock
+    hass: HomeAssistant,
+    mock_dwdwfsapi: MagicMock,
+    mock_dwdwfsapi_class: MagicMock,
 ) -> None:
     """Test that the full config flow works for a region identifier."""
     result = await hass.config_entries.flow.async_init(
@@ -54,6 +56,7 @@ async def test_create_entry_region(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
     )
+    mock_dwdwfsapi_class.assert_called_with(identifier="807111000", timeout=30.0)
 
     # Test for successfully created entry.
     await hass.async_block_till_done()
@@ -66,7 +69,10 @@ async def test_create_entry_region(
 
 
 async def test_create_entry_gps(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_dwdwfsapi: MagicMock
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_dwdwfsapi: MagicMock,
+    mock_dwdwfsapi_class: MagicMock,
 ) -> None:
     """Test that the full config flow works for a device tracker."""
     result = await hass.config_entries.flow.async_init(
@@ -135,6 +141,9 @@ async def test_create_entry_gps(
     mock_dwdwfsapi.__bool__.return_value = True
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=DEMO_CONFIG_ENTRY_GPS
+    )
+    mock_dwdwfsapi_class.assert_called_with(
+        identifier=(50.180454, 7.610263), timeout=30.0
     )
 
     await hass.async_block_till_done()

@@ -49,10 +49,10 @@ from .const import (
     SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
 )
 from .discovery_data_template import CoverTiltDataTemplate
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
@@ -83,7 +83,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_cover(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_cover(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave cover."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -372,7 +372,7 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveCover entity."""
         super().__init__(config_entry, driver, info)
@@ -390,9 +390,10 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
         # especially when the device is controlled physically.
         # OPENING/CLOSING states must not be used for these devices,
         # because they will become stale/incorrect.
-        if (
-            self.info.primary_value.command_class == CommandClass.SWITCH_MULTILEVEL
-            and self.info.primary_value.cc_version < 4
+        # The CC version is unknown for values created from a value event.
+        cc_version = self.info.primary_value.cc_version
+        if self.info.primary_value.command_class == CommandClass.SWITCH_MULTILEVEL and (
+            cc_version is None or cc_version < 4
         ):
             self._moving_state_disabled = True
 
@@ -404,7 +405,7 @@ class ZWaveTiltCover(ZWaveMultilevelSwitchCover, CoverTiltMixin):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveCover entity."""
         super().__init__(config_entry, driver, info)
@@ -423,7 +424,7 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize."""
         super().__init__(config_entry, driver, info)
@@ -496,12 +497,13 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
                 value_property_key=tilt_value.property_key,
             )
 
-        additional_info: list[str] = [
-            value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
-            for value in (self._current_position_value, self._current_tilt_value)
-            if value and value.property_key_name
-        ]
-        self._attr_name = self.generate_name(additional_info=additional_info)
+        self._attr_name = self._generate_name(
+            " ".join(
+                value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
+                for value in (self._current_position_value, self._current_tilt_value)
+                if value and value.property_key_name
+            )
+        )
         if tilt_value:
             self._attr_device_class = CoverDeviceClass.BLIND
             self._attr_tilt_start_angle = -90
@@ -618,7 +620,7 @@ class ZwaveMotorizedBarrier(ZWaveBaseEntity, CoverEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveMotorizedBarrier entity."""
         super().__init__(config_entry, driver, info)
@@ -703,12 +705,12 @@ WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     property_key=COVER_TILT_PROPERTY_KEYS,
 )
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
     # Fibaro Shutter Fibaro FGR223
     # Combine both switch_multilevel endpoints into blind_tilt
     # if operating mode (151) is set to venetian blind (2)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_type={0x0303},
@@ -747,7 +749,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # generic cover schema, but no entity is created, so the entity description
     # and class are not used.
     # CC: Switch_Multilevel
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_type={0x0303},
@@ -763,7 +765,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Fibaro Shutter Fibaro FGR223
     # Operating mode (151) set to roller blind (1, 5, 6)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_type={0x0303},
@@ -781,7 +783,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Fibaro Shutter Fibaro FGR223
     # Operating mode (151) set to gate (3, 4)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_type={0x0303},
@@ -798,7 +800,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # Fibaro Nice BiDi-ZWave (IBT4ZWAVE)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0441},
         product_id={0x1000},
@@ -811,7 +813,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # Shelly Qubino Wave Shutter QNSH-001P10
     # Combine both switch_multilevel endpoints into blind_tilt
     # if operating mode (71) is set to venetian blind (1)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0460},
         product_id={0x0082, 0x0083, 0x0085},
@@ -851,7 +853,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # generic cover schema, but no entity is created, so the entity description
     # and class are not used.
     # CC: Switch_Multilevel
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0460},
         product_id={0x0082, 0x0083, 0x0085},
@@ -867,7 +869,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         discovery_suppressed=True,
     ),
     # Shelly Qubino Wave Shutter QNSH-001P10
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0460},
         product_id={0x0082, 0x0083, 0x0085},
@@ -878,7 +880,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Fibaro Shutter Fibaro FGR222
     # Operating mode (10) set to roller blind (0, 1)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_type={0x0301, 0x0302},
@@ -896,7 +898,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Fibaro Shutter Fibaro FGR222
     # Operating mode (10) set to gate (3, 4)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_type={0x0301, 0x0302},
@@ -914,7 +916,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Fibaro Shutter Fibaro FGR222
     # Operating mode (10) set to venetian blind (2)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_id={0x1000, 0x1001},
@@ -952,7 +954,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Fibaro Shutter Fibaro FGR222
     # Operating mode (10) set to venetian blind (2)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x010F},
         product_type={0x0301, 0x0302},
@@ -969,7 +971,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # Aeotec Nano Shutter ZW141
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0371},
         product_id={0x008D},
@@ -979,7 +981,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # Qubino flush shutter
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0159},
         product_id={0x0052, 0x0053},
@@ -989,7 +991,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # Graber/Bali/Spring Fashion Covers
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x026E},
         product_id={0x5A31},
@@ -999,7 +1001,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # iBlinds v2 window blind motor
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0287},
         product_id={0x000D},
@@ -1009,7 +1011,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # Merten 507801 Connect Roller Shutter
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x007A},
         product_id={0x0001},
@@ -1026,7 +1028,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Merten 507801 Connect Roller Shutter.
     # Disable endpoint 2, as it has no practical function. CC: Switch_Multilevel
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x007A},
         product_id={0x0001},
@@ -1042,7 +1044,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # ZVIDAR Z-CM-V01 (SmartWings/Deyi WM25L/V Z-Wave Motor for Roller Shade)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x045A},
         product_id={0x0507},
@@ -1052,7 +1054,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # Simon IO: Roller Blind (700 Series)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         manufacturer_id={0x0267},
         product_id={0x0000},
@@ -1063,7 +1065,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
     # Multilevel Switch CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         device_class_generic={"Multilevel Switch"},
         device_class_specific={
@@ -1081,13 +1083,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # Window Covering CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         primary_value=WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
         entity_description=CoverEntityDescription(key="window_covering"),
         entity_class=ZWaveWindowCovering,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         primary_value=WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
         absent_values=[WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA],
@@ -1095,7 +1097,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveWindowCovering,
     ),
     # Barrier Operator CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.COVER,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BARRIER_OPERATOR},

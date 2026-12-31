@@ -72,7 +72,7 @@
       "title": "[%key:component::energy::issues::entity_unexpected_unit_energy::title%]"
     },
     "entity_unexpected_unit_fixed_cost": {
-      "description": "The following entities do not have an expected unit of measurement. Use {currency}, or {currency} per period of the fixed cost, such as {currency}/day for a daily fixed cost:",
+      "description": "The following entities do not have an expected unit of measurement. Use {currency} or {currency_per_period}:",
       "title": "[%key:component::energy::issues::entity_unexpected_unit_energy::title%]"
     },
     "entity_unexpected_unit_gas": {
