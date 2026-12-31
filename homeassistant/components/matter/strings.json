@@ -123,6 +123,9 @@
       "battery_alert": {
         "name": "Battery alert"
       },
+      "battery_charge_level": {
+        "name": "Battery charge level"
+      },
       "boost_state": {
         "name": "Boost state"
       },
