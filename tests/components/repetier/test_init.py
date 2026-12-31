@@ -222,12 +222,23 @@ async def test_setup_and_sensors_via_aiorepetier(
     mock_client.async_disconnect.assert_awaited_once()
     assert mock_client.connected is False
 
+    voron_reconnected_raw: dict[str, Any] = {
+        **voron_online_raw,
+        "extruder": [{"error": 0, "output": 0.0, "tempRead": 26.0, "tempSet": 0}],
+    }
+    mock_client.printers = {
+        **mock_client.printers,
+        "voron_v0": PrinterData.from_list_entry(
+            voron_reconnected_raw, voron_reconnected_raw
+        ),
+    }
     mock_client.refresh_error = None
     freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
     assert mock_client.async_connect.await_count == 2
     assert mock_client.connected is True
+    assert hass.states.is_state(VORON_EXTRUDER_ENTITY_ID, "26.0")
 
     # Stop event closes client cleanly.
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
