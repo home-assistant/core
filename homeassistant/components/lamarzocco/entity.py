@@ -62,6 +62,12 @@ def async_add_supported_entities[_DescriptionT: LaMarzoccoEntityDescription](
     coordinator.config_entry.async_on_unload(
         coordinator.async_add_listener(add_new_entities)
     )
+    # The config coordinator doesn't poll in offline mode
+    bluetooth_coordinator = coordinator.config_entry.runtime_data.bluetooth_coordinator
+    if bluetooth_coordinator is not None:
+        coordinator.config_entry.async_on_unload(
+            bluetooth_coordinator.async_add_listener(add_new_entities)
+        )
 
 
 class LaMarzoccoBaseEntity(
