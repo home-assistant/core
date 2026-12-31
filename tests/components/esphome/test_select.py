@@ -4,6 +4,7 @@ from unittest.mock import call
 
 from aioesphomeapi import APIClient, SelectInfo, SelectState, VoiceAssistantFeature
 import pytest
+from pytest_homeassistant.common import mock_restore_cache
 
 from homeassistant.components.assist_satellite import (
     AssistSatelliteConfiguration,
@@ -20,7 +21,7 @@ from homeassistant.components.select import (
     SelectServiceArgument,
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
 from .common import get_satellite_entity
@@ -576,7 +577,7 @@ async def test_wake_word_select_keeps_secondary_wake_word(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 SelectServiceArgument.OPTION: option,
             },
             blocking=True,
@@ -587,6 +588,49 @@ async def test_wake_word_select_keeps_secondary_wake_word(
     device_config.active_wake_words = ["hey_jarvis"]
     await mock_device.mock_disconnect(False)
     await mock_device.mock_connect()
+    await hass.async_block_till_done()
+
+    state = hass.states.get("select.test_wake_word")
+    assert state is not None
+    assert state.state == NO_WAKE_WORD
+
+    state_2 = hass.states.get("select.test_wake_word_2")
+    assert state_2 is not None
+    assert state_2.state == "Hey Jarvis"
+
+
+async def test_wake_word_select_keeps_secondary_wake_word_after_restart(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test the second select keeps its wake word when Home Assistant restarts."""
+    mock_restore_cache(
+        hass,
+        (
+            State("select.test_wake_word", "Okay Nabu"),
+            State("select.test_wake_word_2", "Hey Jarvis"),
+        ),
+    )
+    # Only the secondary wake word is active on the device
+    mock_client.get_voice_assistant_configuration.return_value = (
+        AssistSatelliteConfiguration(
+            available_wake_words=[
+                AssistSatelliteWakeWord("okay_nabu", "Okay Nabu", ["en"]),
+                AssistSatelliteWakeWord("hey_jarvis", "Hey Jarvis", ["en"]),
+            ],
+            active_wake_words=["hey_jarvis"],
+            max_active_wake_words=2,
+        )
+    )
+
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get("select.test_wake_word")

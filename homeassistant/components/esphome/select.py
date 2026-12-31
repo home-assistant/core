@@ -82,9 +82,11 @@ def _voice_assistant_selects(
             for index in range(VOICE_ASSISTANT_SELECT_COUNT)
         ),
         EsphomeVadSensitivitySelect(hass, entry_data),
+        # The first select takes the device's wake word unless another select has
+        # it, so the others are added first to claim theirs after a restart.
         *(
             EsphomeAssistSatelliteWakeWordSelect(entry_data, index=index)
-            for index in range(VOICE_ASSISTANT_SELECT_COUNT)
+            for index in reversed(range(VOICE_ASSISTANT_SELECT_COUNT))
         ),
     ]
 
