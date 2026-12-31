@@ -1,6 +1,7 @@
 """Support for the Dynalite networks."""
 
 from enum import StrEnum
+from typing import Any
 
 from dynalite_devices_lib import DynetPacket
 from dynalite_devices_lib.opcodes import SyncType
@@ -9,6 +10,7 @@ import probatio
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
 
 from .bridge import DynaliteBridge
 from .const import DOMAIN, LOGGER
@@ -73,6 +75,13 @@ async def _request_channel_level(service_call: ServiceCall) -> None:
         )
 
 
+def _byte(value: Any) -> int:
+    """Validate a byte, rejecting fractions and booleans instead of converting them."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise probatio.Invalid("expected an integer")
+    return probatio.Byte()(value)
+
+
 def _build_packet(raw: list[int]) -> DynetPacket:
     """Check the sync byte and checksum of a packet, adding the checksum if missing."""
     if raw[0] not in (SyncType.LOGICAL.value, SyncType.DEVICE.value):
@@ -129,7 +138,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
         ),
     )
 
-    hass.services.async_register(
+    # Admin only: a raw packet can also carry programming opcodes
+    async_register_admin_service(
+        hass,
         DOMAIN,
         DynaliteService.SEND_PACKET,
         _send_packet,
@@ -137,7 +148,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             {
                 probatio.Optional(DynaliteServiceArgument.HOST): cv.string,
                 probatio.Required(DynaliteServiceArgument.PACKET): probatio.All(
-                    [cv.byte], probatio.Length(min=7, max=8)
+                    [_byte], probatio.Length(min=7, max=8)
                 ),
             }
         ),

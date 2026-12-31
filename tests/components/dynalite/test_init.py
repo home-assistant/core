@@ -6,15 +6,20 @@ from unittest.mock import MagicMock, call, patch
 
 from probatio import MultipleInvalid
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.dynalite import const as dynalite
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.script import Script
 from homeassistant.setup import async_setup_component
 
 
@@ -289,6 +294,11 @@ async def test_service_send_packet_invalid(
         [28, 1, 256, 0, 0, 0, 255],
         [28, 1, -1, 0, 0, 0, 255],
         ["1c", 1, 100, 0, 0, 0, 255],
+        ["28", 1, 100, 0, 0, 0, 255],
+        [28, 1, 100, 0.5, 0, 0, 255],
+        [28, 1, 100, -0.5, 0, 0, 255],
+        [28, 1, 100, 1.0, 0, 0, 255],
+        [28, 1, 100, True, 0, 0, 255],
         "28, 1, 100, 0, 0, 0, 255",
     ],
 )
@@ -299,6 +309,39 @@ async def test_service_send_packet_schema(
     with pytest.raises(MultipleInvalid):
         await hass.services.async_call(
             dynalite.DOMAIN, "send_packet", {"packet": packet}, blocking=True
+        )
+    two_gateways.assert_not_called()
+
+
+async def test_service_send_packet_template(
+    hass: HomeAssistant, two_gateways: MagicMock
+) -> None:
+    """Test that a byte from a template, rendered to an int, is accepted."""
+    sequence = cv.SCRIPT_SCHEMA(
+        {
+            "action": "dynalite.send_packet",
+            "data": {
+                "host": "1.2.3.4",
+                "packet": [0x1C, 10, 0x0D, 0x48, "{{ 20 + 2 }}", 0, 0xFF],
+            },
+        }
+    )
+    await Script(hass, sequence, "test", dynalite.DOMAIN).async_run(context=Context())
+    two_gateways.assert_called_once()
+    assert two_gateways.call_args.args[0].raw_msg == [28, 10, 13, 72, 22, 0, 255, 112]
+
+
+async def test_service_send_packet_requires_admin(
+    hass: HomeAssistant, two_gateways: MagicMock, hass_read_only_user: MockUser
+) -> None:
+    """Test that only an admin can send a raw packet."""
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            dynalite.DOMAIN,
+            "send_packet",
+            {"packet": [28, 1, 100, 0, 0, 0, 255]},
+            context=Context(user_id=hass_read_only_user.id),
+            blocking=True,
         )
     two_gateways.assert_not_called()
 
