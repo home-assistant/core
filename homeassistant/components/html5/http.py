@@ -33,7 +33,6 @@ from .const import (
     DOMAIN,
 )
 from .entity import Registration
-from .issue import deprecated_event_bus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +43,6 @@ ATTR_KEYS = "keys"
 ATTR_AUTH = "auth"
 ATTR_P256DH = "p256dh"
 ATTR_EXPIRATIONTIME = "expirationTime"
-NOTIFY_CALLBACK_EVENT = "html5_notification"
 
 
 KEYS_SCHEMA = probatio.All(
@@ -298,17 +296,12 @@ class HTML5PushCallbackView(HomeAssistantView):
                 humanize_error(event_payload, ex),
             )
 
-        event_name = f"{NOTIFY_CALLBACK_EVENT}.{event_payload[ATTR_TYPE]}"
-        hass = request.app[KEY_HASS]
-        hass.bus.fire(event_name, event_payload)
         async_dispatcher_send(
-            hass,
+            request.app[KEY_HASS],
             DOMAIN,
             event_payload[ATTR_TARGET],
             event_payload[ATTR_TYPE],
             event_payload,
         )
-
-        deprecated_event_bus(hass, event_name)
 
         return self.json({"status": "ok", "event": event_payload[ATTR_TYPE]})
