@@ -3,6 +3,9 @@
     "abort": {
       "already_configured": "Already configured. Only a single configuration for country/province/categories/options combination is possible."
     },
+    "error": {
+      "province_required": "Select a province to only include its local holidays."
+    },
     "step": {
       "options": {
         "data": {
@@ -67,6 +70,9 @@
         "abort": {
           "already_configured": "[%key:component::holiday::config::abort::already_configured%]"
         },
+        "error": {
+          "province_required": "[%key:component::holiday::config::error::province_required%]"
+        },
         "step": {
           "options": {
             "data": {
@@ -96,6 +102,9 @@
       "fix_flow": {
         "abort": {
           "already_configured": "[%key:component::holiday::config::abort::already_configured%]"
+        },
+        "error": {
+          "province_required": "[%key:component::holiday::config::error::province_required%]"
         },
         "step": {
           "country": {
@@ -136,6 +145,9 @@
       "fix_flow": {
         "abort": {
           "already_configured": "[%key:component::holiday::config::abort::already_configured%]"
+        },
+        "error": {
+          "province_required": "[%key:component::holiday::config::error::province_required%]"
         },
         "step": {
           "options": {

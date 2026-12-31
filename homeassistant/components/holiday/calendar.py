@@ -30,7 +30,7 @@ def _exclude_national_holidays(
     obj_holidays: HolidayBase,
     country: str,
     language: str,
-    selected_categories: list[str] | None,
+    selected_categories: list[str],
     country_options: dict[str, Any],
 ) -> dict[date, str]:
     """Return the holidays without the national holidays."""
@@ -45,9 +45,6 @@ def _exclude_national_holidays(
     for holiday_date, holiday_name in obj_holidays.items():
         names = holiday_name.split(HOLIDAY_NAME_DELIMITER)
         national_names = national_holidays.get_list(holiday_date)
-        # A region can use another name for a national holiday
-        if not set(national_names).issubset(names):
-            continue
         if local_names := [name for name in names if name not in national_names]:
             local_holidays[holiday_date] = HOLIDAY_NAME_DELIMITER.join(local_names)
     return local_holidays
@@ -57,7 +54,7 @@ def _get_obj_holidays_and_language(
     country: str,
     province: str | None,
     language: str,
-    selected_categories: list[str] | None,
+    selected_categories: list[str],
     country_options: dict[str, Any],
     local_only: bool,
 ) -> tuple[dict[date, str], str]:
@@ -156,7 +153,7 @@ class HolidayCalendarEntity(CalendarEntity):
         country: str,
         province: str | None,
         language: str,
-        categories: list[str] | None,
+        categories: list[str],
         country_options: dict[str, Any],
         local_only: bool,
         obj_holidays: dict[date, str],

@@ -16,8 +16,10 @@ from homeassistant.helpers.selector import CountrySelector, CountrySelectorConfi
 
 from .config_flow import (
     SUPPORTED_COUNTRIES,
+    async_unmigrated_entry_exists,
     get_entry_name,
     get_entry_options,
+    get_options_errors,
     get_options_schema,
 )
 from .const import (
@@ -78,10 +80,11 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Handle the province and categories step of a fix flow."""
-        if user_input is not None:
+        errors: dict[str, str] = {}
+        if user_input is not None and not (errors := get_options_errors(user_input)):
             province: str | None = user_input.get(CONF_PROVINCE)
             data = {CONF_COUNTRY: self.country, CONF_PROVINCE: province}
-            options = get_entry_options(user_input, province)
+            options = get_entry_options(user_input)
             # Like the config flows, don't create a second calendar for the same holidays
             match = {**data, **options}.items()
             if any(
@@ -91,6 +94,8 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
                 )
                 for other in self.hass.config_entries.async_entries(DOMAIN)
                 if other.entry_id != self.entry.entry_id
+            ) or await async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, self.entry
             ):
                 return self.async_abort(reason="already_configured")
             title = await self.hass.async_add_executor_job(
@@ -105,9 +110,11 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
         options_schema = await self.hass.async_add_executor_job(
             get_options_schema, self.country
         )
-        # Keep the saved settings that are still valid, only the broken one is empty
         suggested_values: dict[str, Any] = {}
-        if self.country == self.entry.data[CONF_COUNTRY]:
+        if user_input is not None:
+            suggested_values = user_input
+        elif self.country == self.entry.data[CONF_COUNTRY]:
+            # Keep the saved settings that are still valid, only the broken one is empty
             broken = BROKEN_SETTING.get(self.issue)
             suggested_values = {
                 key: value
@@ -123,6 +130,7 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
                 **self._placeholders(),
                 "country": self.country,
             },
+            errors=errors,
         )
 
     def _placeholders(self) -> dict[str, str]:

@@ -612,23 +612,21 @@ async def test_local_only(
 
 
 @pytest.mark.parametrize(
-    ("country", "province", "holiday", "expected_state", "expected_summaries"),
+    ("country", "province", "holiday", "expected_summary"),
     [
         pytest.param(
             "IT",
             "BO",
             datetime(2026, 10, 4, 12),
-            "on",
-            ["Saint Petronius's Day"],
+            "Saint Petronius's Day",
             id="local_holiday_on_national_holiday",
         ),
         pytest.param(
             "US",
-            "AK",
+            "AL",
             datetime(2026, 1, 19, 12),
-            "off",
-            [],
-            id="national_holiday_with_regional_name",
+            "Martin Luther King, Jr & Robert E. Lee's Birthday",
+            id="national_holiday_renamed_by_region",
         ),
     ],
 )
@@ -638,10 +636,9 @@ async def test_local_only_date_of_national_holiday(
     country: str,
     province: str,
     holiday: datetime,
-    expected_state: str,
-    expected_summaries: list[str],
+    expected_summary: str,
 ) -> None:
-    """Test only the local holiday is kept on the date of a national holiday."""
+    """Test the local names are kept on the date of a national holiday."""
     await hass.config.async_set_time_zone("UTC")
     freezer.move_to(holiday)
 
@@ -658,7 +655,7 @@ async def test_local_only_date_of_national_holiday(
 
     state = hass.states.get("calendar.local")
     assert state is not None
-    assert state.state == expected_state
+    assert state.state == "on"
 
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
@@ -671,7 +668,7 @@ async def test_local_only_date_of_national_holiday(
         return_response=True,
     )
     events = response["calendar.local"]["events"]
-    assert [event["summary"] for event in events] == expected_summaries
+    assert [event["summary"] for event in events] == [expected_summary]
 
 
 @pytest.mark.parametrize(

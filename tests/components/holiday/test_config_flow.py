@@ -705,12 +705,6 @@ async def test_form_duplicate_of_entry_without_options(hass: HomeAssistant) -> N
             {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True},
             id="local_only",
         ),
-        pytest.param(
-            {CONF_LOCAL_ONLY: True},
-            None,
-            {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
-            id="local_only_ignored_without_province",
-        ),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -801,6 +795,40 @@ async def test_options_local_only(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_options_entry_saved_without_province(hass: HomeAssistant) -> None:
+    """Test the options of an entry an older version saved without a province."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
+        version=1,
+        minor_version=3,
+    ).add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany",
+        data={CONF_COUNTRY: "DE"},
+        options={CONF_CATEGORIES: [CATHOLIC]},
+        version=1,
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert CONF_LOCAL_ONLY not in result["data_schema"].schema
+
+    # Without a province, it would be the same as the entry of the province
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_CATEGORIES: []}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_local_only(hass: HomeAssistant) -> None:
     """Test local holidays can be turned on and categories removed."""
     entry = MockConfigEntry(
@@ -838,3 +866,242 @@ async def test_form_no_subdivision_sets_up_calendar(hass: HomeAssistant) -> None
     assert result["data"] == {CONF_COUNTRY: "AG", CONF_PROVINCE: None}
     assert result["options"] == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
     assert hass.states.get("calendar.antigua_barbuda")
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_local_only_needs_province(hass: HomeAssistant) -> None:
+    """Test local holidays can only be turned on with a province."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_COUNTRY: "DE"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LOCAL_ONLY: True}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_LOCAL_ONLY: "province_required"}
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_LOCAL_ONLY)
+        is True
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PROVINCE: "BW", CONF_LOCAL_ONLY: True}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"}
+    assert result["options"] == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_local_only_needs_province(hass: HomeAssistant) -> None:
+    """Test local holidays must be turned off to remove the province."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True},
+        version=1,
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LOCAL_ONLY: True}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_LOCAL_ONLY: "province_required"}
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_PROVINCE) is None
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LOCAL_ONLY: False}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.title == "Germany"
+    assert entry.data == {CONF_COUNTRY: "DE", CONF_PROVINCE: None}
+    assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
+
+
+@pytest.mark.parametrize(
+    ("minor_version", "data", "options", "user_input", "expected_result"),
+    [
+        pytest.param(
+            2,
+            {CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+            {},
+            {CONF_PROVINCE: "BW"},
+            (FlowResultType.ABORT, "already_configured"),
+            id="same_province",
+        ),
+        pytest.param(
+            2,
+            {CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+            {CONF_CATEGORIES: [CATHOLIC]},
+            {CONF_PROVINCE: "BW", CONF_CATEGORIES: [CATHOLIC]},
+            (FlowResultType.ABORT, "already_configured"),
+            id="same_categories",
+        ),
+        pytest.param(
+            1,
+            {CONF_COUNTRY: "NO", CONF_PROVINCE: "03"},
+            {},
+            {CONF_PROVINCE: "03"},
+            (FlowResultType.ABORT, "already_configured"),
+            id="default_country_option",
+        ),
+        pytest.param(
+            2,
+            {CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+            {},
+            {},
+            (FlowResultType.CREATE_ENTRY, None),
+            id="country_only",
+        ),
+        pytest.param(
+            2,
+            {CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+            {},
+            {CONF_PROVINCE: "BW", CONF_LOCAL_ONLY: True},
+            (FlowResultType.CREATE_ENTRY, None),
+            id="local_only",
+        ),
+        pytest.param(
+            1,
+            {CONF_COUNTRY: "NO", CONF_PROVINCE: "03"},
+            {},
+            {CONF_PROVINCE: "03", CONF_INCLUDE_SUNDAYS: True},
+            (FlowResultType.CREATE_ENTRY, None),
+            id="other_country_option",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_entry_not_migrated(
+    hass: HomeAssistant,
+    minor_version: int,
+    data: dict[str, str],
+    options: dict[str, list[str]],
+    user_input: dict[str, Any],
+    expected_result: tuple[FlowResultType, str | None],
+) -> None:
+    """Test a disabled entry that is not migrated yet is compared with its defaults."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data=data,
+        options=options,
+        version=1,
+        minor_version=minor_version,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_COUNTRY: data[CONF_COUNTRY]}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+
+    assert (result["type"], result.get("reason")) == expected_result
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_duplicate_of_entry_not_migrated(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfigure stops if a disabled entry that isn't migrated is the same."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
+        version=1,
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, NW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "NW"},
+        version=1,
+        minor_version=2,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PROVINCE: "NW"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == {CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_options_duplicate_of_entry_not_migrated(hass: HomeAssistant) -> None:
+    """Test the options flow stops if a disabled entry that isn't migrated is the same."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
+        version=1,
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [CATHOLIC]},
+        version=1,
+        minor_version=2,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_CATEGORIES: [CATHOLIC]}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_no_subdivision_duplicate_of_entry_not_migrated(
+    hass: HomeAssistant,
+) -> None:
+    """Test a disabled entry of a country without options step is a duplicate."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: "AG"},
+        version=1,
+        minor_version=1,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_COUNTRY: "AG"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
