@@ -12,6 +12,8 @@ from homeassistant.const import (
     EVENT_CALL_SERVICE,
     EVENT_LOGBOOK_ENTRY,
     EVENT_STATE_CHANGED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
 )
 from homeassistant.core import (
@@ -302,20 +304,33 @@ def is_sensor_continuous(
 
 
 def get_attribute_changes(
-    domain: str, old_attributes: Mapping[str, Any], new_attributes: Mapping[str, Any]
+    domain: str,
+    old_state: str | None,
+    old_attributes: Mapping[str, Any],
+    new_state: str | None,
+    new_attributes: Mapping[str, Any],
 ) -> dict[str, dict[str, Any]]:
-    """Return the old and new value of each logged attribute that changed.
+    """Return the new value, and the old one if any, of each changed logged attribute.
 
-    An attribute without an old or new value is skipped, because it only became
-    available or unavailable.
+    An attribute without an old value only counts if the state changed too, like
+    a target that comes with a new mode. Otherwise it only became available.
     """
-    return {
-        name: {"old": old, "new": new}
-        for name in LOGGED_ATTRIBUTE_CHANGES.get(domain, ())
-        if (old := old_attributes.get(name)) is not None
-        and (new := new_attributes.get(name)) is not None
-        and old != new
-    }
+    include_added = old_state != new_state and old_state not in (
+        None,
+        STATE_UNAVAILABLE,
+        STATE_UNKNOWN,
+    )
+    changes: dict[str, dict[str, Any]] = {}
+    for name in LOGGED_ATTRIBUTE_CHANGES.get(domain, ()):
+        old = old_attributes.get(name)
+        new = new_attributes.get(name)
+        if new is None or old == new:
+            continue
+        if old is not None:
+            changes[name] = {"old": old, "new": new}
+        elif include_added:
+            changes[name] = {"new": new}
+    return changes
 
 
 def _is_state_filtered(new_state: State, old_state: State) -> bool:
@@ -332,7 +347,11 @@ def _is_state_filtered(new_state: State, old_state: State) -> bool:
                 or new_state.last_changed != new_state.last_updated
             )
             and not get_attribute_changes(
-                new_state.domain, old_state.attributes, new_state.attributes
+                new_state.domain,
+                old_state.state,
+                old_state.attributes,
+                new_state.state,
+                new_state.attributes,
             )
         )
         or new_state.domain in ALWAYS_CONTINUOUS_DOMAINS

@@ -304,11 +304,13 @@ def _row_attribute_changes(
     row: Row | EventAsRow, attr_cache: dict[str, dict[str, Any]]
 ) -> dict[str, dict[str, Any]]:
     """Return the changes of the logged attributes for a state change row."""
-    if not (old_attributes := _row_attributes(row, OLD_ATTRIBUTES_POS, attr_cache)):
+    if row[OLD_ATTRIBUTES_POS] is None:
         return {}
     return get_attribute_changes(
         split_entity_id(row[ENTITY_ID_POS])[0],
-        old_attributes,
+        row[OLD_STATE_POS],
+        _row_attributes(row, OLD_ATTRIBUTES_POS, attr_cache) or {},
+        row[STATE_POS],
         _row_attributes(row, ATTRIBUTES_POS, attr_cache) or {},
     )
 

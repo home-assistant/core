@@ -1759,6 +1759,53 @@ async def _async_get_live_and_history_events(
             id="mode only",
         ),
         pytest.param(
+            ("heat", {"temperature": 68}),
+            (
+                "heat_cool",
+                {"temperature": None, "target_temp_low": 67, "target_temp_high": 72},
+            ),
+            [
+                {
+                    "state": "heat_cool",
+                    "attribute_changes": {
+                        "target_temp_low": {"new": 67},
+                        "target_temp_high": {"new": 72},
+                    },
+                }
+            ],
+            id="target to range",
+        ),
+        pytest.param(
+            (
+                "heat_cool",
+                {"temperature": None, "target_temp_low": 67, "target_temp_high": 72},
+            ),
+            ("heat", {"temperature": 68}),
+            [{"state": "heat", "attribute_changes": {"temperature": {"new": 68}}}],
+            id="range to target",
+        ),
+        pytest.param(
+            ("off", {}),
+            ("heat", {"temperature": 68}),
+            [{"state": "heat", "attribute_changes": {"temperature": {"new": 68}}}],
+            id="off without target to target",
+        ),
+        pytest.param(
+            ("unavailable", {"min_temp": 45}),
+            (
+                "heat_cool",
+                {"min_temp": 45, "target_temp_low": 67, "target_temp_high": 72},
+            ),
+            [{"state": "heat_cool"}],
+            id="unavailable to range",
+        ),
+        pytest.param(
+            ("unknown", {"min_temp": 45}),
+            ("heat", {"min_temp": 45, "temperature": 68}),
+            [{"state": "heat"}],
+            id="unknown to target",
+        ),
+        pytest.param(
             ("heat", {"temperature": 72, "current_temperature": 70}),
             ("heat", {"temperature": 72, "current_temperature": 71}),
             [],
