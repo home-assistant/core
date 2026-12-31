@@ -2180,17 +2180,25 @@ async def test_reconfigure_mcp_client_error(
     assert config_entry.data == {CONF_URL: MCP_SERVER_URL}
 
 
+@pytest.mark.parametrize(
+    "invalid_url",
+    [
+        pytest.param("not a url", id="invalid_url"),
+        pytest.param("http://[::1", id="unparsable_url"),
+    ],
+)
 async def test_reconfigure_invalid_url(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
     mock_mcp_client: Mock,
     config_entry: MockConfigEntry,
+    invalid_url: str,
 ) -> None:
     """Test the reconfigure flow rejects an invalid URL."""
     result = await config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_URL: "not a url"},
+        {CONF_URL: invalid_url},
     )
 
     assert result["type"] is FlowResultType.FORM
@@ -2198,7 +2206,7 @@ async def test_reconfigure_invalid_url(
     url_marker = next(
         key for key in result["data_schema"].schema if key.schema == CONF_URL
     )
-    assert url_marker.description == {"suggested_value": "not a url"}
+    assert url_marker.description == {"suggested_value": invalid_url}
 
     # Retry with a valid URL
     response = Mock()
