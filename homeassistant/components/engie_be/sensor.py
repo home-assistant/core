@@ -56,6 +56,7 @@ from .coordinator import (
     epex_slots_cover_day,
     epex_slots_for_day,
     normalize_slot_code,
+    normalized_energy_type,
 )
 
 if TYPE_CHECKING:
@@ -158,7 +159,7 @@ class _SensorTracker:
 
 def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
     """Resolve the translation-key type dimension for an EAN."""
-    energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
+    energy_type = normalized_energy_type(ean_energy_types.get(bare_ean(ean)))
     return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
 
 

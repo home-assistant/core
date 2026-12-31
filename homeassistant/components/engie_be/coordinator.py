@@ -67,6 +67,11 @@ def mask_identifier(identifier: str) -> str:
     return f"…{identifier[-4:]}"
 
 
+def normalized_energy_type(energy_type: str | None) -> str:
+    """Return the energy type in upper case, or an empty string when unknown."""
+    return (energy_type or "").upper()
+
+
 def invalid_auth_error() -> ConfigEntryAuthFailed:
     """Return the error that asks the user to sign in again."""
     return ConfigEntryAuthFailed(

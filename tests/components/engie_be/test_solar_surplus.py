@@ -307,6 +307,25 @@ async def test_solar_surplus_fetch_failure(
     assert caplog.text.count("Solar surplus forecast for") == forecast_logs
 
 
+@pytest.mark.usefixtures("frozen_afternoon", "mock_engie_client")
+async def test_solar_surplus_removal_keeps_other_entries(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test turning the feature off keeps the sensors of another config entry."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id="other-account")
+    other_entry.add_to_hass(hass)
+    for unique_id in UNIQUE_IDS:
+        entity_registry.async_get_or_create(
+            Platform.SENSOR, DOMAIN, unique_id, config_entry=other_entry
+        )
+
+    await setup_entry(hass, mock_config_entry)
+
+    assert _registered(entity_registry) == len(KEYS)
+
+
 @pytest.mark.usefixtures("frozen_afternoon")
 @pytest.mark.parametrize(
     "failing_method",

@@ -40,6 +40,7 @@ from .coordinator import (
     EngieBeTouCoordinator,
     invalid_auth_error,
     mask_identifier,
+    normalized_energy_type,
 )
 
 _PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
@@ -156,11 +157,10 @@ class EngieBeHouseholdCoordinators:
             sorted(
                 ean
                 for bare, forms in fetched.canonical_eans.items()
-                if (
+                if normalized_energy_type(
                     fetched.divisions.get(bare)
                     or self.prices.ean_energy_types.get(bare)
-                    or ""
-                ).upper()
+                )
                 == "ELECTRICITY"
                 for ean in forms
             )
