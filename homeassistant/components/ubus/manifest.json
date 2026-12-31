@@ -8,6 +8,7 @@
   "codeowners": ["@kristbaum"],
   "config_flow": true,
   "connectivity": ["network"],
+  "dependencies": ["zone"],
   "documentation": "https://www.home-assistant.io/integrations/ubus",
   "integration_type": "hub",
   "iot_class": "local_polling",
