@@ -696,3 +696,28 @@ async def test_options_saved_by_older_version(
     await hass.async_block_till_done()
 
     assert hass.states.get("calendar.germany_bw")
+
+
+async def test_local_only_saved_without_province(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the national holidays are kept when an older version removed the province."""
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to(datetime(2025, 1, 1, 12))  # New Year's Day
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: "DE"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True},
+        title="Germany",
+        version=1,
+        minor_version=3,
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("calendar.germany")
+    assert state is not None
+    assert state.state == "on"

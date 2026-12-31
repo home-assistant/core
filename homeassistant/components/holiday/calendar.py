@@ -102,7 +102,10 @@ async def async_setup_entry(
     province: str | None = config_entry.data.get(CONF_PROVINCE)
     # Saving the options in an older version removes the ones that are not set
     categories: list[str] = [PUBLIC, *config_entry.options.get(CONF_CATEGORIES, [])]
-    local_only: bool = config_entry.options.get(CONF_LOCAL_ONLY, False)
+    # Reconfiguring in an older version can remove the province but keep the option
+    local_only: bool = province is not None and config_entry.options.get(
+        CONF_LOCAL_ONLY, False
+    )
     country_options: dict[str, Any] = {
         option: config_entry.options[option]
         for option in COUNTRY_OPTIONS

@@ -156,10 +156,14 @@ async def async_unmigrated_entry_exists(
     defaults = await hass.async_add_executor_job(
         get_entry_defaults, settings[CONF_COUNTRY]
     )
-    return any(
-        settings.items() <= {**defaults, **entry.data, **entry.options}.items()
-        for entry in entries
-    )
+    for entry in entries:
+        entry_settings = {**defaults, **entry.data, **entry.options}
+        # Reconfiguring in an older version can remove the province but keep the option
+        if entry_settings[CONF_PROVINCE] is None:
+            entry_settings[CONF_LOCAL_ONLY] = False
+        if settings.items() <= entry_settings.items():
+            return True
+    return False
 
 
 def get_options_schema(country: str) -> probatio.Schema:
@@ -355,6 +359,9 @@ class HolidayOptionsFlowHandler(OptionsFlowWithReload):
         data: dict[str, Any] = {CONF_PROVINCE: None, **self.config_entry.data}
         if user_input is not None:
             options = get_entry_options(user_input)
+            if data[CONF_PROVINCE] is None:
+                # The province can be removed while the form is open
+                options[CONF_LOCAL_ONLY] = False
             if await async_unmigrated_entry_exists(
                 self.hass, {**data, **options}, self.config_entry
             ):

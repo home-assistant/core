@@ -828,6 +828,33 @@ async def test_options_entry_saved_without_province(hass: HomeAssistant) -> None
     assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
 
 
+async def test_options_province_removed_while_open(hass: HomeAssistant) -> None:
+    """Test only local holidays is turned off if the province is removed meanwhile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
+        version=1,
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert CONF_LOCAL_ONLY in result["data_schema"].schema
+
+    # Reconfigured in another window
+    hass.config_entries.async_update_entry(
+        entry, data={CONF_COUNTRY: "DE", CONF_PROVINCE: None}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_local_only(hass: HomeAssistant) -> None:
     """Test local holidays can be turned on and categories removed."""
@@ -984,6 +1011,14 @@ async def test_reconfigure_local_only_needs_province(hass: HomeAssistant) -> Non
             (FlowResultType.CREATE_ENTRY, None),
             id="other_country_option",
         ),
+        pytest.param(
+            3,
+            {CONF_COUNTRY: "DE"},
+            {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True},
+            {},
+            (FlowResultType.ABORT, "already_configured"),
+            id="local_only_saved_without_province",
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -991,11 +1026,11 @@ async def test_form_entry_not_migrated(
     hass: HomeAssistant,
     minor_version: int,
     data: dict[str, str],
-    options: dict[str, list[str]],
+    options: dict[str, Any],
     user_input: dict[str, Any],
     expected_result: tuple[FlowResultType, str | None],
 ) -> None:
-    """Test a disabled entry that is not migrated yet is compared with its defaults."""
+    """Test a disabled entry that misses some settings is compared with its defaults."""
     MockConfigEntry(
         domain=DOMAIN,
         data=data,
