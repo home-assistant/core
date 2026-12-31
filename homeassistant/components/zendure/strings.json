@@ -123,6 +123,14 @@
       "solar_power_4": {
         "name": "Solar power 4"
       }
+    },
+    "switch": {
+      "indicator_light": {
+        "name": "Indicator light"
+      },
+      "temporary_settings": {
+        "name": "Temporary settings"
+      }
     }
   },
   "exceptions": {
