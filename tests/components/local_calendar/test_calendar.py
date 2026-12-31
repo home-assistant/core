@@ -1379,3 +1379,49 @@ async def test_cancelled_occurrence_of_a_series_is_not_returned(
         {"date": "2026-10-05"},
         {"date": "2026-10-06"},
     ]
+
+
+METHOD_PUBLISH_ATTENDEE_ICS = """BEGIN:VCALENDAR
+PRODID:-//homeassistant.io//local_calendar 1.0//EN
+VERSION:2.0
+METHOD:PUBLISH
+BEGIN:VEVENT
+UID:publish-attendee
+DTSTART:20261002T100000Z
+DTEND:20261002T110000Z
+SUMMARY:Team Sync
+ATTENDEE:mailto:user@example.com
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+@pytest.mark.parametrize("ics_content", [METHOD_PUBLISH_ATTENDEE_ICS])
+@pytest.mark.usefixtures("setup_integration")
+async def test_method_publish_with_attendee(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    get_events: GetEventsFn,
+) -> None:
+    """Test METHOD:PUBLISH calendars with ATTENDEE can load, save, and reload."""
+    events = await get_events("2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z")
+    assert [event["summary"] for event in events] == ["Team Sync"]
+
+    await hass.services.async_call(
+        "calendar",
+        "create_event",
+        {
+            "start_date_time": "2026-10-02T12:00:00Z",
+            "end_date_time": "2026-10-02T13:00:00Z",
+            "summary": "Follow-up",
+        },
+        target={"entity_id": TEST_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    events = await get_events("2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z")
+    assert [event["summary"] for event in events] == ["Team Sync", "Follow-up"]

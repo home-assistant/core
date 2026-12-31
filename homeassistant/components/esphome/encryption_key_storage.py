@@ -9,6 +9,8 @@ from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.storage import Store
 from homeassistant.util.hass_dict import HassKey
 
+from .const import DOMAIN
+
 _LOGGER = logging.getLogger(__name__)
 
 ENCRYPTION_KEY_STORAGE_VERSION = 1
@@ -37,6 +39,7 @@ class ESPHomeEncryptionKeyStorage:
             ENCRYPTION_KEY_STORAGE_VERSION,
             ENCRYPTION_KEY_STORAGE_KEY,
             encoder=JSONEncoder,
+            owner=DOMAIN,
         )
         self._data: EncryptionKeyData | None = None
 

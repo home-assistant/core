@@ -72,7 +72,7 @@ def evo_device_info(
         model = as_camel_case(evo_device.model)
     else:
         identifier = evo_device.id
-        model = evo_device.type
+        model = as_camel_case(evo_device.type)
 
     return DeviceInfo(
         identifiers={(DOMAIN, identifier)},

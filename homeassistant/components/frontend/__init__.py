@@ -348,7 +348,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await async_setup_frontend_storage(hass)
 
     panels_store = hass.data[DATA_PANELS_STORE] = Store[dict[str, dict[str, Any]]](
-        hass, PANELS_STORAGE_VERSION, PANELS_STORAGE_KEY
+        hass, PANELS_STORAGE_VERSION, PANELS_STORAGE_KEY, owner=DOMAIN
     )
     loaded: Any = await panels_store.async_load()
     if not isinstance(loaded, dict):
@@ -554,7 +554,7 @@ async def _async_setup_themes(
     hass.data[DATA_THEMES] = themes or {}
 
     store = hass.data[DATA_THEMES_STORE] = Store(
-        hass, THEMES_STORAGE_VERSION, THEMES_STORAGE_KEY
+        hass, THEMES_STORAGE_VERSION, THEMES_STORAGE_KEY, owner=DOMAIN
     )
 
     if not (theme_data := await store.async_load()) or not isinstance(theme_data, dict):

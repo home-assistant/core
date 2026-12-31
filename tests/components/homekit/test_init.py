@@ -7,16 +7,14 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.homekit.const import (
     ATTR_DISPLAY_NAME,
+    ATTR_ENTITY_ID,
+    ATTR_SERVICE,
     ATTR_VALUE,
     DOMAIN,
     EVENT_HOMEKIT_CHANGED,
 )
 from homeassistant.config_entries import SOURCE_ZEROCONF, ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SERVICE,
-    EVENT_HOMEASSISTANT_STARTED,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component

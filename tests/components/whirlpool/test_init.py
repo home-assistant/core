@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from whirlpool.auth import AccountLockedError
 from whirlpool.backendselector import Brand, Region
+from whirlpool.oven import Cavity
 
 from homeassistant.components.whirlpool.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -15,12 +16,20 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_REGION,
     CONF_USERNAME,
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import init_integration, init_integration_with_entry, trigger_attr_callback
+from . import (
+    create_mock_entry,
+    init_integration,
+    init_integration_with_entry,
+    trigger_attr_callback,
+)
 
 
 async def test_setup(
@@ -140,17 +149,145 @@ async def test_setup_connect_failed(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_unload_entry(hass: HomeAssistant) -> None:
+async def test_unload_entry(
+    hass: HomeAssistant, mock_refrigerator_api: MagicMock
+) -> None:
     """Test successful unload of entry."""
     entry = await init_integration(hass)
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert entry.state is ConfigEntryState.LOADED
+    mock_refrigerator_api.register_attr_callback.assert_called_once()
+    mock_refrigerator_api.unregister_attr_callback.assert_not_called()
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert not hass.data.get(DOMAIN)
+    mock_refrigerator_api.unregister_attr_callback.assert_called_once_with(
+        *mock_refrigerator_api.register_attr_callback.call_args.args
+    )
+
+
+async def test_callback_unregistered_when_adding_entity_fails(
+    hass: HomeAssistant, mock_refrigerator_api: MagicMock
+) -> None:
+    """Test the appliance callback is unregistered if the first state write raises."""
+    mock_refrigerator_api.get_offset_temp.side_effect = KeyError
+    await init_integration(hass)
+
+    assert hass.states.get("select.beer_fridge_temperature_level") is None
+    mock_refrigerator_api.register_attr_callback.assert_called_once()
+    mock_refrigerator_api.unregister_attr_callback.assert_called_once_with(
+        *mock_refrigerator_api.register_attr_callback.call_args.args
+    )
+
+
+@pytest.mark.parametrize(
+    ("cavity", "expected_unique_id"),
+    [
+        pytest.param(Cavity.Upper, "said_oven_single-light_upper", id="upper"),
+        pytest.param(Cavity.Lower, "said_oven_single-light_lower", id="lower"),
+    ],
+)
+async def test_migrate_single_oven_unique_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_oven_single_cavity_api: MagicMock,
+    cavity: Cavity,
+    expected_unique_id: str,
+) -> None:
+    """Test the cavity suffix is added to the unique IDs of a single oven."""
+    mock_oven_single_cavity_api.get_oven_cavity_exists.side_effect = lambda c: (
+        c == cavity
+    )
+    entry = create_mock_entry()
+    entry.add_to_hass(hass)
+    light = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, "said_oven_single-light", config_entry=entry
+    )
+
+    await init_integration_with_entry(hass, entry)
+
+    assert entity_registry.async_get(light.entity_id).unique_id == expected_unique_id
+    assert hass.states.get(light.entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("said", "existing_unique_ids"),
+    [
+        pytest.param("said_oven_dual", [], id="unknown_cavity"),
+        pytest.param(
+            "said_oven_single", ["said_oven_single-light_upper"], id="both_exist"
+        ),
+    ],
+)
+async def test_unused_oven_unique_id_is_not_migrated(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    said: str,
+    existing_unique_ids: list[str],
+) -> None:
+    """Test a unique ID without a suffix is left alone when it can't be migrated."""
+    entry = create_mock_entry()
+    entry.add_to_hass(hass)
+    unused = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, f"{said}-light", config_entry=entry
+    )
+    for unique_id in existing_unique_ids:
+        entity_registry.async_get_or_create(
+            Platform.LIGHT, DOMAIN, unique_id, config_entry=entry
+        )
+
+    await init_integration_with_entry(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get(unused.entity_id).unique_id == f"{said}-light"
+    assert hass.states.get(unused.entity_id) is None
+    upper_entity_id = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, f"{said}-light_upper"
+    )
+    assert hass.states.get(upper_entity_id).state == STATE_ON
+
+
+async def test_oven_no_longer_reported_as_dual_keeps_upper_entities(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the upper entities are kept when the lower oven is no longer reported."""
+    entry = create_mock_entry()
+    entry.add_to_hass(hass)
+    upper = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, "said_oven_single-light_upper", config_entry=entry
+    )
+    lower = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, "said_oven_single-light_lower", config_entry=entry
+    )
+
+    await init_integration_with_entry(hass, entry)
+
+    assert hass.states.get(upper.entity_id).state == STATE_ON
+    assert hass.states.get(lower.entity_id) is None
+
+
+async def test_undetected_upper_oven_keeps_its_entities(
+    hass: HomeAssistant, mock_oven_dual_cavity_api: MagicMock
+) -> None:
+    """Test the lower oven does not take over the entities of an undetected upper."""
+    entry = await init_integration(hass)
+    assert hass.states.get("light.dual_cavity_oven_upper_oven_light").state == STATE_ON
+    assert hass.states.get("light.dual_cavity_oven_lower_oven_light").state == STATE_OFF
+
+    mock_oven_dual_cavity_api.get_oven_cavity_exists.side_effect = lambda cavity: (
+        cavity == Cavity.Lower
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("light.dual_cavity_oven_upper_oven_light").state
+        == STATE_UNAVAILABLE
+    )
+    assert hass.states.get("light.dual_cavity_oven_lower_oven_light").state == STATE_OFF
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

@@ -2,11 +2,19 @@
 # pylint: disable=home-assistant-config-flow-name-field  # Name field is no longer allowed in config flow schemas
 
 import asyncio
+from collections.abc import Mapping
 import logging
-from typing import Any, cast, override
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, cast, override
 
 import probatio
-from satel_integra import AsyncSatel, SatelOutputInfo, SatelPartitionInfo, SatelZoneInfo
+from satel_integra import (
+    AsyncSatel,
+    SatelDeviceType,
+    SatelOutputInfo,
+    SatelPartitionInfo,
+    SatelZoneInfo,
+)
 from satel_integra.exceptions import (
     SatelConnectFailedError,
     SatelConnectionInitializationError,
@@ -15,9 +23,11 @@ from satel_integra.exceptions import (
 )
 
 from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentry,
     ConfigSubentryData,
     ConfigSubentryFlow,
     FlowType,
@@ -124,7 +134,7 @@ SWITCHABLE_OUTPUT_SCHEMA = probatio.Schema({probatio.Required(CONF_NAME): cv.str
 
 
 def _scan_result_to_subentries(result: ScanResult) -> list[ConfigSubentryData]:
-    """Convert eligible discovery results into initial configuration."""
+    """Convert eligible discovery results into subentry configuration."""
     partitions, zones, outputs = result
     subentries: list[ConfigSubentryData] = []
     for partition in partitions:
@@ -186,6 +196,22 @@ def _scan_result_to_subentries(result: ScanResult) -> list[ConfigSubentryData]:
     return subentries
 
 
+def _subentry_resource_key(
+    subentry_type: str, data: Mapping[str, Any]
+) -> tuple[SatelDeviceType, int]:
+    """Identify a panel resource independently of its configured output role."""
+    device_type, number_key = {
+        SUBENTRY_TYPE_PARTITION: (SatelDeviceType.PARTITION, CONF_PARTITION_NUMBER),
+        SUBENTRY_TYPE_ZONE: (SatelDeviceType.ZONE, CONF_ZONE_NUMBER),
+        SUBENTRY_TYPE_OUTPUT: (SatelDeviceType.OUTPUT, CONF_OUTPUT_NUMBER),
+        SUBENTRY_TYPE_SWITCHABLE_OUTPUT: (
+            SatelDeviceType.OUTPUT,
+            CONF_SWITCHABLE_OUTPUT_NUMBER,
+        ),
+    }[subentry_type]
+    return device_type, data[number_key]
+
+
 async def _async_validate_zone_temperature_sensor(
     entry: SatelConfigEntry, zone_number: int
 ) -> dict[str, str]:
@@ -219,6 +245,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     _connection_data: dict[str, Any]
     _scan_task: asyncio.Task[ScanResult | None] | None = None
     _scan_action = "connecting"
+    _scan_controller: AsyncSatel | None = None
 
     @staticmethod
     @callback
@@ -268,7 +295,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._scan_task = self.hass.async_create_task(
                     self._async_scan(), eager_start=False
                 )
-                return await self.async_step_scan()
+                return await self.async_step_resource_discovery()
 
         return self.async_show_form(
             step_id="user",
@@ -276,16 +303,24 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_scan(
+    async def async_step_resource_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Scan the panel with progress reporting."""
-        assert self._scan_task is not None
+        if TYPE_CHECKING:
+            assert self._scan_task is not None
+
         if self._scan_task.done():
-            return self.async_show_progress_done(next_step_id="finish_scan")
+            return self.async_show_progress_done(
+                next_step_id=(
+                    "finish_reconfigure_discovery"
+                    if self.source == SOURCE_RECONFIGURE
+                    else "finish_initial_discovery"
+                )
+            )
 
         return self.async_show_progress(
-            step_id="scan",
+            step_id="resource_discovery",
             progress_action=self._scan_action,
             progress_task=self._scan_task,
         )
@@ -300,6 +335,16 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             await controller.connect(raise_exceptions=True)
             await controller.start(enable_monitoring=False)
+            return await self._async_scan_resources(controller)
+        except SatelIntegraError as err:
+            _LOGGER.debug("Discovery scan failed: %s", err)
+            return None
+        finally:
+            await controller.close()
+
+    async def _async_scan_resources(self, controller: AsyncSatel) -> ScanResult | None:
+        """Scan resources without taking ownership of the controller."""
+        try:
             self._scan_action = "scanning_partitions"
             self.async_notify_flow_changed()
             partitions = await controller.scan_partitions(
@@ -324,24 +369,26 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         except SatelIntegraError as err:
             _LOGGER.debug("Discovery scan failed: %s", err)
             return None
-        finally:
-            await controller.close()
         return partitions, zones, outputs
 
-    async def async_step_finish_scan(
+    async def async_step_finish_initial_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add discovered resources, or allow setup without discovery results."""
         if user_input is not None:
             return self._async_create_panel_entry()
 
-        assert self._scan_task is not None
+        if TYPE_CHECKING:
+            assert self._scan_task is not None
+
         result = self._scan_task.result()
         subentries = _scan_result_to_subentries(result) if result is not None else []
         if not subentries:
             return self.async_show_form(
-                step_id="finish_scan",
-                errors={"base": "scan_failed" if result is None else "nothing_found"},
+                step_id="finish_initial_discovery",
+                errors={
+                    "base": "discovery_failed" if result is None else "nothing_found"
+                },
             )
         return self._async_create_panel_entry(subentries)
 
@@ -371,7 +418,84 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle reconfiguration."""
+        """Choose what to reconfigure."""
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=["connection", "rediscover_resources"],
+        )
+
+    async def async_step_rediscover_resources(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Start discovery using the existing panel connection."""
+        entry = self._get_reconfigure_entry()
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or not entry.runtime_data.client.controller.connected
+        ):
+            return self.async_abort(reason="discovery_unavailable")
+
+        self._scan_controller = entry.runtime_data.client.controller
+        self._scan_task = self.hass.async_create_task(
+            self._async_scan_resources(self._scan_controller),
+            eager_start=False,
+        )
+
+        return await self.async_step_resource_discovery()
+
+    async def async_step_finish_reconfigure_discovery(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add missing resources after a complete discovery scan."""
+        entry = self._get_reconfigure_entry()
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or entry.runtime_data.client.controller is not self._scan_controller
+        ):
+            return self.async_abort(reason="discovery_unavailable")
+        if TYPE_CHECKING:
+            assert self._scan_task is not None
+
+        try:
+            result = self._scan_task.result()
+        except Exception:
+            _LOGGER.exception("Unexpected error during discovery scan")
+            return self.async_abort(reason="discovery_failed")
+        if result is None:
+            return self.async_abort(reason="discovery_failed")
+        subentries = _scan_result_to_subentries(result)
+        if not subentries:
+            return self.async_abort(reason="nothing_found")
+        existing_resources = {
+            _subentry_resource_key(subentry.subentry_type, subentry.data)
+            for subentry in entry.subentries.values()
+        }
+        added = False
+        for subentry in subentries:
+            resource_key = _subentry_resource_key(
+                subentry["subentry_type"], subentry["data"]
+            )
+            if resource_key in existing_resources:
+                continue
+            self.hass.config_entries.async_add_subentry(
+                entry,
+                ConfigSubentry(
+                    subentry_type=subentry["subentry_type"],
+                    unique_id=subentry["unique_id"],
+                    title=subentry["title"],
+                    data=MappingProxyType(subentry["data"]),
+                ),
+            )
+            existing_resources.add(resource_key)
+            added = True
+        return self.async_abort(
+            reason="discovery_complete" if added else "already_discovered"
+        )
+
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Reconfigure connection settings."""
         errors: dict[str, str] = {}
         reconfigure_entry = self._get_reconfigure_entry()
 
@@ -415,7 +539,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         }
 
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="connection",
             data_schema=self.add_suggested_values_to_schema(
                 CONNECTION_SCHEMA, suggested_values
             ),

@@ -142,7 +142,11 @@ from aiohttp import web
 from multidict import MultiDictProxy
 import probatio
 
-from homeassistant.auth import DuplicateCredentialsError, InvalidAuthError
+from homeassistant.auth import (
+    DuplicateCredentialsError,
+    InvalidAuthError,
+    StaleCredentialsError,
+)
 from homeassistant.auth.models import (
     TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
     Credentials,
@@ -386,7 +390,7 @@ class TokenView(HomeAssistantView):
         credential = entry.credentials
         try:
             user = await hass.auth.async_get_or_create_user(credential)
-        except DuplicateCredentialsError:
+        except DuplicateCredentialsError, StaleCredentialsError:
             return self.json(
                 {"error": "invalid_grant", "error_description": "Sign in again"},
                 status_code=HTTPStatus.BAD_REQUEST,
@@ -535,7 +539,12 @@ class LinkUserView(HomeAssistantView):
 
         # No-op if credential is already linked to the user it will be linked to
         if linked_user != user:
-            await hass.auth.async_link_user(user, entry.credentials)
+            try:
+                await hass.auth.async_link_user(user, entry.credentials)
+            except DuplicateCredentialsError, StaleCredentialsError:
+                return self.json_message(
+                    "Invalid code", status_code=HTTPStatus.BAD_REQUEST
+                )
         return self.json_message("User linked")
 
 

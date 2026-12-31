@@ -1,5 +1,6 @@
 """HTTP views to interact with the entity registry."""
 
+from collections.abc import Iterable
 import logging
 from typing import Any
 
@@ -8,7 +9,7 @@ import probatio
 from homeassistant import config_entries
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import ERR_NOT_FOUND, require_admin
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
@@ -34,6 +35,7 @@ def async_setup(hass: HomeAssistant) -> bool:
     websocket_api.async_register_command(hass, websocket_list_entities_for_display)
     websocket_api.async_register_command(hass, websocket_list_entities)
     websocket_api.async_register_command(hass, websocket_remove_entity)
+    websocket_api.async_register_command(hass, websocket_subscribe_entries)
     websocket_api.async_register_command(hass, websocket_update_entity)
     websocket_api.async_register_command(hass, websocket_get_settings)
     websocket_api.async_register_command(hass, websocket_update_settings)
@@ -173,6 +175,84 @@ def websocket_get_entities(
         entries[entity_id] = entry.extended_dict if entry else None
 
     connection.send_message(websocket_api.result_message(msg["id"], entries))
+
+
+def _changed_entity_ids(data: er.EventEntityRegistryUpdatedData) -> list[str]:
+    """Return the entity ID of a registry update, and the old one on a rename."""
+    if data["action"] == "update" and "old_entity_id" in data:
+        return [data["entity_id"], data["old_entity_id"]]
+    return [data["entity_id"]]
+
+
+@websocket_api.websocket_command(
+    probatio.All(
+        probatio.Schema(
+            {
+                probatio.Required("type"): "config/entity_registry/subscribe_entries",
+                # Plain strings: an invalid or unknown ID reads as null instead
+                # of failing the whole command.
+                probatio.Exclusive("entity_ids", "target"): [str],
+                probatio.Exclusive("domains", "target"): [str],
+            }
+        ),
+        probatio.AtLeastOne("entity_ids", "domains"),
+    )
+)
+@callback
+def websocket_subscribe_entries(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Handle subscribe to entity registry entries command.
+
+    Sends the entries of the given entity IDs, or of all entities in the given
+    domains, then only the ones that change. An entity that is not in the
+    registry is sent as None.
+    """
+    registry = er.async_get(hass)
+    msg_id = msg["id"]
+    entity_ids = set(msg.get("entity_ids", ()))
+    domains = set(msg["domains"]) if "domains" in msg else None
+
+    def _is_watched(entity_id: str) -> bool:
+        if domains is None:
+            return entity_id in entity_ids
+        return entity_id.partition(".")[0] in domains
+
+    def _entries(ids: Iterable[str]) -> dict[str, dict[str, Any] | None]:
+        return {
+            entity_id: entry.extended_dict
+            if (entry := registry.entities.get(entity_id))
+            else None
+            for entity_id in ids
+        }
+
+    @callback
+    def _is_watched_event(data: er.EventEntityRegistryUpdatedData) -> bool:
+        return any(map(_is_watched, _changed_entity_ids(data)))
+
+    @callback
+    def _forward_changes(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        # On a rename the old ID is gone, so it reads as None
+        ids = _changed_entity_ids(event.data)
+        connection.send_event(msg_id, _entries(filter(_is_watched, ids)))
+
+    # Keep this synchronous: the listener is registered before the first event
+    # is built, so no change is missed or reordered
+    connection.subscriptions[msg_id] = hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        _forward_changes,
+        event_filter=_is_watched_event,
+    )
+    connection.send_result(msg_id)
+    # Domains: every entry of those domains
+    initial_ids = (
+        entity_ids
+        if domains is None
+        else [entity_id for entity_id in registry.entities if _is_watched(entity_id)]
+    )
+    connection.send_event(msg_id, _entries(initial_ids))
 
 
 @require_admin

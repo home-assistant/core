@@ -76,6 +76,7 @@ from .const import (
     MqttServiceArgument,
 )
 from .explorer import websocket_explorer_details, websocket_explorer_structure
+from .llm_api import async_register_llm_api
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
@@ -256,7 +257,7 @@ def _platforms_in_use(hass: HomeAssistant, entry: ConfigEntry) -> set[str | Plat
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the actions and websocket API for the MQTT component."""
+    """Set up the actions, websocket API and LLM API for the MQTT component."""
 
     if config.get(DOMAIN) and not mqtt_config_entry_enabled(hass):
         issue_registry = ir.async_get(hass)
@@ -277,6 +278,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, websocket_explorer_structure)
 
     async_setup_services(hass)
+    async_register_llm_api(hass)
 
     return True
 
@@ -485,6 +487,9 @@ async def async_remove_config_entry_device(
     """Remove MQTT config entry from a device."""
     from . import device_automation  # noqa: PLC0415
 
+    await discovery.async_clear_removed_device_discovery_topics(
+        hass, config_entry.entry_id, device_entry
+    )
     await device_automation.async_removed_from_device(hass, device_entry.id)
     return True
 

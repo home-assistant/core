@@ -1869,7 +1869,7 @@ async def test_setup_uses_certificate_on_certificate_set_to_auto_and_insecure(
     [
         {
             "broker": "test-broker",
-            "socket": "/share/mosquitto/mosquitto.sock",
+            "socket": "/path/to/mosquitto/mosquitto.sock",
             "use_unix_socket": True,
             "certificate": "auto",
             "tls_insecure": True,
@@ -2877,7 +2877,7 @@ SOCKET_ENTRY_DATA = {
     CONF_PORT: 1883,
     CONF_USERNAME: "old-user",
     CONF_PASSWORD: "old-pass",
-    CONF_SOCKET: "/share/core-mosquitto/mosquitto.sock",
+    CONF_SOCKET: "/path/to/core-mosquitto/mosquitto.sock",
     CONF_USE_UNIX_SOCKET: True,
 }
 ADDON_DISCOVERY = {
