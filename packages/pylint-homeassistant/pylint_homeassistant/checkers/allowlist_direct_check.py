@@ -28,13 +28,32 @@ def _url_argument(node: nodes.Call) -> nodes.Name | None:
     return url if isinstance(url, nodes.Name) else None
 
 
+def _is_import(node: nodes.Name, module: str) -> bool:
+    """Return True if *node* is only defined by an import from *module*."""
+    definitions = node.lookup(node.name)[1]
+    return bool(definitions) and all(
+        isinstance(definition, nodes.ImportFrom)
+        and definition.modname == module
+        and (node.name, None) in definition.names
+        for definition in definitions
+    )
+
+
 def _is_session(node: nodes.NodeNG) -> bool:
     """Return True if *node* creates or gets a Home Assistant client session."""
     match node:
+        case nodes.Call(func=nodes.Name(name=name) as factory):
+            return name in _SESSION_FACTORIES and _is_import(
+                factory, "homeassistant.helpers.aiohttp_client"
+            )
         case nodes.Call(
-            func=nodes.Name(name=name) | nodes.Attribute(attrname=name)
-        ) if name in _SESSION_FACTORIES:
-            return True
+            func=nodes.Attribute(
+                attrname=name, expr=nodes.Name(name="aiohttp_client") as module
+            )
+        ):
+            return name in _SESSION_FACTORIES and _is_import(
+                module, "homeassistant.helpers"
+            )
     return False
 
 

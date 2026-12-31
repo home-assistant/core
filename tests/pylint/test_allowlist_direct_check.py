@@ -311,6 +311,27 @@ def check(hass, url):
         ),
         pytest.param(
             """
+def async_get_clientsession():
+    return {}
+
+def check(hass, url):
+    if hass.config.is_allowed_external_url(url):
+        return async_get_clientsession().get(url)
+""",
+            _MODULE,
+            id="local_session_factory",
+        ),
+        pytest.param(
+            """
+def check(hass, cache, url):
+    if hass.config.is_allowed_external_url(url):
+        return cache.async_get_clientsession().get(url)
+""",
+            _MODULE,
+            id="session_factory_of_other_object",
+        ),
+        pytest.param(
+            """
 import requests
 
 def download(hass, url):
