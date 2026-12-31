@@ -3,8 +3,8 @@
 from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock
 
-from onedrive_personal_sdk.exceptions import OneDriveException
-from onedrive_personal_sdk.models.items import Drive, IdentitySet
+from aioonedrive.exceptions import OneDriveException
+from aioonedrive.models.items import Drive, IdentitySet
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker

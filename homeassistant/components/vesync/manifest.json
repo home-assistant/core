@@ -12,7 +12,8 @@
     "@TheGardenMonkey",
     "@cdnninja",
     "@iprak",
-    "@SapuSeven"
+    "@SapuSeven",
+    "@KindOfNerdy"
   ],
   "config_flow": true,
   "connectivity": ["cloud"],
@@ -22,5 +23,5 @@
   "iot_class": "cloud_polling",
   "loggers": ["pyvesync"],
   "quality_scale": "silver",
-  "requirements": ["pyvesync==3.6.0"]
+  "requirements": ["pyvesync==3.7.0"]
 }

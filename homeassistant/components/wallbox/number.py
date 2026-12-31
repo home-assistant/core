@@ -58,8 +58,8 @@ NUMBER_TYPES: dict[str, WallboxNumberEntityDescription] = {
     CHARGER_ENERGY_PRICE_KEY: WallboxNumberEntityDescription(
         key=CHARGER_ENERGY_PRICE_KEY,
         translation_key="energy_price",
-        max_value_fn=lambda _: 5,
-        min_value_fn=lambda _: -5,
+        max_value_fn=lambda _: 50,
+        min_value_fn=lambda _: -50,
         set_value_fn=lambda coordinator: coordinator.async_set_energy_cost,
         native_step=0.01,
     ),

@@ -105,16 +105,14 @@ DEVICE_SENSORS: list[LyricSensorEntityDescription] = [
         value_fn=lambda device: get_datetime_from_future_time(
             device.changeable_values.next_period_time
         ),
-        suitable_fn=lambda device: (
-            device.changeable_values and device.changeable_values.next_period_time
-        ),
+        suitable_fn=lambda device: bool(device.changeable_values.next_period_time),
     ),
     LyricSensorEntityDescription(
         key="schedule_status",
         translation_key="schedule_status",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: device.schedule_status,
-        suitable_fn=lambda device: device.schedule_status,
+        suitable_fn=lambda device: bool(device.schedule_status),
     ),
     LyricSensorEntityDescription(
         key="setpoint_status",
@@ -123,9 +121,8 @@ DEVICE_SENSORS: list[LyricSensorEntityDescription] = [
             device.changeable_values.thermostat_setpoint_status,
             device.changeable_values.next_period_time,
         ),
-        suitable_fn=lambda device: (
-            device.changeable_values
-            and device.changeable_values.thermostat_setpoint_status
+        suitable_fn=lambda device: bool(
+            device.changeable_values.thermostat_setpoint_status
         ),
     ),
 ]
@@ -159,8 +156,10 @@ ACCESSORY_SENSORS: list[LyricSensorAccessoryEntityDescription] = [
 ]
 
 
-def get_setpoint_status(status: str, time: str) -> str | None:
+def get_setpoint_status(status: str | None, time: str | None) -> str | None:
     """Get status of the setpoint."""
+    if status is None:
+        return None
     if status == PRESET_HOLD_UNTIL:
         return f"Held until {time}"
     return LYRIC_SETPOINT_STATUS_NAMES.get(status)
@@ -207,7 +206,7 @@ async def async_setup_entry(
         )
         for location in coordinator.data.locations
         for device in location.devices
-        if device.device_class == "Thermostat"
+        if device.device_class == "Thermostat" and device.mac_id is not None
         for room in coordinator.data.rooms_dict.get(device.mac_id, {}).values()
         for accessory in room.accessories
         for accessory_sensor in ACCESSORY_SENSORS
@@ -219,6 +218,7 @@ async def async_setup_entry(
         for location in coordinator.data.locations
         for device in location.devices
         if device.device_class == "Thermostat"
+        and device.mac_id is not None
         and coordinator.data.rooms_dict.get(device.mac_id)
     )
 

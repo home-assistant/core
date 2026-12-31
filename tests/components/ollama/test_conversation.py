@@ -709,6 +709,76 @@ async def test_message_history_trimming(
         assert args[4].kwargs["messages"][5]["content"] == "message 5"
 
 
+async def test_message_history_trimming_with_tool_calls(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_chat_log: MockChatLog,  # noqa: F811
+) -> None:
+    """Test that trimming keeps whole rounds, including their tool messages."""
+    agent_id = "conversation.ollama_conversation"
+
+    for i in range(3):
+        mock_chat_log.async_add_user_content(
+            conversation.UserContent(content=f"question {i}")
+        )
+        mock_chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(
+                agent_id=agent_id,
+                tool_calls=[
+                    llm.ToolInput(
+                        tool_name="test_tool",
+                        tool_args={},
+                        id=f"call-{i}",
+                        external=True,
+                    )
+                ],
+            )
+        )
+        mock_chat_log.async_add_assistant_content_without_tools(
+            conversation.ToolResultContent(
+                agent_id=agent_id,
+                tool_call_id=f"call-{i}",
+                tool_name="test_tool",
+                result=llm.ToolResult(data=f"result {i}"),
+            )
+        )
+        mock_chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(agent_id=agent_id, content=f"answer {i}")
+        )
+
+    with patch(
+        "ollama.AsyncClient.chat",
+        return_value=stream_generator(
+            {"message": {"role": "assistant", "content": "test response"}}
+        ),
+    ) as mock_chat:
+        # mock_init_component sets "max_history" to 2
+        await conversation.async_converse(
+            hass,
+            "current question",
+            mock_chat_log.conversation_id,
+            Context(),
+            agent_id=agent_id,
+        )
+
+    messages = mock_chat.call_args.kwargs["messages"]
+
+    # System prompt, the last two rounds in full, then the current question
+    assert [(message["role"], message.get("content")) for message in messages[1:]] == [
+        ("user", "question 1"),
+        ("assistant", None),
+        ("tool", '{"data":"result 1","error":false}'),
+        ("assistant", "answer 1"),
+        ("user", "question 2"),
+        ("assistant", None),
+        ("tool", '{"data":"result 2","error":false}'),
+        ("assistant", "answer 2"),
+        ("user", "current question"),
+    ]
+    assert messages[0]["role"] == "system"
+
+
 async def test_message_history_unlimited(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_init_component
 ) -> None:

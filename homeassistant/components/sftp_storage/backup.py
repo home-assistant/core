@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any, override
 
+from asyncssh.misc import Error as SSHError
 from asyncssh.sftp import SFTPError
 
 from homeassistant.components.backup import (
@@ -83,6 +84,12 @@ class SFTPBackupAgent(BackupAgent):
                 translation_key="backup_not_found",
                 translation_placeholders={"backup_id": backup_id},
             ) from e
+        except (OSError, SSHError) as e:
+            raise BackupAgentError(
+                translation_domain=DOMAIN,
+                translation_key="download_failed",
+                translation_placeholders={"backup_id": backup_id},
+            ) from e
 
     @override
     async def async_upload_backup(
@@ -97,14 +104,35 @@ class SFTPBackupAgent(BackupAgent):
         LOGGER.debug("Received request to upload backup: %s", backup)
         iterator = await open_stream()
 
+        source_error: OSError | None = None
+
+        async def read_source() -> AsyncIterator[bytes]:
+            """Read the backup, and remember an error so it's not taken for SFTP's."""
+            nonlocal source_error
+            try:
+                async for chunk in iterator:
+                    yield chunk
+            except OSError as err:
+                source_error = err
+                raise
+
         LOGGER.debug(
             "Establishing SFTP connection to remote host in order to upload backup"
         )
 
-        # Will raise BackupAgentError if failure to authenticate or SFTP Permissions
-        async with BackupAgentClient(self._entry, self._hass) as client:
-            LOGGER.debug("Uploading backup: %s", backup.backup_id)
-            await client.async_upload_backup(iterator, backup, on_progress)
+        try:
+            # Will raise BackupAgentError if failure to authenticate or SFTP Permissions
+            async with BackupAgentClient(self._entry, self._hass) as client:
+                LOGGER.debug("Uploading backup: %s", backup.backup_id)
+                await client.async_upload_backup(read_source(), backup, on_progress)
+        except (OSError, SSHError) as err:
+            if err is source_error:
+                raise
+            raise BackupAgentError(
+                translation_domain=DOMAIN,
+                translation_key="upload_failed",
+                translation_placeholders={"backup_id": backup.backup_id},
+            ) from err
         LOGGER.debug("Successfully uploaded backup id: %s", backup.backup_id)
 
     @override

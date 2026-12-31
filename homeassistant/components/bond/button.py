@@ -26,9 +26,6 @@ STEP_SIZE = 10
 class BondButtonEntityDescription(ButtonEntityDescription):
     """Class to describe a Bond Button entity."""
 
-    # BondEntity does not support Undefined,
-    # restrict the type to str | None
-    name: str | None = None
     mutually_exclusive: Action | None
     argument: int | None
     available_when_untrusted: bool = False
@@ -36,7 +33,6 @@ class BondButtonEntityDescription(ButtonEntityDescription):
 
 STOP_BUTTON = BondButtonEntityDescription(
     key=Action.STOP,
-    name="Stop Actions",
     translation_key="stop_actions",
     mutually_exclusive=None,
     argument=None,
@@ -46,7 +42,6 @@ STOP_BUTTON = BondButtonEntityDescription(
 BUTTONS: tuple[BondButtonEntityDescription, ...] = (
     BondButtonEntityDescription(
         key=Action.TOGGLE_POWER,
-        name="Toggle Power",
         translation_key="toggle_power",
         mutually_exclusive=Action.TURN_ON,
         argument=None,
@@ -54,209 +49,180 @@ BUTTONS: tuple[BondButtonEntityDescription, ...] = (
     ),
     BondButtonEntityDescription(
         key=Action.TOGGLE_LIGHT,
-        name="Toggle Light",
         translation_key="toggle_light",
         mutually_exclusive=Action.TURN_LIGHT_ON,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.INCREASE_BRIGHTNESS,
-        name="Increase Brightness",
         translation_key="increase_brightness",
         mutually_exclusive=Action.SET_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.DECREASE_BRIGHTNESS,
-        name="Decrease Brightness",
         translation_key="decrease_brightness",
         mutually_exclusive=Action.SET_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.TOGGLE_UP_LIGHT,
-        name="Toggle Up Light",
         translation_key="toggle_up_light",
         mutually_exclusive=Action.TURN_UP_LIGHT_ON,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.TOGGLE_DOWN_LIGHT,
-        name="Toggle Down Light",
         translation_key="toggle_down_light",
         mutually_exclusive=Action.TURN_DOWN_LIGHT_ON,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.START_DIMMER,
-        name="Start Dimmer",
         translation_key="start_dimmer",
         mutually_exclusive=Action.SET_BRIGHTNESS,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.TOGGLE_LIGHT_TEMP,
-        name="Toggle Light Temperature",
         translation_key="toggle_light_temp",
         mutually_exclusive=None,  # No mutually exclusive action
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.START_UP_LIGHT_DIMMER,
-        name="Start Up Light Dimmer",
         translation_key="start_up_light_dimmer",
         mutually_exclusive=Action.SET_UP_LIGHT_BRIGHTNESS,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.START_DOWN_LIGHT_DIMMER,
-        name="Start Down Light Dimmer",
         translation_key="start_down_light_dimmer",
         mutually_exclusive=Action.SET_DOWN_LIGHT_BRIGHTNESS,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.START_INCREASING_BRIGHTNESS,
-        name="Start Increasing Brightness",
         translation_key="start_increasing_brightness",
         mutually_exclusive=Action.SET_BRIGHTNESS,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.START_DECREASING_BRIGHTNESS,
-        name="Start Decreasing Brightness",
         translation_key="start_decreasing_brightness",
         mutually_exclusive=Action.SET_BRIGHTNESS,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.INCREASE_UP_LIGHT_BRIGHTNESS,
-        name="Increase Up Light Brightness",
         translation_key="increase_up_light_brightness",
         mutually_exclusive=Action.SET_UP_LIGHT_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.DECREASE_UP_LIGHT_BRIGHTNESS,
-        name="Decrease Up Light Brightness",
         translation_key="decrease_up_light_brightness",
         mutually_exclusive=Action.SET_UP_LIGHT_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.INCREASE_DOWN_LIGHT_BRIGHTNESS,
-        name="Increase Down Light Brightness",
         translation_key="increase_down_light_brightness",
         mutually_exclusive=Action.SET_DOWN_LIGHT_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.DECREASE_DOWN_LIGHT_BRIGHTNESS,
-        name="Decrease Down Light Brightness",
         translation_key="decrease_down_light_brightness",
         mutually_exclusive=Action.SET_DOWN_LIGHT_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.CYCLE_UP_LIGHT_BRIGHTNESS,
-        name="Cycle Up Light Brightness",
         translation_key="cycle_up_light_brightness",
         mutually_exclusive=Action.SET_UP_LIGHT_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.CYCLE_DOWN_LIGHT_BRIGHTNESS,
-        name="Cycle Down Light Brightness",
         translation_key="cycle_down_light_brightness",
         mutually_exclusive=Action.SET_DOWN_LIGHT_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.CYCLE_BRIGHTNESS,
-        name="Cycle Brightness",
         translation_key="cycle_brightness",
         mutually_exclusive=Action.SET_BRIGHTNESS,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.INCREASE_SPEED,
-        name="Increase Speed",
         translation_key="increase_speed",
         mutually_exclusive=Action.SET_SPEED,
         argument=1,
     ),
     BondButtonEntityDescription(
         key=Action.DECREASE_SPEED,
-        name="Decrease Speed",
         translation_key="decrease_speed",
         mutually_exclusive=Action.SET_SPEED,
         argument=1,
     ),
     BondButtonEntityDescription(
         key=Action.TOGGLE_DIRECTION,
-        name="Toggle Direction",
         translation_key="toggle_direction",
         mutually_exclusive=Action.SET_DIRECTION,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.INCREASE_TEMPERATURE,
-        name="Increase Temperature",
         translation_key="increase_temperature",
         mutually_exclusive=None,
         argument=1,
     ),
     BondButtonEntityDescription(
         key=Action.DECREASE_TEMPERATURE,
-        name="Decrease Temperature",
         translation_key="decrease_temperature",
         mutually_exclusive=None,
         argument=1,
     ),
     BondButtonEntityDescription(
         key=Action.INCREASE_FLAME,
-        name="Increase Flame",
         translation_key="increase_flame",
         mutually_exclusive=None,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.DECREASE_FLAME,
-        name="Decrease Flame",
         translation_key="decrease_flame",
         mutually_exclusive=None,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.TOGGLE_OPEN,
-        name="Toggle Open",
+        translation_key="toggle_open",
         mutually_exclusive=Action.OPEN,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.INCREASE_POSITION,
-        name="Increase Position",
         translation_key="increase_position",
         mutually_exclusive=Action.SET_POSITION,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.DECREASE_POSITION,
-        name="Decrease Position",
         translation_key="decrease_position",
         mutually_exclusive=Action.SET_POSITION,
         argument=STEP_SIZE,
     ),
     BondButtonEntityDescription(
         key=Action.OPEN_NEXT,
-        name="Open Next",
         translation_key="open_next",
         mutually_exclusive=None,
         argument=None,
     ),
     BondButtonEntityDescription(
         key=Action.CLOSE_NEXT,
-        name="Close Next",
         translation_key="close_next",
         mutually_exclusive=None,
         argument=None,
@@ -265,7 +231,6 @@ BUTTONS: tuple[BondButtonEntityDescription, ...] = (
 
 PRESET_BUTTON = BondButtonEntityDescription(
     key=Action.PRESET,
-    name="Preset",
     translation_key="preset",
     mutually_exclusive=None,
     argument=None,
@@ -323,7 +288,9 @@ class BondButtonEntity(BondEntity, ButtonEntity):
     ) -> None:
         """Init Bond button."""
         self.entity_description = description
-        super().__init__(data, device, description.name, description.key.lower())
+        super().__init__(
+            data, device, description.translation_key, description.key.lower()
+        )
         if (
             description.available_when_untrusted
             and description.mutually_exclusive is not None

@@ -5,9 +5,10 @@ rules:
     comment: |
       This integration does not provide additional actions.
   appropriate-polling:
-    status: exempt
+    status: done
     comment: |
-      This integration uses local_push and does not poll.
+      This integration uses local_push. It only polls while the event stream
+      is down, to check whether the device still answers.
   brands: done
   common-modules: done
   config-flow-test-coverage: done

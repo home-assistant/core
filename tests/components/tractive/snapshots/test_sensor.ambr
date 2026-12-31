@@ -295,6 +295,7 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'elevated',
+        'lower',
         'normal',
       ]),
     }),
@@ -335,6 +336,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Pet Resting heart rate status',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'elevated',
+        'lower',
         'normal',
       ]),
     }),
@@ -355,6 +357,7 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'elevated',
+        'lower',
         'normal',
       ]),
     }),
@@ -395,6 +398,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Pet Resting respiratory rate status',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'elevated',
+        'lower',
         'normal',
       ]),
     }),

@@ -57,6 +57,7 @@ class SupportedModels(StrEnum):
     HUB4 = "hub4"
     LOCK_LITE = "lock_lite"
     LOCK_ULTRA = "lock_ultra"
+    LOCK_NANO = "lock_nano"
     LOCK_ULTRA_MAX = "lock_ultra_max"
     AIR_PURIFIER_JP = "air_purifier_jp"
     AIR_PURIFIER_US = "air_purifier_us"
@@ -70,6 +71,7 @@ class SupportedModels(StrEnum):
     RGBICWW_LIGHT_BARS = "rgbicww_light_bars"
     PERMANENT_OUTDOOR_LIGHT = "permanent_outdoor_light"
     PLUG_MINI_EU = "plug_mini_eu"
+    OUTDOOR_PLUG_EU = "outdoor_plug_eu"
     PLUG_MINI_IT = "plug_mini_it"
     RELAY_SWITCH_2PM = "relay_switch_2pm"
     K11_PLUS_VACUUM = "k11+_vacuum"
@@ -78,6 +80,8 @@ class SupportedModels(StrEnum):
     SMART_THERMOSTAT_RADIATOR = "smart_thermostat_radiator"
     S20_VACUUM = "s20_vacuum"
     ART_FRAME = "art_frame"
+    ART_FRAME_2 = "art_frame_luma"
+    E_INK_PHOTO_MAGNET = "ai_memory_frame"
     KEYPAD = "keypad"
     KEYPAD_VISION = "keypad_vision"
     KEYPAD_VISION_PRO = "keypad_vision_pro"
@@ -120,6 +124,7 @@ CONNECTABLE_SUPPORTED_MODEL_TYPES = {
     SwitchbotModel.K10_PRO_COMBO_VACUUM: SupportedModels.K10_PRO_COMBO_VACUUM,
     SwitchbotModel.LOCK_LITE: SupportedModels.LOCK_LITE,
     SwitchbotModel.LOCK_ULTRA: SupportedModels.LOCK_ULTRA,
+    SwitchbotModel.LOCK_NANO: SupportedModels.LOCK_NANO,
     SwitchbotModel.LOCK_ULTRA_MAX: SupportedModels.LOCK_ULTRA_MAX,
     SwitchbotModel.AIR_PURIFIER_JP: SupportedModels.AIR_PURIFIER_JP,
     SwitchbotModel.AIR_PURIFIER_US: SupportedModels.AIR_PURIFIER_US,
@@ -133,6 +138,7 @@ CONNECTABLE_SUPPORTED_MODEL_TYPES = {
     SwitchbotModel.RGBICWW_LIGHT_BARS: SupportedModels.RGBICWW_LIGHT_BARS,
     SwitchbotModel.PERMANENT_OUTDOOR_LIGHT: SupportedModels.PERMANENT_OUTDOOR_LIGHT,
     SwitchbotModel.PLUG_MINI_EU: SupportedModels.PLUG_MINI_EU,
+    SwitchbotModel.OUTDOOR_PLUG_EU: SupportedModels.OUTDOOR_PLUG_EU,
     SwitchbotModel.PLUG_MINI_IT: SupportedModels.PLUG_MINI_IT,
     SwitchbotModel.RELAY_SWITCH_2PM: SupportedModels.RELAY_SWITCH_2PM,
     SwitchbotModel.K11_VACUUM: SupportedModels.K11_PLUS_VACUUM,
@@ -140,6 +146,8 @@ CONNECTABLE_SUPPORTED_MODEL_TYPES = {
     SwitchbotModel.CLIMATE_PANEL: SupportedModels.CLIMATE_PANEL,
     SwitchbotModel.SMART_THERMOSTAT_RADIATOR: SupportedModels.SMART_THERMOSTAT_RADIATOR,
     SwitchbotModel.ART_FRAME: SupportedModels.ART_FRAME,
+    SwitchbotModel.ART_FRAME_2: SupportedModels.ART_FRAME_2,
+    SwitchbotModel.E_INK_PHOTO_MAGNET: SupportedModels.E_INK_PHOTO_MAGNET,
     SwitchbotModel.KEYPAD_VISION: SupportedModels.KEYPAD_VISION,
     SwitchbotModel.KEYPAD_VISION_PRO: SupportedModels.KEYPAD_VISION_PRO,
     SwitchbotModel.METER_PRO_CO2: SupportedModels.METER_PRO_CO2,
@@ -187,6 +195,7 @@ ENCRYPTED_MODELS = {
     SwitchbotModel.LOCK_PRO,
     SwitchbotModel.LOCK_LITE,
     SwitchbotModel.LOCK_ULTRA,
+    SwitchbotModel.LOCK_NANO,
     SwitchbotModel.LOCK_ULTRA_MAX,
     SwitchbotModel.AIR_PURIFIER_JP,
     SwitchbotModel.AIR_PURIFIER_US,
@@ -200,11 +209,14 @@ ENCRYPTED_MODELS = {
     SwitchbotModel.RGBICWW_LIGHT_BARS,
     SwitchbotModel.PERMANENT_OUTDOOR_LIGHT,
     SwitchbotModel.PLUG_MINI_EU,
+    SwitchbotModel.OUTDOOR_PLUG_EU,
     SwitchbotModel.PLUG_MINI_IT,
     SwitchbotModel.RELAY_SWITCH_2PM,
     SwitchbotModel.GARAGE_DOOR_OPENER,
     SwitchbotModel.SMART_THERMOSTAT_RADIATOR,
     SwitchbotModel.ART_FRAME,
+    SwitchbotModel.ART_FRAME_2,
+    SwitchbotModel.E_INK_PHOTO_MAGNET,
     SwitchbotModel.KEYPAD_VISION,
     SwitchbotModel.KEYPAD_VISION_PRO,
     SwitchbotModel.LOCK_VISION_PRO,
@@ -225,6 +237,7 @@ ENCRYPTED_SWITCHBOT_MODEL_TO_CLASS: dict[
     SwitchbotModel.RELAY_SWITCH_1: switchbot.SwitchbotRelaySwitch,
     SwitchbotModel.LOCK_LITE: switchbot.SwitchbotLock,
     SwitchbotModel.LOCK_ULTRA: switchbot.SwitchbotLock,
+    SwitchbotModel.LOCK_NANO: switchbot.SwitchbotLock,
     SwitchbotModel.LOCK_ULTRA_MAX: switchbot.SwitchbotLock,
     SwitchbotModel.AIR_PURIFIER_JP: switchbot.SwitchbotAirPurifier,
     SwitchbotModel.AIR_PURIFIER_US: switchbot.SwitchbotAirPurifier,
@@ -238,6 +251,7 @@ ENCRYPTED_SWITCHBOT_MODEL_TO_CLASS: dict[
     SwitchbotModel.RGBICWW_LIGHT_BARS: switchbot.SwitchbotRgbicLight,
     SwitchbotModel.PERMANENT_OUTDOOR_LIGHT: switchbot.SwitchbotPermanentOutdoorLight,
     SwitchbotModel.PLUG_MINI_EU: switchbot.SwitchbotRelaySwitch,
+    SwitchbotModel.OUTDOOR_PLUG_EU: switchbot.SwitchbotOutdoorPlug,
     SwitchbotModel.PLUG_MINI_IT: switchbot.SwitchbotRelaySwitch,
     SwitchbotModel.RELAY_SWITCH_2PM: switchbot.SwitchbotRelaySwitch2PM,
     SwitchbotModel.GARAGE_DOOR_OPENER: switchbot.SwitchbotRelaySwitch,
@@ -245,6 +259,8 @@ ENCRYPTED_SWITCHBOT_MODEL_TO_CLASS: dict[
         switchbot.SwitchbotSmartThermostatRadiator
     ),
     SwitchbotModel.ART_FRAME: switchbot.SwitchbotArtFrame,
+    SwitchbotModel.ART_FRAME_2: switchbot.SwitchbotArtFrame2,
+    SwitchbotModel.E_INK_PHOTO_MAGNET: switchbot.SwitchbotEInkPhotoMagnet,
     SwitchbotModel.KEYPAD_VISION: switchbot.SwitchbotKeypadVision,
     SwitchbotModel.KEYPAD_VISION_PRO: switchbot.SwitchbotKeypadVision,
     SwitchbotModel.LOCK_VISION_PRO: switchbot.SwitchbotLock,
@@ -296,6 +312,7 @@ DEPRECATED_SENSOR_TYPE_AIR_PURIFIER_TABLE = "air_purifier_table"
 # Config Defaults
 DEFAULT_RETRY_COUNT = 3
 DEFAULT_LOCK_NIGHTLATCH = False
+DEFAULT_BOT_PRESS_BUTTON = False
 DEFAULT_CURTAIN_SPEED = 255
 CURTAIN_SPEED_MIN = 0
 CURTAIN_SPEED_MAX = 255
@@ -305,6 +322,7 @@ CONF_RETRY_COUNT = "retry_count"
 CONF_KEY_ID = "key_id"
 CONF_ENCRYPTION_KEY = "encryption_key"
 CONF_LOCK_NIGHTLATCH = "lock_force_nightlatch"
+CONF_BOT_PRESS_BUTTON = "bot_press_button"
 CONF_CURTAIN_SPEED = "curtain_speed"
 
 # Roller shade motor modes, exposed as cover speeds

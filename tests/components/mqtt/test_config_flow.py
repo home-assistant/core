@@ -45,6 +45,7 @@ from pytest_homeassistant.components.mqtt.common import (
     MOCK_IMAGE_SUBENTRY_DATA_IMAGE_DATA,
     MOCK_IMAGE_SUBENTRY_DATA_IMAGE_URL,
     MOCK_LIGHT_BASIC_KELVIN_SUBENTRY_DATA,
+    MOCK_LIGHT_JSON_SUBENTRY_DATA,
     MOCK_LOCK_SUBENTRY_DATA,
     MOCK_NOTIFY_SUBENTRY_DATA,
     MOCK_NOTIFY_SUBENTRY_DATA_MULTI,
@@ -983,7 +984,7 @@ async def test_addon_flow_with_supervisor_addon_running(
 
 
 @pytest.mark.usefixtures(
-    "mqtt_client_mock", "supervisor", "addon_info", "addon_installed", "start_addon"
+    "mqtt_client_mock", "supervisor", "addon_installed", "start_addon"
 )
 @pytest.mark.parametrize(
     "discovery_info",
@@ -998,15 +999,22 @@ async def test_addon_flow_with_supervisor_addon_running(
         ]
     ],
 )
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_addon_flow_with_supervisor_addon_installed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     mock_try_connection_success: MagicMock,
     mock_finish_setup: MagicMock,
+    addon_state: str,
 ) -> None:
     """Test we perform an auto config flow with a supervised install.
 
     Case: The Mosquitto add-on is installed, but not running.
     """
+    addon_info.return_value.state = addon_state
     # show menu
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -2183,6 +2191,8 @@ async def test_reconfigure_user_connection_fails(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
 
 async def test_options_bad_birth_message_fails(
@@ -2945,6 +2955,8 @@ async def test_reconfigure_network_entry_to_unix_socket(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
     expected_data = entry_data | {
         CONF_SOCKET: SOCKET_USER_INPUT_PATH,
@@ -3220,6 +3232,8 @@ async def test_reconfigure_with_certificate_files(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
     # The uploaded certificates are replaced by the file paths
     assert config_entry.data == {
@@ -4709,6 +4723,28 @@ async def test_migrate_config_entry(
             id="light_basic_kelvin",
         ),
         pytest.param(
+            MOCK_LIGHT_JSON_SUBENTRY_DATA,
+            {"name": "Milk notifier", "mqtt_settings": {"qos": 0}},
+            {"name": "JSON light"},
+            {"schema": "json"},
+            (),
+            {
+                "command_topic": "test-topic",
+                "supported_color_modes": ["color_temp", "rgb"],
+            },
+            (
+                (
+                    {
+                        "command_topic": "test-topic",
+                        "supported_color_modes": ["brightness", "rgb"],
+                    },
+                    {"supported_color_modes": "invalid_supported_color_modes"},
+                ),
+            ),
+            "Milk notifier JSON light",
+            id="light_json_color_modes",
+        ),
+        pytest.param(
             MOCK_LOCK_SUBENTRY_DATA,
             {"name": "Milk notifier", "mqtt_settings": {"qos": 0}},
             {"name": "Lock"},
@@ -6099,6 +6135,27 @@ async def test_subentry_reconfigure_edit_entity_multi_entitites(
         pytest.param(
             (
                 ConfigSubentryData(
+                    data=MOCK_LIGHT_JSON_SUBENTRY_DATA,
+                    subentry_type="device",
+                    title="Mock subentry",
+                ),
+            ),
+            (),
+            {},
+            {
+                "command_topic": "test-topic1-updated",
+                "supported_color_modes": ["hs", "white"],
+            },
+            {
+                "command_topic": "test-topic1-updated",
+                "supported_color_modes": ["hs", "white"],
+            },
+            {"entity_picture"},
+            id="light_json_color_modes",
+        ),
+        pytest.param(
+            (
+                ConfigSubentryData(
                     data=MOCK_NOTIFY_SUBENTRY_DATA,
                     subentry_type="device",
                     title="Mock subentry",
@@ -7055,7 +7112,6 @@ async def test_reauth_probe_transport_during_socket_fallback(
     assert config_entry.data[CONF_PASSWORD] == "new-pass"
 
 
-@pytest.mark.usefixtures("mock_reload_after_entry_update")
 async def test_reconfigure_unix_socket_errors(
     hass: HomeAssistant, mock_try_connection: MagicMock
 ) -> None:
@@ -7102,4 +7158,6 @@ async def test_reconfigure_unix_socket_errors(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
     assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
