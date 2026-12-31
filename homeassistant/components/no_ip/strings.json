@@ -43,9 +43,25 @@
     }
   },
   "issues": {
-    "deprecated_yaml_import_issue_error": {
-      "description": "Configuring No-IP.com using YAML is being removed but there was an error when trying to import the YAML configuration.\n\nEnsure the YAML configuration is correct and restart Home Assistant to try again or remove the No-IP.com YAML configuration from your `configuration.yaml` file and continue to [set up the integration]({url}) manually.",
+    "deprecated_yaml_import_issue_cannot_connect": {
+      "description": "Configuring No-IP.com using YAML is being removed, but No-IP could not be reached while importing your YAML configuration.\n\nCheck your internet connection and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
       "title": "The No-IP.com YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_host_not_found": {
+      "description": "Configuring No-IP.com using YAML is being removed, but the hostname in your YAML configuration does not exist in your No-IP account.\n\nCorrect the hostname and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_invalid_auth": {
+      "description": "Configuring No-IP.com using YAML is being removed, but No-IP rejected the username or password in your YAML configuration.\n\nCorrect the credentials and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "Configuring No-IP.com using YAML is being removed, but an unexpected error occurred while importing your YAML configuration.\n\nCheck the logs for details and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_update_failed": {
+      "description": "Configuring No-IP.com using YAML is being removed, but No-IP did not accept the update while importing your YAML configuration.\n\nCheck that your No-IP account is active, and restart Home Assistant later to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     }
   }
 }

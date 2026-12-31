@@ -150,15 +150,29 @@ async def test_yaml_import_already_configured(
     )
 
 
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        pytest.param({"text": "badauth"}, "invalid_auth", id="badauth"),
+        pytest.param({"text": "nohost"}, "host_not_found", id="nohost"),
+        pytest.param({"text": "911"}, "update_failed", id="911"),
+        pytest.param({"exc": ClientError}, "cannot_connect", id="client_error"),
+        pytest.param({"exc": ValueError}, "unknown", id="unknown"),
+    ],
+)
 async def test_yaml_import_error(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     issue_registry: ir.IssueRegistry,
+    response: dict[str, Any],
+    reason: str,
 ) -> None:
-    """Test a failed YAML import creates an issue."""
-    aioclient_mock.get(UPDATE_URL, text="badauth")
+    """Test a failed YAML import creates an issue for the reason."""
+    aioclient_mock.get(UPDATE_URL, **response)
     assert await async_setup_component(hass, DOMAIN, {DOMAIN: TEST_USER_INPUT})
     await hass.async_block_till_done()
 
     assert not hass.config_entries.async_entries(DOMAIN)
-    assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_import_issue_error")
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_yaml_import_issue_{reason}"
+    )

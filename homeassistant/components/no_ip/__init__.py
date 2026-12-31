@@ -59,17 +59,17 @@ async def _async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
 
     if (
         result["type"] is FlowResultType.ABORT
-        and result["reason"] != "already_configured"
+        and (reason := result["reason"]) != "already_configured"
     ):
         async_create_issue(
             hass,
             DOMAIN,
-            "deprecated_yaml_import_issue_error",
+            f"deprecated_yaml_import_issue_{reason}",
             breaks_in_ha_version=YAML_BREAKS_IN_HA_VERSION,
             is_fixable=False,
             issue_domain=DOMAIN,
             severity=IssueSeverity.WARNING,
-            translation_key="deprecated_yaml_import_issue_error",
+            translation_key=f"deprecated_yaml_import_issue_{reason}",
             translation_placeholders={
                 "url": f"/config/integrations/dashboard/add?domain={DOMAIN}"
             },
