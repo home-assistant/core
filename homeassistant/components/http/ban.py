@@ -11,6 +11,7 @@ import logging
 from socket import gethostbyaddr
 from typing import Any, Concatenate, Final
 
+from aiohttp import hdrs
 from aiohttp.web import (
     AppKey,
     Application,
@@ -27,10 +28,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.hassio import get_supervisor_ip, is_hassio
-from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
+from homeassistant.helpers.http import (
+    KEY_HASS,
+    HomeAssistantView,
+    HTTPAuthenticationRequired,
+)
 from homeassistant.util import dt as dt_util, yaml as yaml_util
 
-from .const import is_supervisor_unix_socket_request
+from .const import SIGN_QUERY_PARAM, is_supervisor_unix_socket_request
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -89,9 +94,20 @@ async def ban_middleware(
 
     try:
         return await handler(request)
+    except HTTPAuthenticationRequired:
+        await process_wrong_login(request, count_attempt=_has_credentials(request))
+        raise
     except HTTPUnauthorized:
         await process_wrong_login(request)
         raise
+
+
+def _has_credentials(request: Request) -> bool:
+    """Return if the request has credentials the auth middleware checks."""
+    return (
+        hdrs.AUTHORIZATION in request.headers
+        or SIGN_QUERY_PARAM in request.query_string
+    )
 
 
 def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
@@ -111,18 +127,21 @@ def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
     return handle_req
 
 
-async def process_wrong_login(request: Request) -> None:
+async def process_wrong_login(request: Request, *, count_attempt: bool = True) -> None:
     """Process a wrong login attempt.
 
     Increase failed login attempts counter for remote IP address.
     Add ip ban entry if failed login attempts exceeds threshold.
+    With count_attempt set to False, the attempt is only reported.
     """
     hass = request.app[KEY_HASS]
 
     assert request.remote
     remote_addr = ip_address(request.remote)
     # Before the reverse DNS lookup, so a ban already applies to the next request.
-    banned = await _async_count_wrong_login(request.app, hass, remote_addr)
+    banned = count_attempt and await _async_count_wrong_login(
+        request.app, hass, remote_addr
+    )
 
     remote_host = request.remote
     # The hostname only feeds the log and notification below
