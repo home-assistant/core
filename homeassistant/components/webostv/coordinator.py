@@ -1,5 +1,6 @@
 """Coordinator for the LG webOS TV integration."""
 
+from contextlib import ExitStack
 from datetime import timedelta
 from typing import cast, override
 
@@ -17,7 +18,7 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_MAC,
 )
-from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.trigger import PluggableAction
@@ -55,6 +56,24 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
         self.client = client
         self.turn_on = PluggableAction(self._async_turn_on_changed)
+
+    @callback
+    def async_on_connected(self, on_connected: CALLBACK_TYPE) -> None:
+        """Run a callback once, immediately if the TV is already connected."""
+        if self.client.is_connected():
+            on_connected()
+            return
+
+        pending = ExitStack()
+
+        @callback
+        def _async_check_connection() -> None:
+            if self.client.is_connected():
+                pending.close()
+                on_connected()
+
+        pending.callback(self.async_add_listener(_async_check_connection))
+        self.config_entry.async_on_unload(pending.close)
 
     @property
     def mac_addresses(self) -> list[str]:

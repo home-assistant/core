@@ -54,6 +54,15 @@
           'channelNumber': '1',
         }),
         'hdmi_signal_info': dict({
+          'HDMI1': dict({
+            '5v': 'TRUE',
+            'signal': 'FALSE',
+          }),
+          'HDMI2': dict({
+            '5v': 'TRUE',
+            'signal': 'TRUE',
+          }),
+          'returnValue': True,
         }),
         'inputs': dict({
           'in1': dict({
