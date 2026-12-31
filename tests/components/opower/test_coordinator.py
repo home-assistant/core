@@ -15,7 +15,10 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.opower.const import DOMAIN
-from homeassistant.components.opower.coordinator import OpowerCoordinator
+from homeassistant.components.opower.coordinator import (
+    RETRY_AFTER_CANNOT_CONNECT,
+    OpowerCoordinator,
+)
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.models import (
     StatisticData,
@@ -467,6 +470,41 @@ async def test_coordinator_cannot_connect_errors(
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == expected_translation_key
     assert exc_info.value.translation_placeholders is None
+    assert exc_info.value.retry_after is None
+    assert isinstance(exc_info.value.__cause__, CannotConnect)
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    ("method", "expected_translation_key"),
+    [
+        ("async_login", "login_error"),
+        ("async_get_accounts", "api_error"),
+        ("async_get_forecast", "api_error"),
+        ("async_get_cost_reads", "api_error"),
+    ],
+)
+async def test_coordinator_cannot_connect_retries_sooner_after_initial_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    method: str,
+    expected_translation_key: str,
+) -> None:
+    """Test CannotConnect sets retry_after on subsequent refreshes."""
+    getattr(mock_opower_api, method).side_effect = CannotConnect("connection lost")
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator.data = {}
+    await coordinator.async_shutdown()
+
+    with pytest.raises(UpdateFailed) as exc_info:
+        await coordinator._async_update_data()
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == expected_translation_key
+    assert exc_info.value.translation_placeholders is None
+    assert exc_info.value.retry_after == RETRY_AFTER_CANNOT_CONNECT.total_seconds()
     assert isinstance(exc_info.value.__cause__, CannotConnect)
 
 
