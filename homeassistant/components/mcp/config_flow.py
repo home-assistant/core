@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
+    OAuth2TokenRequestBaseError,
     OAuth2TokenRequestReauthError,
     UnknownImplementationError,
 )
@@ -208,6 +209,8 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
             errors["base"] = "cannot_connect"
         except OAuth2TokenRequestReauthError:
             errors["base"] = "invalid_auth"
+        except OAuth2TokenRequestBaseError:
+            errors["base"] = "cannot_connect"
         return None
 
     @override

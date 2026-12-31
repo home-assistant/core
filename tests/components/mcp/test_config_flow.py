@@ -2765,3 +2765,75 @@ async def test_reconfigure_oauth_token_refresh_error(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.usefixtures("credential")
+async def test_reconfigure_oauth_token_refresh_transient_error(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test reconfigure retries after a transient token refresh failure."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "auth_implementation": AUTH_DOMAIN,
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+            CONF_TOKEN: {
+                CONF_ACCESS_TOKEN: "test-access-token",
+                "refresh_token": "test-refresh-token",
+                "expires_at": (dt_util.utcnow() - dt.timedelta(days=1)).timestamp(),
+            },
+            CONF_SCOPE: ["read", "write"],
+        },
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    refresh_responses = iter(
+        [
+            AiohttpClientMockResponse(
+                "post",
+                OAUTH_TOKEN_URL,
+                status=HTTPStatus.SERVICE_UNAVAILABLE,
+            ),
+            AiohttpClientMockResponse(
+                "post", OAUTH_TOKEN_URL, json=OAUTH_TOKEN_PAYLOAD
+            ),
+        ]
+    )
+
+    async def refresh_token(
+        method: str, url: URL, data: Any
+    ) -> AiohttpClientMockResponse:
+        return next(refresh_responses)
+
+    aioclient_mock.post(OAUTH_TOKEN_URL, side_effect=refresh_token)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    # The token refresh succeeds on retry, so the flow can still finish
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
