@@ -1,6 +1,7 @@
 """SwitchBot Cloud coordinator."""
 
 from asyncio import timeout
+from json import JSONDecodeError
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, override
 
@@ -110,16 +111,14 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
             _LOGGER.debug("Authentication failed refreshing Motion Sensor: %s", err)
             self.config_entry.async_start_reauth(self.hass)
             return
-        except (ClientError, SwitchBotError, TimeoutError) as err:
+        except (ClientError, JSONDecodeError, SwitchBotError, TimeoutError) as err:
             _LOGGER.debug("Could not refresh Motion Sensor status: %s", err)
             return
         if self.data is not context:
             return
         self._update_last_brightness(status)
         brightness = status.get("brightness") if status else None
-        if context.get("brightness") != brightness:
-            context = context | {"brightness": brightness}
-        self.async_set_updated_data(context)
+        self.async_set_updated_data(context | {"brightness": brightness})
 
     @override
     async def _async_update_data(self) -> Status:
@@ -136,7 +135,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
             ) from err
-        except (ClientError, SwitchBotError, TimeoutError) as err:
+        except (ClientError, JSONDecodeError, SwitchBotError, TimeoutError) as err:
             if self._discard_stale_poll and self.data is not current:
                 return self.data
             if isinstance(err, SwitchBotConnectionError):
