@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
     snapshot_platform,
 )
 from syrupy.assertion import SnapshotAssertion
+from systembridgeconnector.exceptions import ConnectionClosedException
 from systembridgeconnector.models.fixtures.modules.battery import FIXTURE_BATTERY
 from systembridgeconnector.models.fixtures.modules.cpu import FIXTURE_CPU
 from systembridgeconnector.models.fixtures.modules.disks import FIXTURE_DISKS
@@ -20,6 +21,8 @@ from systembridgeconnector.models.fixtures.modules.displays import FIXTURE_DISPL
 from systembridgeconnector.models.fixtures.modules.gpus import FIXTURE_GPUS
 from systembridgeconnector.models.fixtures.modules.memory import FIXTURE_MEMORY
 from systembridgeconnector.models.fixtures.modules.networks import FIXTURE_NETWORKS
+from systembridgeconnector.models.fixtures.modules.services import FIXTURE_SERVICES
+from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.modules import Module
 from systembridgeconnector.models.modules.battery import (
     BatteryInfo,
@@ -42,11 +45,20 @@ from systembridgeconnector.models.modules.networks import (
     NetworkStats,
     NetworkWifi,
 )
+from systembridgeconnector.models.modules.services import (
+    ServiceHealth,
+    ServiceProvider,
+    Services,
+)
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.system_bridge.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+from . import FIXTURE_UUID, setup_integration
 
 SECOND_DISPLAY = replace(
     FIXTURE_DISPLAYS[0], id="def456", resolution_horizontal=2560, is_primary=False
@@ -62,6 +74,10 @@ SECOND_DISK = Disk(
         )
     ],
 )
+
+SERVICE_ENTITY_ID = "sensor.hostname_off_site_backup"
+SERVICE_ITEM = replace(FIXTURE_SERVICES.items[0], health=ServiceHealth.OK)
+SERVICES = Services(providers=[ServiceProvider(id="dot")], items=[SERVICE_ITEM])
 
 
 @pytest.fixture(autouse=True)
@@ -508,8 +524,9 @@ async def test_sensor_battery_added(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test sensors are added for batteries that appear after setup."""
+    """Test sensors are added for batteries that appear, and removed when they go."""
     mock_websocket_client.listen.side_effect = None
 
     mock_config_entry.add_to_hass(hass)
@@ -547,8 +564,184 @@ async def test_sensor_battery_added(
     )
     await hass.async_block_till_done()
 
-    assert (state := hass.states.get("sensor.hostname_headset_battery"))
-    assert state.state == STATE_UNKNOWN
+    for entity_id in (
+        "sensor.hostname_headset_battery",
+        "sensor.hostname_headset_battery_state",
+    ):
+        assert hass.states.get(entity_id) is None, entity_id
+        assert entity_registry.async_get(entity_id) is None, entity_id
+    assert hass.states.get("sensor.hostname_mouse_battery")
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_renamed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test a battery with a serial keeps its sensors when it reconnects renamed."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    await mock_config_entry.runtime_data.async_handle_module(
+        Module.BATTERY,
+        replace(
+            FIXTURE_BATTERY,
+            batteries=[
+                system_battery,
+                replace(mouse_battery, name="hidpp_battery_2", percentage=50),
+            ],
+        ),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.hostname_mouse_battery"))
+    assert state.state == "50"
+    assert hass.states.get("sensor.hostname_mouse_battery_2") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_serial_reported_later(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a battery's sensors move to its serial when it's first reported."""
+    mock_websocket_client.listen.side_effect = None
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    modules_data = mock_websocket_client.get_data.return_value
+    mock_websocket_client.get_data.return_value = replace(
+        modules_data,
+        battery=replace(
+            FIXTURE_BATTERY,
+            batteries=[system_battery, replace(mouse_battery, serial=None)],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_hidpp_battery_1"
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery", new_entity_id="sensor.my_mouse"
+    )
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery_state",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.async_block_till_done()
+
+    battery = replace(
+        FIXTURE_BATTERY,
+        batteries=[system_battery, replace(mouse_battery, percentage=50)],
+    )
+    mock_websocket_client.get_data.return_value = replace(modules_data, battery=battery)
+    await mock_config_entry.runtime_data.async_handle_module(Module.BATTERY, battery)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.my_mouse"))
+    assert state.state == "50"
+    assert (entry := entity_registry.async_get("sensor.my_mouse"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"
+    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery_state"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b_state"
+    assert entry.disabled_by is er.RegistryEntryDisabler.USER
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_removed_while_moving_to_serial(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a battery gone before its sensors finish moving isn't added back."""
+    mock_websocket_client.listen.side_effect = None
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    modules_data = mock_websocket_client.get_data.return_value
+    mock_websocket_client.get_data.return_value = replace(
+        modules_data,
+        battery=replace(
+            FIXTURE_BATTERY,
+            batteries=[system_battery, replace(mouse_battery, serial=None)],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.hostname_mouse_battery")
+
+    coordinator = mock_config_entry.runtime_data
+    await coordinator.async_handle_module(Module.BATTERY, FIXTURE_BATTERY)
+    await coordinator.async_handle_module(
+        Module.BATTERY, replace(FIXTURE_BATTERY, batteries=[system_battery])
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
+    assert not entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"
+    )
+
+
+@pytest.mark.usefixtures("mock_version", "mock_websocket_client")
+async def test_sensor_battery_migrated_to_serial(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sensors keyed on a battery's name move to its serial, and stale ones go."""
+    mock_config_entry.add_to_hass(hass)
+    for name, object_id in (
+        ("hidpp_battery_1", "hostname_mouse_battery"),
+        ("hidpp_battery_0", "hostname_mouse_battery_2"),
+    ):
+        for suffix, translation_key in (
+            ("", "battery_info"),
+            ("_state", "battery_info_state"),
+        ):
+            entity_registry.async_get_or_create(
+                SENSOR_DOMAIN,
+                DOMAIN,
+                f"{FIXTURE_UUID}_battery_{name}{suffix}",
+                config_entry=mock_config_entry,
+                suggested_object_id=f"{object_id}{suffix}",
+                translation_key=translation_key,
+            )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    for entity_id, unique_id in (
+        ("sensor.hostname_mouse_battery", f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"),
+        (
+            "sensor.hostname_mouse_battery_state",
+            f"{FIXTURE_UUID}_battery_9b-9a-d4-1b_state",
+        ),
+    ):
+        assert (entry := entity_registry.async_get(entity_id)), entity_id
+        assert entry.unique_id == unique_id
+        assert hass.states.get(entity_id), entity_id
+    for entity_id in (
+        "sensor.hostname_mouse_battery_2",
+        "sensor.hostname_mouse_battery_2_state",
+    ):
+        assert entity_registry.async_get(entity_id) is None, entity_id
 
 
 @pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
@@ -755,6 +948,61 @@ async def test_sensor_device_found_by_id(
 
 
 @pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
+async def test_sensor_reads_own_item(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test each core, disk and network interface sensor reads its own item."""
+    assert (cores := FIXTURE_CPU.per_cpu)
+    disk = FIXTURE_DISKS.devices[0]
+    assert (io_counters := disk.io_counters)
+    mock_websocket_client.listen.side_effect = None
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        cpu=replace(
+            FIXTURE_CPU,
+            per_cpu=[cores[0], replace(cores[0], id=1, usage=75.0, power=5.0)],
+        ),
+        disks=replace(
+            FIXTURE_DISKS,
+            devices=[
+                replace(
+                    disk,
+                    name=name,
+                    io_counters=replace(io_counters, read_bytes_rate=rate),
+                )
+                for name, rate in (("sda", 1_000_000.0), ("sdb", 2_000_000.0))
+            ],
+        ),
+        networks=replace(
+            FIXTURE_NETWORKS,
+            networks=[
+                Network(name="eth0", io=NetworkIO(bytes_recv_rate=125_000.0)),
+                Network(name="eth1", io=NetworkIO(bytes_recv_rate=250_000.0)),
+            ],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for entity_id, expected in {
+        "sensor.hostname_load_cpu_0": "20.0",
+        "sensor.hostname_load_cpu_1": "75.0",
+        "sensor.hostname_cpu_core_0_power": "50.0",
+        "sensor.hostname_cpu_core_1_power": "5.0",
+        "sensor.hostname_sda_read_rate": "1.0",
+        "sensor.hostname_sdb_read_rate": "2.0",
+        "sensor.hostname_eth0_download_rate": "1.0",
+        "sensor.hostname_eth1_download_rate": "2.0",
+    }.items():
+        assert (state := hass.states.get(entity_id)), entity_id
+        assert state.state == expected, entity_id
+
+
+@pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
 async def test_sensor_removed_device_restored(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -911,3 +1159,259 @@ async def test_sensor_display_removed_on_reconnect(
 
     assert hass.states.get(entity_id) is None
     assert entity_registry.async_get(entity_id) is None
+
+
+@pytest.mark.parametrize(
+    "without_item",
+    [
+        pytest.param(replace(SERVICES, items=[]), id="item_gone"),
+        pytest.param(Services(), id="provider_gone"),
+    ],
+)
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_follows_items(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    without_item: Services,
+) -> None:
+    """Test a service's sensor is added, renamed, removed and restored live."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    assert not hass.states.get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+    assert state.name == "hostname Off-site backup"
+
+    await callback(
+        Module.SERVICES,
+        replace(SERVICES, items=[replace(SERVICE_ITEM, label="Cloud backup")]),
+    )
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.name == "hostname Cloud backup"
+
+    await callback(Module.SERVICES, without_item)
+    await hass.async_block_till_done()
+    assert not hass.states.get(SERVICE_ENTITY_ID)
+    assert not entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_removed_while_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a service that went while unloaded is removed once a report shows it."""
+    mock_config_entry.add_to_hass(hass)
+    entry = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        f"{FIXTURE_UUID}_service_dot:gone_health",
+        config_entry=mock_config_entry,
+        translation_key="service_health",
+    )
+    mock_websocket_client.listen.side_effect = None
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(entry.entity_id)
+
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert not entity_registry.async_get(entry.entity_id)
+    assert hass.states.get(SERVICE_ENTITY_ID)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_service_health_same_item_id(
+    hass: HomeAssistant,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test two providers can use the same item ID."""
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(
+        Module.SERVICES,
+        Services(
+            providers=[ServiceProvider(id="dot"), ServiceProvider(id="other")],
+            items=[
+                SERVICE_ITEM,
+                replace(
+                    SERVICE_ITEM,
+                    provider="other",
+                    label="Other backup",
+                    health=ServiceHealth.FAILED,
+                ),
+            ],
+        ),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+    assert (state := hass.states.get("sensor.hostname_other_backup"))
+    assert state.state == "failed"
+
+
+@pytest.mark.parametrize(
+    "unreadable",
+    [
+        pytest.param(
+            Services(providers=[ServiceProvider(id="dot", error="timed out")]),
+            id="provider_error",
+        ),
+        pytest.param(
+            replace(SERVICES, items=[], errors=FIXTURE_SERVICES.errors),
+            id="item_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_kept_while_unreadable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    unreadable: Services,
+) -> None:
+    """Test a sensor is kept while its item can't be read, also after a reload."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity(SERVICE_ENTITY_ID, name="Custom")
+
+    await callback(Module.SERVICES, unreadable)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, unreadable)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+    assert entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+    assert (entry := entity_registry.async_get(SERVICE_ENTITY_ID))
+    assert entry.name == "Custom"
+
+
+@pytest.mark.parametrize(
+    ("services", "expected_state"),
+    [
+        pytest.param(
+            Services(
+                providers=[ServiceProvider(id="dot", error="timed out")],
+                items=[replace(SERVICE_ITEM, health=ServiceHealth.STALE)],
+            ),
+            "stale",
+            id="provider_failed_later",
+        ),
+        pytest.param(
+            replace(SERVICES, items=[replace(SERVICE_ITEM, health="new")]),
+            STATE_UNKNOWN,
+            id="unknown_health",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_service_health_state(
+    hass: HomeAssistant,
+    mock_websocket_client: MagicMock,
+    services: Services,
+    expected_state: str,
+) -> None:
+    """Test the health of a failed provider's items and one that isn't known."""
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, services)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_after_reconnect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a sensor waits for new services data after reconnecting."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+
+    mock_websocket_client.listen.side_effect = ConnectionClosedException
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_websocket_client.listen.side_effect = None
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.hostname_kernel"))
+    assert state.state != STATE_UNAVAILABLE
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+    assert entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_without_system_data(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sensors are removed without system data, and added once it's back."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert hass.states.get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SYSTEM, None)
+    await callback(Module.SERVICES, replace(SERVICES, items=[]))
+    await hass.async_block_till_done()
+    assert not entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert not hass.states.get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SYSTEM, FIXTURE_SYSTEM)
+    await hass.async_block_till_done()
+    assert hass.states.get(SERVICE_ENTITY_ID)

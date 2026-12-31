@@ -2,10 +2,11 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Final, override
+from typing import Any, Final, override
 
 from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.base_devices.purifier_base import VeSyncPurifier
+from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import AirFryerFeatures, PurifierFeatures
 from pyvesync.device_container import DeviceContainer
 
@@ -24,20 +25,33 @@ PARALLEL_UPDATES = 1
 
 
 @dataclass(frozen=True, kw_only=True)
-class VeSyncButtonEntityDescription(ButtonEntityDescription):
+class VeSyncButtonEntityDescription[T: VeSyncBaseDevice[Any]](ButtonEntityDescription):
     """A class that describes custom button entities."""
 
-    supported_fn: Callable[[VeSyncPurifier], bool]
-    press_fn: Callable[[VeSyncPurifier], Awaitable[bool]]
+    supported_fn: Callable[[T], bool]
+    press_fn: Callable[[T], Awaitable[bool]]
 
 
-BUTTON_DESCRIPTIONS: Final[tuple[VeSyncButtonEntityDescription, ...]] = (
+BUTTON_DESCRIPTIONS: Final[
+    tuple[VeSyncButtonEntityDescription[VeSyncPurifier], ...]
+] = (
     VeSyncButtonEntityDescription(
         key="reset_filter",
         translation_key="reset_filter",
         entity_category=EntityCategory.CONFIG,
         supported_fn=lambda device: PurifierFeatures.RESET_FILTER in device.features,
         press_fn=lambda device: device.reset_filter(),
+    ),
+)
+
+FRYER_DEVICE_BUTTON_DESCRIPTIONS: Final[
+    tuple[VeSyncButtonEntityDescription[VeSyncFryer], ...]
+] = (
+    VeSyncButtonEntityDescription(
+        key="quit_sync",
+        translation_key="quit_sync",
+        supported_fn=lambda device: AirFryerFeatures.CHAMBER_MODES in device.features,
+        press_fn=lambda device: device.quit_sync(),
     ),
 )
 
@@ -92,6 +106,11 @@ async def async_setup_entry(
                     if description.supported_fn(dev)
                 )
             elif is_air_fryer(dev):
+                entities.extend(
+                    VeSyncButtonEntity(dev, description, coordinator)
+                    for description in FRYER_DEVICE_BUTTON_DESCRIPTIONS
+                    if description.supported_fn(dev)
+                )
                 chambers = (1, 2) if dev.is_dual_chamber else (1,)
                 entities.extend(
                     VeSyncFryerButtonEntity(dev, description, coordinator, chamber)
@@ -110,15 +129,15 @@ async def async_setup_entry(
     discover(coordinator.manager.devices)
 
 
-class VeSyncButtonEntity(ButtonEntity, VeSyncBaseEntity[VeSyncPurifier]):
-    """VeSync button entity class."""
+class VeSyncButtonEntity[T: VeSyncBaseDevice[Any]](ButtonEntity, VeSyncBaseEntity[T]):
+    """VeSync button that acts on the whole device."""
 
-    entity_description: VeSyncButtonEntityDescription
+    entity_description: VeSyncButtonEntityDescription[T]
 
     def __init__(
         self,
-        device: VeSyncPurifier,
-        description: VeSyncButtonEntityDescription,
+        device: T,
+        description: VeSyncButtonEntityDescription[T],
         coordinator: VeSyncDataCoordinator,
     ) -> None:
         """Initialize the button."""
@@ -130,7 +149,7 @@ class VeSyncButtonEntity(ButtonEntity, VeSyncBaseEntity[VeSyncPurifier]):
     async def async_press(self) -> None:
         """Press the button."""
         await self._async_send_command(self.entity_description.press_fn(self.device))
-        # The filter life sensor reads the new value from the next poll.
+        # Sensors read the new values from the next poll.
         await self.coordinator.async_request_refresh()
 
 

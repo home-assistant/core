@@ -4,15 +4,23 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, PropertyMock, patch
 
 from aiohttp import ClientConnectionError
+from aiohttp.web_exceptions import HTTPForbidden
 from freezegun.api import FrozenDateTimeFactory
+from pydaikin.daikin_brp072c import DaikinBRP072C
 from pydaikin.exceptions import DaikinException, DaikinUnsupportedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.daikin import update_unique_id
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_UUID,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -30,6 +38,7 @@ def mock_daikin():
     with patch("homeassistant.components.daikin.DaikinFactory") as Appliance:
         Appliance.side_effect = mock_daikin_factory
         type(Appliance).update_status = AsyncMock()
+        type(Appliance).enable_monitor_data = AsyncMock(return_value=False)
         type(Appliance).device_ip = PropertyMock(return_value=HOST)
         type(Appliance).inside_temperature = PropertyMock(return_value=22)
         type(Appliance).target_temperature = PropertyMock(return_value=22)
@@ -225,6 +234,8 @@ async def test_client_connection_error(hass: HomeAssistant, mock_daikin) -> None
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.error_reason_translation_key == "cannot_connect"
+    assert config_entry.error_reason_translation_placeholders == {"host": HOST}
 
 
 async def test_timeout_error(hass: HomeAssistant, mock_daikin) -> None:
@@ -241,6 +252,8 @@ async def test_timeout_error(hass: HomeAssistant, mock_daikin) -> None:
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.error_reason_translation_key == "cannot_connect"
+    assert config_entry.error_reason_translation_placeholders == {"host": HOST}
 
 
 async def test_daikin_exception_retries(hass: HomeAssistant, mock_daikin) -> None:
@@ -263,6 +276,8 @@ async def test_daikin_exception_retries(hass: HomeAssistant, mock_daikin) -> Non
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.error_reason_translation_key == "not_ready"
+    assert config_entry.error_reason_translation_placeholders == {"host": HOST}
 
 
 async def test_daikin_unsupported_error(hass: HomeAssistant, mock_daikin) -> None:
@@ -280,3 +295,78 @@ async def test_daikin_unsupported_error(hass: HomeAssistant, mock_daikin) -> Non
 
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     assert config_entry.error_reason_translation_key == "unsupported_device"
+
+
+@pytest.mark.parametrize(
+    ("credentials", "reauth"),
+    [
+        ({CONF_API_KEY: "key", CONF_UUID: "uuid"}, True),
+        ({CONF_PASSWORD: "password"}, True),
+        ({}, False),
+    ],
+    ids=["api_key", "password", "no_credentials"],
+)
+async def test_forbidden_starts_reauth(
+    hass: HomeAssistant, mock_daikin, credentials: dict[str, str], reauth: bool
+) -> None:
+    """Test rejected credentials on setup start a reauth flow."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC, **credentials},
+    )
+    config_entry.add_to_hass(hass)
+
+    mock_daikin.side_effect = HTTPForbidden
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert len(flows) == (1 if reauth else 0)
+    if reauth:
+        assert config_entry.error_reason_translation_key == "invalid_auth"
+        assert config_entry.error_reason_translation_placeholders == {"host": HOST}
+
+
+async def test_reauth_reloads_failed_entry(hass: HomeAssistant, mock_daikin) -> None:
+    """Test a successful reauth loads the entry that failed to set up."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC, CONF_API_KEY: "old", CONF_UUID: "uuid"},
+    )
+    config_entry.add_to_hass(hass)
+    type(mock_daikin).mac = PropertyMock(return_value=MAC)
+    type(mock_daikin).values = PropertyMock(return_value=DATA)
+    # The flow only accepts the adapter type that checks the key
+    mock_daikin.__class__ = DaikinBRP072C
+
+    async def mock_daikin_factory(*args, **kwargs):
+        """Reject every key but the new one."""
+        if kwargs["key"] != "new":
+            raise HTTPForbidden
+        return mock_daikin
+
+    mock_daikin.side_effect = mock_daikin_factory
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert len(flows) == 1
+
+    with patch(
+        "homeassistant.components.daikin.config_flow.DaikinFactory", mock_daikin
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            flows[0]["flow_id"], user_input={CONF_API_KEY: "new"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert config_entry.data[CONF_API_KEY] == "new"
+    assert config_entry.data[CONF_UUID] == "uuid"
+    # Failed setup, validation in the flow, setup after the reload
+    assert mock_daikin.call_count == 3

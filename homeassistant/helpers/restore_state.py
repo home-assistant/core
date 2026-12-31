@@ -14,9 +14,17 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     EntityStateAttribute,
 )
-from homeassistant.core import Event, HomeAssistant, State, callback, valid_entity_id
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    Event,
+    HomeAssistant,
+    State,
+    callback,
+    valid_entity_id,
+)
 from homeassistant.exceptions import HomeAssistantError, UnsupportedStorageVersionError
 from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.json import json_loads
 
@@ -142,7 +150,11 @@ class RestoreStateData:
         """Initialize the restore state data class."""
         self.hass: HomeAssistant = hass
         self.store = Store[list[dict[str, Any]]](
-            hass, STORAGE_VERSION, STORAGE_KEY, encoder=JSONEncoder
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            encoder=JSONEncoder,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         # Stored states of entities without an entity registry entry, indexed
         # by entity_id
@@ -585,6 +597,7 @@ class _RestoreStoreManager:
             RESTORE_STORAGE_VERSION,
             RESTORE_STORAGE_KEY,
             serialize_in_event_loop=False,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         self._data: dict[str, dict[str, dict[str, _StoredData]]] = {
             RESTORE_SCOPE_CONFIG_ENTRIES: {},
@@ -750,7 +763,11 @@ class _RestoreStoreManager:
         self._changed = False
         self._store_written = True
         _LOGGER.debug("Dumping restore coordinator data")
-        await self._store.async_save(self._data_to_save())
+        try:
+            await self._store.async_save(self._data_to_save())
+        except WriteError as err:
+            # No caller waits for a dump, and the final write retries it
+            _LOGGER.error("Error saving restore coordinator data: %s", err)
 
     def _is_owner(self, owner: object, scope: RestoreScope, storage_key: str) -> bool:
         """Return if the coordinator currently owns the storage key.

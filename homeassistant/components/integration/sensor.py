@@ -269,7 +269,7 @@ async def async_setup_entry(
         max_sub_interval = None
 
     round_digits = config_entry.options.get(CONF_ROUND_DIGITS)
-    if round_digits:
+    if round_digits is not None:
         round_digits = int(round_digits)
 
     integral = IntegrationSensor(
@@ -359,7 +359,9 @@ class IntegrationSensor(RestoreSensor):
         self._max_sub_interval_exceeded_callback: CALLBACK_TYPE = async_noop
         self._last_integration_time: datetime = dt_util.utcnow()
         self._last_integration_trigger = _IntegrationTrigger.StateEvent
-        self._attr_suggested_display_precision = round_digits or 2
+        self._attr_suggested_display_precision = (
+            round_digits if round_digits is not None else 2
+        )
 
     def _calculate_unit(self, source_unit: str) -> str:
         """Multiply source_unit with time unit of the integral.
@@ -464,6 +466,10 @@ class IntegrationSensor(RestoreSensor):
             self._attr_icon = "mdi:chart-histogram"
 
     def _update_integral(self, area: Decimal) -> None:
+        if self.hass.is_stopping:
+            # Restore data was dumped at EVENT_HOMEASSISTANT_STOP; later increments
+            # cannot be restored and would make the total step backwards.
+            return
         area_scaled = area / (self._unit_prefix * self._unit_time)
         if isinstance(self._state, Decimal):
             self._state += area_scaled
@@ -480,11 +486,8 @@ class IntegrationSensor(RestoreSensor):
         await super().async_added_to_hass()
 
         if (last_sensor_data := await self.async_get_last_sensor_data()) is not None:
-            self._state = (
-                Decimal(str(last_sensor_data.native_value))
-                if last_sensor_data.native_value
-                else last_sensor_data.last_valid_state
-            )
+            # Resume from the unrounded integral, not the reported native value.
+            self._state = last_sensor_data.last_valid_state
             self._attr_native_value = last_sensor_data.native_value
             self._unit_of_measurement = last_sensor_data.native_unit_of_measurement
             self._last_valid_state = last_sensor_data.last_valid_state
@@ -693,7 +696,7 @@ class IntegrationSensor(RestoreSensor):
     @override
     def native_value(self) -> Decimal | None:
         """Return the state of the sensor."""
-        if isinstance(self._state, Decimal) and self._round_digits:
+        if isinstance(self._state, Decimal) and self._round_digits is not None:
             return round(self._state, self._round_digits)
         return self._state
 

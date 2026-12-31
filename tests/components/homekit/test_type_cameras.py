@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Generator
 from datetime import timedelta
 import logging
+import shlex
 import struct
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
@@ -16,7 +17,13 @@ from pyhap.camera import (
     SETUP_TYPES,
     STREAMING_STATUS,
 )
-from pyhap.const import STANDALONE_AID
+from pyhap.const import (
+    HAP_REPR_AID,
+    HAP_REPR_CHARS,
+    HAP_REPR_IID,
+    HAP_REPR_VALUE,
+    STANDALONE_AID,
+)
 from pyhap.hds_recording import RecordingPacket
 from pyhap.hksv_recording import (
     AudioCodecConfiguration,
@@ -272,9 +279,12 @@ async def test_camera_stream_source_configured(hass: HomeAssistant, run_driver) 
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v libx264 -profile:v high "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 -b:v 299k "
-        "-bufsize 1196k -maxrate 299k -payload_type 99 "
+        "-map 0:v:0 -an -c:v libx264 -profile:v high -level:v 4.0 "
+        "-preset veryfast -tune zerolatency -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
+        "-payload_type 99 "
         "-ssrc {v_ssrc} -f rtp -srtp_out_suite "
         "AES_CM_128_HMAC_SHA1_80 -srtp_out_params "
         "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
@@ -486,9 +496,12 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v libx264 -profile:v high "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 -b:v 299k "
-        "-bufsize 1196k -maxrate 299k -payload_type 99 "
+        "-map 0:v:0 -an -c:v libx264 -profile:v high -level:v 4.0 "
+        "-preset veryfast -tune zerolatency -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
+        "-payload_type 99 "
         "-ssrc {v_ssrc} -f rtp -srtp_out_suite "
         "AES_CM_128_HMAC_SHA1_80 -srtp_out_params "
         "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
@@ -660,9 +673,7 @@ async def test_camera_stream_source_configured_and_copy_codec(
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v copy -tune zerolatency "
-        "-pix_fmt yuv420p -r 30 -b:v 299k -bufsize 1196k "
-        "-maxrate 299k -payload_type 99 -ssrc {v_ssrc} -f "
+        "-map 0:v:0 -an -c:v copy -payload_type 99 -ssrc {v_ssrc} -f "
         "rtp -srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
         "-srtp_out_params "
         "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
@@ -740,9 +751,7 @@ async def test_camera_stream_opus_packet_size_follows_packet_time(
 
     # 24 kbit/s * 60 ms is 180 bytes per Opus packet on average
     expected_output = (
-        "-map 0:v:0 -an -c:v copy -tune zerolatency "
-        "-pix_fmt yuv420p -r 30 -b:v 299k -bufsize 1196k "
-        "-maxrate 299k -payload_type 99 -ssrc {v_ssrc} -f "
+        "-map 0:v:0 -an -c:v copy -payload_type 99 -ssrc {v_ssrc} -f "
         "rtp -srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
         "-srtp_out_params "
         "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
@@ -822,9 +831,10 @@ async def test_camera_stream_source_configured_and_override_profile_names(
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v h264_v4l2m2m -profile:v 4 "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 "
-        "-b:v 299k -bufsize 1196k -maxrate 299k "
+        "-map 0:v:0 -an -c:v h264_v4l2m2m -profile:v 4 -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
         "-payload_type 99 -ssrc {v_ssrc} -f rtp "
         "-srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
         "-srtp_out_params "
@@ -904,9 +914,10 @@ async def test_camera_streaming_fails_after_starting_ffmpeg(
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v h264_omx -profile:v high "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 "
-        "-b:v 299k -bufsize 1196k -maxrate 299k "
+        "-map 0:v:0 -an -c:v h264_omx -profile:v high -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
         "-payload_type 99 -ssrc {v_ssrc} -f rtp "
         "-srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
         "-srtp_out_params "
@@ -927,6 +938,97 @@ async def test_camera_streaming_fails_after_starting_ffmpeg(
         extra_cmd="-hide_banner -nostats",
         stderr_pipe=True,
     )
+
+
+async def test_camera_stream_source_filters_before_scaling(
+    hass: HomeAssistant, run_driver: HomeDriver
+) -> None:
+    """Test configured source filters run before live stream scaling."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    entity_id = "camera.front"
+    hass.states.async_set(entity_id, "idle")
+    acc = Camera(
+        hass,
+        run_driver,
+        "Camera",
+        entity_id,
+        2,
+        {
+            CONF_STREAM_SOURCE: "-i rtsp://cam -vf \"drawtext=text='Front'\" -filter:v hflip"
+        },
+    )
+    acc.run()
+    await _async_setup_endpoints(hass, acc)
+    working_ffmpeg = _get_working_mock_ffmpeg()
+    with patch(
+        "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+        return_value=working_ffmpeg,
+    ):
+        await _async_start_streaming(hass, acc)
+        await _async_stop_all_streams(hass, acc)
+
+    open_kwargs = working_ffmpeg.open.await_args.kwargs
+    assert open_kwargs["input_source"] == "-i rtsp://cam"
+    args = shlex.split(open_kwargs["output"])
+    assert args[args.index("-vf") + 1] == (
+        "hflip,drawtext=text='Front',"
+        "scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        pytest.param(
+            {CONF_STREAM_SOURCE: "rtsp://user:pa'ss@cam"},
+            "Cannot build the stream: No closing quotation",
+            id="unbalanced_quote",
+        ),
+        pytest.param(
+            {CONF_STREAM_SOURCE: "-i rtsp://cam -vf"},
+            "Cannot build the stream: -vf without a filter",
+            id="filter_flag_without_filter",
+        ),
+        pytest.param(
+            {CONF_VIDEO_PROFILE_NAMES: ["baseline"]},
+            "Cannot build the stream: list index out of range",
+            id="unknown_profile",
+        ),
+    ],
+)
+async def test_camera_start_stream_cannot_build(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    mock_audio_proxy: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    config: dict[str, Any],
+    message: str,
+) -> None:
+    """Test start_stream fails cleanly without starting ffmpeg or audio proxy."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    entity_id = "camera.front"
+    hass.states.async_set(entity_id, "idle")
+    acc = Camera(
+        hass,
+        run_driver,
+        "Camera",
+        entity_id,
+        2,
+        {CONF_STREAM_SOURCE: "rtsp://cam", CONF_SUPPORT_AUDIO: True, **config},
+    )
+    acc.run()
+    await _async_setup_endpoints(hass, acc)
+    working_ffmpeg = _get_working_mock_ffmpeg()
+    with patch(
+        "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+        return_value=working_ffmpeg,
+    ):
+        await _async_start_streaming(hass, acc)
+
+    assert message in caplog.text
+    working_ffmpeg.open.assert_not_called()
+    mock_audio_proxy.async_start.assert_not_awaited()
 
 
 async def test_camera_with_linked_motion_sensor(
@@ -2260,18 +2362,42 @@ async def _live_camera(hass: HomeAssistant, driver: HomeDriver) -> Camera:
     return acc
 
 
-def _streaming_status(acc: Camera) -> str:
-    return (
-        acc.get_service("CameraRTPStreamManagement")
-        .get_characteristic("StreamingStatus")
-        .get_value()
+async def _streaming_status(acc: Camera) -> str:
+    # StreamingStatus is delegate-backed: its value is computed on read.
+    char = acc.get_service("CameraRTPStreamManagement").get_characteristic(
+        "StreamingStatus"
+    )
+    response = await acc.driver.async_get_characteristics(
+        [f"{acc.aid}.{char.to_HAP()[HAP_REPR_IID]}"], "mock_addr"
+    )
+    return next(
+        char_rep[HAP_REPR_VALUE]
+        for char_rep in response[HAP_REPR_CHARS]
+        if HAP_REPR_VALUE in char_rep
     )
 
 
-def _set_camera_active(acc: Camera, active: int) -> None:
-    acc.get_service("CameraOperatingMode").get_characteristic(
+async def _set_camera_active(run_driver: HomeDriver, acc: Camera, active: int) -> None:
+    # HomeKitCameraActive is delegate-backed: the write must go through the
+    # driver's write path for its handler to run, and that path needs the
+    # accessory registered on the driver.
+    if run_driver.accessory is not acc:
+        run_driver.add_accessory(acc)
+    char = acc.get_service("CameraOperatingMode").get_characteristic(
         "HomeKitCameraActive"
-    ).client_update_value(active)
+    )
+    await run_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: active,
+                }
+            ]
+        },
+        "mock_addr",
+    )
 
 
 @pytest.mark.usefixtures("no_state_file", "recording_transport")
@@ -2284,14 +2410,14 @@ async def test_camera_secure_video_turned_off(
     """Test turning the camera off in the Home app ends live streams."""
     acc = await _live_camera(hass, run_driver)
     await _async_start_streaming(hass, acc)
-    _set_camera_active(acc, 1)
+    await _set_camera_active(run_driver, acc, 1)
     await hass.async_block_till_done()
     live_ffmpeg.close.assert_not_awaited()
 
-    _set_camera_active(acc, 0)
+    await _set_camera_active(run_driver, acc, 0)
     await hass.async_block_till_done()
     live_ffmpeg.close.assert_awaited_once_with()
-    assert _streaming_status(acc) == STREAM_AVAILABLE
+    assert await _streaming_status(acc) == STREAM_AVAILABLE
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
     assert not await acc.reconfigure_stream(session_info, {})
 
@@ -2315,7 +2441,7 @@ async def test_camera_secure_video_turned_off_while_starting(
     acc = await _live_camera(hass, run_driver)
 
     async def open_and_turn_off(**kwargs: Any) -> bool:
-        _set_camera_active(acc, 0)
+        await _set_camera_active(run_driver, acc, 0)
         return True
 
     live_ffmpeg.open.side_effect = open_and_turn_off
@@ -2334,7 +2460,7 @@ async def test_camera_secure_video_turned_off_during_snapshot(
     acc = await _secure_video_camera(hass, run_driver)
 
     async def image_and_turn_off(*args: Any, **kwargs: Any) -> camera.Image:
-        _set_camera_active(acc, 0)
+        await _set_camera_active(run_driver, acc, 0)
         return camera.Image("image/jpeg", b"jpeg")
 
     with (
@@ -2414,10 +2540,10 @@ async def test_camera_secure_video_turned_off_new_session_keeps_slot(
 
     live_ffmpeg.close.side_effect = close_while_new_session_starts
     await _async_start_streaming(hass, acc)
-    _set_camera_active(acc, 0)
+    await _set_camera_active(run_driver, acc, 0)
     await hass.async_block_till_done()
 
-    assert _streaming_status(acc) == STREAM_STREAMING
+    assert await _streaming_status(acc) == STREAM_STREAMING
 
 
 @pytest.mark.parametrize(

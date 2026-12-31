@@ -1,6 +1,7 @@
 {
   "nodeId": 1,
   "index": 0,
+  "protocol": 0,
   "status": 4,
   "ready": true,
   "isListening": true,

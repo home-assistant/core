@@ -5,7 +5,6 @@ from collections.abc import Callable
 from zwave_js_server.const import CommandClass
 
 from homeassistant.components.logbook import LOGBOOK_ENTRY_MESSAGE, LOGBOOK_ENTRY_NAME
-from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
@@ -13,6 +12,7 @@ from .const import (
     ATTR_COMMAND_CLASS,
     ATTR_COMMAND_CLASS_NAME,
     ATTR_DATA_TYPE,
+    ATTR_DEVICE_ID,
     ATTR_DIRECTION,
     ATTR_EVENT_LABEL,
     ATTR_EVENT_TYPE,

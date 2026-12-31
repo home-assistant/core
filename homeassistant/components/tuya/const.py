@@ -18,6 +18,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfPressure,
     UnitOfRatio,
+    UnitOfReactivePower,
     UnitOfTemperature,
     UnitOfVolume,
     UnitOfVolumetricFlux,
@@ -589,6 +590,8 @@ class DeviceCategory(StrEnum):
     """Hejhome whitelabel Fingerbot (undocumented)"""
     ZNRB = "znrb"
     """Pool HeatPump (undocumented)"""
+    ZBJ = "zbj"
+    """Ice maker (undocumented)"""
 
 
 class DPCode(StrEnum):
@@ -597,6 +600,7 @@ class DPCode(StrEnum):
     https://developer.tuya.com/en/docs/iot/standarddescription?id=K9i5ql6waswzq
     """
 
+    ACTIVE_ENERGY_TOTAL = "active_energy_total"
     ADD_ELE = "add_ele"  # energy
     AIR_QUALITY = "air_quality"
     AIR_QUALITY_INDEX = "air_quality_index"
@@ -636,6 +640,7 @@ class DPCode(StrEnum):
     BRIGHT_VALUE_2 = "bright_value_2"
     BRIGHT_VALUE_3 = "bright_value_3"
     BRIGHT_VALUE_V2 = "bright_value_v2"
+    BRIGHTNESS = "brightness"
     BRIGHTNESS_MAX_1 = "brightness_max_1"
     BRIGHTNESS_MAX_2 = "brightness_max_2"
     BRIGHTNESS_MAX_3 = "brightness_max_3"
@@ -649,6 +654,7 @@ class DPCode(StrEnum):
     CH4_SENSOR_STATE = "ch4_sensor_state"
     CH4_SENSOR_VALUE = "ch4_sensor_value"
     CHARGE_CUR_SET = "charge_cur_set"
+    CHARGE_DISCHARGE = "charge_discharge"
     CHARGE_ENERGY_ONCE = "charge_energy_once"
     CHARGE_STATE = "charge_state"
     CHILD_LOCK = "child_lock"  # Child lock
@@ -726,6 +732,9 @@ class DPCode(StrEnum):
     DROP_STATE = "drop_state"
     DUSTER_CLOTH = "duster_cloth"
     EC_CURRENT = "ec_current"
+    ECO = "eco"
+    ECO_COOL_TEMP = "eco_cool_temp"
+    ECO_HEAT_TEMP = "eco_heat_temp"
     ECO2 = "eco2"
     EDGE_BRUSH = "edge_brush"
     ELECTRICITY_LEFT = "electricity_left"
@@ -759,12 +768,33 @@ class DPCode(StrEnum):
     FLOODLIGHT_SWITCH = "floodlight_switch"
     FLOW_RATE = "flow_rate"
     FOOD_STORAGE_STATUS = "food_storage_status"
+    FORWARD_ENERGY_1 = "forward_energy_1"
+    FORWARD_ENERGY_2 = "forward_energy_2"
+    FORWARD_ENERGY_3 = "forward_energy_3"
+    FORWARD_ENERGY_4 = "forward_energy_4"
+    FORWARD_ENERGY_5 = "forward_energy_5"
+    FORWARD_ENERGY_6 = "forward_energy_6"
+    FORWARD_ENERGY_7 = "forward_energy_7"
+    FORWARD_ENERGY_8 = "forward_energy_8"
+    FORWARD_ENERGY_9 = "forward_energy_9"
+    FORWARD_ENERGY_10 = "forward_energy_10"
+    FORWARD_ENERGY_11 = "forward_energy_11"
+    FORWARD_ENERGY_12 = "forward_energy_12"
+    FORWARD_ENERGY_13 = "forward_energy_13"
+    FORWARD_ENERGY_14 = "forward_energy_14"
+    FORWARD_ENERGY_15 = "forward_energy_15"
+    FORWARD_ENERGY_16 = "forward_energy_16"
+    FORWARD_ENERGY_17 = "forward_energy_17"
+    FORWARD_ENERGY_18 = "forward_energy_18"
+    FORWARD_ENERGY_19 = "forward_energy_19"
+    FORWARD_ENERGY_20 = "forward_energy_20"
     FORWARD_ENERGY_TOTAL = "forward_energy_total"
     FROST = "frost"  # Frost protection
     GAS_SENSOR_STATE = "gas_sensor_state"
     GAS_SENSOR_STATUS = "gas_sensor_status"
     GAS_SENSOR_VALUE = "gas_sensor_value"
     HEAT_INDEX = "heat_index"
+    HEATING_DOOR = "heating_door"
     HEIGHT = "height"
     HUMIDIFIER = "humidifier"  # Humidification
     HUMIDITY = "humidity"  # Humidity
@@ -776,6 +806,7 @@ class DPCode(StrEnum):
     HUMIDITY_OUTDOOR_3 = "humidity_outdoor_3"  # Outdoor humidity
     HUMIDITY_SET = "humidity_set"  # Humidity setting
     HUMIDITY_VALUE = "humidity_value"  # Humidity
+    HUMTEMP = "humtemp"
     INLET_TEMP = "inlet_temp"  # Inlet temperature
     INSTALLATION_HEIGHT = "installation_height"
     INVERTER_OUTPUT_POWER = "inverter_output_power"
@@ -799,6 +830,7 @@ class DPCode(StrEnum):
     LIQUID_LEVEL_PERCENT = "liquid_level_percent"
     LIQUID_STATE = "liquid_state"
     LOCK = "lock"  # Lock / Child lock
+    LOWER_TEMP = "lower_temp"
     MACH_OPERATE = "mach_operate"
     MANUAL_CLEAN = "manual_clean"
     MANUAL_FEED = "manual_feed"
@@ -821,6 +853,7 @@ class DPCode(StrEnum):
     OPPOSITE = "opposite"
     ORP_CURRENT = "orp_current"
     OUTLET_TEMP = "outlet_temp"  # Outlet temperature
+    OUTTEMP = "outtemp"
     OUTPUT_POWER_LIMIT = "output_power_limit"
     OXYGEN = "oxygen"  # Oxygen bar
     PAUSE = "pause"
@@ -883,6 +916,8 @@ class DPCode(StrEnum):
     POSITION = "position"
     POWDER_SET = "powder_set"  # Powder
     POWER = "power"
+    POWER_APPARENT = "power_apparent"
+    POWER_FACTOR = "power_factor"
     POWER_GO = "power_go"
     POWER_TOTAL = "power_total"
     PREHEAT = "preheat"
@@ -900,6 +935,7 @@ class DPCode(StrEnum):
     PV_POWER_TOTAL = "pv_power_total"
     RAIN_24H = "rain_24h"  # Total daily rainfall in mm
     RAIN_RATE = "rain_rate"  # Rain intensity in mm/h
+    REACTIVE_POWER = "reactive_power"
     REACTIVE_POWER1 = "reactive_power1"
     REACTIVE_POWER2 = "reactive_power2"
     RECORD_MODE = "record_mode"
@@ -913,6 +949,26 @@ class DPCode(StrEnum):
     RESET_ROLL_BRUSH = "reset_roll_brush"
     REVERSE_ENERGY1 = "reverse_energy1"
     REVERSE_ENERGY2 = "reverse_energy2"
+    REVERSE_ENERGY_1 = "reverse_energy_1"
+    REVERSE_ENERGY_2 = "reverse_energy_2"
+    REVERSE_ENERGY_3 = "reverse_energy_3"
+    REVERSE_ENERGY_4 = "reverse_energy_4"
+    REVERSE_ENERGY_5 = "reverse_energy_5"
+    REVERSE_ENERGY_6 = "reverse_energy_6"
+    REVERSE_ENERGY_7 = "reverse_energy_7"
+    REVERSE_ENERGY_8 = "reverse_energy_8"
+    REVERSE_ENERGY_9 = "reverse_energy_9"
+    REVERSE_ENERGY_10 = "reverse_energy_10"
+    REVERSE_ENERGY_11 = "reverse_energy_11"
+    REVERSE_ENERGY_12 = "reverse_energy_12"
+    REVERSE_ENERGY_13 = "reverse_energy_13"
+    REVERSE_ENERGY_14 = "reverse_energy_14"
+    REVERSE_ENERGY_15 = "reverse_energy_15"
+    REVERSE_ENERGY_16 = "reverse_energy_16"
+    REVERSE_ENERGY_17 = "reverse_energy_17"
+    REVERSE_ENERGY_18 = "reverse_energy_18"
+    REVERSE_ENERGY_19 = "reverse_energy_19"
+    REVERSE_ENERGY_20 = "reverse_energy_20"
     REVERSE_ENERGY_TOTAL = "reverse_energy_total"
     ROLL_BRUSH = "roll_brush"
     SEEK = "seek"
@@ -997,6 +1053,7 @@ class DPCode(StrEnum):
     TEMP_CORRECTION = "temp_correction"
     TEMP_CURRENT = "temp_current"  # Current temperature in °C
     TEMP_CURRENT_2 = "temp_current_2"
+    TEMP_CURRENT_BEER = "temp_current_beer"
     TEMP_CURRENT_EXTERNAL = (
         "temp_current_external"  # Current external temperature in Celsius
     )
@@ -1016,6 +1073,7 @@ class DPCode(StrEnum):
     TEMP_EFFLUENT = "temp_effluent"  # Current flow temperature
     TEMP_INDOOR = "temp_indoor"  # Indoor temperature in °C
     TEMP_SET = "temp_set"  # Set the temperature in °C
+    TEMP_SET_BEER = "temp_set_beer"
     TEMP_SET_F = "temp_set_f"  # Set the temperature in °F
     TEMP_SETTING_QUICK_C = "temp_setting_quick_c"
     TEMP_UNIT_CONVERT = "temp_unit_convert"  # Temperature unit switching
@@ -1211,6 +1269,11 @@ UNITS = (
         unit=UnitOfPower.KILO_WATT,
         aliases={"kilowatt"},
         device_classes={SensorDeviceClass.POWER},
+    ),
+    UnitOfMeasurement(
+        unit=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
+        aliases={"kVar"},
+        device_classes={SensorDeviceClass.REACTIVE_POWER},
     ),
     UnitOfMeasurement(
         unit=UnitOfPressure.BAR,

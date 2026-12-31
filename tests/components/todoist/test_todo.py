@@ -11,8 +11,8 @@ from todoist_api_python.models import Task
 
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from homeassistant.components.todoist.const import DOMAIN
 from homeassistant.components.todoist.services import (
@@ -193,7 +193,7 @@ async def test_add_todo_list_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "Soda", **item_data},
         target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
@@ -210,7 +210,7 @@ async def test_add_todo_list_item(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
@@ -279,7 +279,7 @@ async def test_update_todo_item_status(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "task-id-1",
             TodoServiceArgument.STATUS: "completed",
@@ -305,7 +305,7 @@ async def test_update_todo_item_status(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "task-id-1",
             TodoServiceArgument.STATUS: "needs_action",
@@ -541,7 +541,7 @@ async def test_update_todo_items(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "task-id-1", **update_data},
         target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
@@ -553,7 +553,7 @@ async def test_update_todo_items(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
@@ -588,7 +588,7 @@ async def test_remove_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TodoServiceArgument.ITEM: ["task-id-1", "task-id-2"]},
         target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,
@@ -644,7 +644,7 @@ async def test_subscribe(
     )
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "Cheese", TodoServiceArgument.RENAME: "Wine"},
         target={TargetKey.ENTITY_ID: "todo.name"},
         blocking=True,

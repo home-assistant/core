@@ -69,7 +69,7 @@ def configured_servers(hass: HomeAssistant) -> set[str]:
     """Return a set of the configured Plex servers."""
     return {
         entry.data[CONF_SERVER_IDENTIFIER]
-        for entry in hass.config_entries.async_entries(DOMAIN)
+        for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
     }
 
 
@@ -440,6 +440,10 @@ class PlexFlowHandler(ConfigFlow, domain=DOMAIN):
         """Handle a reauthorization flow request."""
         self._reauth_config = {
             CONF_SERVER_IDENTIFIER: entry_data[CONF_SERVER_IDENTIFIER]
+        }
+        self.context["title_placeholders"] = {
+            "host": urlparse(entry_data[PLEX_SERVER_CONFIG][CONF_URL]).netloc,
+            "name": entry_data[CONF_SERVER],
         }
         return await self.async_step_user()
 

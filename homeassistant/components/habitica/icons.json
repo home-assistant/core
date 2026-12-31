@@ -211,9 +211,6 @@
     "accept_quest": {
       "service": "mdi:script-text"
     },
-    "api_call": {
-      "service": "mdi:console"
-    },
     "cancel_quest": {
       "service": "mdi:script-text-key"
     },

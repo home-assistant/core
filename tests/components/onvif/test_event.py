@@ -76,7 +76,9 @@ MOTION_ALARM_EVENTS = [
 
 
 @pytest.mark.usefixtures("freezer")
-async def test_event_triggered(hass: HomeAssistant) -> None:
+async def test_event_triggered(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
     """Test that an event message creates and triggers an event entity."""
     await setup_onvif_integration(
         hass, capabilities=CAPABILITIES, raw_events=LINE_CROSSED_EVENTS
@@ -88,6 +90,11 @@ async def test_event_triggered(hass: HomeAssistant) -> None:
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "triggered"
     assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == ["triggered"]
     assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
+
+    entry = entity_registry.async_get(LINE_CROSSED_ENTITY_ID)
+    assert entry is not None
+    assert entry.translation_key == "onvif_event"
+    assert entry.original_name == "TestCamera Line Detector Crossed"
 
 
 async def test_event_initialized_not_triggered(
