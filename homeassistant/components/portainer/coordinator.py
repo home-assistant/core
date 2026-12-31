@@ -672,7 +672,7 @@ class PortainerCoordinator(
                 endpoint_id=endpoint_id, container_id=container_id
             )
         except PortainerNotFoundError:
-            _LOGGER.debug(
+            _LOGGER.info(
                 "Container %s on endpoint %d was removed while fetching its stats",
                 container_id,
                 endpoint_id,
