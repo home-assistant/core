@@ -419,22 +419,25 @@ class DatasetStore:
     ) -> None:
         """Update the preferred border agent of an existing dataset if appropriate.
 
-        Sets the preferred border agent if it was not set yet, or refreshes the
-        stored extended address when the border agent ID still matches but the
-        extended address changed. The latter happens e.g. after an OTBR upgrade
-        regenerates the extended address while keeping the same border agent ID.
+        Sets the preferred border agent if it was not set yet. Otherwise, when
+        one of the border agent ID and the extended address still matches the
+        stored value and the other changed, it is the same border router and the
+        stored pair is refreshed. An OTBR upgrade can e.g. regenerate the
+        extended address while keeping the border agent ID, and a border router
+        can also report a new border agent ID while keeping its extended address.
         """
         if not preferred_extended_address:
             return
         if entry.preferred_extended_address is None or (
             preferred_border_agent_id is not None
-            and preferred_border_agent_id == entry.preferred_border_agent_id
-            and preferred_extended_address != entry.preferred_extended_address
+            and (preferred_border_agent_id == entry.preferred_border_agent_id)
+            != (preferred_extended_address == entry.preferred_extended_address)
         ):
             _LOGGER.info(
-                "Updating extended address of preferred border agent %s from %s to %s",
-                preferred_border_agent_id,
+                "Updating preferred border agent from %s (%s) to %s (%s)",
+                entry.preferred_border_agent_id,
                 entry.preferred_extended_address,
+                preferred_border_agent_id,
                 preferred_extended_address,
             )
             self.async_set_preferred_border_agent(

@@ -720,7 +720,8 @@ async def test_set_preferred_border_agent_id_and_extended_address(
         preferred_border_agent_id="bleh",
         preferred_extended_address="bleh",
     )
-    assert list(store.datasets.values())[0].preferred_border_agent_id == "blah"
+    # Same extended address, so the same border router: its new ID is stored
+    assert list(store.datasets.values())[0].preferred_border_agent_id == "bleh"
     assert list(store.datasets.values())[0].preferred_extended_address == "bleh"
 
     await dataset_store.async_add_dataset(hass, "source", DATASET_2)
@@ -846,6 +847,48 @@ async def test_refresh_preferred_extended_address(hass: HomeAssistant) -> None:
     entry = list(store.datasets.values())[0]
     assert entry.preferred_border_agent_id == "baid"
     assert entry.preferred_extended_address == "newest_address"
+
+
+async def test_refresh_preferred_border_agent_id(hass: HomeAssistant) -> None:
+    """Test the preferred border agent ID is refreshed when the extended address matches.
+
+    A border router can report a new border agent ID while keeping its extended
+    address. It is still the same router, so the stored ID should be updated.
+    """
+    await dataset_store.async_add_dataset(
+        hass,
+        "source",
+        DATASET_1,
+        preferred_border_agent_id="old_baid",
+        preferred_extended_address="address",
+    )
+    store = await dataset_store.async_get_store(hass)
+    entry = list(store.datasets.values())[0]
+    assert entry.preferred_border_agent_id == "old_baid"
+
+    # Same dataset and extended address, new border agent ID: refresh the ID
+    await dataset_store.async_add_dataset(
+        hass,
+        "source",
+        DATASET_1,
+        preferred_border_agent_id="new_baid",
+        preferred_extended_address="address",
+    )
+    entry = list(store.datasets.values())[0]
+    assert entry.preferred_border_agent_id == "new_baid"
+    assert entry.preferred_extended_address == "address"
+
+    # A border agent without an ID does not clear the stored ID
+    await dataset_store.async_add_dataset(
+        hass,
+        "source",
+        DATASET_1,
+        preferred_border_agent_id=None,
+        preferred_extended_address="address",
+    )
+    entry = list(store.datasets.values())[0]
+    assert entry.preferred_border_agent_id == "new_baid"
+    assert entry.preferred_extended_address == "address"
 
 
 async def test_automatically_set_preferred_dataset(
