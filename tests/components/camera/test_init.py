@@ -1279,6 +1279,31 @@ async def test_camera_capabilities_full_duplex_audio(
     )
 
 
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source")
+async def test_camera_capabilities_full_duplex_audio_hls(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test full duplex resolves for HLS cameras only with a WebRTC provider."""
+    await _async_set_two_way_audio_preview_feature(hass, True)
+    cam = get_camera_from_entity_id(hass, "camera.demo_camera")
+    cam._attr_camera_entity_capabilities = camera.CameraEntityCapabilities(
+        two_way_audio=True, full_duplex_audio=True
+    )
+
+    await _test_capabilities(
+        hass,
+        hass_ws_client,
+        cam.entity_id,
+        {StreamType.HLS},
+        {StreamType.HLS, StreamType.WEB_RTC},
+        expected_two_way_audio=False,
+        expected_two_way_audio_with_webrtc_provider=True,
+        expected_full_duplex_audio=False,
+        expected_full_duplex_audio_with_webrtc_provider=True,
+    )
+
+
 @pytest.mark.usefixtures("mock_test_webrtc_cameras", "register_test_provider")
 async def test_webrtc_provider_not_added_for_native_webrtc(
     hass: HomeAssistant,
