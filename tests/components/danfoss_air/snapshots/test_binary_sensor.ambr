@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_binary_sensor_states
+# name: test_binary_sensor_states[away-mode]
   list([
     StateSnapshot({
       'attributes': ReadOnlyDict({
