@@ -32,7 +32,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import StateType
+from homeassistant.helpers.typing import UNDEFINED, StateType
 from homeassistant.util import dt as dt_util
 
 from . import OverkizDataConfigEntry
@@ -556,12 +556,10 @@ ENERGY_CONSUMPTION_SUB_TYPE_NAMES: dict[str, str] = {
     "heating": "Heating energy consumption",
 }
 
-# Generic OGP devices of one appliance, like the room zone and the hot water tank
-# of a Daikin Altherma, all report core:TemperatureState under the label of the
-# appliance. Name the temperature after what the device measures.
-TEMPERATURE_NAMES_BY_WIDGET: dict[UIWidget, str] = {
-    UIWidget.DYNAMIC_DOMESTIC_HOT_WATER_PRODUCTION: "Domestic hot water temperature",
-    UIWidget.DYNAMIC_HVAC_ZONE: "Room temperature",
+# Different temperature sensors on the same OGP appliance can share its label.
+TEMPERATURE_TRANSLATION_KEYS_BY_WIDGET: dict[UIWidget, str] = {
+    UIWidget.DYNAMIC_DOMESTIC_HOT_WATER_PRODUCTION: "domestic_hot_water_temperature",
+    UIWidget.DYNAMIC_HVAC_ZONE: "room_temperature",
 }
 
 END_TIME_DESCRIPTION = OverkizSensorDescription(
@@ -632,9 +630,9 @@ def _device_sensor_description(
     ):
         return replace(description, name=name)
     if description.key == OverkizState.CORE_TEMPERATURE and (
-        name := TEMPERATURE_NAMES_BY_WIDGET.get(device.widget)
+        translation_key := TEMPERATURE_TRANSLATION_KEYS_BY_WIDGET.get(device.widget)
     ):
-        return replace(description, name=name)
+        return replace(description, name=UNDEFINED, translation_key=translation_key)
     return description
 
 
