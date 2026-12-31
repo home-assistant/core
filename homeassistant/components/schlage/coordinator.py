@@ -62,7 +62,10 @@ class SchlageDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LockData]]):
         """Serialize a command per device and publish the returned snapshot."""
         async with self._device_locks[device_id]:
             if (lock_data := self.data.get(device_id)) is None:
-                return
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="schlage_command_failed",
+                )
             try:
                 lock = await command(lock_data.lock)
             except (*AUTH_ERRORS, *API_ERRORS) as ex:

@@ -173,8 +173,11 @@ async def test_lock_service_device_removed_during_command(
             blocking=True,
         )
     )
-    await asyncio.gather(first_task, queued_task)
+    await first_task
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await queued_task
     await hass.async_block_till_done()
+    assert exc_info.value.translation_key == "schlage_command_failed"
     assert coordinator.data == {}
     mock_schlage.set_beeper.assert_not_called()
 
