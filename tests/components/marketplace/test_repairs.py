@@ -474,9 +474,9 @@ async def test_duplicate_install_fix_flow(
     issue_id = f"duplicate_install_{domain}"
     entry = MockConfigEntry(domain=domain)
     entry.add_to_hass(hass)
-    # From an install of the other repository earlier in this run
-    fork.async_require_restart()
-    assert fork.pending_restart is True
+    # The other repository waits for a restart, nothing asked for one yet
+    fork.pending_restart = True
+    assert not system_state.async_get(hass).home_assistant_restart_required
     manifest = hass.config.path("custom_components", domain, "manifest.json")
 
     client = await hass_client()
