@@ -294,5 +294,5 @@ async def test_mill_historic_data_fetched_once_per_hour(
     ):
         freezer.move_to(moment)
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
         assert fetch.call_count == expected_calls
