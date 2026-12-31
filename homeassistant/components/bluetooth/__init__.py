@@ -100,6 +100,7 @@ from .const import (
     LINUX_FIRMWARE_LOAD_FALLBACK_SECONDS,
     SOURCE_LOCAL,
 )
+from .llm_api import async_register_llm_api
 from .manager import HomeAssistantBluetoothManager
 from .match import BluetoothCallbackMatcher, IntegrationMatcher
 from .models import BluetoothCallback, BluetoothCallbackReplay, BluetoothChange
@@ -263,6 +264,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await storage_setup_task
     await manager.async_setup()
     websocket_api.async_setup(hass)
+    async_register_llm_api(hass)
 
     hass.async_create_background_task(
         _async_start_adapter_discovery(hass, manager, bluetooth_adapters),

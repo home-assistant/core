@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_entry_diagnostics[adsl-ftth_get_info]
+# name: test_entry_diagnostics[adsl]
   dict({
     'data': dict({
       'dsl': dict({
@@ -21,12 +21,12 @@
       'system': dict({
         'alimvoltage': 12251,
         'current_datetime': '202212282233',
-        'idur': 'RP3P85K',
+        'idur': '**REDACTED**',
         'mac_addr': '**REDACTED**',
         'net_infra': 'adsl',
         'net_mode': 'router',
         'product_id': 'NB6VAC-FXC-r0',
-        'refclient': '',
+        'refclient': '**REDACTED**',
         'serial_number': '**REDACTED**',
         'temperature': 27560,
         'uptime': 2353575,
@@ -57,7 +57,7 @@
     }),
   })
 # ---
-# name: test_entry_diagnostics[ftth-dsl_get_info]
+# name: test_entry_diagnostics[ftth]
   dict({
     'data': dict({
       'dsl': None,
@@ -68,12 +68,12 @@
       'system': dict({
         'alimvoltage': 12251,
         'current_datetime': '202212282233',
-        'idur': 'RP3P85K',
+        'idur': '**REDACTED**',
         'mac_addr': '**REDACTED**',
         'net_infra': 'ftth',
         'net_mode': 'router',
         'product_id': 'NB6VAC-FXC-r0',
-        'refclient': '',
+        'refclient': '**REDACTED**',
         'serial_number': '**REDACTED**',
         'temperature': 27560,
         'uptime': 2353575,

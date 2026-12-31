@@ -1153,8 +1153,6 @@ def _flatten_list_statistic_ids_metadata_result(
         {
             "statistic_id": _id,
             "display_unit_of_measurement": info["display_unit_of_measurement"],
-            "has_mean": info["mean_type"]
-            == StatisticMeanType.ARITHMETIC,  # Can be removed with 2026.4
             "mean_type": info["mean_type"],
             "has_sum": info["has_sum"],
             "name": info.get("name"),
@@ -3019,7 +3017,7 @@ def adjust_statistics(
     statistic_id: str,
     start_time: datetime,
     sum_adjustment: float,
-    adjustment_unit: str,
+    adjustment_unit: str | None,
 ) -> bool:
     """Process an add_statistics job."""
 

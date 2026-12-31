@@ -427,6 +427,26 @@ MOCK_SUBENTRY_LIGHT_BASIC_KELVIN_COMPONENT = {
         "entity_picture": "https://example.com/8131babc5e8d4f44b82e0761d39091a2",
     },
 }
+MOCK_SUBENTRY_LIGHT_JSON_COMPONENT = {
+    "b5a3c9d0e7f14a6c9b2d8e4f1a0c7d63": {
+        "platform": "light",
+        "name": "JSON light",
+        "schema": "json",
+        "command_topic": "test-topic",
+        "entity_category": None,
+        "supported_color_modes": ["color_temp", "rgb"],
+        "color_temp_kelvin": True,
+        "brightness_scale": 255,
+        "flash": False,
+        "flash_time_long": 10,
+        "flash_time_short": 2,
+        "max_kelvin": 6535,
+        "min_kelvin": 2000,
+        "transition": False,
+        "white_scale": 255,
+        "entity_picture": "https://example.com/b5a3c9d0e7f14a6c9b2d8e4f1a0c7d63",
+    },
+}
 MOCK_SUBENTRY_LOCK_COMPONENT = {
     "3faf1318016c46c5aea26707eeb6f100": {
         "platform": "lock",
@@ -895,6 +915,10 @@ MOCK_IMAGE_SUBENTRY_DATA_IMAGE_URL = {
 MOCK_LIGHT_BASIC_KELVIN_SUBENTRY_DATA = {
     "device": MOCK_SUBENTRY_DEVICE_DATA | {"mqtt_settings": {"qos": 0}},
     "components": MOCK_SUBENTRY_LIGHT_BASIC_KELVIN_COMPONENT,
+}
+MOCK_LIGHT_JSON_SUBENTRY_DATA = {
+    "device": MOCK_SUBENTRY_DEVICE_DATA | {"mqtt_settings": {"qos": 0}},
+    "components": MOCK_SUBENTRY_LIGHT_JSON_COMPONENT,
 }
 MOCK_LOCK_SUBENTRY_DATA = {
     "device": MOCK_SUBENTRY_DEVICE_DATA | {"mqtt_settings": {"qos": 0}},

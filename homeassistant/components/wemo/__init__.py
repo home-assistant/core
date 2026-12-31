@@ -12,7 +12,7 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DISCOVERY, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.async_ import gather_with_limited_concurrency
@@ -144,6 +144,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     if wemo_data.discovery_enabled:
         await discovery.async_discover_and_schedule()
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing a device that no discovered WeMo device uses."""
+    wemo_data = hass.data.get(DATA_WEMO)
+    # Coordinators exist from early setup until the end of unload, not only when loaded
+    if wemo_data is None or wemo_data.config_entry_data is None:
+        return True
+    coordinators = wemo_data.config_entry_data.device_coordinators.values()
+    used_identifiers = {
+        (DOMAIN, coordinator.wemo.serial_number) for coordinator in coordinators
+    }
+    for coordinator in coordinators:
+        if isinstance(coordinator.wemo, pywemo.Bridge):
+            used_identifiers.update(
+                (DOMAIN, light.uniqueID) for light in coordinator.wemo.Lights.values()
+            )
+    return not device_entry.identifiers & used_identifiers and not any(
+        coordinator.device_info.via_device_id == device_entry.id
+        for coordinator in coordinators
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

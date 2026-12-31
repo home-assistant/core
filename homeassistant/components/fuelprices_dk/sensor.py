@@ -14,23 +14,30 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify as util_slugify
 
-from .const import CONF_COMPANY, CONF_STATION, DOMAIN, SUBENTRY_TYPE_STATION
-from .coordinator import FuelPricesDKCoordinator
+from .const import (
+    CATEGORY_CHARGING,
+    CONF_COMPANY,
+    CONF_STATION,
+    DOMAIN,
+    STATION_SUBENTRY_TYPES,
+)
+from .coordinator import FuelPricesDKCoordinator, FuelPricesDKStation
 
 if TYPE_CHECKING:
     from . import FuelpricesDkConfigEntry
 
 PARALLEL_UPDATES = 0
 
-SENSORS = [
-    SensorEntityDescription(
-        key="price",
-        name="Fuel Price",
-        native_unit_of_measurement="DKK/L",
-        state_class=SensorStateClass.MEASUREMENT,
-        icon="mdi:gas-station",
-    ),
-]
+FUEL_PRICE = SensorEntityDescription(
+    key="price",
+    native_unit_of_measurement="DKK/L",
+    state_class=SensorStateClass.MEASUREMENT,
+    translation_key="fuel_price",
+)
+CHARGING_PRICE = SensorEntityDescription(
+    key="price",
+    translation_key="charging_price",
+)
 
 
 async def async_setup_entry(
@@ -46,7 +53,9 @@ async def async_setup_entry(
     @callback
     def async_add_sensors() -> None:
         """Add sensors for products returned for configured stations."""
-        for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_STATION):
+        for subentry in entry.subentries.values():
+            if subentry.subentry_type not in STATION_SUBENTRY_TYPES:
+                continue
             station_id = subentry.data[CONF_STATION]["id"]
             if (station := coordinator.data.get(station_id)) is None:
                 continue
@@ -56,11 +65,8 @@ async def async_setup_entry(
                 if key in added:
                     continue
                 added.add(key)
-                entities.extend(
-                    FuelpricesDkSensor(
-                        coordinator, subentry, station.name, product_key, sensor
-                    )
-                    for sensor in SENSORS
+                entities.append(
+                    FuelpricesDkSensor(coordinator, subentry, station, product_key)
                 )
             async_add_entities(entities, config_subentry_id=subentry.subentry_id)
 
@@ -77,18 +83,20 @@ class FuelpricesDkSensor(CoordinatorEntity[FuelPricesDKCoordinator], RestoreSens
         self,
         coordinator: FuelPricesDKCoordinator,
         subentry: ConfigSubentry,
-        station_name: str,
+        station: FuelPricesDKStation,
         product_key: str,
-        description: SensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
-        self.entity_description = description
+        if station.category == CATEGORY_CHARGING:
+            self.entity_description = CHARGING_PRICE
+            model = "Charging station"
+        else:
+            self.entity_description = FUEL_PRICE
+            model = "Fuel station"
 
         self._product_key = product_key
         self._station_id: int = subentry.data[CONF_STATION]["id"]
-        self._station_name = station_name
-
         self._attr_name = product_key
 
         self._attr_unique_id = util_slugify(
@@ -99,9 +107,9 @@ class FuelpricesDkSensor(CoordinatorEntity[FuelPricesDKCoordinator], RestoreSens
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, str(self._station_id))},
             entry_type=DeviceEntryType.SERVICE,
-            name=self._station_name,
+            name=station.name,
             manufacturer=subentry.data[CONF_COMPANY],
-            model=station_name,
+            model=model,
         )
 
     @property
@@ -109,6 +117,16 @@ class FuelpricesDkSensor(CoordinatorEntity[FuelPricesDKCoordinator], RestoreSens
     def available(self) -> bool:
         """Return whether the entity is available."""
         return super().available and self._station_id in self.coordinator.data
+
+    @property
+    @override
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the current price unit."""
+        if self.entity_description is FUEL_PRICE:
+            return super().native_unit_of_measurement
+        if (station := self.coordinator.data.get(self._station_id)) is None:
+            return None
+        return station.price_units.get(self._product_key)
 
     @property
     @override
