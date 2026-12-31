@@ -4258,7 +4258,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             # Finish setup using discovery info
             return await self.async_step_setup_entry_from_discovery()
 
-        if addon_info.state is AddonState.NOT_RUNNING:
+        if addon_info.state in (AddonState.NOT_RUNNING, AddonState.STARTING):
             return await self.async_step_start_addon()
 
         # Install the add-on and start it
@@ -5017,17 +5017,20 @@ class MQTTSubentryFlowHandler(ConfigSubentryFlow):
             )
 
         device_name, full_entity_name = self.generate_names()
+        placeholders = TRANSLATION_DESCRIPTION_PLACEHOLDERS | {
+            "mqtt_device": device_name,
+            CONF_PLATFORM: platform,
+            "entity": full_entity_name,
+            "url": learn_more_url(platform),
+        }
+        if user_input and CONF_UNIT_OF_MEASUREMENT in user_input:
+            placeholders[CONF_UNIT_OF_MEASUREMENT] = user_input[
+                CONF_UNIT_OF_MEASUREMENT
+            ]
         return self.async_show_form(
             step_id="entity_platform_config",
             data_schema=data_schema,
-            description_placeholders=TRANSLATION_DESCRIPTION_PLACEHOLDERS
-            | {
-                "mqtt_device": device_name,
-                CONF_PLATFORM: platform,
-                "entity": full_entity_name,
-                "url": learn_more_url(platform),
-            }
-            | (user_input or {}),
+            description_placeholders=placeholders,
             errors=errors,
             last_step=False,
         )

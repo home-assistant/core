@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from functools import partial
 import io
 import logging
+import mimetypes
 import os
 from pathlib import Path
 import re
@@ -43,7 +44,7 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_REDIRECTS = 5
 
 # Stay on when there is no total timeout, so a stalled server still fails
-_CONNECT_TIMEOUT = 10.0
+_CONNECT_TIMEOUT = 30.0
 _READ_TIMEOUT = 30.0
 _CHUNK_SIZE = 64 * 1024
 _PATH_SEPARATORS = re.compile(r"[/\\]")
@@ -51,6 +52,7 @@ _MAX_PATH_DECODES = 5
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_MEDIA_TYPES = ("image/", "video/", "audio/")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -99,6 +101,30 @@ class DownloadOptions:
     An entry that ends with "/" allows the whole type, for example "image/".
     Other entries must match exactly, for example "application/pdf".
     """
+    add_file_extension: bool = True
+    """Add the extension of an image, video or audio type to a file name without one.
+
+    Turn it off to keep the file name as the server gives it, for example when
+    users already expect the names of saved files.
+    """
+    allowlist_warn_only: bool = False
+    """Download URLs that aren't in allowlist_external_urls, for a deprecation period.
+
+    The URL and redirect targets that aren't allowlisted are still downloaded,
+    and their origins are in DownloadInfo.not_allowed_origins. The caller must
+    log a warning and create a repair issue that tells the user to add them to
+    allowlist_external_urls before the deprecation period ends. URLs with an
+    encoded dot segment in the path are still rejected.
+
+    Redirects to hosts that aren't allowlisted are followed, also into the LAN,
+    as before the integration used the helper. The session only blocks redirects
+    to loopback and unspecified addresses, and only from an origin that isn't
+    loopback or unspecified itself.
+    The first URL isn't checked either: a caller that already rejects a first
+    URL that isn't allowlisted must keep that check during the period.
+
+    Temporary: this option is removed when the last deprecation period ends.
+    """
 
 
 @dataclass(slots=True, kw_only=True)
@@ -113,9 +139,21 @@ class DownloadInfo:
 
     Path parts, non-printable characters and surrounding spaces are removed.
     The name can still start with a dot or be too long for a file system.
+    With DownloadOptions.add_file_extension, a name without an extension gets
+    the extension of an image, video or audio content type.
     """
     size: int
     """The number of bytes received."""
+    not_allowed_origins: tuple[str, ...] = ()
+    """Origins of the URL and redirect targets that aren't allowlisted.
+
+    Each origin ends with "/", so it can be added to allowlist_external_urls as
+    it is without allowing other hosts or ports. It allows the whole host, also
+    when the user allowlisted only a path on that host.
+
+    Only set with DownloadOptions.allowlist_warn_only. Temporary, removed with
+    that option.
+    """
 
 
 @dataclass(slots=True, kw_only=True)
@@ -242,6 +280,21 @@ class DownloadContentTypeError(DownloadError):
         )
 
 
+def add_file_extension(name: str, content_type: str | None) -> str:
+    """Return the name with the extension of an image, video or audio type.
+
+    A name that already has an extension, and a name for another content type,
+    is returned unchanged.
+    """
+    if (
+        os.path.splitext(name)[1]
+        or content_type is None
+        or not content_type.lower().startswith(_MEDIA_TYPES)
+    ):
+        return name
+    return name + (mimetypes.guess_extension(content_type, strict=False) or "")
+
+
 async def async_download_url(
     hass: HomeAssistant, url: str, options: DownloadOptions | None = None
 ) -> DownloadResult:
@@ -257,6 +310,7 @@ async def async_download_url(
         content_type=info.content_type,
         filename=info.filename,
         size=info.size,
+        not_allowed_origins=info.not_allowed_origins,
         content=bytes(content),
     )
 
@@ -301,6 +355,7 @@ async def async_download_url_to_file(
             content_type=info.content_type,
             filename=info.filename,
             size=info.size,
+            not_allowed_origins=info.not_allowed_origins,
             path=path,
         )
     except BaseException:
@@ -400,11 +455,12 @@ async def _async_download(
     _validate_options(options)
     # The URLs requested so far, so errors name the origin of the last one
     hops = [_parse_url(url)]
+    not_allowed: list[URL] = []
     try:
         async with asyncio.timeout(options.timeout):
-            response = await _async_request(hass, hops, options)
+            response = await _async_request(hass, hops, not_allowed, options)
             async with response:
-                return await _async_read_response(response, options, write)
+                info = await _async_read_response(response, options, write)
     # Not chained, as aiohttp errors can hold the whole URL
     except TimeoutError as err:
         _LOGGER.debug(
@@ -418,6 +474,11 @@ async def _async_download(
             "Download from %s failed: %s", _url_origin(hops[-1]), type(err).__name__
         )
         raise DownloadConnectionError(hops[-1]) from None
+    # The trailing slash keeps an allowlist entry from matching other hosts or ports
+    info.not_allowed_origins = tuple(
+        dict.fromkeys(f"{not_allowed_url.origin()}/" for not_allowed_url in not_allowed)
+    )
+    return info
 
 
 def _validate_options(options: DownloadOptions) -> None:
@@ -435,11 +496,13 @@ def _validate_options(options: DownloadOptions) -> None:
 async def _async_request(
     hass: HomeAssistant,
     hops: list[URL],
+    not_allowed: list[URL],
     options: DownloadOptions,
 ) -> aiohttp.ClientResponse:
     """Request the URL in hops and follow redirects, checking every hop.
 
-    Every redirect target is added to hops.
+    Every redirect target is added to hops. With allowlist_warn_only, a hop
+    that isn't allowlisted is added to not_allowed instead of rejected.
     """
     url = hops[0]
     session = _async_get_session(hass, options.verify_ssl)
@@ -479,11 +542,18 @@ async def _async_request(
         middlewares = (*session._middlewares, digest_auth)  # noqa: SLF001
 
     for _ in range(options.max_redirects + 1):
-        if _has_dot_segment(url) or not hass.config.is_allowed_external_url(
-            str(url.with_user(None))
-        ):
+        if _has_dot_segment(url):
             raise UrlNotAllowedError(url)
-        _LOGGER.debug("Downloading from %s", _url_origin(url))
+        if not hass.config.is_allowed_external_url(str(url.with_user(None))):
+            if not options.allowlist_warn_only:
+                raise UrlNotAllowedError(url)
+            not_allowed.append(url)
+            _LOGGER.debug(
+                "Downloading from %s, which is not in allowlist_external_urls",
+                _url_origin(url),
+            )
+        else:
+            _LOGGER.debug("Downloading from %s", _url_origin(url))
         request_kwargs: dict[str, Any] = {
             "allow_redirects": False,
             "timeout": timeout,
@@ -580,10 +650,13 @@ async def _async_read_response(
         if size > max_size:
             raise DownloadTooLargeError(url, max_size)
         await write(chunk)
+    filename = _response_file_name(response)
+    if filename is not None and options.add_file_extension:
+        filename = add_file_extension(filename, content_type)
     return DownloadInfo(
         url=str(url.with_user(None)),
         content_type=content_type,
-        filename=_response_file_name(response),
+        filename=filename,
         size=size,
     )
 

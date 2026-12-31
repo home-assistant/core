@@ -13,8 +13,9 @@ import tibber
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber import DOMAIN
 from homeassistant.components.tibber.const import AUTH_IMPLEMENTATION
+from homeassistant.components.tibber.services import TibberService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_ACCESS_TOKEN
+from homeassistant.const import CONF_ACCESS_TOKEN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -98,12 +99,9 @@ async def test_entry_unload_rt_disconnect_error(
 
 
 async def _async_trigger_client_fetch(hass: HomeAssistant) -> None:
-    """Make the integration fetch its client through a public entity action."""
+    """Make the integration fetch its client through a public action."""
     await hass.services.async_call(
-        "notify",
-        "send_message",
-        {"entity_id": "notify.tibber", "message": "message"},
-        blocking=True,
+        DOMAIN, TibberService.GET_PRICES, blocking=True, return_response=True
     )
 
 
@@ -177,3 +175,32 @@ async def test_setup_missing_access_token_triggers_reauth(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    ("update_info_side_effect", "expected_state"),
+    [
+        pytest.param(None, ConfigEntryState.LOADED, id="loaded"),
+        pytest.param(TimeoutError(), ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+    ],
+)
+async def test_setup_removes_notify_entity(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    tibber_mock: MagicMock,
+    update_info_side_effect: Exception | None,
+    expected_state: ConfigEntryState,
+) -> None:
+    """Ensure setup removes the old notify entity, even if Tibber is unreachable."""
+    tibber_mock.update_info.side_effect = update_info_side_effect
+    notify_entity = entity_registry.async_get_or_create(
+        Platform.NOTIFY, DOMAIN, config_entry.entry_id, config_entry=config_entry
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is expected_state
+    assert entity_registry.async_get(notify_entity.entity_id) is None

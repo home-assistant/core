@@ -59,14 +59,21 @@ BATT_MODE_LOAD_FIRST = 0
 BATT_MODE_BATTERY_FIRST = 1
 BATT_MODE_GRID_FIRST = 2
 
-# Supported device types for coordinator creation
+# Supported device types for coordinator creation with the Classic API.
+# MAX is not included: max_energy() only exists on the V1 (token) API, so a
+# Classic plant reporting a "max" device must not get a coordinator.
 SUPPORTED_DEVICE_TYPES = ["inverter", "tlx", "storage", "mix", "min", "sph"]
+
+# Supported device types for coordinator creation with the V1 (token) API
+V1_SUPPORTED_DEVICE_TYPES = [*SUPPORTED_DEVICE_TYPES, "max"]
 
 V1_CLASSIC_INVERTER_TYPE = 1
 
-# Maps V1 API device type integers to coordinator device-type strings
+# Maps V1 API device type integers to coordinator device-type strings.
+# Type 4 (MAX) also covers MOD inverters that Growatt reclassified from type 7.
 V1_DEVICE_TYPES: dict[int, str] = {
     V1_CLASSIC_INVERTER_TYPE: "inverter",
+    4: "max",
     5: "sph",
     7: "min",
 }

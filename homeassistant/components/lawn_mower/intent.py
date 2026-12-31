@@ -22,6 +22,7 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
             required_domains={DOMAIN},
             platforms={DOMAIN},
             required_features=LawnMowerEntityFeature.START_MOWING,
+            single_default_target=True,
         ),
     )
     intent.async_register(
@@ -34,5 +35,6 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
             required_domains={DOMAIN},
             platforms={DOMAIN},
             required_features=LawnMowerEntityFeature.DOCK,
+            single_default_target=True,
         ),
     )

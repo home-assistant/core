@@ -17,7 +17,7 @@ from zwave_js_server.model.value import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.const import Platform
 from homeassistant.helpers.entity import EntityDescription
 
 if TYPE_CHECKING:
@@ -115,22 +115,6 @@ class PlatformZwaveDiscoveryInfo:
 
 
 @dataclass
-class ZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
-    """Info discovered from (primary) ZWave Value to create entity."""
-
-    # helper data to use in platform setup
-    platform_data: Any = None
-    # data template to use in platform logic
-    platform_data_template: BaseDiscoverySchemaDataTemplate | None = None
-    # hint for the platform about this discovered entity
-    platform_hint: str | None = ""
-    # bool to specify whether entity should be enabled by default
-    entity_registry_enabled_default: bool = True
-    # the entity category for the discovered entity
-    entity_category: EntityCategory | None = None
-
-
-@dataclass
 class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
     """Z-Wave Value discovery schema.
 
@@ -176,7 +160,7 @@ class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
 
 
 @dataclass
-class NewZWaveDiscoverySchema:
+class ZWaveDiscoverySchema:
     """Z-Wave discovery schema.
 
     The Z-Wave node and it's (primary) value for an entity must match these conditions.
@@ -202,10 +186,6 @@ class NewZWaveDiscoverySchema:
     product_type: set[int] | None = None
     # [optional] the node's firmware_version must be within this range
     firmware_version_range: FirmwareVersionRange | None = None
-    # [optional] the node's firmware_version must match ANY of these values
-    firmware_version: set[str] | None = None
-    # [optional] the node's basic device class must match ANY of these values
-    device_class_basic: set[str | int] | None = None
     # [optional] the node's generic device class must match ANY of these values
     device_class_generic: set[str | int] | None = None
     # [optional] the node's or endpoint's generic device class must NOT match ANY of these values

@@ -1,9 +1,8 @@
 """Helpers for the logger integration."""
 
-from collections import defaultdict
 from collections.abc import Mapping
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from functools import lru_cache
 import logging
@@ -111,6 +110,9 @@ class LoggerDomainConfig:
 
     overrides: dict[str, Any]
     settings: LoggerSettings
+    # Levels set without a stored setting, by the set_level action or by a
+    # reset, restored when a setting is removed
+    runtime_levels: dict[str, int] = field(default_factory=dict)
 
 
 class LogPersistance(StrEnum):
@@ -141,7 +143,7 @@ class LoggerSettings:
         if DOMAIN in yaml_config and LOGGER_DEFAULT in yaml_config[DOMAIN]:
             self._default_level = yaml_config[DOMAIN][LOGGER_DEFAULT]
         self._store: Store[dict[str, dict[str, dict[str, Any]]]] = Store(
-            hass, STORAGE_VERSION, STORAGE_KEY
+            hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
         )
 
     async def async_load(self) -> None:
@@ -186,6 +188,11 @@ class LoggerSettings:
         self._store.async_delay_save(self._async_data_to_save, delay)
 
     @callback
+    def async_get_settings(self) -> dict[str, LoggerSetting]:
+        """Get the stored settings by integration domain or module name."""
+        return dict(self._stored_config[STORAGE_LOG_KEY])
+
+    @callback
     def async_get_integration_domains(self) -> set[str]:
         """Get domains that have integration-level log settings."""
         stored_log_config = self._stored_config[STORAGE_LOG_KEY]
@@ -208,9 +215,10 @@ class LoggerSettings:
     ) -> None:
         """Update settings."""
         stored_log_config = self._stored_config[STORAGE_LOG_KEY]
-        if settings.level == LOGSEVERITY_NOTSET:
-            stored_log_config.pop(domain, None)
-        else:
+        # Keep the settings in the order they were applied, so the newest one
+        # wins for a logger that several integrations share
+        removed = stored_log_config.pop(domain, None)
+        if settings.level != LOGSEVERITY_NOTSET:
             stored_log_config[domain] = settings
 
         self.async_save()
@@ -220,31 +228,57 @@ class LoggerSettings:
         else:
             loggers = {domain}
 
-        combined_logs = dict.fromkeys(loggers, LOGSEVERITY[settings.level])
-        # Don't override the log levels with the ones from YAML
-        # since we want whatever the user is asking for to be honored.
+        runtime_levels = hass.data[DATA_LOGGER].runtime_levels
+        if settings.level == LOGSEVERITY_NOTSET and removed is None:
+            # Nothing was stored, so turn off the level from the action or YAML
+            combined_logs = dict.fromkeys(loggers, logging.NOTSET)
+            runtime_levels.update(combined_logs)
+        elif settings.level == LOGSEVERITY_NOTSET:
+            # Go back to the other stored settings, then the runtime level,
+            # then YAML
+            stored_levels = await self._async_get_stored_levels(hass)
+            yaml_levels = self._async_get_logger_logs()
+            combined_logs = {
+                logger: stored_levels.get(
+                    logger,
+                    runtime_levels.get(logger, yaml_levels.get(logger, logging.NOTSET)),
+                )
+                for logger in loggers
+            }
+        else:
+            # Don't override the log levels with the ones from YAML
+            # since we want whatever the user is asking for to be honored.
+            combined_logs = dict.fromkeys(loggers, LOGSEVERITY[settings.level])
 
         set_log_levels(hass, combined_logs)
 
-    async def async_get_levels(self, hass: HomeAssistant) -> dict[str, int]:
-        """Get combination of levels from yaml and storage."""
-        combined_logs = defaultdict(lambda: logging.CRITICAL)
-        for domain, settings in self._stored_config[STORAGE_LOG_KEY].items():
+    async def _async_get_stored_levels(self, hass: HomeAssistant) -> dict[str, int]:
+        """Get the levels of the stored settings."""
+        levels: dict[str, int] = {}
+        # Another update can change the settings while the loggers are looked up
+        for domain, settings in list(self._stored_config[STORAGE_LOG_KEY].items()):
             if settings.type == LogSettingsType.INTEGRATION:
                 loggers = await get_integration_loggers(hass, domain)
             else:
                 loggers = {domain}
 
             for logger in loggers:
-                combined_logs[logger] = LOGSEVERITY[settings.level]
+                levels[logger] = LOGSEVERITY[settings.level]
+        return levels
+
+    async def async_get_levels(self, hass: HomeAssistant) -> dict[str, int]:
+        """Get combination of levels from yaml and storage."""
+        combined_logs = await self._async_get_stored_levels(hass)
 
         if yaml_log_settings := self._async_get_logger_logs():
             for domain, level in yaml_log_settings.items():
-                combined_logs[domain] = _chattiest_log_level(
-                    combined_logs[domain], level
+                combined_logs[domain] = (
+                    _chattiest_log_level(combined_logs[domain], level)
+                    if domain in combined_logs
+                    else level
                 )
 
-        return dict(combined_logs)
+        return combined_logs
 
 
 get_logger = lru_cache(maxsize=256)(logging.getLogger)

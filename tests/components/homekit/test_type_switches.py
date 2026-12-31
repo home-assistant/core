@@ -1,13 +1,17 @@
 """Test different accessory types: Switches."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from freezegun import freeze_time
+from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SERVICE,
     ATTR_VALUE,
     CHAR_CONFIGURED_NAME,
     CHAR_NAME,
@@ -38,6 +42,7 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.components.select import (
     SelectEntityCapabilityAttribute,
     SelectService,
@@ -61,6 +66,8 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 
@@ -598,6 +605,77 @@ async def test_script_switch(
     assert len(events) == 1
 
 
+async def test_script_switch_renamed_entity(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+    events: list[Event],
+) -> None:
+    """Test a script still runs after its entity ID was changed."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {SCRIPT_DOMAIN: {"original": {"sequence": [{"action": "test.script"}]}}},
+    )
+    await hass.async_block_till_done()
+
+    entity_id = "script.renamed"
+    entity_registry.async_update_entity("script.original", new_entity_id=entity_id)
+    await hass.async_block_till_done()
+
+    acc = Switch(hass, hk_driver, "Switch", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    acc.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert len(events) == 1
+    assert events[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert events[-1].data[ATTR_SERVICE] == "original"
+
+
+async def test_script_switch_reused_entity_id(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the right script runs when another script takes over an entity ID."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {
+            SCRIPT_DOMAIN: {
+                key: {"sequence": [{"action": "test.script", "data": {"key": key}}]}
+                for key in ("first", "second")
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    before = Switch(hass, hk_driver, "Before", "script.first", 2, None)
+    before.run()
+
+    entity_registry.async_update_entity("script.first", new_entity_id="script.renamed")
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity("script.second", new_entity_id="script.first")
+    await hass.async_block_till_done()
+
+    # An accessory from before the change still runs its own script.
+    before.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first"]
+
+    # An accessory created after the change runs the script that has the ID now.
+    after = Switch(hass, hk_driver, "After", "script.first", 3, None)
+    after.run()
+    after.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first", "second"]
+
+
 @pytest.mark.parametrize(
     ("domain", "service"),
     [
@@ -673,6 +751,77 @@ async def test_input_select_switch(
     assert acc.select_chars["option1"].value is False
     assert acc.select_chars["option2"].value is False
     assert acc.select_chars["option3"].value is False
+
+
+@pytest.mark.parametrize(
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
+)
+async def test_select_switch_turn_off(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
+) -> None:
+    """Test switching off outlets of a select does not select their options."""
+    entity_id = f"{domain}.test"
+
+    hass.states.async_set(
+        entity_id,
+        "option1",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
+    )
+    await hass.async_block_till_done()
+    acc = SelectSwitch(hass, hk_driver, "SelectSwitch", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_select_option = async_mock_service(hass, domain, service)
+
+    async def async_switch_outlets(values: dict[str, bool]) -> list[str]:
+        """Switch outlets in one request and return the ones that are on."""
+        await hk_driver.async_set_characteristics(
+            {
+                HAP_REPR_CHARS: [
+                    {
+                        HAP_REPR_AID: acc.aid,
+                        HAP_REPR_IID: acc.select_chars[option].to_HAP()[HAP_REPR_IID],
+                        HAP_REPR_VALUE: value,
+                    }
+                    for option, value in values.items()
+                ]
+            },
+            "mock_addr",
+        )
+        await hass.async_block_till_done()
+        return [option for option, char in acc.select_chars.items() if char.value]
+
+    # Switching all outlets off selects nothing, the current one is switched back on
+    with patch.object(acc, "publish") as publish:
+        assert await async_switch_outlets(
+            {"option1": False, "option2": False, "option3": False}
+        ) == ["option1"]
+    publish.assert_called_once_with(True, acc.select_chars["option1"], None, False)
+    assert not call_select_option
+    assert not events
+
+    # Switching one outlet on and the others off selects only that option
+    assert await async_switch_outlets(
+        {"option1": False, "option2": True, "option3": False}
+    ) == ["option2"]
+    assert [call.data["option"] for call in call_select_option] == ["option2"]
+    assert len(events) == 1
+
+    # The select is still on option1, so switching option2 off shows option1 again
+    assert await async_switch_outlets({"option2": False}) == ["option1"]
+    assert len(call_select_option) == 1
+    assert len(events) == 1
 
 
 @pytest.mark.parametrize(
