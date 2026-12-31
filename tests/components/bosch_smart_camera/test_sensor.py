@@ -1,5 +1,6 @@
 """Test the Bosch Smart Camera sensor platform."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -19,7 +20,10 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.bosch_smart_camera.coordinator import WIFI_SCAN_INTERVAL
+from homeassistant.components.bosch_smart_camera.coordinator import (
+    SCAN_INTERVAL,
+    WIFI_SCAN_INTERVAL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
@@ -141,24 +145,67 @@ async def test_unreachable_and_recovery_logged_once(
 async def test_camera_removed_while_fetching(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
     mock_get_wifi_info: AsyncMock,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a camera leaving the list during a request does not break the update."""
+    """Test a camera leaving the list during a request is not logged."""
     await setup_integration(hass, mock_config_entry)
 
-    async def _remove_and_fail(*args: object) -> None:
-        mock_config_entry.runtime_data.data = {}
+    pending = asyncio.Event()
+
+    async def _fail_later(*args: object) -> None:
+        await pending.wait()
         raise BoschCameraConnectionError
 
-    mock_get_wifi_info.side_effect = _remove_and_fail
+    mock_get_wifi_info.side_effect = _fail_later
     freezer.tick(WIFI_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert "is unreachable" in caplog.text
+    mock_list_cameras.return_value = []
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID) is None
+
+    pending.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Wi-Fi signal of" not in caplog.text
     assert "Unexpected error" not in caplog.text
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_readded_camera_logs_unreachable_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_get_wifi_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a camera that left the list and returned is logged again."""
+    await setup_integration(hass, mock_config_entry)
+    cameras = mock_list_cameras.return_value
+
+    mock_get_wifi_info.side_effect = BoschCameraConnectionError
+    freezer.tick(WIFI_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert caplog.text.count("is unreachable") == 1
+
+    # Both list changes happen between two Wi-Fi polls.
+    for listed in ([], cameras):
+        mock_list_cameras.return_value = listed
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    freezer.tick(WIFI_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert caplog.text.count("is unreachable") == 2
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

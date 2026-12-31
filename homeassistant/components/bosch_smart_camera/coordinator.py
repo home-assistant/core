@@ -36,7 +36,7 @@ from bosch_shc_camera_client.states import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -599,6 +599,14 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
         )
         self._cameras = cameras
         self._unreachable: set[str] = set()
+        config_entry.async_on_unload(
+            cameras.async_add_listener(self._forget_removed_cameras)
+        )
+
+    @callback
+    def _forget_removed_cameras(self) -> None:
+        """Forget the failures of cameras that left the list."""
+        self._unreachable &= set(self._cameras.data)
 
     @override
     async def _async_update_data(self) -> dict[str, int | None]:
@@ -609,7 +617,6 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
         # The first poll runs before any entity exists; later ones only fetch
         # cameras that have an enabled sensor.
         subscribed = set(self.async_contexts())
-        # The camera list can change while a request is awaited.
         cameras = self._cameras.data
         camera_ids = [
             camera_id
@@ -625,6 +632,9 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
                 ) from err
             except BoschCameraConnectionError, BoschCameraInvalidResponseError:
                 # One failing camera must not hide the others; it stays unavailable.
+                # The camera can leave the list while the request is pending.
+                if camera_id not in self._cameras.data:
+                    continue
                 if camera_id not in self._unreachable:
                     self._unreachable.add(camera_id)
                     _LOGGER.info(
