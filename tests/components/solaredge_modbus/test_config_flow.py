@@ -176,13 +176,13 @@ async def test_user_flow_cannot_connect(
 
 
 async def test_user_flow_link_settings_in_use(hass: HomeAssistant) -> None:
-    """A device in use over other link settings surfaces cannot_connect."""
+    """A device in use over other link settings is reported as in use."""
     flow_id = await _start_user_flow(hass, TYPE_TCP)
 
     with patch(TEMPORARY_UNIT, side_effect=ModbusDeviceInUseError("in use")):
         result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": "device_in_use"}
 
     # The other entry let go of the device.
     result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
@@ -671,3 +671,14 @@ async def test_zeroconf_unresponsive_device(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
+
+
+async def test_zeroconf_device_in_use(hass: HomeAssistant) -> None:
+    """An announcement from a device in use over other link settings is dropped."""
+    with patch(TEMPORARY_UNIT, side_effect=ModbusDeviceInUseError("in use")):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_discovery()
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "device_in_use"

@@ -806,6 +806,7 @@ async def test_media_player_proxy(
                         num_channels=0,  # source channels
                         purpose=MediaPlayerFormatPurpose.DEFAULT,
                         sample_bytes=0,  # source width
+                        bitrate=48,
                     ),
                     MediaPlayerSupportedFormat(
                         format="wav",
@@ -871,6 +872,7 @@ async def test_media_player_proxy(
             channels=None,
             width=None,
             gain_db=None,
+            bitrate=48,
         )
 
         media_args = mock_client.media_player_command.call_args.kwargs
@@ -904,6 +906,7 @@ async def test_media_player_proxy(
             channels=1,
             width=2,
             gain_db=None,
+            bitrate=None,
         )
 
         media_args = mock_client.media_player_command.call_args.kwargs
@@ -917,13 +920,20 @@ async def test_media_player_proxy(
             "rate": 16000,
             "channels": 1,
             "width": 2,
+            "bitrate": None,
         }
         for speech_media_id, announce, expected_format, expected_gain in (
             (tts_media_id, True, announce_format, 6),
             (
                 tts_media_id,
                 False,
-                {"media_format": "flac", "rate": None, "channels": None, "width": None},
+                {
+                    "media_format": "flac",
+                    "rate": None,
+                    "channels": None,
+                    "width": None,
+                    "bitrate": 48,
+                },
                 None,
             ),
             # A gain in the options is applied by text-to-speech itself

@@ -22,6 +22,7 @@ from homeassistant.const import (
     CONF_DEVICE_CLASS,
     CONF_DEVICE_ID,
     CONF_HS,
+    CONF_ICON,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_NAME,
@@ -85,6 +86,7 @@ from .const import (
     CONF_AVAILABILITY,
     CONF_MAX,
     CONF_MIN,
+    CONF_PICTURE,
     CONF_PRESS,
     CONF_STEP,
     CONF_TURN_OFF,
@@ -792,11 +794,21 @@ def generate_schema(
             ),
         }
 
+    appearance_options: dict[probatio.Marker, Any] = {
+        probatio.Optional(CONF_ICON): selector.TemplateSelector(),
+    }
+    # The entity picture of an image entity is the image itself
+    if domain != Platform.IMAGE:
+        appearance_options[probatio.Optional(CONF_PICTURE)] = (
+            selector.TemplateSelector()
+        )
+
     schema |= {
         probatio.Optional(CONF_DEVICE_ID): selector.DeviceSelector(),
         probatio.Optional(CONF_ADDITIONAL_OPTIONS): _section(
             {
                 probatio.Optional(CONF_AVAILABILITY): selector.TemplateSelector(),
+                **appearance_options,
                 **additional_options,
             }
         ),
@@ -967,7 +979,8 @@ def validate_user_input(
 ]:
     """Do post validation of user input.
 
-    For sensors: Validate unit of measurement.
+    For sensors: Validate unit of measurement and state class.
+    For covers: Validate an open or set position action is set.
     For all domains: Validate actions like the entity does when it is set up.
     For climates, lights, media players, vacuums and water heaters: Validate
     options that require another option.
@@ -983,8 +996,14 @@ def validate_user_input(
         schema = options_schema(template_type, options=handler.options)
         user_input = _flatten_sections(schema, user_input)
         if template_type == Platform.SENSOR:
-            _validate_unit(user_input)
-            _validate_state_class(user_input)
+            try:
+                _validate_unit(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("unit_of_measurement_invalid") from err
+            try:
+                _validate_state_class(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("state_class_invalid") from err
         removed_options: list[str] = []
         if template_type == Platform.LIGHT and (
             CONF_TEMPERATURE_KELVIN in user_input
@@ -1001,6 +1020,12 @@ def validate_user_input(
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
+        if (
+            template_type == Platform.COVER
+            and OPEN_ACTION not in user_input
+            and POSITION_ACTION not in user_input
+        ):
+            raise SchemaFlowError("open_or_position_action_required")
         if await _action_errors(handler.parent_handler.hass, schema, user_input):
             raise SchemaFlowError("invalid_action")
         # Removed only now, so a rejected input keeps the options for the retry
@@ -1384,6 +1409,11 @@ async def ws_start_preview(
                 tcv.requires_option(option, required_option)(required_input)
             except probatio.Invalid as ex:
                 errors[option] = str(ex.msg)
+        if domain == Platform.COVER:
+            try:
+                probatio.AtLeastOne(OPEN_ACTION, POSITION_ACTION)(user_input)
+            except probatio.Invalid as ex:
+                errors[OPEN_ACTION] = str(ex.msg)
 
         return await _action_errors(hass, schema, user_input) | errors
 

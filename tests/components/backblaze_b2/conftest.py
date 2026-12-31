@@ -1,13 +1,12 @@
 """Common fixtures for the Backblaze B2 tests."""
 
-from collections.abc import Generator
 from dataclasses import replace
 import hashlib
 import io
 import json
 import time
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
 from b2sdk._internal.raw_simulator import BucketSimulator
 from b2sdk.v2 import FileVersion, RawSimulator
@@ -20,18 +19,8 @@ from homeassistant.components.backblaze_b2.const import (
     CONF_KEY_ID,
     DOMAIN,
 )
-from homeassistant.components.backup import AgentBackup
 
 from .const import BACKUP_METADATA, TEST_BACKUP, USER_INPUT
-
-
-@pytest.fixture
-def mock_setup_entry() -> Generator[AsyncMock]:
-    """Override async_setup_entry."""
-    with patch(
-        "homeassistant.components.backblaze_b2.async_setup_entry", return_value=None
-    ) as mock_setup_entry:
-        yield mock_setup_entry
 
 
 @pytest.fixture
@@ -369,12 +358,6 @@ def b2_fixture(
             yield BackblazeFixture(
                 application_key_id, application_key, bucket, sim, auth
             )
-
-
-@pytest.fixture
-def backup_fixture(request: pytest.FixtureRequest) -> AgentBackup:
-    """Test backup fixture."""
-    return TEST_BACKUP
 
 
 @pytest.fixture

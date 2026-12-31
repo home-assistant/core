@@ -6,7 +6,7 @@ from datetime import timedelta
 import logging
 import math
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from aiohttp import ClientConnectionError
 from freezegun.api import FrozenDateTimeFactory
@@ -31,7 +31,9 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    CONF_HOST,
     CONF_NAME,
+    CONF_SSL,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     EVENT_STATE_CHANGED,
@@ -154,6 +156,493 @@ async def test_entity_and_device(
         device_registry, mock_config_entry.entry_id
     )
     assert devices == snapshot(name="devices")
+
+
+POLL_ERRORS = [
+    pytest.param(TransportError("Connection lost"), id="transport"),
+    pytest.param(ProtocolError(-32100, "Failed", {"error": {}}), id="protocol"),
+]
+
+
+def set_version(mock_kodi: MagicMock, version: dict[str, Any]) -> None:
+    """Make Kodi report the given version."""
+    get_properties = mock_kodi.get_application_properties.side_effect
+
+    def get_application_properties(properties: list[str]) -> dict[str, Any]:
+        reply = get_properties(properties)
+        return reply | {key: version for key in properties if key == "version"}
+
+    mock_kodi.get_application_properties.side_effect = get_application_properties
+
+
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+@pytest.mark.parametrize(
+    ("name", "title", "expected_name"),
+    [
+        pytest.param(None, "1.1.1.1", "1.1.1.1", id="added_by_hand"),
+        pytest.param(None, "Living room", "Living room", id="renamed_entry"),
+        pytest.param("cinema", "Living room", "cinema", id="discovered"),
+    ],
+)
+async def test_device_name(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    name: str | None,
+    title: str,
+    expected_name: str,
+) -> None:
+    """Test the device takes the name of Kodi, or the entry title without one."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=title,
+        data={**mock_config_entry.data, CONF_NAME: name},
+    )
+    await setup_integration(hass, entry)
+
+    (device,) = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert device.name == expected_name
+    assert sorted(
+        hass.states.get(entity.entity_id).name
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    ) == [expected_name, expected_name]
+
+
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+@pytest.mark.parametrize(
+    ("host", "ssl", "expected_url"),
+    [
+        pytest.param("1.1.1.1", False, "http://1.1.1.1:8080", id="http"),
+        pytest.param("kodi.local", True, "https://kodi.local:8080", id="https"),
+        pytest.param("fd00::1", False, "http://[fd00::1]:8080", id="ipv6"),
+        pytest.param("[fd00::1]", False, "http://[fd00::1]:8080", id="ipv6_bracketed"),
+        pytest.param("fe80::1%eth0", False, None, id="ipv6_zone"),
+    ],
+)
+async def test_device_configuration_url(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    host: str,
+    ssl: bool,
+    expected_url: str | None,
+) -> None:
+    """Test the device links to the web interface of Kodi, if a browser can open it."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="name",
+        unique_id=mock_config_entry.unique_id,
+        data={**mock_config_entry.data, CONF_HOST: host, CONF_SSL: ssl},
+    )
+    await setup_integration(hass, entry)
+
+    (device,) = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert device.configuration_url == expected_url
+
+
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+async def test_device_configuration_url_removed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a host a browser cannot open removes the link of the earlier host."""
+    await setup_integration(hass, mock_config_entry)
+
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_HOST: "fe80::1%eth0"},
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.configuration_url is None
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    "can_subscribe",
+    [pytest.param(True, id="websocket"), pytest.param(False, id="http")],
+)
+@pytest.mark.parametrize(
+    ("version", "expected_version"),
+    [
+        pytest.param({"major": 21, "minor": 3, "tag": "stable"}, "21.3", id="stable"),
+        pytest.param(
+            {"major": 23, "minor": 0, "tag": "alpha", "tagversion": "1"},
+            "23.0-ALPHA1",
+            id="alpha",
+        ),
+        pytest.param(
+            {"major": 22, "minor": 0, "tag": "beta", "tagversion": "2"},
+            "22.0-BETA2",
+            id="beta",
+        ),
+        pytest.param(
+            {"major": 22, "minor": 0, "tag": "releasecandidate", "tagversion": "2"},
+            "22.0-RC2",
+            id="release_candidate",
+        ),
+        pytest.param(
+            {"major": 23, "minor": 0, "tag": "alpha"}, "23.0-ALPHA", id="no_tagversion"
+        ),
+        pytest.param(
+            {"major": 23, "minor": 0, "tag": "prealpha"}, "23.0-PREALPHA", id="prealpha"
+        ),
+    ],
+)
+async def test_device_version(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    version: dict[str, Any],
+    expected_version: str,
+) -> None:
+    """Test the device shows the version of Kodi with its suffix."""
+    set_version(mock_kodi, version)
+
+    await setup_integration(hass, mock_config_entry)
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == expected_version
+
+
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+@pytest.mark.parametrize(
+    "can_subscribe",
+    [pytest.param(True, id="websocket"), pytest.param(False, id="http")],
+)
+async def test_device_version_with_disabled_media_player(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the device gets the version when the media player is disabled."""
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "media_player",
+        DOMAIN,
+        UUID,
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "21.2"
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize("error", POLL_ERRORS)
+async def test_http_version_after_outage(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test the poll reads the version once, and again after an outage."""
+    await setup_integration(hass, mock_config_entry)
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    mock_kodi.get_application_properties.assert_awaited_once_with(["version"])
+
+    mock_kodi.get_players.side_effect = error
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    # No version request while Kodi cannot be reached
+    mock_kodi.get_application_properties.assert_awaited_once_with(["version"])
+
+    # Kodi was updated while it could not be reached
+    set_version(mock_kodi, {"major": 22, "minor": 0, "tag": "stable"})
+    mock_kodi.get_players.side_effect = None
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
+    assert mock_kodi.get_application_properties.await_count == 2
+
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    assert mock_kodi.get_application_properties.await_count == 2
+
+
+async def test_http_version_after_reload(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test the first poll after a reload reads the version again."""
+    await setup_integration(hass, mock_config_entry)
+    set_version(mock_kodi, {"major": 22, "minor": 0, "tag": "stable"})
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    # The setup creates a new connection, a real HTTP one is always connected
+    mock_connection.connected = True
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
+
+
+async def test_http_version_kept_while_kodi_is_away(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a setup that cannot reach Kodi keeps the version of the device."""
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.get_players.side_effect = TransportError("Timed out")
+    mock_kodi.get_application_properties.side_effect = TransportError("Timed out")
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    # The setup creates a new connection, a real HTTP one is always connected
+    mock_connection.connected = True
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "21.2"
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize("error", POLL_ERRORS)
+async def test_http_failed_version_request(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Test a failed version request keeps the state, and the next poll reads it."""
+    get_properties = mock_kodi.get_application_properties.side_effect
+
+    def fail_version(properties: list[str]) -> dict[str, Any]:
+        if properties == ["version"]:
+            raise error
+        return get_properties(properties)
+
+    mock_kodi.get_application_properties.side_effect = fail_version
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version is None
+    assert "Error refreshing" not in caplog.text
+
+    mock_kodi.get_application_properties.side_effect = get_properties
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "21.2"
+
+
+@pytest.mark.usefixtures("mock_connection")
+async def test_http_failed_version_request_after_outage(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the version is asked again after it failed on the first poll back."""
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.get_players.side_effect = TransportError("Connection lost")
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    get_properties = mock_kodi.get_application_properties.side_effect
+
+    def fail_version(properties: list[str]) -> dict[str, Any]:
+        if properties == ["version"]:
+            raise TransportError("Timed out")
+        return get_properties(properties)
+
+    mock_kodi.get_players.side_effect = None
+    mock_kodi.get_application_properties.side_effect = fail_version
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+    mock_kodi.get_application_properties.side_effect = get_properties
+    set_version(mock_kodi, {"major": 22, "minor": 0, "tag": "stable"})
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize("error", POLL_ERRORS)
+async def test_http_version_after_a_late_poll_error(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test a poll that fails after the player list reads the version again."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.get_player_properties.side_effect = error
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    mock_kodi.get_player_properties.side_effect = None
+    await set_playing(hass, mock_kodi)
+    set_version(mock_kodi, {"major": 22, "minor": 0, "tag": "stable"})
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
+
+
+async def hold_version_read(
+    hass: HomeAssistant,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    error: Exception | None = None,
+) -> asyncio.Event:
+    """Start an update that reads the version again and hold back the reply.
+
+    Return the event that releases the reply, or the error when one is given.
+    """
+    players = mock_kodi.get_players.side_effect
+    mock_kodi.get_players.side_effect = TransportError("Connection lost")
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    mock_kodi.get_players.side_effect = players
+    set_version(mock_kodi, {"major": 21, "minor": 5, "tag": "stable"})
+    requested, released = hold_request(mock_kodi, "get_application_properties")
+    if error is not None:
+        held = mock_kodi.get_application_properties.side_effect
+
+        async def fail_version(properties: list[str]) -> dict[str, Any]:
+            result = await held(properties)
+            if properties == ["version"]:
+                raise error
+            return result
+
+        mock_kodi.get_application_properties.side_effect = fail_version
+    assert await async_setup_component(hass, "homeassistant", {})
+    hass.async_create_task(
+        hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {ATTR_ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    )
+    await requested.wait()
+    return released
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(None, id="reply"),
+        pytest.param(TransportError("Timed out"), id="error"),
+    ],
+)
+async def test_http_version_reply_after_removal(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception | None,
+) -> None:
+    """Test a version reply or error after the entry is removed ends the update."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    released = await hold_version_read(hass, mock_kodi, freezer, error)
+    requests = mock_kodi.get_application_properties.await_count
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    released.set()
+    await hass.async_block_till_done()
+
+    assert mock_kodi.get_application_properties.await_count == requests
+    assert [
+        record for record in caplog.records if record.levelno >= logging.ERROR
+    ] == []
+
+
+async def test_http_version_reply_after_reload(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a version reply for the entry before a reload does not replace the new one."""
+    await setup_integration(hass, mock_config_entry)
+    released = await hold_version_read(hass, mock_kodi, freezer)
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    # The setup creates a new connection, a real HTTP one is always connected
+    mock_connection.connected = True
+    mock_kodi.get_application_properties.side_effect = None
+    mock_kodi.get_application_properties.return_value = {
+        "version": {"major": 22, "minor": 0, "tag": "stable"}
+    }
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    released.set()
+    await hass.async_block_till_done()
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
+
+
+@websocket
+async def test_websocket_version_is_read_by_the_connection(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test the media player leaves the version request to the connection."""
+    mock_kodi.get_application_properties.side_effect = TransportError("Timed out")
+
+    await setup_integration(hass, mock_config_entry)
+
+    # One read at the connect and one at the first run of the watchdog
+    assert mock_kodi.get_application_properties.await_count == 2
 
 
 @pytest.mark.parametrize(
@@ -1164,6 +1653,27 @@ async def test_websocket_keypress(
 
 
 @websocket
+async def test_websocket_keypress_before_version(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a key press before Kodi told its version names the device."""
+    mock_kodi.get_application_properties.side_effect = TransportError("Timed out")
+    await setup_integration(hass, mock_config_entry)
+    events = async_capture_events(hass, f"{DOMAIN}_keypress")
+
+    mock_connection.server.Other.OnKeyPress("KodiLivingroom", {"key": "volume_up"})
+    await hass.async_block_till_done()
+
+    assert [event.data["device_id"] for event in events] == [
+        entity_registry.async_get(ENTITY_ID).device_id
+    ]
+
+
+@websocket
 @pytest.mark.parametrize("notification", ["OnQuit", "OnRestart", "OnSleep"])
 async def test_websocket_system_notification(
     hass: HomeAssistant,
@@ -1438,7 +1948,11 @@ async def test_watchdog_reconnect_refreshes_state_and_version(
         mock_connection.connected = True
 
     async def get_application_properties(properties: list[str]) -> dict[str, Any]:
-        return {"version": {"major": 22, "minor": 0}, "volume": 50, "muted": False}
+        return {
+            "version": {"major": 22, "minor": 0, "tag": "stable"},
+            "volume": 50,
+            "muted": False,
+        }
 
     mock_connection.connect.side_effect = connect
     await setup_integration(hass, mock_config_entry)
@@ -2327,3 +2841,691 @@ async def test_media_seek_without_a_player(
     assert exc_info.value.translation_key == "no_active_player_seek"
     assert exc_info.value.translation_placeholders == {"name": name}
     mock_kodi.media_seek.assert_awaited_once_with(10)
+
+
+def _artist(artist_id: int, name: str) -> dict[str, Any]:
+    return {"artist": name, "artistid": artist_id, "label": name}
+
+
+def _album(album_id: int, title: str, artist_id: int) -> dict[str, Any]:
+    return {"albumid": album_id, "artistid": [artist_id], "label": title}
+
+
+def _song(song_id: int, title: str, artist_id: int) -> dict[str, Any]:
+    return {"artistid": [artist_id], "label": title, "songid": song_id}
+
+
+LIBRARY = {
+    "artists": [
+        _artist(1, "MrX Lamp"),
+        _artist(2, "Mr. Lamp"),
+        _artist(3, "[Missing Tag]"),
+        _artist(4, "The Lanterns"),
+        _artist(6, "Blue Band"),
+        _artist(5, "Blue  Band"),
+    ],
+    "albums": [
+        _album(10, "Harbour Lights", 4),
+        _album(11, "Night Drive", 4),
+        _album(12, "Night Drive", 2),
+        _album(13, "Unknown", 3),
+        _album(15, "Quiet Harbour", 6),
+        _album(14, "Quiet  Harbour", 5),
+    ],
+    "songs": [
+        _song(20, "Night Drive", 4),
+        _song(21, "Night Drive (Live)", 4),
+        _song(22, "Morning Light", 2),
+        _song(23, "Night Drive", 2),
+        _song(24, "Lamp Post", 2),
+        _song(28, "Lamp Light", 2),
+        _song(25, "Lamp\u00a0Light", 2),
+        _song(19, "Blue Moon", 6),
+        _song(26, "Blue  Moon", 5),
+        _song(27, "Radio X", 6),
+        _song(31, "Maße", 6),
+        _song(32, "Masse", 6),
+        _song(33, "  ", 6),
+        _song(34, "Twin", 6),
+        _song(35, "Twin", 6),
+        _song(36, "Sea Wind (Live)", 6),
+        _song(37, "Sea Wind", 6),
+        _song(38, "10 \u00b5m (Live)", 6),
+        _song(39, "10 \u03bcm", 6),
+    ],
+}
+EMPTY_LIBRARY: dict[str, list[dict[str, Any]]] = {
+    "artists": [],
+    "albums": [],
+    "songs": [],
+}
+
+
+def set_library(mock_kodi: MagicMock, library: dict[str, list[dict[str, Any]]]) -> None:
+    """Answer the library queries of the client like Kodi does."""
+
+    def result(key: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+        limits = {"limits": {"end": len(items), "start": 0, "total": len(items)}}
+        return {key: items, **limits} if items else limits
+
+    def by_artist(key: str, artist_id: int | None) -> dict[str, Any]:
+        # Without properties Kodi only returns the ID and the label
+        return result(
+            key,
+            [
+                {field: value for field, value in item.items() if field != "artistid"}
+                for item in library[key]
+                if not artist_id or artist_id in item["artistid"]
+            ],
+        )
+
+    mock_kodi.get_artists.side_effect = lambda properties=None: result(
+        "artists", library["artists"]
+    )
+    mock_kodi.get_albums.side_effect = (
+        lambda artist_id=None, album_id=None, properties=None: by_artist(
+            "albums", artist_id
+        )
+    )
+    mock_kodi.get_songs.side_effect = (
+        lambda artist_id=None, album_id=None, properties=None: by_artist(
+            "songs", artist_id
+        )
+    )
+
+
+def playlist_writes(mock_kodi: MagicMock) -> list[Any]:
+    """Return the calls of the client that add to the playlist."""
+    return [
+        client_call
+        for client_call in mock_kodi.mock_calls
+        if client_call[0].startswith("add_")
+    ]
+
+
+async def add_to_playlist(hass: HomeAssistant, **data: str) -> None:
+    """Call the add_to_playlist action on the Kodi media player."""
+    await hass.services.async_call(
+        DOMAIN,
+        "add_to_playlist",
+        {ATTR_ENTITY_ID: ENTITY_ID, **data},
+        blocking=True,
+    )
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    ("data", "method", "item_id"),
+    [
+        pytest.param(
+            {"media_type": "SONG", "media_id": "22"},
+            "add_song_to_playlist",
+            22,
+            id="song_id",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_id": "22", "media_name": "Night Drive"},
+            "add_song_to_playlist",
+            22,
+            id="song_id_before_name",
+        ),
+        pytest.param(
+            {"media_type": "ALBUM", "media_id": "12"},
+            "add_album_to_playlist",
+            12,
+            id="album_id",
+        ),
+        pytest.param(
+            {"media_type": "ALBUM", "media_id": "12", "media_name": "Harbour Lights"},
+            "add_album_to_playlist",
+            12,
+            id="album_id_before_name",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "night drive"},
+            "add_song_to_playlist",
+            20,
+            id="first_best_song",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "Night Drive (Live)"},
+            "add_song_to_playlist",
+            21,
+            id="song_name_with_parentheses",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "Lamp\u00a0Light"},
+            "add_song_to_playlist",
+            25,
+            id="song_name_with_no_break_space",
+        ),
+        pytest.param(
+            {
+                "media_type": "SONG",
+                "media_name": "Night Drive",
+                "artist_name": "Mr. Lamp",
+            },
+            "add_song_to_playlist",
+            23,
+            id="song_of_artist_with_dot",
+        ),
+        pytest.param(
+            {
+                "media_type": "SONG",
+                "media_name": "Night Drive",
+                "artist_name": "Mr. Lamps",
+            },
+            "add_song_to_playlist",
+            23,
+            id="dot_in_word_search",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "morning  drive "},
+            "add_song_to_playlist",
+            20,
+            id="partial_song_name",
+        ),
+        pytest.param(
+            {
+                "media_type": "ALBUM",
+                "media_name": "Night Drive",
+                "artist_name": "Mr. Lamp",
+            },
+            "add_album_to_playlist",
+            12,
+            id="album_of_artist",
+        ),
+        pytest.param(
+            {"media_type": "ALBUM", "media_name": "harbour"},
+            "add_album_to_playlist",
+            10,
+            id="partial_album_name",
+        ),
+        pytest.param(
+            {
+                "media_type": "ALBUM",
+                "media_id": "11",
+                "media_name": "ALL",
+                "artist_name": "The Lanterns",
+            },
+            "add_album_to_playlist",
+            11,
+            id="album_id_before_all",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "blue  moon"},
+            "add_song_to_playlist",
+            26,
+            id="exact_song_name_with_two_spaces",
+        ),
+        pytest.param(
+            {"media_type": "ALBUM", "media_name": "Quiet  Harbour"},
+            "add_album_to_playlist",
+            14,
+            id="exact_album_name_with_two_spaces",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "X"},
+            "add_song_to_playlist",
+            27,
+            id="one_letter_word",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "masse"},
+            "add_song_to_playlist",
+            32,
+            id="exact_name_keeps_letters",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "Maße"},
+            "add_song_to_playlist",
+            31,
+            id="exact_name_with_sharp_s",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "10 \u00b5m"},
+            "add_song_to_playlist",
+            39,
+            id="exact_name_with_the_case_rule_of_the_words",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "Twin"},
+            "add_song_to_playlist",
+            34,
+            id="first_of_two_exact_names",
+        ),
+        pytest.param(
+            {"media_type": "SONG", "media_name": "Sea Wind"},
+            "add_song_to_playlist",
+            37,
+            id="exact_name_before_longer_title",
+        ),
+    ],
+)
+async def test_add_to_playlist(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    data: dict[str, str],
+    method: str,
+    item_id: int,
+) -> None:
+    """Test adding a song or an album to the playlist by ID or by name."""
+    set_library(mock_kodi, LIBRARY)
+    await setup_integration(hass, mock_config_entry)
+
+    await add_to_playlist(hass, **data)
+
+    assert playlist_writes(mock_kodi) == [getattr(call, method)(item_id)]
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    ("data", "album_ids"),
+    [
+        pytest.param({"artist_name": "The Lanterns"}, [10, 11], id="no_media_name"),
+        pytest.param(
+            {"media_name": "ALL", "artist_name": "the lanterns"}, [10, 11], id="all"
+        ),
+        pytest.param({"artist_name": "[Missing Tag]"}, [13], id="artist_with_brackets"),
+        pytest.param(
+            {"artist_name": "[Missing Tag] Records"},
+            [13],
+            id="brackets_in_word_search",
+        ),
+        pytest.param(
+            {"artist_name": "Blue  Band"}, [14], id="exact_artist_with_two_spaces"
+        ),
+    ],
+)
+async def test_add_all_albums_to_playlist(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    data: dict[str, str],
+    album_ids: list[int],
+) -> None:
+    """Test adding all albums of an artist to the playlist."""
+    set_library(mock_kodi, LIBRARY)
+    await setup_integration(hass, mock_config_entry)
+
+    await add_to_playlist(hass, media_type="ALBUM", **data)
+
+    assert playlist_writes(mock_kodi) == [
+        call.add_album_to_playlist(album_id) for album_id in album_ids
+    ]
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    ("library", "data", "translation_key", "placeholders"),
+    [
+        pytest.param(
+            LIBRARY,
+            {"media_type": "song", "media_id": "22"},
+            "invalid_media_type",
+            {"media_type": "song"},
+            id="media_type",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_id": "22a"},
+            "invalid_media_id",
+            {"media_id": "22a"},
+            id="song_id",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_id": ""},
+            "invalid_media_id",
+            {"media_id": ""},
+            id="empty_song_id",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_id": "twelve"},
+            "invalid_media_id",
+            {"media_id": "twelve"},
+            id="album_id",
+        ),
+        pytest.param(
+            LIBRARY, {"media_type": "SONG"}, "missing_media", None, id="no_song"
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_name": ""},
+            "missing_media",
+            None,
+            id="empty_song_name",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM"},
+            "missing_artist_name",
+            None,
+            id="all_albums_without_artist",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_name": ""},
+            "missing_media",
+            None,
+            id="empty_album_name_without_artist",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_name": "", "artist_name": "The Lanterns"},
+            "missing_media",
+            None,
+            id="empty_album_name",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_name": "Thunder Road"},
+            "song_not_found",
+            {"media_name": "Thunder Road"},
+            id="song",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_name": "Driv"},
+            "song_not_found",
+            {"media_name": "Driv"},
+            id="part_of_word",
+        ),
+        pytest.param(
+            LIBRARY,
+            {
+                "media_type": "SONG",
+                "media_name": "Morning Light",
+                "artist_name": "The Lanterns",
+            },
+            "song_not_found",
+            {"media_name": "Morning Light"},
+            id="song_of_other_artist",
+        ),
+        pytest.param(
+            EMPTY_LIBRARY,
+            {"media_type": "SONG", "media_name": "Night Drive"},
+            "song_not_found",
+            {"media_name": "Night Drive"},
+            id="song_in_empty_library",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_name": "Thunder Road"},
+            "album_not_found",
+            {"media_name": "Thunder Road"},
+            id="album",
+        ),
+        pytest.param(
+            EMPTY_LIBRARY,
+            {"media_type": "ALBUM", "media_name": "Night Drive"},
+            "album_not_found",
+            {"media_name": "Night Drive"},
+            id="album_in_empty_library",
+        ),
+        pytest.param(
+            LIBRARY,
+            {
+                "media_type": "SONG",
+                "media_name": "Night Drive",
+                "artist_name": "Mister",
+            },
+            "artist_not_found",
+            {"artist_name": "Mister"},
+            id="artist_of_song",
+        ),
+        pytest.param(
+            LIBRARY,
+            {
+                "media_type": "ALBUM",
+                "media_name": "Night Drive",
+                "artist_name": "Mister",
+            },
+            "artist_not_found",
+            {"artist_name": "Mister"},
+            id="artist_of_album",
+        ),
+        pytest.param(
+            EMPTY_LIBRARY,
+            {"media_type": "ALBUM", "artist_name": "The Lanterns"},
+            "artist_not_found",
+            {"artist_name": "The Lanterns"},
+            id="artist_in_empty_library",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_name": "ALL", "artist_name": "MrX Lamp"},
+            "no_albums",
+            {"artist_name": "MrX Lamp"},
+            id="artist_without_albums",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "album", "media_id": "10"},
+            "invalid_media_type",
+            {"media_type": "album"},
+            id="lower_case_media_type",
+        ),
+        pytest.param(
+            LIBRARY,
+            {
+                "media_type": "ALBUM",
+                "media_id": "",
+                "media_name": "ALL",
+                "artist_name": "The Lanterns",
+            },
+            "invalid_media_id",
+            {"media_id": ""},
+            id="empty_album_id_before_all",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_name": "all", "artist_name": "The Lanterns"},
+            "album_not_found",
+            {"media_name": "all"},
+            id="lower_case_all",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_name": "rive"},
+            "song_not_found",
+            {"media_name": "rive"},
+            id="end_of_word",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_name": "Ghost "},
+            "song_not_found",
+            {"media_name": "Ghost "},
+            id="song_with_extra_space",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_name": "Ghost  Road"},
+            "song_not_found",
+            {"media_name": "Ghost  Road"},
+            id="extra_space_between_words",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_name": " Ghost  "},
+            "album_not_found",
+            {"media_name": " Ghost  "},
+            id="album_with_extra_spaces",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "artist_name": "Ghost "},
+            "artist_not_found",
+            {"artist_name": "Ghost "},
+            id="artist_with_extra_space",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "SONG", "media_name": "  "},
+            "song_not_found",
+            {"media_name": "  "},
+            id="only_spaces",
+        ),
+    ],
+)
+async def test_add_to_playlist_invalid_input(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    library: dict[str, list[dict[str, Any]]],
+    data: dict[str, str],
+    translation_key: str,
+    placeholders: dict[str, str] | None,
+) -> None:
+    """Test invalid input or media missing from the library adds nothing."""
+    set_library(mock_kodi, library)
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await add_to_playlist(hass, **data)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == placeholders
+    assert playlist_writes(mock_kodi) == []
+
+
+ADD_TO_PLAYLIST_KODI_CALLS = [
+    pytest.param(
+        {"media_type": "SONG", "media_name": "Night Drive", "artist_name": "Mr. Lamp"},
+        "get_artists",
+        id="find_artist",
+    ),
+    pytest.param(
+        {"media_type": "SONG", "media_name": "Night Drive"},
+        "get_songs",
+        id="find_song",
+    ),
+    pytest.param(
+        {"media_type": "ALBUM", "media_name": "Night Drive"},
+        "get_albums",
+        id="find_album",
+    ),
+    pytest.param(
+        {"media_type": "SONG", "media_name": "Night Drive", "artist_name": "Mr. Lamp"},
+        "get_songs",
+        id="find_song_of_artist",
+    ),
+    pytest.param(
+        {"media_type": "ALBUM", "media_name": "Night Drive", "artist_name": "Mr. Lamp"},
+        "get_albums",
+        id="find_album_of_artist",
+    ),
+    pytest.param(
+        {"media_type": "ALBUM", "media_name": "ALL", "artist_name": "Mr. Lamp"},
+        "get_albums",
+        id="all_albums",
+    ),
+    pytest.param(
+        {"media_type": "SONG", "media_id": "22"},
+        "add_song_to_playlist",
+        id="add_song",
+    ),
+    pytest.param(
+        {"media_type": "ALBUM", "media_id": "12"},
+        "add_album_to_playlist",
+        id="add_album",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(TransportError("No reply"), "communication_error", id="transport"),
+        pytest.param(
+            ProtocolError(-32602, "Invalid params.", {"error": {}}),
+            "kodi_error",
+            id="protocol",
+        ),
+    ],
+)
+@pytest.mark.parametrize(("data", "method"), ADD_TO_PLAYLIST_KODI_CALLS)
+async def test_add_to_playlist_kodi_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    data: dict[str, str],
+    method: str,
+    error: Exception,
+    translation_key: str,
+) -> None:
+    """Test kodi.add_to_playlist reports a failed Kodi request."""
+    set_library(mock_kodi, LIBRARY)
+    await setup_integration(hass, mock_config_entry)
+    await make_kodi_idle(hass, mock_connection, mock_kodi, freezer)
+    getattr(mock_kodi, method).side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await add_to_playlist(hass, **data)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"name": "name"}
+    assert exc_info.value.__cause__ is error
+
+
+async def test_add_to_playlist_fails_between_albums(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test kodi.add_to_playlist reports a failed write after an added album."""
+    set_library(mock_kodi, LIBRARY)
+    await setup_integration(hass, mock_config_entry)
+    await make_kodi_idle(hass, mock_connection, mock_kodi, freezer)
+    error = ProtocolError(-32602, "Invalid params.", {"error": {}})
+    mock_kodi.add_album_to_playlist.side_effect = [None, error]
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await add_to_playlist(
+            hass, media_type="ALBUM", media_name="ALL", artist_name="The Lanterns"
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "kodi_error"
+    assert exc_info.value.translation_placeholders == {"name": "name"}
+    assert exc_info.value.__cause__ is error
+    assert playlist_writes(mock_kodi) == [
+        call.add_album_to_playlist(10),
+        call.add_album_to_playlist(11),
+    ]
+
+
+@pytest.mark.parametrize(("data", "method"), ADD_TO_PLAYLIST_KODI_CALLS)
+async def test_add_to_playlist_while_kodi_is_off(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    data: dict[str, str],
+    method: str,
+) -> None:
+    """Test kodi.add_to_playlist reports a failed request while Kodi is off."""
+    set_library(mock_kodi, LIBRARY)
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    await turn_off_by_poll(hass, mock_connection, mock_kodi, freezer)
+    error = TransportError("Connection lost")
+    getattr(mock_kodi, method).side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await add_to_playlist(hass, **data)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "kodi_off"
+    assert exc_info.value.translation_placeholders == {"name": "name"}
+    assert exc_info.value.__cause__ is error

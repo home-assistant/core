@@ -33,10 +33,12 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, NEXT_SP_FROM, EvoService
 from .coordinator import EvoConfigEntry, EvoLocationCoordinator
-from .entity import EvoChild, EvoEntity, is_valid_zone, unique_zone_id
-from .helpers import as_snake_case
+from .entity import EvoChild, EvoEntity, is_valid_zone
+from .helpers import as_snake_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 PRESET_CUSTOM = "Custom"
 
@@ -73,7 +75,7 @@ async def async_setup_entry(
             "Adding: Controller (%s), id=%s, name=%s, location_id=%s",
             tcs.model,
             tcs.id,
-            tcs.location.name,
+            tcs.name,
             coordinator.loc.id,
         )
 
@@ -192,12 +194,6 @@ class EvoZone(EvoChild, EvoClimateEntity):
 
     @property
     @override
-    def name(self) -> str:
-        """Return the name of the evohome entity."""
-        return self._evo_device.name  # zones can be renamed
-
-    @property
-    @override
     def hvac_mode(self) -> HVACMode | None:
         """Return the current operating mode of a Zone."""
         if self._evo_tcs.mode in (EvoSystemMode.AWAY, EvoSystemMode.HEATING_OFF):
@@ -249,7 +245,14 @@ class EvoZone(EvoChild, EvoClimateEntity):
         if (until := kwargs.get(SZ_UNTIL)) is None:
             if self._evo_device.mode == EvoZoneMode.TEMPORARY_OVERRIDE:
                 until = self._evo_device.until
-            if self._evo_device.mode == EvoZoneMode.FOLLOW_SCHEDULE:
+                # the client can still have a temporary override after it has ended
+                if until is not None and until <= dt_util.utcnow():
+                    until = None
+
+            if until is None and self._evo_device.mode in (
+                EvoZoneMode.FOLLOW_SCHEDULE,
+                EvoZoneMode.TEMPORARY_OVERRIDE,
+            ):
                 await self.coordinator.async_ensure_schedule(self._evo_device)
                 until = self.setpoints.get(NEXT_SP_FROM)
 
@@ -330,7 +333,6 @@ class EvoController(EvoClimateEntity):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = evo_device.id
-        self._attr_name = evo_device.location.name
 
         self._attr_preset_modes = [
             TCS_PRESET_TO_HA[mode]

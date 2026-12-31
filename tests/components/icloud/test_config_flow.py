@@ -557,21 +557,33 @@ async def test_device_fetch_challenged_asks_for_a_code(hass: HomeAssistant) -> N
     assert result["step_id"] == "verification_code"
 
 
-async def test_device_fetch_rejected_returns_to_the_form(hass: HomeAssistant) -> None:
-    """Test that a rejection while reading the devices is reported.
-
-    The flow used to end on the unhandled exception, which left the user with
-    an error they could not act on and no way back to the password.
-    """
-    with _service_rejecting_the_device_fetch(
-        PyiCloudAPIResponseException(
-            "Authentication required for Account.",
-            AppleAuthError.LOGIN_TOKEN_EXPIRED,
-        )
-    ) as service_mock:
+@pytest.mark.parametrize(
+    ("error", "errors"),
+    [
+        pytest.param(
+            PyiCloudAPIResponseException(
+                "Authentication required for Account.",
+                AppleAuthError.LOGIN_TOKEN_EXPIRED,
+            ),
+            {"base": "unknown"},
+            id="expired",
+        ),
+        pytest.param(
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            {CONF_PASSWORD: "account_locked"},
+            id="explicit_lock",
+        ),
+    ],
+)
+async def test_device_fetch_rejected_returns_to_the_form(
+    hass: HomeAssistant, error: Exception, errors: dict[str, str]
+) -> None:
+    """Report a rejection reading devices and allow a manual retry."""
+    with _service_rejecting_the_device_fetch(error) as service_mock:
         result = await _submit_user_form(hass)
+        service_mock.assert_called_once()
         assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "unknown"}
+        assert result["errors"] == errors
 
         _recover_device_fetch(service_mock)
         result = await hass.config_entries.flow.async_configure(
@@ -1309,6 +1321,43 @@ async def test_password_update(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert config_entry.data[CONF_PASSWORD] == PASSWORD_2
+
+
+async def test_reauth_device_failure_after_verification(
+    hass: HomeAssistant, service_2fa: MagicMock
+) -> None:
+    """A failed device read after verification must stay in reauthentication."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, unique_id=USERNAME)
+    entry.add_to_hass(hass)
+    entry.runtime_data = MagicMock(api=None)
+    service = service_2fa.return_value
+    service.two_factor_delivery_method = "trusted_device"
+    _accept_2fa_code(service)
+    type(service).devices = PropertyMock(
+        side_effect=[PyiCloudServiceUnavailable("offline"), [MagicMock()]]
+    )
+
+    flow = await entry.start_reauth_flow(hass)
+    flow_id = flow["flow_id"]
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PASSWORD: PASSWORD_2}
+    )
+    assert result["step_id"] == "verification_code"
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_VERIFICATION_CODE: "123456"}
+    )
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["data_schema"]({}) == {CONF_PASSWORD: ""}
+    assert entry.data == MOCK_CONFIG
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PASSWORD: PASSWORD_2}
+    )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == PASSWORD_2
+    service_2fa.assert_called_once()
+    service.validate_2fa_code.assert_called_once_with("123456")
 
 
 async def test_password_update_wrong_password(

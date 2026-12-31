@@ -20,6 +20,8 @@ if TYPE_CHECKING:
         SupervisorInfo,
     )
 
+    from homeassistant.core import CALLBACK_TYPE
+
     from .auto_update import AutoUpdateManager
     from .coordinator import (
         HassioAddOnDataUpdateCoordinator,
@@ -46,11 +48,14 @@ ATTR_HEALTHY = "healthy"
 ATTR_ISSUES = "issues"
 ATTR_MESSAGE = "message"
 ATTR_METHOD = "method"
+ATTR_NAME = "name"
 ATTR_PANELS = "panels"
 ATTR_PARAMS = "params"
 ATTR_PASSWORD = "password"
 ATTR_RESULT = "result"
+ATTR_SERVICE = "service"
 ATTR_STARTUP = "startup"
+ATTR_STATE = "state"
 ATTR_SUGGESTIONS = "suggestions"
 ATTR_SUPPORTED = "supported"
 ATTR_TIMEOUT = "timeout"
@@ -107,6 +112,10 @@ JOBS_COORDINATOR: HassKey[SupervisorJobsCoordinator] = HassKey(
     "hassio_jobs_coordinator"
 )
 DATA_AUTO_UPDATE: HassKey[AutoUpdateManager] = HassKey("hassio_auto_update")
+# The queued Core update: the cancel of its expiry, the version, and the backup setting
+DATA_QUEUED_CORE_UPDATE: HassKey[tuple[CALLBACK_TYPE, str | None, bool]] = HassKey(
+    "hassio_queued_core_update"
+)
 
 
 DATA_CORE_INFO: HassKey[HomeAssistantInfo] = HassKey("hassio_core_info")
