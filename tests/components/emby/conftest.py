@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.emby.const import DOMAIN
 
-from .const import SERVER_ID, SERVER_INFO, SERVER_NAME, USER_INPUT
+from .const import ENTRY_ID, SERVER_ID, SERVER_INFO, SERVER_NAME, USER_INPUT
 
 TV_DEVICE_ID = "a1b2c3.Emby Theater"
 PHONE_DEVICE_ID = "d4e5f6.Emby for Android"
@@ -32,7 +32,7 @@ def mock_config_entry() -> MockConfigEntry:
         title=SERVER_NAME,
         data=USER_INPUT,
         unique_id=SERVER_ID,
-        entry_id="01KCEMBY0000000000000000AB",
+        entry_id=ENTRY_ID,
     )
 
 
@@ -66,14 +66,16 @@ def mock_devices(tv_name: str | None) -> dict[str, MagicMock]:
     return {
         TV_DEVICE_ID: _mock_device(
             name=tv_name,
+            client="Emby Theater",
+            app_version="3.0.20",
             state="Playing",
             username="alice",
             supports_remote_control=True,
             is_nowplaying=True,
             media_id="1234",
             media_type="Episode",
-            media_runtime=2700,
-            media_position=600,
+            media_runtime=2700.4,
+            media_position=600.7,
             media_image_url=None,
             media_title="Pilot",
             media_season=1,
@@ -85,6 +87,8 @@ def mock_devices(tv_name: str | None) -> dict[str, MagicMock]:
         ),
         PHONE_DEVICE_ID: _mock_device(
             name="Phone",
+            client="Emby for Android",
+            app_version="3.4.5",
             state="Idle",
             username="bob",
             supports_remote_control=False,

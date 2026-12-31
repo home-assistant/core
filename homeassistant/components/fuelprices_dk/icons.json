@@ -1,0 +1,12 @@
+{
+  "entity": {
+    "sensor": {
+      "charging_price": {
+        "default": "mdi:ev-station"
+      },
+      "fuel_price": {
+        "default": "mdi:gas-station"
+      }
+    }
+  }
+}

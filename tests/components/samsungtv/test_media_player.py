@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import timedelta
+import logging
 from unittest.mock import DEFAULT as DEFAULT_MOCK, AsyncMock, Mock, call, patch
 
 from async_upnp_client.exceptions import (
@@ -36,6 +37,7 @@ from websockets.exceptions import ConnectionClosedError, WebSocketException
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
+    MediaPlayerEntityFeature,
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
@@ -739,6 +741,25 @@ async def test_supported_features(hass: HomeAssistant) -> None:
     assert (
         state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
     )
+    assert not (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.VOLUME_SET
+    )
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_supported_features_upnp(
+    hass: HomeAssistant,
+    dmr_device: Mock,
+    upnp_notify_server: Mock,
+) -> None:
+    """Test for supported_features property when Upnp rendering control is present."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    state = hass.states.get(ENTITY_ID)
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == SUPPORT_SAMSUNGTV | MediaPlayerEntityFeature.VOLUME_SET
+    )
 
 
 @pytest.mark.usefixtures("remote_legacy")
@@ -1379,8 +1400,8 @@ async def test_upnp_missing_service(hass: HomeAssistant) -> None:
     """Test for volume control when the TV has no Upnp rendering control."""
     await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
 
-    # Upnp action fails
-    with pytest.raises(HomeAssistantError) as err:
+    # Upnp action is not supported when rendering control is unavailable
+    with pytest.raises(ServiceNotSupported, match="does not support action"):
         await hass.services.async_call(
             MP_DOMAIN,
             MediaPlayerService.VOLUME_SET,
@@ -1390,7 +1411,6 @@ async def test_upnp_missing_service(hass: HomeAssistant) -> None:
             },
             True,
         )
-    assert err.value.translation_key == "upnp_not_available"
 
 
 @pytest.mark.usefixtures("remote_websocket", "rest_api")
@@ -1570,3 +1590,106 @@ async def test_upnp_failed_re_subscribe_events(
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
     assert "Device rejected re-subscription" in caplog.text
+
+
+@pytest.mark.usefixtures("rest_api", "upnp_notify_server", "remote_websocket")
+async def test_upnp_re_subscribe_failure_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    dmr_device: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test repeated re-subscription failures only log one warning."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == 1
+
+    async def _tick() -> None:
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    def _messages(level: int) -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno == level and "DMR events" in record.getMessage()
+        ]
+
+    # The subscription is lost while the TV stays on, and the TV refuses it
+    dmr_device.is_subscribed = False
+    dmr_device.async_subscribe_services.side_effect = UpnpCommunicationError
+
+    for _ in range(3):
+        await _tick()
+    assert dmr_device.async_subscribe_services.call_count == 4
+    assert len(_messages(logging.WARNING)) == 1
+    assert "Device rejected re-subscription" in _messages(logging.WARNING)[0]
+    assert not _messages(logging.INFO)
+
+    # A successful re-subscription is logged once
+    def _subscribe(auto_resubscribe: bool = False) -> None:
+        dmr_device.is_subscribed = True
+
+    dmr_device.async_subscribe_services.side_effect = _subscribe
+    await _tick()
+    await _tick()
+    assert dmr_device.async_subscribe_services.call_count == 5
+    assert len(_messages(logging.WARNING)) == 1
+    assert len(_messages(logging.INFO)) == 1
+    assert "re-subscribed" in _messages(logging.INFO)[0]
+
+
+@pytest.mark.usefixtures("rest_api", "upnp_notify_server")
+async def test_upnp_re_subscribe_failure_logged_again_after_off(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    dmr_device: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a re-subscription failure is warned about again after the TV was off."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+    async def _tick(delta: timedelta) -> None:
+        freezer.tick(delta)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    def _warnings() -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno == logging.WARNING
+            and "Device rejected re-subscription" in record.getMessage()
+        ]
+
+    # The subscription is lost while the TV stays on, and the TV refuses it
+    dmr_device.is_subscribed = False
+    dmr_device.async_subscribe_services.side_effect = UpnpCommunicationError
+    await _tick(timedelta(seconds=10))
+    await _tick(timedelta(seconds=10))
+    assert len(_warnings()) == 1
+
+    # The TV turns off
+    with (
+        patch.object(
+            remote_websocket, "start_listening", side_effect=WebSocketException("Boom")
+        ),
+        patch.object(remote_websocket, "is_alive", return_value=False),
+    ):
+        await _tick(timedelta(minutes=5))
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+    # The TV is back on and still refuses: the first failure is logged again
+    calls = dmr_device.async_subscribe_services.call_count
+    await _tick(timedelta(minutes=5))
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == calls + 1
+    assert len(_warnings()) == 2
+
+    # Repeated failures do not warn again
+    await _tick(timedelta(seconds=10))
+    assert dmr_device.async_subscribe_services.call_count == calls + 2
+    assert len(_warnings()) == 2

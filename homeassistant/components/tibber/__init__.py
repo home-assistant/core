@@ -24,7 +24,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util, ssl as ssl_util
 
-from .const import DATA_HASS_CONFIG, DOMAIN, TibberConfigEntry
+from .const import DOMAIN, TibberConfigEntry
 from .coordinator import (
     TibberDataAPICoordinator,
     TibberDataCoordinator,
@@ -33,7 +33,7 @@ from .coordinator import (
 )
 from .services import async_setup_services
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.NOTIFY, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 DISCONNECT_TIMEOUT: Final = 10
 
@@ -174,8 +174,6 @@ class TibberRuntimeData:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Tibber component."""
 
-    hass.data[DATA_HASS_CONFIG] = config
-
     async_setup_services(hass)
 
     return True
@@ -183,6 +181,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> None:
     """Set up a config entry."""
+
+    # Clean up the removed notify entity. Added in 2027.1, can be removed after 2027.7.
+    entity_registry = er.async_get(hass)
+    if notify_entity_id := entity_registry.async_get_entity_id(
+        Platform.NOTIFY, DOMAIN, entry.entry_id
+    ):
+        entity_registry.async_remove(notify_entity_id)
 
     implementation = await async_get_config_entry_implementation(hass, entry)
 
@@ -202,6 +207,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
 
     try:
         await tibber_connection.update_info()
+        homes = tibber_connection.get_homes(only_active=False)
+        for home in homes:
+            await home.update_info()
+            if not home.info:
+                raise ConfigEntryNotReady("Tibber returned no home information")
     except (
         TimeoutError,
         aiohttp.ClientError,
@@ -229,7 +239,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
     coordinator = TibberDataAPICoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data.data_api_coordinator = coordinator
-    home_ids = {home.home_id for home in tibber_connection.get_homes(only_active=False)}
+    home_ids = {home.home_id for home in homes}
     _migrate_data_api_registry_entries(hass, entry, coordinator, home_ids)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

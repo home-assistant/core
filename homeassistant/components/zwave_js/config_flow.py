@@ -690,6 +690,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                         "zwave_js_ui_migration": ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS,
                     },
                 )
+            self.context["entry_id"] = self._reconfigure_config_entry.entry_id
 
         vid = discovery_info.vid
         pid = discovery_info.pid
@@ -981,7 +982,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
 
             return await self.async_step_finish_addon_setup_user()
 
-        if addon_info.state is AddonState.NOT_RUNNING:
+        if addon_info.state in (AddonState.NOT_RUNNING, AddonState.STARTING):
             return await self.async_step_configure_addon_user()
 
         return await self.async_step_install_addon()
@@ -1878,6 +1879,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             None,
         ):
             self._reconfigure_config_entry = addon_entry
+            self.context["entry_id"] = addon_entry.entry_id
             return await self.async_step_confirm_usb_migration()
 
         return await self.async_step_installation_type()

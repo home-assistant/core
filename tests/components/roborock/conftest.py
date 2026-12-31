@@ -30,6 +30,7 @@ from roborock.data import (
     NamedRoomMapping,
     NetworkInfo,
     RoborockBase,
+    RoborockDockDustCollectionModeCode,
     RoborockDyadStateCode,
     ValleyElectricityTimer,
     WorkStatusMapping,
@@ -563,6 +564,12 @@ def create_v1_properties(network_info: NetworkInfo) -> AsyncMock:
     v1_properties.dust_collection_mode = make_mock_trait(
         trait_spec=DustCollectionModeTrait
     )
+    v1_properties.dust_collection_mode.dust_collection_mode_options = [
+        RoborockDockDustCollectionModeCode.smart,
+        RoborockDockDustCollectionModeCode.light,
+        RoborockDockDustCollectionModeCode.balanced,
+        RoborockDockDustCollectionModeCode.max,
+    ]
     v1_properties.wash_towel_mode = make_mock_trait(trait_spec=WashTowelModeTrait)
     v1_properties.smart_wash_params = make_mock_trait(trait_spec=SmartWashParamsTrait)
     v1_properties.home = make_home_trait(

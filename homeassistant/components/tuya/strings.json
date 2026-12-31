@@ -66,6 +66,9 @@
       "defrost": {
         "name": "Defrost"
       },
+      "door_heater": {
+        "name": "Door heater"
+      },
       "drop": {
         "name": "Drop"
       },
@@ -327,6 +330,9 @@
       "battery_backup_reserve": {
         "name": "Battery backup reserve"
       },
+      "brightness": {
+        "name": "[%key:component::tuya::entity::select::brightness::name%]"
+      },
       "charging_current": {
         "name": "Charging current"
       },
@@ -347,6 +353,12 @@
       },
       "down_delay": {
         "name": "Down delay"
+      },
+      "eco_cool_temp": {
+        "name": "Eco cooling temperature"
+      },
+      "eco_heat_temp": {
+        "name": "Eco heating temperature"
       },
       "far_detection": {
         "name": "Far detection"
@@ -380,6 +392,9 @@
       },
       "irrigation_duration": {
         "name": "Irrigation duration"
+      },
+      "lower_temp": {
+        "name": "Lower temperature limit"
       },
       "maximum_brightness": {
         "name": "Maximum brightness"
@@ -428,6 +443,9 @@
       },
       "time": {
         "name": "Time"
+      },
+      "upper_temp": {
+        "name": "Upper temperature limit"
       },
       "video_brightness": {
         "name": "Video brightness"
@@ -482,6 +500,14 @@
       },
       "brightness": {
         "name": "Brightness"
+      },
+      "charge_discharge": {
+        "name": "Charge/discharge request",
+        "state": {
+          "charge": "Charge",
+          "disabled": "[%key:common::state::disabled%]",
+          "discharge": "Discharge"
+        }
       },
       "charger_work_mode": {
         "name": "Charging mode",
@@ -596,6 +622,13 @@
           "humidity": "Humidity",
           "sleep": "Sleep",
           "work": "Work"
+        }
+      },
+      "ice_size": {
+        "name": "Ice size",
+        "state": {
+          "big": "Large",
+          "small": "Small"
         }
       },
       "indexed_blanket_level": {
@@ -831,6 +864,12 @@
       "battery_state": {
         "name": "Battery state"
       },
+      "beer_zone_target_temperature": {
+        "name": "Beer zone target temperature"
+      },
+      "beer_zone_temperature": {
+        "name": "Beer zone temperature"
+      },
       "carbon_dioxide": {
         "name": "[%key:component::sensor::entity_component::carbon_dioxide::name%]"
       },
@@ -908,6 +947,9 @@
       },
       "excretion_times_day": {
         "name": "Excretion times (day)"
+      },
+      "external_temperature": {
+        "name": "External temperature"
       },
       "feels_like_temperature": {
         "name": "Feels like"
