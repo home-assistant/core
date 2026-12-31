@@ -112,7 +112,7 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
         if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
         if hvac_mode == HVACMode.AUTO or (
-            hvac_mode is None and self.hvac_mode == HVACMode.AUTO
+            hvac_mode in (None, HVACMode.OFF) and self.hvac_mode == HVACMode.AUTO
         ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="sixth_sense_temperature"
