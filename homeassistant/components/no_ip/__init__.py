@@ -17,7 +17,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import DEFAULT_TIMEOUT, DOMAIN
 from .helpers import NoIpError, NoIpRejectedError, update_no_ip
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,10 +97,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: NoIpConfigEntry) -> None
     domain = entry.data[CONF_DOMAIN]
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
+    # Only entries imported from YAML can have a custom timeout
+    timeout = entry.data.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)
     session = async_get_clientsession(hass)
 
     try:
-        await update_no_ip(session, domain, username, password)
+        await update_no_ip(session, domain, username, password, timeout)
     except NoIpRejectedError as err:
         # No-IP blocks clients that keep sending rejected updates
         raise ConfigEntryError(
@@ -124,7 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NoIpConfigEntry) -> None
     async def update_domain_interval(now: datetime) -> None:
         """Update the NO-IP entry."""
         try:
-            await update_no_ip(session, domain, username, password)
+            await update_no_ip(session, domain, username, password, timeout)
         except NoIpError as err:
             _LOGGER.warning("Updating NO-IP failed: %s => %s", domain, err)
         except ClientError:

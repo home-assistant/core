@@ -13,8 +13,6 @@ from homeassistant.helpers.aiohttp_client import SERVER_SOFTWARE
 EMAIL = "hello@home-assistant.io"
 HA_USER_AGENT = f"{SERVER_SOFTWARE} {EMAIL}"
 
-TIMEOUT = 10
-
 UPDATE_URL = "https://dynupdate.no-ip.com/nic/update"
 
 
@@ -51,7 +49,7 @@ NO_IP_ERRORS: dict[str, tuple[type[NoIpError], str]] = {
 
 
 async def update_no_ip(
-    session: ClientSession, domain: str, username: str, password: str
+    session: ClientSession, domain: str, username: str, password: str, timeout: int
 ) -> None:
     """Update the No-IP hostname with the current public IP address."""
     auth_str = base64.b64encode(f"{username}:{password}".encode()).decode()
@@ -60,7 +58,7 @@ async def update_no_ip(
         USER_AGENT: HA_USER_AGENT,
     }
 
-    async with asyncio.timeout(TIMEOUT):
+    async with asyncio.timeout(timeout):
         resp = await session.get(
             UPDATE_URL, params={"hostname": domain}, headers=headers
         )

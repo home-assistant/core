@@ -1,7 +1,9 @@
 """Test the NO-IP component."""
 
+import asyncio
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
@@ -12,6 +14,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.components.no_ip.const import DOMAIN
 from homeassistant.components.no_ip.helpers import UPDATE_URL
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_TIMEOUT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -176,3 +179,31 @@ async def test_yaml_import_error(
     assert issue_registry.async_get_issue(
         DOMAIN, f"deprecated_yaml_import_issue_{reason}"
     )
+
+
+@pytest.mark.parametrize(
+    ("data", "timeout"),
+    [
+        pytest.param(TEST_USER_INPUT, 10, id="default"),
+        pytest.param({**TEST_USER_INPUT, CONF_TIMEOUT: 30}, 30, id="imported"),
+    ],
+)
+async def test_timeout(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    data: dict[str, Any],
+    timeout: int,
+) -> None:
+    """Test a timeout imported from YAML is used for the request."""
+    aioclient_mock.get(UPDATE_URL, text="good 0.0.0.0")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=data)
+    config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.no_ip.helpers.asyncio.timeout",
+        wraps=asyncio.timeout,
+    ) as mock_timeout:
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    mock_timeout.assert_any_call(timeout)

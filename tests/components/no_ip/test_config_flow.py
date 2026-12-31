@@ -128,16 +128,15 @@ async def test_user_flow_second_hostname(
 async def test_import_flow(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test the YAML import creates an entry without the timeout."""
+    """Test the YAML import keeps a custom timeout."""
     aioclient_mock.get(UPDATE_URL, text="good 0.0.0.0")
+    data = {**TEST_USER_INPUT, CONF_TIMEOUT: 30}
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={**TEST_USER_INPUT, CONF_TIMEOUT: 30},
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=data
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_DOMAIN
-    assert result["data"] == TEST_USER_INPUT
+    assert result["data"] == data
 
 
 @pytest.mark.parametrize(("response", "reason"), ERRORS)
