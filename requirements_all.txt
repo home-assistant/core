@@ -3660,7 +3660,7 @@ zendure==0.3.2
 zeroconf==0.154.1
 
 # homeassistant.components.zeversolar
-zeversolar==0.5.0
+zeversolar==0.5.1
 
 # homeassistant.components.zha
 zha-quirks==2.6.0
