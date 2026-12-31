@@ -1455,7 +1455,7 @@ imeon_inverter_api==0.4.0
 imgw_pib==3.0.0
 
 # homeassistant.components.incomfort
-incomfort-client==0.7.1
+incomfort-client==0.7.2
 
 # homeassistant.components.indevolt
 indevolt-api==1.9.0
