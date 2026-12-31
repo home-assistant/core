@@ -511,6 +511,29 @@ async def test_add_auth_concurrent_same_username(
     data.validate_login("test-user", "first-pass")
 
 
+async def test_change_password_username_reused_while_waiting(
+    hass: HomeAssistant, data: hass_auth.Data
+) -> None:
+    """Test a waiting password change doesn't change the next user of the username."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    data.add_auth("test-user", "test-pass")
+
+    async with provider.change_lock:
+        change = hass.async_create_task(
+            provider.async_change_password("test-user", "new-pass")
+        )
+        data.change_username("test-user", "renamed-user")
+        data.add_auth("test-user", "other-pass")
+
+    with pytest.raises(hass_auth.InvalidUser):
+        await change
+    data.validate_login("test-user", "other-pass")
+    data.validate_login("renamed-user", "test-pass")
+
+
 async def test_add_auth_taken_username_is_not_hashed(
     hass: HomeAssistant, data: hass_auth.Data
 ) -> None:

@@ -416,7 +416,11 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
+        login = self.data.async_get_login(username)
         async with self.change_lock:
+            # The username may have been given to another user while waiting.
+            if self.data.async_get_login(username) is not login:
+                raise InvalidUser(translation_key="user_not_found")
             await self.hass.async_add_executor_job(
                 self.data.change_password, username, new_password
             )
