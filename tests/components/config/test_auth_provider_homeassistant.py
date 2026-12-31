@@ -312,7 +312,7 @@ async def test_create_auth_concurrent(
             result["id"]: result
             for result in (await client.receive_json(), await client.receive_json())
         }
-    # The first request takes the create lock before the second one arrives.
+    # The first request takes the username lock before the second one arrives.
     assert results[5]["success"], results[5]
     assert not results[6]["success"], results[6]
     assert results[6]["error"]["code"] == "credentials_exist"
