@@ -2817,10 +2817,9 @@ async def test_no_flip_flop_with_limits_rounded_to_same_value(
 ) -> None:
     """Test that limits rounded to the same value keep the strict comparison."""
     _setup_sensor(hass, 25)
-    await _setup_thermostat_with_tolerances(
-        hass, hvac_mode, 25, 0, 2.000000000000001e-6
-    )
+    tolerance = 1.0000000001e-6
+    await _setup_thermostat_with_tolerances(hass, hvac_mode, 25, tolerance, tolerance)
     calls = _setup_switch(hass, is_on)
-    _setup_sensor(hass, 25.000001)
+    _setup_sensor(hass, 25.0)
     await hass.async_block_till_done()
     assert calls == []
