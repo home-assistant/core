@@ -16,7 +16,7 @@ from homeassistant.components.device_tracker.legacy import Device
 from homeassistant.components.luci.const import DOMAIN, ISSUE_LEGACY_KNOWN_DEVICES
 from homeassistant.components.luci.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PLATFORM, CONF_USERNAME
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -26,15 +26,6 @@ from homeassistant.helpers import (
 from homeassistant.setup import async_setup_component
 
 from .conftest import MOCK_DEVICE_1, MOCK_DEVICE_2, MOCK_DEVICE_3
-
-YAML_CONFIG = {
-    DEVICE_TRACKER_DOMAIN: {
-        CONF_PLATFORM: DOMAIN,
-        CONF_HOST: "192.168.1.1",
-        CONF_USERNAME: "root",
-        CONF_PASSWORD: "password",
-    }
-}
 
 
 def _issue_id(entry_id: str) -> str:
@@ -106,57 +97,6 @@ async def test_setup_entry_invalid_auth(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
-
-
-@pytest.mark.usefixtures("mock_device_tracker_conf")
-async def test_yaml_import_invalid_auth(
-    hass: HomeAssistant,
-    mock_luci_client: MagicMock,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test importing YAML config creates an issue on invalid auth."""
-    mock_luci_client.is_logged_in.return_value = False
-
-    assert await async_setup_component(hass, DEVICE_TRACKER_DOMAIN, YAML_CONFIG)
-    await hass.async_block_till_done()
-
-    issue = issue_registry.async_get_issue(DOMAIN, "yaml_import_invalid_auth")
-    assert issue is not None
-    assert issue.severity == ir.IssueSeverity.ERROR
-    assert issue.translation_placeholders == {"host": "192.168.1.1"}
-
-
-@pytest.mark.parametrize(
-    ("side_effect", "issue_id"),
-    [
-        pytest.param(
-            RequestsConnectionError, "yaml_import_cannot_connect", id="cannot_connect"
-        ),
-        pytest.param(
-            PageNotFoundError("404"),
-            "yaml_import_luci_mod_rpc_missing",
-            id="luci_mod_rpc_missing",
-        ),
-    ],
-)
-@pytest.mark.usefixtures("mock_device_tracker_conf")
-async def test_yaml_import_connect_error(
-    hass: HomeAssistant,
-    mock_luci_client: MagicMock,
-    issue_registry: ir.IssueRegistry,
-    side_effect: Exception | type[Exception],
-    issue_id: str,
-) -> None:
-    """Test importing YAML config creates an issue when the router fails."""
-    mock_luci_client.is_logged_in.side_effect = side_effect
-
-    assert await async_setup_component(hass, DEVICE_TRACKER_DOMAIN, YAML_CONFIG)
-    await hass.async_block_till_done()
-
-    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
-    assert issue is not None
-    assert issue.severity == ir.IssueSeverity.ERROR
-    assert issue.translation_placeholders == {"host": "192.168.1.1"}
 
 
 @pytest.mark.usefixtures("mock_luci_client")

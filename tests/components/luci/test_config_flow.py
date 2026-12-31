@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from homeassistant.components.luci.const import DOMAIN
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -107,49 +107,6 @@ async def test_user_flow_errors(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == USER_INPUT
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_import_flow(hass: HomeAssistant, mock_luci_client: MagicMock) -> None:
-    """Test the happy path of the import flow."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=USER_INPUT
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "192.168.1.1"
-    assert result["data"] == USER_INPUT
-
-
-@pytest.mark.usefixtures("mock_setup_entry", "mock_luci_client")
-async def test_import_flow_already_configured(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test the import flow aborts when the host is already configured."""
-    mock_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=USER_INPUT
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-
-
-@pytest.mark.parametrize(("client_config", "reason"), CONNECT_ERRORS)
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_import_flow_errors(
-    hass: HomeAssistant,
-    mock_luci_client: MagicMock,
-    client_config: dict[str, Any],
-    reason: str,
-) -> None:
-    """Test the import flow aborts when connecting fails."""
-    mock_luci_client.is_logged_in.configure_mock(**client_config)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=USER_INPUT
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == reason
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

@@ -3,100 +3,18 @@
 import logging
 from typing import Any, override
 
-import probatio
-
-from homeassistant.components.device_tracker import (
-    PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
-    AsyncSeeCallback,
-    ScannerEntity,
-)
-from homeassistant.config_entries import SOURCE_IMPORT
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_PASSWORD,
-    CONF_SSL,
-    CONF_USERNAME,
-    CONF_VERIFY_SSL,
-)
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import device_registry as dr, issue_registry as ir
-import homeassistant.helpers.config_validation as cv
+from homeassistant.components.device_tracker import ScannerEntity
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
 from .coordinator import LuciConfigEntry, LuciCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
-
-PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
-    {
-        probatio.Required(CONF_HOST): cv.string,
-        probatio.Required(CONF_USERNAME): cv.string,
-        probatio.Required(probatio.Secret(CONF_PASSWORD)): cv.string,
-        probatio.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
-        probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
-    }
-)
-
-
-async def async_setup_scanner(
-    hass: HomeAssistant,
-    config: ConfigType,
-    async_see: AsyncSeeCallback,
-    discovery_info: DiscoveryInfoType | None = None,
-) -> bool:
-    """Import legacy YAML configuration."""
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={
-            CONF_HOST: config[CONF_HOST],
-            CONF_USERNAME: config[CONF_USERNAME],
-            CONF_PASSWORD: config[CONF_PASSWORD],
-            CONF_SSL: config.get(CONF_SSL, DEFAULT_SSL),
-            CONF_VERIFY_SSL: config.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
-        },
-    )
-
-    if result["type"] is FlowResultType.ABORT:
-        reason = result["reason"]
-        if reason in ("invalid_auth", "cannot_connect", "luci_mod_rpc_missing"):
-            ir.async_create_issue(
-                hass,
-                DOMAIN,
-                f"yaml_import_{reason}",
-                breaks_in_ha_version="2027.2.0",
-                is_fixable=False,
-                issue_domain=DOMAIN,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key=f"yaml_import_{reason}",
-                translation_placeholders={"host": config[CONF_HOST]},
-            )
-            return True
-
-    ir.async_create_issue(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
-        breaks_in_ha_version="2027.2.0",
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={
-            "domain": DOMAIN,
-            "integration_title": "OpenWrt (luci)",
-        },
-    )
-
-    return True
 
 
 async def async_setup_entry(

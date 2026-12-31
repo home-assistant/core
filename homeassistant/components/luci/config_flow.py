@@ -114,24 +114,6 @@ class LuciConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
-        """Handle import from legacy YAML configuration."""
-        self._async_abort_entries_match({CONF_HOST: import_data[CONF_HOST]})
-
-        try:
-            await self.hass.async_add_executor_job(_try_connect, import_data)
-        except ConnectionError, RequestsConnectionError:
-            return self.async_abort(reason="cannot_connect")
-        except InvalidAuth:
-            return self.async_abort(reason="invalid_auth")
-        except PageNotFoundError:
-            return self.async_abort(reason="luci_mod_rpc_missing")
-
-        return self.async_create_entry(
-            title=import_data[CONF_HOST],
-            data=import_data,
-        )
-
 
 def _try_connect(user_input: dict[str, Any]) -> None:
     """Try to connect and authenticate with the router."""
