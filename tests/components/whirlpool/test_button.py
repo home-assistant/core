@@ -49,6 +49,21 @@ async def test_all_entities(
     snapshot_whirlpool_entities(hass, entity_registry, snapshot, Platform.BUTTON)
 
 
+async def test_microwave_stop_button_press(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test pressing the microwave stop button cancels the cook."""
+    await init_integration(hass)
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.microwave_stop"},
+        blocking=True,
+    )
+    mock_microwave_api.stop_cook.assert_called_once_with()
+
+
 async def test_stop_button_press(
     hass: HomeAssistant,
     oven_button_entity: tuple[str, str, whirlpool.oven.Cavity],

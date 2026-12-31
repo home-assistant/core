@@ -46,6 +46,9 @@
   },
   "entity": {
     "button": {
+      "microwave_stop": {
+        "name": "Stop"
+      },
       "oven_stop": {
         "name": "Stop"
       },
@@ -57,6 +60,9 @@
       }
     },
     "light": {
+      "microwave_light": {
+        "name": "Light"
+      },
       "oven_light": {
         "name": "Light"
       },
@@ -155,6 +161,19 @@
       },
       "end_time": {
         "name": "End time"
+      },
+      "microwave_state": {
+        "name": "State",
+        "state": {
+          "completed": "Completed",
+          "cooking": "Cooking",
+          "delayed_start": "Delayed start",
+          "idle": "Idle",
+          "paused": "[%key:common::state::paused%]",
+          "preheat_reached": "Preheat reached",
+          "preheating": "Preheating",
+          "turning_off": "Turning off"
+        }
       },
       "oven_cook_mode": {
         "name": "Cook mode",

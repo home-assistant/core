@@ -4,6 +4,9 @@
       "dryer_state": {
         "default": "mdi:tumble-dryer"
       },
+      "microwave_state": {
+        "default": "mdi:microwave"
+      },
       "oven_state": {
         "default": "mdi:stove"
       },

@@ -1,4 +1,4 @@
-"""The Washer/Dryer Sensor for Whirlpool Appliances."""
+"""Sensors for the Whirlpool Appliances integration."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -8,6 +8,7 @@ from typing import override
 
 from whirlpool.appliance import Appliance
 from whirlpool.dryer import Dryer, MachineState as DryerMachineState
+from whirlpool.microwave import Microwave, MicrowaveCavityState, MicrowaveCookTimerState
 from whirlpool.oven import (
     Cavity as OvenCavity,
     CavityState as OvenCavityState,
@@ -115,6 +116,17 @@ OVEN_COOK_MODE = {
     CookMode.AirFry: "air_fry",
 }
 
+MICROWAVE_CAVITY_STATE = {
+    MicrowaveCavityState.Idle: "idle",
+    MicrowaveCavityState.DelayedStart: "delayed_start",
+    MicrowaveCavityState.Preheating: "preheating",
+    MicrowaveCavityState.PreheatReached: "preheat_reached",
+    MicrowaveCavityState.Cooking: "cooking",
+    MicrowaveCavityState.Paused: "paused",
+    MicrowaveCavityState.Completed: "completed",
+    MicrowaveCavityState.TurningOff: "turning_off",
+}
+
 
 def washer_state(washer: Washer) -> str | None:
     """Determine correct states for a washer."""
@@ -153,7 +165,7 @@ def dryer_state(dryer: Dryer) -> str | None:
 
 
 @dataclass(frozen=True, kw_only=True)
-class WhirlpoolSensorEntityDescription[_ApplianceT: Washer | Dryer](
+class WhirlpoolSensorEntityDescription[_ApplianceT: Washer | Dryer | Microwave](
     SensorEntityDescription
 ):
     """Describes a Whirlpool sensor entity."""
@@ -214,6 +226,20 @@ WASHER_DRYER_TIME_SENSORS: tuple[SensorEntityDescription] = (
         translation_key="end_time",
         device_class=SensorDeviceClass.TIMESTAMP,
         icon="mdi:progress-clock",
+    ),
+)
+
+MICROWAVE_SENSORS: tuple[WhirlpoolSensorEntityDescription[Microwave], ...] = (
+    WhirlpoolSensorEntityDescription(
+        key="state",
+        translation_key="microwave_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(MICROWAVE_CAVITY_STATE.values()),
+        value_fn=lambda microwave: (
+            MICROWAVE_CAVITY_STATE.get(state)
+            if (state := microwave.get_cavity_state()) is not None
+            else None
+        ),
     ),
 )
 
@@ -336,6 +362,18 @@ async def async_setup_entry(
         for sensor in _build_oven_cavity_sensors(hass, entity_registry, oven, cavity)
     ]
 
+    microwave_sensors = [
+        WhirlpoolSensor(microwave, description)
+        for microwave in appliances_manager.microwaves
+        for description in MICROWAVE_SENSORS
+    ]
+
+    microwave_time_sensors = [
+        MicrowaveTimeSensor(microwave, description)
+        for microwave in appliances_manager.microwaves
+        for description in WASHER_DRYER_TIME_SENSORS
+    ]
+
     async_add_entities(
         [
             *washer_sensors,
@@ -343,11 +381,15 @@ async def async_setup_entry(
             *dryer_sensors,
             *dryer_time_sensors,
             *oven_cavity_sensors,
+            *microwave_sensors,
+            *microwave_time_sensors,
         ]
     )
 
 
-class WhirlpoolSensor[_ApplianceT: Washer | Dryer](WhirlpoolEntity, SensorEntity):
+class WhirlpoolSensor[_ApplianceT: Washer | Dryer | Microwave](
+    WhirlpoolEntity, SensorEntity
+):
     """A class for the Whirlpool sensors."""
 
     _appliance: _ApplianceT
@@ -481,6 +523,34 @@ class DryerTimeSensor(WhirlpoolTimeSensorBase):
     @override
     def _get_seconds_remaining(self) -> int | None:
         return self._appliance.get_time_remaining()
+
+
+class MicrowaveTimeSensor(WhirlpoolTimeSensorBase):
+    """A timestamp class for Whirlpool microwaves."""
+
+    _appliance: Microwave
+
+    def __init__(
+        self, appliance: Microwave, description: SensorEntityDescription
+    ) -> None:
+        """Initialize the microwave end time sensor."""
+        super().__init__(appliance, unique_id_suffix=f"-{description.key}")
+        self.entity_description = description
+
+    @override
+    def _is_finished(self) -> bool:
+        return self._appliance.get_cook_timer_state() in {
+            MicrowaveCookTimerState.Completed,
+            MicrowaveCookTimerState.Idle,
+        }
+
+    @override
+    def _is_running(self) -> bool:
+        return self._appliance.get_cook_timer_state() is MicrowaveCookTimerState.Running
+
+    @override
+    def _get_seconds_remaining(self) -> int | None:
+        return self._appliance.get_cook_time_remaining()
 
 
 class WhirlpoolOvenCavitySensor(WhirlpoolOvenEntity, SensorEntity):

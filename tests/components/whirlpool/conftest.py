@@ -16,6 +16,7 @@ from whirlpool import (
     washer,
 )
 from whirlpool.backendselector import Brand, Region
+from whirlpool.types import CommandResult, CommandStatus
 
 from .const import MOCK_SAID1, MOCK_SAID2
 
@@ -291,6 +292,16 @@ def mock_microwave_api():
             "version": 1,
         },
     )
+    mock_microwave.get_online.return_value = True
+    mock_microwave.get_door_status.return_value = microwave.MicrowaveDoorStatus.Closed
+    mock_microwave.get_cavity_state.return_value = microwave.MicrowaveCavityState.Idle
+    mock_microwave.get_cavity_light.return_value = False
+    mock_microwave.get_cook_timer_state.return_value = (
+        microwave.MicrowaveCookTimerState.Idle
+    )
+    mock_microwave.get_cook_time_remaining.return_value = 0
+    mock_microwave.set_cavity_light.return_value = CommandResult(CommandStatus.OK)
+    mock_microwave.stop_cook.return_value = CommandResult(CommandStatus.OK)
     mock_microwave.get_raw_data.return_value = {
         "microwaveCavity": {"cavityState": "idle", "doorStatus": "closed"},
         "temperatureUnit": "C",

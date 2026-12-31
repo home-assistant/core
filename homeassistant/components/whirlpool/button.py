@@ -2,6 +2,7 @@
 
 from typing import override
 
+from whirlpool.microwave import Microwave
 from whirlpool.oven import Cavity as OvenCavity, Oven
 
 from homeassistant.components.button import ButtonEntity
@@ -9,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WhirlpoolConfigEntry
-from .entity import WhirlpoolOvenEntity
+from .entity import WhirlpoolEntity, WhirlpoolOvenEntity
 
 PARALLEL_UPDATES = 1
 
@@ -22,10 +23,18 @@ async def async_setup_entry(
     """Set up the button platform."""
     appliances_manager = config_entry.runtime_data
     async_add_entities(
-        WhirlpoolOvenStopButton(oven, cavity)
-        for oven in appliances_manager.ovens
-        for cavity in (OvenCavity.Upper, OvenCavity.Lower)
-        if oven.get_oven_cavity_exists(cavity)
+        [
+            *(
+                WhirlpoolOvenStopButton(oven, cavity)
+                for oven in appliances_manager.ovens
+                for cavity in (OvenCavity.Upper, OvenCavity.Lower)
+                if oven.get_oven_cavity_exists(cavity)
+            ),
+            *(
+                WhirlpoolMicrowaveStopButton(microwave)
+                for microwave in appliances_manager.microwaves
+            ),
+        ]
     )
 
 
@@ -43,4 +52,22 @@ class WhirlpoolOvenStopButton(WhirlpoolOvenEntity, ButtonEntity):
         """Stop cooking."""
         WhirlpoolOvenStopButton._check_service_request(
             await self._appliance.stop_cook(self.cavity)
+        )
+
+
+class WhirlpoolMicrowaveStopButton(WhirlpoolEntity, ButtonEntity):
+    """Button to stop the current microwave cook."""
+
+    _appliance: Microwave
+    _attr_translation_key = "microwave_stop"
+
+    def __init__(self, appliance: Microwave) -> None:
+        """Initialize the microwave stop button."""
+        super().__init__(appliance, unique_id_suffix="-stop")
+
+    @override
+    async def async_press(self) -> None:
+        """Stop cooking."""
+        WhirlpoolMicrowaveStopButton._check_service_request(
+            await self._appliance.stop_cook()
         )

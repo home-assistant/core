@@ -10,6 +10,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 from whirlpool.dryer import MachineState as DryerMachineState
+from whirlpool.microwave import MicrowaveCavityState
 from whirlpool.oven import CavityState as OvenCavityState
 from whirlpool.washer import MachineState as WasherMachineState
 
@@ -216,6 +217,32 @@ async def test_washer_machine_states(
     mock_washer_api.get_machine_state.return_value = machine_state
     await trigger_attr_callback(hass, mock_washer_api)
     state = hass.states.get("sensor.washer_state")
+    assert state is not None
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("cavity_state", "expected_state"),
+    [
+        (MicrowaveCavityState.Idle, "idle"),
+        (MicrowaveCavityState.Cooking, "cooking"),
+        (MicrowaveCavityState.Paused, "paused"),
+        (MicrowaveCavityState.Completed, "completed"),
+        (None, STATE_UNKNOWN),
+    ],
+)
+async def test_microwave_cavity_states(
+    hass: HomeAssistant,
+    cavity_state: MicrowaveCavityState | None,
+    expected_state: str,
+    mock_microwave_api,
+) -> None:
+    """Test microwave cavity states."""
+    await init_integration(hass)
+
+    mock_microwave_api.get_cavity_state.return_value = cavity_state
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_state")
     assert state is not None
     assert state.state == expected_state
 

@@ -101,6 +101,7 @@ async def test_setup_no_appliances(
     mock_appliances_manager_api.return_value.washers = []
     mock_appliances_manager_api.return_value.dryers = []
     mock_appliances_manager_api.return_value.ovens = []
+    mock_appliances_manager_api.return_value.microwaves = []
     mock_appliances_manager_api.return_value.refrigerators = []
 
     await init_integration(hass)
@@ -304,6 +305,7 @@ async def test_availability_logs(
         *manager.washers,
         *manager.dryers,
         *manager.ovens,
+        *manager.microwaves,
         *manager.refrigerators,
     ]
     for appliance in appliances:
