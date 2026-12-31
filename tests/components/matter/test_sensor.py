@@ -980,6 +980,57 @@ async def test_vacuum_actions(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_vacuum_cleaner"])
+async def test_vacuum_current_area_sensor(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the current area sensor follows CurrentArea and SupportedAreas."""
+    entity_id = "sensor.mock_vacuum_current_area"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "My Location A"
+
+    set_node_attribute(matter_node, 1, 336, 3, 1234567)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "My Location B"
+
+    # Two maps with the same area name, and an area only known by a landmark
+    set_node_attribute(
+        matter_node,
+        1,
+        336,
+        0,
+        [
+            {0: 1, 1: 3, 2: {0: {0: "Kitchen", 1: None, 2: None}, 1: None}},
+            {0: 2, 1: 245, 2: {0: {0: "Kitchen", 1: None, 2: None}, 1: None}},
+            {0: 3, 1: 3, 2: {0: None, 1: {0: 17, 1: 2}}},
+        ],
+    )
+    set_node_attribute(matter_node, 1, 336, 3, 2)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Kitchen"
+    assert state.attributes["options"] == ["Kitchen"]
+
+    set_node_attribute(matter_node, 1, 336, 3, 3)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "unknown"
+
+    # Not operating in any area
+    set_node_attribute(matter_node, 1, 336, 3, None)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "unknown"
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_vacuum_cleaner"])
 async def test_vacuum_operational_error_sensor(
     hass: HomeAssistant,
     matter_client: MagicMock,

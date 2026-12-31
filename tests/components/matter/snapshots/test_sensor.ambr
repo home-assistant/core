@@ -12388,6 +12388,66 @@
     'state': 'software_reset',
   })
 # ---
+# name: test_sensors[ecovacs_deebot][sensor.ecodeebot_current_area-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Room',
+        'Room1',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000002F-MatterNodeDevice'), ('matter', 'serial_serial_47')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.ecodeebot_current_area',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current area',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Current area',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_area',
+    'unique_id': '00000000000004D2-000000000000002F-MatterNodeDevice-1-ServiceAreaCurrentArea-336-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[ecovacs_deebot][sensor.ecodeebot_current_area-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ecodeebot Current area',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Room',
+        'Room1',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.ecodeebot_current_area',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_sensors[ecovacs_deebot][sensor.ecodeebot_current_phase-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -13073,6 +13133,92 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'power_on_reboot',
+  })
+# ---
+# name: test_sensors[eufy_vacuum_omni_e28][sensor.2bavs_ab6031x_44pe_current_area-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Dining Room',
+        'Spare Bedroom',
+        'Living Room',
+        'Kitchen',
+        'Master bedroom',
+        'Laundry Room',
+        'Master Closet',
+        'Back Hallway',
+        'Home Office',
+        'room_10',
+        'Gym',
+        'room_12',
+        'Master Bathroom',
+        'Front Hallway',
+        'Guest Bathroom',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000028-MatterNodeDevice'), ('matter', 'serial_serial_40')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.2bavs_ab6031x_44pe_current_area',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current area',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Current area',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_area',
+    'unique_id': '00000000000004D2-0000000000000028-MatterNodeDevice-1-ServiceAreaCurrentArea-336-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[eufy_vacuum_omni_e28][sensor.2bavs_ab6031x_44pe_current_area-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2BAVS-AB6031X-44PE Current area',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Dining Room',
+        'Spare Bedroom',
+        'Living Room',
+        'Kitchen',
+        'Master bedroom',
+        'Laundry Room',
+        'Master Closet',
+        'Back Hallway',
+        'Home Office',
+        'room_10',
+        'Gym',
+        'room_12',
+        'Master Bathroom',
+        'Front Hallway',
+        'Guest Bathroom',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.2bavs_ab6031x_44pe_current_area',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
   })
 # ---
 # name: test_sensors[eufy_vacuum_omni_e28][sensor.2bavs_ab6031x_44pe_operational_error-entry]
@@ -40908,6 +41054,68 @@
     'state': 'unspecified',
   })
 # ---
+# name: test_sensors[mock_vacuum_cleaner][sensor.mock_vacuum_current_area-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'My Location A',
+        'My Location B',
+        'My Location C',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000042-MatterNodeDevice'), ('matter', 'serial_serial_66')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mock_vacuum_current_area',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current area',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Current area',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_area',
+    'unique_id': '00000000000004D2-0000000000000042-MatterNodeDevice-1-ServiceAreaCurrentArea-336-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[mock_vacuum_cleaner][sensor.mock_vacuum_current_area-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Vacuum Current area',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'My Location A',
+        'My Location B',
+        'My Location C',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mock_vacuum_current_area',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'My Location A',
+  })
+# ---
 # name: test_sensors[mock_vacuum_cleaner][sensor.mock_vacuum_estimated_end_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -51199,6 +51407,74 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unspecified',
+  })
+# ---
+# name: test_sensors[switchbot_k11_plus][sensor.k11_current_area-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Bedroom #3',
+        'Stairs',
+        'Bedroom #1',
+        'Bedroom #2',
+        'Corridor',
+        'Bathroom',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000061-MatterNodeDevice'), ('matter', 'serial_serial_97')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.k11_current_area',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current area',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Current area',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'current_area',
+    'unique_id': '00000000000004D2-0000000000000061-MatterNodeDevice-1-ServiceAreaCurrentArea-336-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[switchbot_k11_plus][sensor.k11_current_area-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'K11+ Current area',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Bedroom #3',
+        'Stairs',
+        'Bedroom #1',
+        'Bedroom #2',
+        'Corridor',
+        'Bathroom',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.k11_current_area',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
   })
 # ---
 # name: test_sensors[switchbot_k11_plus][sensor.k11_operational_error-entry]

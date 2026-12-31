@@ -985,6 +985,9 @@
           "warning": "Warning"
         }
       },
+      "current_area": {
+        "name": "Current area"
+      },
       "current_phase": {
         "name": "Current phase"
       },
