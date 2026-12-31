@@ -45,20 +45,6 @@ class DiscogsConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
-        """Handle import from YAML configuration."""
-        user_id, username, errors = await self.hass.async_add_executor_job(
-            _validate_token, import_data[CONF_TOKEN]
-        )
-        if errors:
-            return self.async_abort(reason=errors["base"])
-        await self.async_set_unique_id(str(user_id))
-        self._abort_if_unique_id_configured()
-        return self.async_create_entry(
-            title=import_data.get("name") or username,
-            data={CONF_TOKEN: import_data[CONF_TOKEN]},
-        )
-
 
 def _validate_token(token: str) -> tuple[int | None, str, dict[str, str]]:
     """Validate the token and return the user ID, username, and errors."""

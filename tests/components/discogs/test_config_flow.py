@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 import requests
 
 from homeassistant.components.discogs.const import DOMAIN
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -97,54 +97,6 @@ async def test_flow_already_configured(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={CONF_TOKEN: MOCK_TOKEN},
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_import_flow(hass: HomeAssistant, mock_discogs_client: MagicMock) -> None:
-    """Test YAML import creates a config entry."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={CONF_TOKEN: MOCK_TOKEN},
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == MOCK_USERNAME
-    assert result["data"] == {CONF_TOKEN: MOCK_TOKEN}
-    assert result["result"].unique_id == str(MOCK_USER_ID)
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_import_flow_with_name(
-    hass: HomeAssistant, mock_discogs_client: MagicMock
-) -> None:
-    """Test YAML import preserves custom name as entry title."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={CONF_TOKEN: MOCK_TOKEN, "name": "My Vinyl"},
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "My Vinyl"
-    assert result["data"] == {CONF_TOKEN: MOCK_TOKEN}
-    assert result["result"].unique_id == str(MOCK_USER_ID)
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_import_flow_already_configured(
-    hass: HomeAssistant,
-    mock_discogs_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test YAML import aborts when already configured."""
-    mock_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={CONF_TOKEN: MOCK_TOKEN},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
