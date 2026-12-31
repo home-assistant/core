@@ -6,10 +6,13 @@ from unittest.mock import AsyncMock, patch
 from pytest_homeassistant.common import MockConfigEntry, pytest
 from pytest_homeassistant.typing import ClientSessionGenerator
 from telegram import User
-from telegram.error import BadRequest, InvalidToken, NetworkError
+from telegram.error import BadRequest, InvalidToken, NetworkError, TelegramError
 
 from homeassistant.components.telegram_bot.bot import TelegramNotificationService
-from homeassistant.components.telegram_bot.config_flow import DESCRIPTION_PLACEHOLDERS
+from homeassistant.components.telegram_bot.config_flow import (
+    DESCRIPTION_PLACEHOLDERS,
+    SUBENTRY_DESCRIPTION_PLACEHOLDERS,
+)
 from homeassistant.components.telegram_bot.const import (
     ATTR_PARSER,
     CONF_API_ENDPOINT,
@@ -92,7 +95,7 @@ async def test_reconfigure_flow_broadcast(
     # test: invalid proxy url
 
     with patch(
-        "homeassistant.components.telegram_bot.config_flow.Bot.get_me",
+        "homeassistant.components.telegram_bot.bot.Bot.get_me",
     ) as mock_bot:
         mock_bot.side_effect = NetworkError("mock invalid proxy")
 
@@ -337,7 +340,6 @@ async def test_create_entry(
     assert result["step_id"] == "user"
     assert result["type"] is FlowResultType.FORM
     assert result["errors"]["base"] == "invalid_proxy_url"
-    assert result["description_placeholders"]["error_field"] == "proxy url"
 
     # test: telegram error
 
@@ -366,7 +368,7 @@ async def test_create_entry(
     # test: valid input, to continue with webhooks step
 
     with patch(
-        "homeassistant.components.telegram_bot.config_flow.Bot.get_me",
+        "telegram.Bot.get_me",
         return_value=User(123456, "Testbot", True),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -438,7 +440,7 @@ async def test_create_webhook_entry(
     assert result["errors"] is None
 
     with patch(
-        "homeassistant.components.telegram_bot.config_flow.Bot.get_me",
+        "homeassistant.components.telegram_bot.bot.Bot.get_me",
         return_value=User(123456, "Testbot", True),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -491,9 +493,7 @@ async def test_reauth_flow(
 
     # test: reauth invalid api key
 
-    with patch(
-        "homeassistant.components.telegram_bot.config_flow.Bot.get_me"
-    ) as mock_bot:
+    with patch("homeassistant.components.telegram_bot.bot.Bot.get_me") as mock_bot:
         mock_bot.side_effect = InvalidToken("mock invalid token error")
 
         result = await hass.config_entries.flow.async_configure(
@@ -509,7 +509,7 @@ async def test_reauth_flow(
 
     with (
         patch(
-            "homeassistant.components.telegram_bot.config_flow.Bot.get_me",
+            "homeassistant.components.telegram_bot.bot.Bot.get_me",
             return_value=User(123456, "Testbot", True),
         ),
         patch(
@@ -549,7 +549,7 @@ async def test_subentry_flow(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "mock first_name (123456)",
@@ -590,7 +590,7 @@ async def test_subentry_flow_with_message_thread(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "mock first_name (123456)",
@@ -982,7 +982,7 @@ async def test_subentry_flow_webhook_with_update(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "mock title (1111111)",
@@ -1009,7 +1009,7 @@ async def test_subentry_flow_polling_bot_without_update(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "Not available",
@@ -1038,17 +1038,25 @@ async def test_subentry_flow_broadcast_without_update(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "Not available",
     }
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(NetworkError("mock network error"), id="network_error"),
+        pytest.param(InvalidToken("mock invalid token error"), id="invalid_token"),
+    ],
+)
 async def test_subentry_flow_broadcast_update_error(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
     mock_external_calls: None,
+    error: TelegramError,
 ) -> None:
     """Test subentry flow where broadcast bot errors receiving messages."""
 
@@ -1056,10 +1064,8 @@ async def test_subentry_flow_broadcast_update_error(
     assert await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    with patch(
-        "homeassistant.components.telegram_bot.bot.Bot.get_updates",
-        side_effect=NetworkError("mock network error"),
-    ):
+    # Patched on Bot, so that the GuardedBot override stays in use.
+    with patch("telegram.Bot.get_updates", side_effect=error):
         result = await hass.config_entries.subentries.async_init(
             (mock_broadcast_config_entry.entry_id, SUBENTRY_TYPE_ALLOWED_CHAT_IDS),
             context={"source": SOURCE_USER},
@@ -1068,7 +1074,7 @@ async def test_subentry_flow_broadcast_update_error(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "Not available",
@@ -1087,7 +1093,7 @@ async def test_duplicate_entry(hass: HomeAssistant) -> None:
     }
 
     with patch(
-        "homeassistant.components.telegram_bot.config_flow.Bot.get_me",
+        "homeassistant.components.telegram_bot.bot.Bot.get_me",
         return_value=User(123456, "Testbot", True),
     ):
         # test: import first entry success

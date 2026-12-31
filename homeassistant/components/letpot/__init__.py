@@ -1,6 +1,7 @@
 """The LetPot integration."""
 
 import asyncio
+from functools import partial
 
 from letpot.client import LetPotClient
 from letpot.converters import GARDEN_CONVERTERS
@@ -80,12 +81,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> No
         )
     ]
 
-    await asyncio.gather(
+    # Disconnect if setup fails, as async_unload_entry is not called then
+    for coordinator in coordinators:
+        entry.async_on_unload(
+            partial(device_client.unsubscribe, coordinator.device.serial_number)
+        )
+
+    # Wait for all devices, as one still subscribing would not be unsubscribed
+    results = await asyncio.gather(
         *[
             coordinator.async_config_entry_first_refresh()
             for coordinator in coordinators
-        ]
+        ],
+        return_exceptions=True,
     )
+    if errors := [result for result in results if isinstance(result, BaseException)]:
+        # Failed authentication needs the user, other errors are only retried
+        raise next(
+            (error for error in errors if isinstance(error, ConfigEntryAuthFailed)),
+            errors[0],
+        )
 
     entry.runtime_data = coordinators
 

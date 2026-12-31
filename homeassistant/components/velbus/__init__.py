@@ -10,7 +10,7 @@ from typing import Any
 
 from velbusaio.controller import Velbus
 from velbusaio.exceptions import VelbusAuthenticationFailed, VelbusConnectionFailed
-from velbusaio.helpers import get_property_key_map
+from velbusaio.helpers import get_property_key_map, get_property_spec_key_map
 from velbusaio.module import Module
 
 from homeassistant.config_entries import ConfigEntry
@@ -193,30 +193,42 @@ def _migrate_device_identifiers(hass: HomeAssistant, entry_id: str) -> None:
             dev_reg.async_update_device(device.id, new_identifiers=new_identifier)
 
 
+def _get_property_migration_maps() -> tuple[dict[str, str], dict[str, str]]:
+    """Return property key maps for unique_id migration (single executor job)."""
+    return get_property_spec_key_map(), get_property_key_map()
+
+
 async def _migrate_property_unique_ids(hass: HomeAssistant, entry_id: str) -> None:
-    """Ensure property entity unique_ids use {serial}-{property_key} format."""
+    """Ensure property entity unique_ids use {serial}-{spec_property_key} format."""
     ent_reg = er.async_get(hass)
 
-    property_key_map = await hass.async_add_executor_job(get_property_key_map)
+    property_spec_key_map, property_key_map = await hass.async_add_executor_job(
+        _get_property_migration_maps
+    )
     for entry in er.async_entries_for_config_entry(ent_reg, entry_id):
         if not entry.original_name:
             continue
-        property_key = property_key_map.get(entry.original_name)
-        if property_key is None:
+        spec_key = property_spec_key_map.get(entry.original_name)
+        class_name = property_key_map.get(entry.original_name)
+        if spec_key is None:
             continue
         # Derive the serial from the entity's own unique_id, not from the device
         # registry, which another integration could overwrite. The program select
         # historically used `{serial}-{channel}-program_select`; every other property
         # uses channel number 0 (`{serial}-0`). Regular channels are always >=1, so a
         # `-0` suffix and the `-program_select` suffix only ever belong to properties.
+        if entry.unique_id.endswith(f"-{spec_key}"):
+            continue
         if entry.unique_id.endswith("-program_select"):
             serial = entry.unique_id.removesuffix("-program_select").rsplit("-", 1)[0]
         elif entry.unique_id.endswith("-0"):
             serial = entry.unique_id.removesuffix("-0")
+        elif class_name and entry.unique_id.endswith(f"-{class_name}"):
+            serial = entry.unique_id.removesuffix(f"-{class_name}")
         else:
             continue
 
-        expected_unique_id = f"{serial}-{property_key}"
+        expected_unique_id = f"{serial}-{spec_key}"
         if ent_reg.async_get_entity_id(entry.domain, DOMAIN, expected_unique_id):
             # Target unique_id already exists (created by new code) — remove stale entry
             _LOGGER.debug(

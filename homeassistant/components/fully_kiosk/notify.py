@@ -1,7 +1,7 @@
 """Support for Fully Kiosk Browser notifications."""
 
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.notify import NotifyEntity, NotifyEntityDescription
 from homeassistant.core import HomeAssistant
@@ -63,7 +63,9 @@ class FullyNotifyEntity(FullyKioskEntity, NotifyEntity):
 
     @override
     @fully_kiosk_exception_handler
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         await self.coordinator.fully.sendCommand(
             self.entity_description.cmd, text=message

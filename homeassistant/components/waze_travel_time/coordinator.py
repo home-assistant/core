@@ -26,6 +26,7 @@ from homeassistant.util.unit_conversion import DistanceConverter
 
 from .const import (
     CONF_AVOID_FERRIES,
+    CONF_AVOID_HIGHWAYS,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
     CONF_BASE_COORDINATES,
@@ -66,6 +67,7 @@ async def async_get_travel_times(
     avoid_toll_roads: bool,
     avoid_subscription_roads: bool,
     avoid_ferries: bool,
+    avoid_highways: bool,
     realtime: bool,
     units: Literal["metric", "imperial"] = "metric",
     incl_filters: Collection[str] | None = None,
@@ -93,6 +95,7 @@ async def async_get_travel_times(
             avoid_toll_roads=avoid_toll_roads,
             avoid_subscription_roads=avoid_subscription_roads,
             avoid_ferries=avoid_ferries,
+            avoid_highways=avoid_highways,
             real_time=realtime,
             alternatives=3,
             time_delta=time_delta,
@@ -319,6 +322,7 @@ class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
                 CONF_AVOID_SUBSCRIPTION_ROADS
             ]
             avoid_ferries = self.config_entry.options[CONF_AVOID_FERRIES]
+            avoid_highways = self.config_entry.options[CONF_AVOID_HIGHWAYS]
             time_delta = int(
                 timedelta(**self.config_entry.options[CONF_TIME_DELTA]).total_seconds()
                 / 60
@@ -335,6 +339,7 @@ class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
                 avoid_toll_roads,
                 avoid_subscription_roads,
                 avoid_ferries,
+                avoid_highways,
                 realtime,
                 self.config_entry.options[CONF_UNITS],
                 incl_filter,

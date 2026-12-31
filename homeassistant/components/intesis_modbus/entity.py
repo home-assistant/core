@@ -1,9 +1,9 @@
 """Base entity for Intesis Modbus gateways and the air conditioner behind them."""
 
-from collections.abc import Awaitable, Callable
-from typing import override
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Protocol, override
 
-from intesis_gw_modbus import UnsupportedValueError
+from intesis_gw_modbus import Feature, IntesisSingleUnitGateway, UnsupportedValueError
 from modbus_connection import ModbusError
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -11,6 +11,31 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import IntesisCoordinator, IntesisUnitCoordinator
+
+
+class _FeatureDescription(Protocol):
+    """An entity description that may depend on a feature of the gateway."""
+
+    @property
+    def feature(self) -> Feature | None:
+        """The feature the gateway needs for the entity, if any."""
+
+
+def supported[_DescriptionT: _FeatureDescription](
+    device: IntesisSingleUnitGateway, descriptions: Iterable[_DescriptionT]
+) -> list[_DescriptionT]:
+    """Return the descriptions of the entities this gateway has registers for.
+
+    Which registers a gateway has depends on the brand of air conditioner it
+    is made for. An entity on a register the gateway lacks would never get a
+    value, so it is not created.
+    """
+    features = device.supported_features
+    return [
+        description
+        for description in descriptions
+        if description.feature is None or description.feature in features
+    ]
 
 
 class IntesisEntity(CoordinatorEntity[IntesisCoordinator | IntesisUnitCoordinator]):

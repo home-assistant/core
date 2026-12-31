@@ -559,7 +559,8 @@ async def test_reconfigure_keeps_input_after_cannot_connect(
 
 
 @pytest.mark.usefixtures("mock_default_requests")
-@pytest.mark.parametrize("param_properties_status_code", [404])
+@pytest.mark.parametrize("param_properties_status_code", [401, 404])
+@pytest.mark.parametrize("user_groups_status_code", [200, 404])
 async def test_flow_aborts_if_no_serial_number(hass: HomeAssistant) -> None:
     """Test that config flow aborts if property_handler is not initialized and no serial is found."""
     result = await hass.config_entries.flow.async_init(

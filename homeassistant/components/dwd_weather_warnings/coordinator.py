@@ -1,5 +1,6 @@
 """Data coordinator for the dwd_weather_warnings integration."""
 
+from functools import partial
 from typing import override
 
 from dwdwfsapi import DwdWeatherWarningsAPI
@@ -19,6 +20,7 @@ from .const import (
     CONF_REGION_DEVICE_TRACKER,
     CONF_REGION_IDENTIFIER,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_TIMEOUT,
     DOMAIN,
     LOGGER,
 )
@@ -54,7 +56,11 @@ class DwdWeatherWarningsCoordinator(DataUpdateCoordinator[None]):
         """Set up coordinator."""
         if region_identifier := self.config_entry.data.get(CONF_REGION_IDENTIFIER):
             self.api = await self.hass.async_add_executor_job(
-                DwdWeatherWarningsAPI, region_identifier
+                partial(
+                    DwdWeatherWarningsAPI,
+                    identifier=region_identifier,
+                    timeout=DEFAULT_TIMEOUT,
+                )
             )
         elif device_tracker := self.config_entry.data.get(CONF_REGION_DEVICE_TRACKER):
             self._device_tracker = device_tracker
@@ -67,7 +73,11 @@ class DwdWeatherWarningsCoordinator(DataUpdateCoordinator[None]):
                     translation_placeholders={"entity_id": device_tracker},
                 ) from err
             self.api = await self.hass.async_add_executor_job(
-                DwdWeatherWarningsAPI, position
+                partial(
+                    DwdWeatherWarningsAPI,
+                    identifier=position,
+                    timeout=DEFAULT_TIMEOUT,
+                )
             )
             self._previous_position = position
         else:
@@ -110,7 +120,11 @@ class DwdWeatherWarningsCoordinator(DataUpdateCoordinator[None]):
                 # changes by more than 50 meters (to take GPS
                 # inaccuracy into account).
                 self.api = await self.hass.async_add_executor_job(
-                    DwdWeatherWarningsAPI, position
+                    partial(
+                        DwdWeatherWarningsAPI,
+                        identifier=position,
+                        timeout=DEFAULT_TIMEOUT,
+                    )
                 )
             else:
                 # Otherwise update the API to check for new warnings.

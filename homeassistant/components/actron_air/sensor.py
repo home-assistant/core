@@ -161,7 +161,7 @@ async def async_setup_entry(
         )
         entities.extend(
             ActronAirPeripheralSensor(coordinator, peripheral, description)
-            for peripheral in coordinator.data.peripherals
+            for peripheral in coordinator.peripherals.values()
             for description in PERIPHERAL_SENSORS
         )
 

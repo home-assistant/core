@@ -582,6 +582,7 @@ async def test_options_flow_v1(hass: HomeAssistant) -> None:
     """Test options config flow for a V1 bridge."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         unique_id="aabbccddeeff",
         data={"host": "0.0.0.0"},
     )
@@ -631,6 +632,7 @@ async def test_options_flow_v2(
     """Test options config flow for a V2 bridge."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         unique_id="aabbccddeeff",
         data={"host": "0.0.0.0", "api_version": 2},
     )
@@ -695,6 +697,7 @@ async def test_bridge_zeroconf_already_exists(
     )
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         source=config_entries.SOURCE_HOMEKIT,
         data={"host": "0.0.0.0"},
         unique_id="ecb5faabcabc",

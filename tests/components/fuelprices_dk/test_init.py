@@ -61,6 +61,9 @@ async def test_setup_and_unload_entry(
         pytest.param(
             client_error(500), ConfigEntryState.SETUP_RETRY, 6, id="setup_retry"
         ),
+        pytest.param(
+            client_error(401), ConfigEntryState.SETUP_ERROR, 0, id="setup_error"
+        ),
     ],
 )
 async def test_reload_once_on_subentry_added(
@@ -92,7 +95,7 @@ async def test_reload_once_on_subentry_added(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"station": new_station["name"]}
+        result["flow_id"], {"station": str(new_station["id"])}
     )
     await hass.async_block_till_done()
 

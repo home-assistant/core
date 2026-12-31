@@ -18,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
         ("havdalah", "havdalah"),  # Test no change
     ],
 )
+@pytest.mark.parametrize("config_entry_version", [1])
 async def test_migrate_unique_id(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

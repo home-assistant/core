@@ -191,7 +191,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     storage_collection = InputSelectStorageCollection(
         InputSelectStore(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         ),
         id_manager,
     )
@@ -207,6 +211,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     collection.DictStorageCollectionWebsocket(
         storage_collection, DOMAIN, DOMAIN, STORAGE_FIELDS, STORAGE_FIELDS
     ).async_setup(hass)
+    collection.async_register_helper_collection(
+        hass, DOMAIN, storage_collection, STORAGE_FIELDS
+    )
 
     hass.data[DATA_INPUT_SELECT] = InputSelectData(component, yaml_collection)
 
@@ -238,7 +245,7 @@ class InputSelectStorageCollection(collection.DictStorageCollection):
     ) -> dict[str, Any]:
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
-        return {CONF_ID: item[CONF_ID]} | update_data
+        return {CONF_ID: item[CONF_ID]} | update_data  # type: ignore[no-any-return]
 
 
 __getattr__ = partial(check_if_deprecated_constant, module_globals=globals())

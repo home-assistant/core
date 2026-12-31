@@ -18,6 +18,7 @@ DISCOVER_COVER = "homematic.cover"
 DISCOVER_CLIMATE = "homematic.climate"
 DISCOVER_LOCKS = "homematic.locks"
 DISCOVER_BATTERY = "homematic.battery"
+DISCOVER_HUB_SENSORS = "homematic.hub_sensor"
 
 ATTR_DISCOVER_DEVICES = "devices"
 ATTR_PARAM = "param"

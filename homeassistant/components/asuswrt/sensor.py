@@ -48,8 +48,6 @@ class AsusWrtSensorEntityDescription(SensorEntityDescription):
     factor: int | None = None
 
 
-UNIT_DEVICES = "Devices"
-
 CPU_CORE_SENSORS: tuple[AsusWrtSensorEntityDescription, ...] = tuple(
     AsusWrtSensorEntityDescription(
         key=sens_key,
@@ -68,7 +66,6 @@ CONNECTION_SENSORS: tuple[AsusWrtSensorEntityDescription, ...] = (
         key=SENSORS_CONNECTED_DEVICE[0],
         translation_key="devices_connected",
         state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UNIT_DEVICES,
     ),
     AsusWrtSensorEntityDescription(
         key=SENSORS_RATES[0],
@@ -177,6 +174,16 @@ CONNECTION_SENSORS: tuple[AsusWrtSensorEntityDescription, ...] = (
     AsusWrtSensorEntityDescription(
         key=SENSORS_TEMPERATURES[4],
         translation_key="6ghz_temperature",
+        state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=1,
+    ),
+    AsusWrtSensorEntityDescription(
+        key=SENSORS_TEMPERATURES[5],
+        translation_key="6ghz_2_temperature",
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,

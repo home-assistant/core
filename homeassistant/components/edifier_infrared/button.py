@@ -15,6 +15,7 @@ from infrared_protocols.codes.edifier.r2730db import EdifierR2730DBCode
 from infrared_protocols.codes.edifier.rc20g import EdifierRC20GCode
 from infrared_protocols.codes.edifier.rc80b import EdifierRC80BCode
 from infrared_protocols.codes.edifier.s360db import EdifierS360DBCode
+from infrared_protocols.codes.edifier.s1000w import EdifierS1000WCode
 from infrared_protocols.codes.edifier.s3000pro import EdifierS3000ProCode
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
@@ -338,6 +339,38 @@ COMMAND_SET_BUTTONS: dict[
             key="eq_vocal",
             translation_key="eq_vocal",
             command_code=EdifierS3000ProCode.EQ_VOCAL,
+        ),
+    ),
+    EdifierCommandSet.S1000W: (
+        EdifierIrButtonEntityDescription(
+            key="bluetooth",
+            translation_key="bluetooth",
+            command_code=EdifierS1000WCode.BLUETOOTH,
+        ),
+        EdifierIrButtonEntityDescription(
+            key="line_1",
+            translation_key="line_1",
+            command_code=EdifierS1000WCode.LINE_1,
+        ),
+        EdifierIrButtonEntityDescription(
+            key="line_2",
+            translation_key="line_2",
+            command_code=EdifierS1000WCode.LINE_2,
+        ),
+        EdifierIrButtonEntityDescription(
+            key="optical",
+            translation_key="optical",
+            command_code=EdifierS1000WCode.OPTICAL,
+        ),
+        EdifierIrButtonEntityDescription(
+            key="coax",
+            translation_key="coax",
+            command_code=EdifierS1000WCode.COAX,
+        ),
+        EdifierIrButtonEntityDescription(
+            key="wifi",
+            translation_key="wifi",
+            command_code=EdifierS1000WCode.WIFI,
         ),
     ),
 }
