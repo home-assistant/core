@@ -22,13 +22,7 @@
       "o3_band": {
         "default": "mdi:cloud"
       },
-      "pm10": {
-        "default": "mdi:air-filter"
-      },
       "pm10_band": {
-        "default": "mdi:air-filter"
-      },
-      "pm25": {
         "default": "mdi:air-filter"
       },
       "pm25_band": {
