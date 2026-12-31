@@ -192,16 +192,16 @@ class Data:
         """Remove authentication."""
         username = self.normalize_username(username)
 
-        original_count = len(self.users)
-        # Remove every matching entry (not just the first) in case a past bug
-        # left duplicate entries for the same normalized username in storage.
-        self.users[:] = [
-            user
-            for user in self.users
-            if self.normalize_username(user["username"]) != username
-        ]
+        users = self.users
+        found = False
+        # Storage may hold duplicates. Delete in place, as add_auth appends
+        # from an executor thread.
+        for index in reversed(range(len(users))):
+            if self.normalize_username(users[index]["username"]) == username:
+                del users[index]
+                found = True
 
-        if len(self.users) == original_count:
+        if not found:
             raise InvalidUser(translation_key="user_not_found")
 
     def change_password(self, username: str, new_password: str) -> None:
@@ -210,20 +210,20 @@ class Data:
         Raises InvalidUser if user cannot be found.
         """
         username = self.normalize_username(username)
-        password_hash = self.hash_password(new_password, True).decode()
+        # Storage may hold duplicates. Find them before the slow hash, so a
+        # login added meanwhile is not changed.
+        matches = [
+            user
+            for user in self.users
+            if self.normalize_username(user["username"]) == username
+        ]
 
-        found = False
-        # Update every matching entry (not just the first) in case a past bug
-        # left duplicate entries for the same normalized username in storage:
-        # login is checked against the last match, so only updating the first
-        # would leave the old password working.
-        for user in self.users:
-            if self.normalize_username(user["username"]) == username:
-                user["password"] = password_hash
-                found = True
-
-        if not found:
+        if not matches:
             raise InvalidUser(translation_key="user_not_found")
+
+        password_hash = self.hash_password(new_password, True).decode()
+        for user in matches:
+            user["password"] = password_hash
 
     @callback
     def _validate_new_username(self, new_username: str) -> None:

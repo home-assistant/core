@@ -503,6 +503,7 @@ def test_change_password_fixes_duplicate_entries(data: hass_auth.Data) -> None:
     data.change_password("test-user", "new-pass")
 
     assert len(data.users) == 2
+    data.validate_password(data.users[0], "new-pass")
     data.validate_login("test-user", "new-pass")
     with pytest.raises(hass_auth.InvalidAuth):
         data.validate_login("test-user", "old-pass")
