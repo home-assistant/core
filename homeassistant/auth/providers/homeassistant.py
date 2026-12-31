@@ -277,6 +277,10 @@ class HassAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self.data: Data | None = None
         self._init_lock = asyncio.Lock()
+        # Held while a login is added, changed, renamed or removed, so the
+        # rollback of a failed create can't undo another change. Not held when
+        # credentials are removed, as that rollback removes them itself.
+        self.change_lock = asyncio.Lock()
 
     @override
     async def async_initialize(self) -> None:
@@ -345,12 +349,12 @@ class HassAuthProvider(AuthProvider):
 
     async def async_add_auth(self, username: str, password: str) -> None:
         """Call add_auth on data."""
-        # Checked before hashing to not hash for a taken username, and again
-        # when adding, as another request may have added it meanwhile.
-        await self.async_validate_new_username(username)
-        await self.async_add_hashed_auth(
-            username, await self.async_hash_password(password)
-        )
+        async with self.change_lock:
+            # Checked before hashing, so a taken username costs no hash.
+            await self.async_validate_new_username(username)
+            await self.async_add_hashed_auth(
+                username, await self.async_hash_password(password)
+            )
 
     async def async_hash_password(self, password: str) -> bytes:
         """Hash a password for storage, without adding it to anything."""
@@ -373,7 +377,10 @@ class HassAuthProvider(AuthProvider):
     async def async_add_hashed_auth(
         self, username: str, hashed_password: bytes
     ) -> None:
-        """Add a username with a password from async_hash_password."""
+        """Add a username with a password from async_hash_password.
+
+        Needs the change lock.
+        """
         if self.data is None:
             await self.async_initialize()
             assert self.data is not None
@@ -409,11 +416,12 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
-        await self.hass.async_add_executor_job(
-            self.data.change_password, username, new_password
-        )
-        self._async_revoke_new_credentials(username)
-        await self.data.async_save()
+        async with self.change_lock:
+            await self.hass.async_add_executor_job(
+                self.data.change_password, username, new_password
+            )
+            self._async_revoke_new_credentials(username)
+            await self.data.async_save()
 
     async def async_change_username(
         self, credential: Credentials, new_username: str

@@ -1,6 +1,7 @@
 """Test config entries API."""
 
 import asyncio
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import patch
 
@@ -246,41 +247,6 @@ async def test_create_auth_cancelled_while_saving(
         await auth_provider.async_validate_login("test-user2", "test-pass")
 
 
-async def test_create_auth_username_taken_while_hashing(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    auth_provider: prov_ha.HassAuthProvider,
-) -> None:
-    """Test a username taken without the lock while hashing keeps its password."""
-    client = await hass_ws_client(hass)
-    user = MockUser().add_to_hass(hass)
-    hash_password = auth_provider.async_hash_password
-
-    async def hash_while_onboarding_adds(password: str) -> bytes:
-        hashed_password = await hash_password(password)
-        # Like onboarding, which adds its username without the lock.
-        assert auth_provider.data is not None
-        auth_provider.data.add_auth("test-user2", "onboarding-pass")
-        return hashed_password
-
-    with patch.object(auth_provider, "async_hash_password", hash_while_onboarding_adds):
-        await client.send_json(
-            {
-                "id": 5,
-                "type": "config/auth_provider/homeassistant/create",
-                "user_id": user.id,
-                "username": "test-user2",
-                "password": "test-pass",
-            }
-        )
-        result = await client.receive_json()
-
-    assert not result["success"], result
-    assert result["error"]["translation_key"] == "username_already_exists"
-    assert user.credentials == []
-    await auth_provider.async_validate_login("test-user2", "onboarding-pass")
-
-
 async def test_create_auth_concurrent(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -312,7 +278,7 @@ async def test_create_auth_concurrent(
             result["id"]: result
             for result in (await client.receive_json(), await client.receive_json())
         }
-    # The first request takes the username lock before the second one arrives.
+    # The first request takes the change lock before the second one arrives.
     assert results[5]["success"], results[5]
     assert not results[6]["success"], results[6]
     assert results[6]["error"]["code"] == "credentials_exist"
@@ -325,16 +291,11 @@ async def test_create_auth_concurrent(
         await auth_provider.async_validate_login("test-user3", "test-pass")
 
 
-async def test_delete_and_rename_wait_for_create(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+@pytest.fixture
+def pause_and_fail_first_write(
     local_auth: prov_ha.HassAuthProvider,
-    hass_admin_user: MockUser,
-    owner_access_token: str,
-) -> None:
-    """Test a failed create only removes its own password, not one renamed to it."""
-    client = await hass_ws_client(hass, owner_access_token)
-    user = MockUser().add_to_hass(hass)
+) -> Generator[tuple[asyncio.Event, asyncio.Event]]:
+    """Make the first write of the passwords fail once it is told to finish."""
     io = local_auth.data._store._io
     write = io.async_write
     writing = asyncio.Event()
@@ -348,49 +309,111 @@ async def test_delete_and_rename_wait_for_create(
         await write(mode, json_data)
 
     with patch.object(io, "async_write", first_write_fails):
-        await client.send_json(
-            {
-                "id": 5,
-                "type": "config/auth_provider/homeassistant/create",
-                "user_id": user.id,
-                "username": "new-user",
-                "password": "new-pass",
-            }
-        )
-        await writing.wait()
-        await client.send_json(
-            {
-                "id": 6,
-                "type": "config/auth_provider/homeassistant/delete",
-                "username": "new-user",
-            }
-        )
-        await client.send_json(
-            {
-                "id": 7,
-                "type": "config/auth_provider/homeassistant/admin_change_username",
-                "user_id": hass_admin_user.id,
-                "username": "new-user",
-            }
-        )
-        # Commands start in order, so the delete and the rename have run as far
-        # as they can by the time the ping is answered.
-        await client.send_json({"id": 8, "type": "ping"})
-        assert await client.receive_json() == {"id": 8, "type": "pong"}
-        finish_write.set()
-        results = {
-            result["id"]: result
-            for result in [await client.receive_json() for _ in range(3)]
+        yield writing, finish_write
+
+
+async def test_other_commands_wait_for_create(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    local_auth: prov_ha.HassAuthProvider,
+    hass_admin_user: MockUser,
+    owner_access_token: str,
+    pause_and_fail_first_write: tuple[asyncio.Event, asyncio.Event],
+) -> None:
+    """Test a failed create only undoes itself, not a command sent meanwhile."""
+    writing, finish_write = pause_and_fail_first_write
+    client = await hass_ws_client(hass, owner_access_token)
+    user = MockUser().add_to_hass(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth_provider/homeassistant/create",
+            "user_id": user.id,
+            "username": "new-user",
+            "password": "new-pass",
         }
-        await hass.async_block_till_done()
+    )
+    await writing.wait()
+    await client.send_json(
+        {
+            "id": 6,
+            "type": "config/auth_provider/homeassistant/admin_change_password",
+            "user_id": user.id,
+            "password": "changed-pass",
+        }
+    )
+    await client.send_json(
+        {
+            "id": 7,
+            "type": "config/auth_provider/homeassistant/delete",
+            "username": "new-user",
+        }
+    )
+    await client.send_json(
+        {
+            "id": 8,
+            "type": "config/auth_provider/homeassistant/admin_change_username",
+            "user_id": hass_admin_user.id,
+            "username": "new-user",
+        }
+    )
+    # Commands start in order, so the others have run as far as they can by the
+    # time the ping is answered.
+    await client.send_json({"id": 9, "type": "ping"})
+    assert await client.receive_json() == {"id": 9, "type": "pong"}
+    finish_write.set()
+    results = {
+        result["id"]: result
+        for result in [await client.receive_json() for _ in range(4)]
+    }
+    await hass.async_block_till_done()
 
     assert not results[5]["success"], results[5]
-    # Only finds the username once the create has removed it again.
+    # Only find the username once the create has removed it again.
     assert not results[6]["success"], results[6]
-    assert results[7]["success"], results[7]
+    assert results[6]["error"]["translation_key"] == "user_not_found"
+    assert not results[7]["success"], results[7]
+    assert results[8]["success"], results[8]
     await local_auth.async_validate_login("new-user", "test-pass")
-    with pytest.raises(prov_ha.InvalidAuth):
-        await local_auth.async_validate_login("new-user", "new-pass")
+    for password in ("new-pass", "changed-pass"):
+        with pytest.raises(prov_ha.InvalidAuth):
+            await local_auth.async_validate_login("new-user", password)
+
+
+async def test_failed_create_keeps_username_added_meanwhile(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    local_auth: prov_ha.HassAuthProvider,
+    pause_and_fail_first_write: tuple[asyncio.Event, asyncio.Event],
+) -> None:
+    """Test a failed create of a removed user keeps a login that took its username."""
+    writing, finish_write = pause_and_fail_first_write
+    client = await hass_ws_client(hass)
+    user = MockUser().add_to_hass(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth_provider/homeassistant/create",
+            "user_id": user.id,
+            "username": "new-user",
+            "password": "new-pass",
+        }
+    )
+    await writing.wait()
+    remove_user = hass.async_create_task(hass.auth.async_remove_user(user))
+    # Like onboarding, which adds its username without a command.
+    add_auth = hass.async_create_task(
+        local_auth.async_add_auth("new-user", "other-pass")
+    )
+    finish_write.set()
+    result = await client.receive_json()
+    await remove_user
+    await add_auth
+
+    assert not result["success"], result
+    await local_auth.async_validate_login("new-user", "other-pass")
 
 
 async def test_create_auth_owner_not_owner(

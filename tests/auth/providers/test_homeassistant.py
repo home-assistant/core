@@ -498,25 +498,17 @@ async def test_add_auth_concurrent_same_username(
         hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
     )
     provider.data = data
-    # Both passwords are hashed at the same time, as in the race.
-    both_hashing = threading.Barrier(2, timeout=5)
-    hash_password = hass_auth.Data.hash_password
 
-    def hash_together(
-        data: hass_auth.Data, password: str, for_storage: bool = False
-    ) -> bytes:
-        both_hashing.wait()
-        return hash_password(data, password, for_storage)
+    results = await asyncio.gather(
+        provider.async_add_auth("test-user", "first-pass"),
+        provider.async_add_auth("test-user", "second-pass"),
+        return_exceptions=True,
+    )
 
-    with patch.object(hass_auth.Data, "hash_password", hash_together):
-        results = await asyncio.gather(
-            provider.async_add_auth("test-user", "first-pass"),
-            provider.async_add_auth("test-user", "second-pass"),
-            return_exceptions=True,
-        )
-
-    assert sum(isinstance(result, hass_auth.InvalidUser) for result in results) == 1
+    assert results[0] is None
+    assert isinstance(results[1], hass_auth.InvalidUsername)
     assert [user["username"] for user in data.users] == ["test-user"]
+    data.validate_login("test-user", "first-pass")
 
 
 async def test_add_auth_taken_username_is_not_hashed(
