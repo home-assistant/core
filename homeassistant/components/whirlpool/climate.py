@@ -93,6 +93,14 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
             self._attr_hvac_modes.append(HVACMode.AUTO)
 
     @property
+    def _sixth_sense_selected(self) -> bool:
+        """Return whether 6th Sense is selected, independent of power state."""
+        return (
+            HVACMode.AUTO in self.hvac_modes
+            and self._appliance.get_sixthsense_mode() is True
+        )
+
+    @property
     @override
     def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
@@ -102,7 +110,7 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     @override
     def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
-        if self.hvac_mode == HVACMode.AUTO:
+        if self._sixth_sense_selected:
             return None
         return self._appliance.get_temp()
 
@@ -112,7 +120,7 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
         if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
         if hvac_mode == HVACMode.AUTO or (
-            hvac_mode in (None, HVACMode.OFF) and self.hvac_mode == HVACMode.AUTO
+            hvac_mode in (None, HVACMode.OFF) and self._sixth_sense_selected
         ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="sixth_sense_temperature"
@@ -137,7 +145,7 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
             return HVACMode.OFF
 
         # In 6th Sense, get_mode reports the cycle chosen by the appliance.
-        if HVACMode.AUTO in self.hvac_modes and self._appliance.get_sixthsense_mode():
+        if self._sixth_sense_selected:
             return HVACMode.AUTO
 
         if (mode := self._appliance.get_mode()) is None:
