@@ -2701,29 +2701,54 @@ async def test_play_media_rejects_an_id_that_is_not_a_number(
     assert mock_kodi.method_calls == []
 
 
-def kodi_episodes(*numbers: tuple[int, int, int]) -> dict[str, Any]:
-    """Return a reply of VideoLibrary.GetEpisodes with the season and episode."""
+def kodi_episodes(*numbers: tuple[int, int]) -> dict[str, Any]:
+    """Return a reply of VideoLibrary.GetEpisodes with the ID and the season."""
     return {
         "episodes": [
-            {"episodeid": episode_id, "season": season, "episode": episode}
-            for episode_id, season, episode in numbers
+            {"episodeid": episode_id, "season": season}
+            for episode_id, season in numbers
         ]
     }
 
 
 @pytest.mark.usefixtures("mock_connection")
 @pytest.mark.parametrize(
-    ("media_type", "media_id", "season_calls", "season", "episode_ids"),
+    ("media_type", "media_id", "season_calls", "season", "reply", "episode_ids"),
     [
-        pytest.param("tvshow", "4", [], None, [11, 12, 13, 14], id="tv_show"),
-        pytest.param("season", "4/2", [], 2, [10, 11, 12, 13, 14], id="browsed_season"),
-        pytest.param("season", "4/0", [], 0, [10, 11, 12, 13, 14], id="specials"),
+        pytest.param(
+            "tvshow",
+            "4",
+            [],
+            {},
+            kodi_episodes((10, 0), (11, 1), (12, 1), (13, 2)),
+            [11, 12, 13],
+            id="tv_show_without_specials",
+        ),
+        pytest.param(
+            "season",
+            "4/2",
+            [],
+            {"season": 2},
+            kodi_episodes((21, 2), (10, 0), (22, 2)),
+            [21, 10, 22],
+            id="special_between_the_episodes_of_a_season",
+        ),
+        pytest.param(
+            "season",
+            "4/0",
+            [],
+            {"season": 0},
+            kodi_episodes((10, 0), (9, 0)),
+            [10, 9],
+            id="specials",
+        ),
         pytest.param(
             "season",
             "25",
             [call.get_season_details(25, ["tvshowid", "season"])],
-            2,
-            [10, 11, 12, 13, 14],
+            {"season": 2},
+            kodi_episodes((21, 2), (22, 2)),
+            [21, 22],
             id="kodi_season_id",
         ),
     ],
@@ -2735,20 +2760,16 @@ async def test_play_media_episodes(
     media_type: str,
     media_id: str,
     season_calls: list[Any],
-    season: int | None,
+    season: dict[str, int],
+    reply: dict[str, Any],
     episode_ids: list[int],
 ) -> None:
-    """Test a TV show or a season plays its episodes in order.
-
-    Only a TV show leaves out the special, episode 10 of season 0.
-    """
+    """Test a TV show or a season plays its episodes in the order of Kodi."""
     await setup_integration(hass, mock_config_entry)
     mock_kodi.get_season_details.return_value = {
         "seasondetails": {"tvshowid": 4, "season": 2}
     }
-    mock_kodi.get_episodes.return_value = kodi_episodes(
-        (12, 2, 2), (13, 3, 1), (10, 0, 1), (11, 2, 1), (14, 10, 1)
-    )
+    mock_kodi.call_method.return_value = reply
     mock_kodi.reset_mock()
 
     await media_player_action(
@@ -2759,7 +2780,13 @@ async def test_play_media_episodes(
 
     expected = [
         *season_calls,
-        call.get_episodes(4, season, ["season", "episode"]),
+        call.call_method(
+            "VideoLibrary.GetEpisodes",
+            tvshowid=4,
+            properties=["season"],
+            sort={"method": "episode"},
+            **season,
+        ),
         call.clear_playlist(1),
         call.add_to_playlist(1, [{"episodeid": item} for item in episode_ids]),
         call.play_playlist(1),
@@ -2773,12 +2800,12 @@ async def test_play_media_episodes(
     [
         pytest.param("tvshow", "4", kodi_episodes(), 1, id="empty_tv_show"),
         pytest.param(
-            "tvshow", "4", kodi_episodes((10, 0, 1)), 1, id="tv_show_with_specials_only"
+            "tvshow", "4", kodi_episodes((10, 0)), 1, id="tv_show_with_specials_only"
         ),
         pytest.param("season", "4/3", kodi_episodes(), 1, id="empty_season"),
         # Kodi would return the episodes of every TV show
-        pytest.param("tvshow", "0", kodi_episodes((11, 1, 1)), 0, id="tv_show_0"),
-        pytest.param("season", "0/1", kodi_episodes((11, 1, 1)), 0, id="season_of_0"),
+        pytest.param("tvshow", "0", kodi_episodes((11, 1)), 0, id="tv_show_0"),
+        pytest.param("season", "0/1", kodi_episodes((11, 1)), 0, id="season_of_0"),
     ],
 )
 async def test_play_media_without_episodes(
@@ -2792,7 +2819,7 @@ async def test_play_media_without_episodes(
 ) -> None:
     """Test a TV show or a season without episodes leaves the playlist alone."""
     await setup_integration(hass, mock_config_entry)
-    mock_kodi.get_episodes.return_value = reply
+    mock_kodi.call_method.return_value = reply
     mock_kodi.reset_mock()
 
     with pytest.raises(ServiceValidationError) as exc_info:
@@ -2808,9 +2835,7 @@ async def test_play_media_without_episodes(
         "name": "name",
         "media_id": media_id,
     }
-    assert [name for name, _, _ in mock_kodi.method_calls] == [
-        "get_episodes"
-    ] * requests
+    assert [name for name, _, _ in mock_kodi.method_calls] == ["call_method"] * requests
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -2840,22 +2865,29 @@ async def test_play_media_rejects_an_invalid_season_id(
 
 @pytest.mark.usefixtures("mock_connection")
 @pytest.mark.parametrize(
-    ("media_type", "started"),
+    ("media", "started"),
     [
         pytest.param(
-            "tvshow", [[{"episodeid": 50}], [{"episodeid": 60}]], id="tv_shows"
+            [("tvshow", "5"), ("tvshow", "6")],
+            [[{"episodeid": 50}], [{"episodeid": 60}]],
+            id="tv_shows",
         ),
-        pytest.param("album", [[5], [6]], id="albums"),
+        pytest.param([("album", "5"), ("album", "6")], [[5], [6]], id="albums"),
+        pytest.param(
+            [("tvshow", "5"), ("playlist", "1")],
+            [[{"episodeid": 50}], [{"episodeid": 50}]],
+            id="tv_show_and_video_playlist",
+        ),
     ],
 )
 async def test_play_media_at_the_same_time_keeps_each_playlist(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_kodi: MagicMock,
-    media_type: str,
+    media: list[tuple[str, str]],
     started: list[list[Any]],
 ) -> None:
-    """Test two play_media actions at once each start their own playlist."""
+    """Test two play_media actions at once each start a complete playlist."""
     playlist: list[Any] = []
     started_with: list[list[Any]] = []
 
@@ -2884,8 +2916,8 @@ async def test_play_media_at_the_same_time_keeps_each_playlist(
     mock_kodi.add_to_playlist.side_effect = add_to_playlist
     mock_kodi.add_album_to_playlist.side_effect = add_album_to_playlist
     mock_kodi.play_playlist.side_effect = play_playlist
-    mock_kodi.get_episodes.side_effect = lambda tv_show_id, season, properties: (
-        kodi_episodes((tv_show_id * 10, 1, 1))
+    mock_kodi.call_method.side_effect = lambda method, *, tvshowid, **params: (
+        kodi_episodes((tvshowid * 10, 1))
     )
 
     await asyncio.gather(
@@ -2895,7 +2927,7 @@ async def test_play_media_at_the_same_time_keeps_each_playlist(
                 "play_media",
                 {"media_content_type": media_type, "media_content_id": media_id},
             )
-            for media_id in ("5", "6")
+            for media_type, media_id in media
         )
     )
 

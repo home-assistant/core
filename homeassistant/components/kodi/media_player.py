@@ -683,7 +683,9 @@ class KodiEntity(MediaPlayerEntity):
         if media_type_lower == MediaType.CHANNEL:
             await self._kodi.play_channel(_media_id(media_id))
         elif media_type_lower == MediaType.PLAYLIST:
-            await self._kodi.play_playlist(_media_id(media_id))
+            playlist_id = _media_id(media_id)
+            async with self._playlist_lock:
+                await self._kodi.play_playlist(playlist_id)
         elif media_type_lower == "file":
             await self._kodi.play_file(media_id)
         elif media_type_lower == "directory":
@@ -728,20 +730,23 @@ class KodiEntity(MediaPlayerEntity):
             season = details["seasondetails"]["season"]
 
         episodes: list[dict[str, Any]] = []
-        # pykodi leaves out an ID of 0, and Kodi would return every episode
+        # For a TV show ID of 0 Kodi returns the episodes of every TV show
         if tv_show_id > 0:
-            result = await self._kodi.get_episodes(
-                tv_show_id, season, ["season", "episode"]
-            )
-            episodes = sorted(
-                (
-                    episode
-                    for episode in result.get("episodes", [])
-                    # A TV show plays without its specials (season 0)
-                    if season is not None or episode["season"] > 0
-                ),
-                key=lambda episode: (episode["season"], episode["episode"]),
-            )
+            # Kodi sorts the specials of a season to where they were aired
+            params: dict[str, Any] = {
+                "tvshowid": tv_show_id,
+                "properties": ["season"],
+                "sort": {"method": "episode"},
+            }
+            if season is not None:
+                params["season"] = season
+            result = await self._kodi.call_method("VideoLibrary.GetEpisodes", **params)
+            episodes = [
+                episode
+                for episode in result.get("episodes", [])
+                # A TV show plays without its specials (season 0)
+                if season is not None or episode["season"] > 0
+            ]
         if not episodes:
             raise _validation_error(
                 "no_episodes", name=self.device_name, media_id=media_id
