@@ -5,7 +5,7 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiorepetier import PrinterData, RepetierConnectionError
+from aiorepetier import PrinterData, RepetierConnectionError, RepetierResponseError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
@@ -86,21 +86,37 @@ def _make_printers() -> dict[str, PrinterData]:
     }
 
 
-@pytest.fixture
-def mock_client() -> Generator[MagicMock]:
-    """Mock aiorepetier.RepetierClient."""
+def _build_mock_client(
+    printers: dict[str, PrinterData] | None = None,
+) -> MagicMock:
+    """Create a mock aiorepetier.RepetierClient with connect/disconnect state."""
     client = MagicMock()
-    client.printers = _make_printers()
+    client.printers = _make_printers() if printers is None else printers
+    client.connected = False
     client.refresh_error = None
-    client.async_connect = AsyncMock()
-    client.async_close = AsyncMock()
+
+    async def _connect() -> None:
+        client.connected = True
+
+    async def _disconnect() -> None:
+        client.connected = False
 
     async def _refresh() -> dict[str, PrinterData]:
         if client.refresh_error is not None:
             raise client.refresh_error
         return client.printers
 
+    client.async_connect = AsyncMock(side_effect=_connect)
+    client.async_disconnect = AsyncMock(side_effect=_disconnect)
+    client.async_close = AsyncMock(side_effect=_disconnect)
     client.configure_mock(async_refresh=AsyncMock(side_effect=_refresh))
+    return client
+
+
+@pytest.fixture
+def mock_client() -> Generator[MagicMock]:
+    """Mock aiorepetier.RepetierClient."""
+    client = _build_mock_client()
     with patch(
         "homeassistant.components.repetier.RepetierClient",
         return_value=client,
@@ -152,8 +168,10 @@ async def test_setup_and_sensors_via_aiorepetier(
     assert job.attributes["job_name"] == "benchy.gcode"
     assert job.attributes["current_layer"] == 52
 
-    assert hass.states.get("sensor.prusa_mk4_job_start") is not None
-    assert hass.states.get("sensor.prusa_mk4_job_end") is not None
+    assert hass.states.is_state(
+        "sensor.prusa_mk4_job_start", "2023-11-14T22:13:20+00:00"
+    )
+    assert hass.states.is_state("sensor.prusa_mk4_job_end", "2023-11-14T23:13:20+00:00")
     assert hass.states.get(VORON_EXTRUDER_ENTITY_ID) is None
     assert hass.states.is_state("sensor.voron_v0", "off")
 
@@ -188,12 +206,28 @@ async def test_setup_and_sensors_via_aiorepetier(
     await hass.async_block_till_done()
     assert hass.states.is_state(VORON_EXTRUDER_ENTITY_ID, "24.5")
 
-    # Refresh failure logs warning and leaves existing states intact.
-    mock_client.refresh_error = RepetierConnectionError("timeout")
+    # Non-connection refresh error logs warning without disconnecting.
+    mock_client.refresh_error = RepetierResponseError("bad payload")
     freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
     assert hass.states.is_state(MK4_STATE_ENTITY_ID, "printing")
+    mock_client.async_disconnect.assert_not_awaited()
+
+    # Connection error disconnects and triggers reconnect on the next interval.
+    mock_client.refresh_error = RepetierConnectionError("timeout")
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    mock_client.async_disconnect.assert_awaited_once()
+    assert mock_client.connected is False
+
+    mock_client.refresh_error = None
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert mock_client.async_connect.await_count == 2
+    assert mock_client.connected is True
 
     # Stop event closes client cleanly.
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
@@ -239,6 +273,60 @@ async def test_setup_fails_when_no_printers(
     config = {DOMAIN: [{CONF_HOST: MOCK_HOST, CONF_API_KEY: MOCK_API_KEY}]}
     assert await async_setup_component(hass, DOMAIN, config) is False
     mock_client.async_close.assert_awaited_once()
+
+
+async def test_setup_closes_previous_clients_on_later_connect_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test earlier connected clients are closed if a later server fails to connect."""
+    first_client = _build_mock_client()
+    second_client = _build_mock_client()
+    second_client.async_connect.side_effect = RepetierConnectionError("refused")
+
+    config = {
+        DOMAIN: [
+            {CONF_NAME: "First", CONF_HOST: MOCK_HOST, CONF_API_KEY: MOCK_API_KEY},
+            {
+                CONF_NAME: "Second",
+                CONF_HOST: "192.168.1.51",
+                CONF_API_KEY: MOCK_API_KEY,
+            },
+        ]
+    }
+    with patch(
+        "homeassistant.components.repetier.RepetierClient",
+        side_effect=[first_client, second_client],
+    ):
+        assert await async_setup_component(hass, DOMAIN, config) is False
+
+    first_client.async_close.assert_awaited_once()
+
+
+async def test_setup_closes_previous_clients_on_later_no_printers(
+    hass: HomeAssistant,
+) -> None:
+    """Test earlier connected clients are closed if a later server has no printers."""
+    first_client = _build_mock_client()
+    second_client = _build_mock_client(printers={})
+
+    config = {
+        DOMAIN: [
+            {CONF_NAME: "First", CONF_HOST: MOCK_HOST, CONF_API_KEY: MOCK_API_KEY},
+            {
+                CONF_NAME: "Second",
+                CONF_HOST: "192.168.1.51",
+                CONF_API_KEY: MOCK_API_KEY,
+            },
+        ]
+    }
+    with patch(
+        "homeassistant.components.repetier.RepetierClient",
+        side_effect=[first_client, second_client],
+    ):
+        assert await async_setup_component(hass, DOMAIN, config) is False
+
+    first_client.async_close.assert_awaited_once()
+    second_client.async_close.assert_awaited_once()
 
 
 async def test_duplicate_server_names_rejected(hass: HomeAssistant) -> None:

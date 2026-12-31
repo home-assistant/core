@@ -5,7 +5,12 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any
 
-from aiorepetier import PrinterData, RepetierClient, RepetierError
+from aiorepetier import (
+    PrinterData,
+    RepetierClient,
+    RepetierConnectionError,
+    RepetierError,
+)
 import probatio
 
 from homeassistant.const import (
@@ -159,6 +164,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Repetier Server component."""
     hass.data[REPETIER_API] = {}
     session = async_get_clientsession(hass)
+    connected_clients: list[tuple[dict[str, Any], RepetierClient]] = []
 
     for repetier in config[DOMAIN]:
         _LOGGER.debug("Repetier server config %s", repetier[CONF_HOST])
@@ -177,13 +183,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             await client.async_connect()
         except (RepetierError, ValueError) as err:
             _LOGGER.error("Unable to connect to Repetier-Server at %s: %s", host, err)
+            for _, prev_client in connected_clients:
+                await prev_client.async_close()
             return False
 
-        printers = list(client.printers.values())
-        if not printers:
+        if not client.printers:
             await client.async_close()
+            for _, prev_client in connected_clients:
+                await prev_client.async_close()
             return False
 
+        connected_clients.append((repetier, client))
+
+    for repetier, client in connected_clients:
+        printers = list(client.printers.values())
         sensors = repetier[CONF_SENSORS][CONF_MONITORED_CONDITIONS]
         api = PrinterAPI(hass, client, printers, sensors, repetier[CONF_NAME], config)
         await api.async_load_entities()
@@ -248,13 +261,23 @@ class PrinterAPI:
     async def async_update(self, now: datetime | None = None) -> None:
         """Update the state cache from the printer API."""
         try:
-            printers = await self._client.async_refresh()
+            if not self._client.connected:
+                await self._client.async_connect()
+            else:
+                await self._client.async_refresh()
+        except RepetierConnectionError as err:
+            _LOGGER.warning(
+                "Error updating Repetier-Server %s: %s", self.conf_name, err
+            )
+            await self._client.async_disconnect()
+            return
         except RepetierError as err:
             _LOGGER.warning(
                 "Error updating Repetier-Server %s: %s", self.conf_name, err
             )
             return
 
+        printers = self._client.printers
         self.printers = [
             printers.get(printer.slug, printer) for printer in self.printers
         ]
