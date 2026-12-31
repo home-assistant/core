@@ -132,11 +132,6 @@ DHW_SENSORS: Final = (
 _ALL_SENSOR_FAULTS: Final = frozenset(
     d.fault_type for d in CONTROLLER_SENSORS + ZONE_SENSORS + DHW_SENSORS
 )
-GATEWAY_PROBLEM: Final = EvoProblemSensorDescription(
-    key="gateway_problem",
-    translation_key="gateway_problem",
-    excluded_faults=_ALL_SENSOR_FAULTS,
-)
 CONTROLLER_PROBLEM: Final = EvoProblemSensorDescription(
     key="controller_problem",
     translation_key="controller_problem",
@@ -170,9 +165,6 @@ async def async_setup_entry(
         entities.extend(
             EvoBinarySensor(coordinator, tcs, description)
             for description in CONTROLLER_SENSORS
-        )
-        entities.append(
-            EvoProblemSensor(coordinator, tcs, GATEWAY_PROBLEM, source=tcs.gateway)
         )
         entities.append(EvoProblemSensor(coordinator, tcs, CONTROLLER_PROBLEM))
         for zone in tcs.zones:
@@ -263,27 +255,16 @@ class EvoBinarySensor(EvoFaultSensorBase[EvoBinarySensorDescription]):
 class EvoProblemSensor(EvoFaultSensorBase[EvoProblemSensorDescription]):
     """Binary sensor that follows any fault that has no sensor of its own."""
 
-    def __init__(
-        self,
-        coordinator: EvoLocationCoordinator,
-        evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
-        description: EvoProblemSensorDescription,
-        *,
-        source: evo.Gateway | None = None,
-    ) -> None:
-        """Initialize an Evohome problem sensor.
-
-        The source is what has the faults, if not the device: a gateway has no device.
-        """
-        super().__init__(coordinator, evo_device, description)
-        self._source = source or evo_device
-
     @property
     @override
     def is_on(self) -> bool | None:
         """Return True if there is such a fault, or None if it can't be known."""
         if self._is_parent_lost:
             return None
-        return bool(
-            _fault_types(self._source) - self.entity_description.excluded_faults
-        )
+
+        faults = _fault_types(self._evo_device)
+        if isinstance(self._evo_device, evo.ControlSystem):
+            # the gateway has no device of its own
+            faults |= _fault_types(self._evo_device.gateway)
+
+        return bool(faults - self.entity_description.excluded_faults)

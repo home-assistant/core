@@ -165,8 +165,8 @@ async def test_setup_platform(
         pytest.param(
             "gateway",
             "SomeNewFault",
-            {"3432522_gateway_problem": STATE_ON},
-            id="gateway_problem_unknown_type",
+            {"3432522_controller_problem": STATE_ON},
+            id="gateway_fault_unknown_type",
         ),
         pytest.param(
             "dhw",
@@ -203,7 +203,6 @@ async def test_binary_sensors_follow_faults(
             {"gateway": "GatewayCommunicationLost"},
             {
                 "3432522_gateway_connection": STATE_OFF,
-                "3432522_gateway_problem": STATE_OFF,
             },
             id="gateway",
         ),
@@ -212,7 +211,6 @@ async def test_binary_sensors_follow_faults(
             {
                 "3432522_gateway_connection": STATE_ON,
                 "3432522_controller_connection": STATE_OFF,
-                "3432522_gateway_problem": STATE_OFF,
                 "3432522_controller_problem": STATE_OFF,
             },
             id="controller",
@@ -224,7 +222,6 @@ async def test_binary_sensors_follow_faults(
             },
             {
                 "3432522_gateway_connection": STATE_OFF,
-                "3432522_gateway_problem": STATE_OFF,
             },
             id="gateway_and_controller",
         ),
@@ -236,7 +233,6 @@ async def test_binary_sensors_follow_faults(
             {
                 "3432522_gateway_connection": STATE_ON,
                 "3432522_controller_connection": STATE_OFF,
-                "3432522_gateway_problem": STATE_OFF,
                 "3432522_controller_problem": STATE_OFF,
             },
             id="controller_and_zone_connection",
@@ -248,7 +244,6 @@ async def test_binary_sensors_follow_faults(
             },
             {
                 "3432522_gateway_connection": STATE_OFF,
-                "3432522_gateway_problem": STATE_OFF,
             },
             id="gateway_and_dhw_problem",
         ),
@@ -259,7 +254,6 @@ async def test_binary_sensors_follow_faults(
             },
             {
                 "3432522_gateway_connection": STATE_OFF,
-                "3432522_gateway_problem": STATE_OFF,
                 "3432576_actuator_battery": STATE_ON,
             },
             id="gateway_and_zone_battery",

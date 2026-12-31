@@ -68,9 +68,6 @@
       "gateway_connection": {
         "name": "Gateway connection"
       },
-      "gateway_problem": {
-        "name": "Gateway problem"
-      },
       "sensor_battery": {
         "name": "Sensor battery"
       },
