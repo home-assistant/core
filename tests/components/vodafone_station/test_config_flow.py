@@ -250,8 +250,19 @@ async def test_reconfigure_successful(
     mock_vodafone_station_router: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that the host can be reconfigured."""
+    """Test that the host, credentials and device details can be reconfigured."""
     mock_config_entry.add_to_hass(hass)
+    # Start from device details that the new host no longer matches
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_DEVICE_DETAILS: {
+                DEVICE_TYPE: TEST_TYPE,
+                DEVICE_URL: "https://stale.example",
+            },
+        },
+    )
     result = await mock_config_entry.start_reconfigure_flow(hass)
 
     assert result["type"] is FlowResultType.FORM
