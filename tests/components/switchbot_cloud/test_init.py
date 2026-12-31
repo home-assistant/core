@@ -1,6 +1,7 @@
 """Tests for the SwitchBot Cloud integration init."""
 
 import asyncio
+from datetime import timedelta
 from json import JSONDecodeError
 from unittest.mock import AsyncMock, patch
 
@@ -1624,7 +1625,12 @@ async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
             manual_poll_pending = False
             poll_started.set()
             await release_poll.wait()
-            return {"brightness": "dim", "moveDetected": False, "deviceId": device_id}
+            return {
+                "battery": 42,
+                "brightness": "dim",
+                "moveDetected": False,
+                "deviceId": device_id,
+            }
         if device_id == "motion-sensor-2" and track_refresh:
             refresh_returned.set()
         return statuses[device_id]
@@ -1662,11 +1668,12 @@ async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
     await asyncio.sleep(0)
     assert hass.states.get(light_entity_2).state == "off"
 
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL - timedelta(seconds=5))
     manual_poll_pending = True
     poll_task = asyncio.create_task(async_update_entity(hass, light_entity_2))
     await asyncio.wait_for(poll_started.wait(), timeout=2)
 
-    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
+    freezer.tick(timedelta(seconds=5))
     async_fire_time_changed(hass)
     await asyncio.wait_for(refresh_returned.wait(), timeout=2)
     await asyncio.sleep(0)
@@ -1676,7 +1683,11 @@ async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
     await asyncio.wait_for(poll_task, timeout=2)
     await hass.async_block_till_done()
 
+    motion_entity_2 = "binary_sensor.motion_sensor_name_2_motion"
+    battery_entity_2 = "sensor.motion_sensor_name_2_battery"
     assert hass.states.get(light_entity_2).state == "on"
+    assert hass.states.get(motion_entity_2).state == "off"
+    assert hass.states.get(battery_entity_2).state == "42"
 
 
 async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
@@ -1727,7 +1738,12 @@ async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
         nonlocal manual_poll_pending
         if device_id == "motion-sensor-2" and manual_poll_pending:
             manual_poll_pending = False
-            return {"brightness": "dim", "moveDetected": False, "deviceId": device_id}
+            return {
+                "battery": 42,
+                "brightness": "dim",
+                "moveDetected": False,
+                "deviceId": device_id,
+            }
         return statuses[device_id]
 
     mock_get_status.side_effect = _get_status
@@ -1763,13 +1779,19 @@ async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
 
     manual_poll_pending = True
     await async_update_entity(hass, light_entity_2)
+    motion_entity_2 = "binary_sensor.motion_sensor_name_2_motion"
+    battery_entity_2 = "sensor.motion_sensor_name_2_battery"
     assert hass.states.get(light_entity_2).state == "off"
+    assert hass.states.get(motion_entity_2).state == "off"
+    assert hass.states.get(battery_entity_2).state == "42"
 
     freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(light_entity_2).state == "on"
+    assert hass.states.get(motion_entity_2).state == "off"
+    assert hass.states.get(battery_entity_2).state == "42"
 
 
 async def test_polling_is_only_disabled_after_webhook_delivery(

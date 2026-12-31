@@ -161,7 +161,9 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         if self._discard_stale_poll and self._webhook_revision != current_revision:
             return self.data
         if self._discard_stale_poll and request_seq < self._applied_status_seq:
-            return self.data
+            if status is None:
+                return self.data
+            return status | {"brightness": self._last_brightness}
         self._update_last_brightness(status)
         self._applied_status_seq = request_seq
         _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
