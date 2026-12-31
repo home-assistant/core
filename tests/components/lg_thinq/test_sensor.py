@@ -183,7 +183,7 @@ async def test_energy_today_last_reset_advances_on_new_day_fetch(
 
 @pytest.mark.parametrize("device_fixture", ["air_conditioner"])
 @pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
-async def test_deleted_device_on_energy_fetch_reloads_once(
+async def test_deleted_device_on_energy_fetch_reloads_and_recovers(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     devices: AsyncMock,
@@ -191,7 +191,7 @@ async def test_deleted_device_on_energy_fetch_reloads_once(
     mock_thinq_api: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a deleted device found on energy fetch becomes unavailable."""
+    """Test a deleted device on energy fetch reloads once and recovers."""
     await hass.config.async_set_time_zone("UTC")
     mock_thinq_api.async_get_device_energy_usage.return_value = (
         await async_load_json_object_fixture(
@@ -245,3 +245,27 @@ async def test_deleted_device_on_energy_fetch_reloads_once(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+        # The device is back: a successful energy fetch clears the
+        # deleted flag, so the energy sensors show their fetched value
+        # as available again instead of staying unavailable.
+        mock_thinq_api.async_get_device_energy_usage.side_effect = None
+        freezer.move_to(datetime(2024, 10, 9, 13, 0, tzinfo=UTC))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        coordinator = next(iter(mock_config_entry.runtime_data.coordinators.values()))
+        assert coordinator.device_deleted is False
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state != STATE_UNAVAILABLE
+        for energy_id in (
+            energy_entity_id,
+            "sensor.test_air_conditioner_energy_this_month",
+        ):
+            state = hass.states.get(energy_id)
+            assert state is not None
+            assert state.state != STATE_UNAVAILABLE
+        state = hass.states.get(energy_entity_id)
+        assert state is not None
+        assert float(state.state) == 150.0

@@ -24,7 +24,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import CONF_CONNECT_CLIENT_ID, DOMAIN, MQTT_SUBSCRIPTION_INTERVAL
-from .coordinator import DeviceDataUpdateCoordinator, async_setup_device_coordinator
+from .coordinator import DATA_DELETED_DEVICE_RELOAD, DeviceDataUpdateCoordinator
 from .mqtt import ThinQMQTT
 
 
@@ -35,7 +35,6 @@ class ThinqData:
     coordinators: dict[str, DeviceDataUpdateCoordinator] = field(default_factory=dict)
     location_names: dict[str, str] = field(default_factory=dict)
     mqtt_client: ThinQMQTT | None = None
-    reload_scheduled: bool = False
 
 
 type ThinqConfigEntry = ConfigEntry[ThinqData]
@@ -119,14 +118,21 @@ async def async_setup_coordinators(
         _LOGGER.warning("No devices registered with the correct profile")
         return
 
-    # Setup coordinator per device.
-    task_list = [
-        hass.async_create_task(async_setup_device_coordinator(hass, entry, bridge))
-        for bridge in bridge_list
+    # Register every coordinator before refreshing any of them, so a
+    # deleted WashTower detected during setup still marks its siblings.
+    coordinators = [
+        DeviceDataUpdateCoordinator(hass, entry, bridge) for bridge in bridge_list
     ]
-    task_result = await asyncio.gather(*task_list)
-    for coordinator in task_result:
-        entry.runtime_data.coordinators[coordinator.unique_id] = coordinator
+    entry.runtime_data.coordinators.update(
+        {coordinator.unique_id: coordinator for coordinator in coordinators}
+    )
+    await asyncio.gather(*(coordinator.async_refresh() for coordinator in coordinators))
+    for coordinator in coordinators:
+        _LOGGER.debug(
+            "Setup device's coordinator: %s, model:%s",
+            coordinator.device_name,
+            coordinator.api.device.model_name,
+        )
 
 
 @callback
@@ -207,3 +213,10 @@ async def async_setup_mqtt(
 async def async_unload_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> None:
     """Unload the entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> None:
+    """Remove the entry."""
+    # The reload cooldown outlives reloads in hass.data, so drop it here
+    # instead of on unload.
+    hass.data.get(DATA_DELETED_DEVICE_RELOAD, {}).pop(entry.entry_id, None)

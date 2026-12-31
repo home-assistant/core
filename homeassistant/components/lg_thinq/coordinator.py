@@ -1,7 +1,7 @@
 """DataUpdateCoordinator for the LG ThinQ device."""
 
 from collections.abc import Mapping
-from datetime import time
+from datetime import datetime, time, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, override
 
@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, REVERSE_DEVICE_UNIT_TO_HA
 
@@ -23,6 +24,17 @@ if TYPE_CHECKING:
     from . import ThinqConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# The fastest periodic deleted-device detection is the hourly energy
+# fetch, so a shorter cooldown would still reload on every detection if
+# the cloud keeps listing the deleted device. Six hours bounds that to a
+# few reloads a day, while a device deleted later is still rediscovered
+# the same day. A manual reload is not affected by the cooldown.
+DELETED_DEVICE_RELOAD_COOLDOWN = timedelta(hours=6)
+
+# hass.data key holding {entry_id: last deleted-device reload time}. It
+# lives outside runtime_data so the cooldown survives the reload itself.
+DATA_DELETED_DEVICE_RELOAD = f"{DOMAIN}_deleted_device_reload"
 
 
 class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -79,8 +91,9 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.update_energy_at_time_of_day: time | None = None
 
         # Set when the cloud reports the device was deleted from the
-        # account. Energy sensors check this because they otherwise stay
-        # available with their last fetched value.
+        # account, cleared when the cloud proves it exists again. Energy
+        # sensors check this because they otherwise stay available with
+        # their last fetched value.
         self.device_deleted = False
 
     async def _handle_update_config(self, _: Event) -> None:
@@ -108,7 +121,7 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Request to the server to update the status from full response data."""
         try:
-            return await self.api.fetch_data()
+            data = await self.api.fetch_data()
         except NotConnectedDeviceError as e:
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
@@ -123,17 +136,32 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from e
         except ThinQAPIException as e:
             raise UpdateFailed(e) from e
+        # The coordinator notifies listeners with the new data itself.
+        self.async_clear_device_deleted(notify_self=False)
+        return data
+
+    def _is_current_coordinator(self) -> bool:
+        """Return True if this coordinator belongs to the current setup."""
+        coordinators = self.config_entry.runtime_data.coordinators
+        return coordinators.get(self.unique_id) is self
 
     @callback
     def async_handle_device_deleted(self) -> None:
         """Mark the device unavailable and reload the entry to rediscover devices."""
+        if not self._is_current_coordinator():
+            # Coordinator from a previous setup: its detection must not
+            # mark the current generation unavailable or reload the entry.
+            self.device_deleted = True
+            return
+        was_deleted = self.device_deleted
         self._async_mark_device_deleted()
-        self.async_set_update_error(
-            UpdateFailedUnreachable(
-                translation_domain=DOMAIN,
-                translation_key="device_deleted",
+        if not was_deleted:
+            self.async_set_update_error(
+                UpdateFailedUnreachable(
+                    translation_domain=DOMAIN,
+                    translation_key="device_deleted",
+                )
             )
-        )
         self._async_schedule_reload()
 
     @callback
@@ -144,16 +172,16 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raising UpdateFailedUnreachable or via async_set_update_error.
         """
         self.device_deleted = True
-        runtime_data = self.config_entry.runtime_data
-        if runtime_data.coordinators.get(self.unique_id) is not self:
-            # Coordinator from a previous setup: the current setup's
-            # coordinators are a new generation and must not be marked
-            # based on this one's detection.
+        if not self._is_current_coordinator():
             return
         # WashTower sub-devices share one device_id, so deleting the
         # device deletes every sibling coordinator as well.
-        for coordinator in runtime_data.coordinators.values():
-            if coordinator is not self and coordinator.device_id == self.device_id:
+        for coordinator in list(self.config_entry.runtime_data.coordinators.values()):
+            if (
+                coordinator is not self
+                and coordinator.device_id == self.device_id
+                and not coordinator.device_deleted
+            ):
                 coordinator.device_deleted = True
                 coordinator.async_set_update_error(
                     UpdateFailedUnreachable(
@@ -163,27 +191,62 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
 
     @callback
+    def async_clear_device_deleted(self, *, notify_self: bool = True) -> None:
+        """Clear the deleted flag after the cloud proves the device exists.
+
+        Callers invoke this on a successful fetch, subscription, command,
+        energy fetch or MQTT message, so a device that comes back becomes
+        available again without waiting for a reload. Set notify_self to
+        False when the caller is about to notify listeners itself.
+        """
+        if not self.device_deleted:
+            return
+        self.device_deleted = False
+        if not self._is_current_coordinator():
+            return
+        # WashTower siblings were marked together, so clear them together.
+        for coordinator in list(self.config_entry.runtime_data.coordinators.values()):
+            if (
+                coordinator is not self
+                and coordinator.device_id == self.device_id
+                and coordinator.device_deleted
+            ):
+                coordinator.device_deleted = False
+                coordinator.async_set_updated_data(coordinator.data)
+        if notify_self:
+            self.async_set_updated_data(self.data)
+
+    @callback
     def _async_schedule_reload(self) -> None:
-        """Schedule a reload once per setup to re-fetch the device list."""
-        runtime_data = self.config_entry.runtime_data
-        if runtime_data.coordinators.get(self.unique_id) is not self:
-            # Coordinator from a previous setup: its detection must not
-            # consume the current setup's single reload.
+        """Schedule a reload to re-fetch the device list, once per cooldown."""
+        if not self._is_current_coordinator():
             return
         # Setup just fetched the device list, so reloading then could loop
-        # if the cloud still returns the deleted device. The flag stays
-        # unset, so the next detection after setup still schedules one.
-        if (
-            runtime_data.reload_scheduled
-            or self.config_entry.state is not ConfigEntryState.LOADED
-        ):
+        # if the cloud still returns the deleted device. The cooldown is
+        # not consumed, so the next detection after setup still reloads.
+        if self.config_entry.state is not ConfigEntryState.LOADED:
             return
-        runtime_data.reload_scheduled = True
-        _LOGGER.info(
-            "Device %s was deleted from the LG ThinQ account, "
-            "reloading the integration to rediscover devices",
-            self.device_name,
+        now = dt_util.utcnow()
+        last_reload: dict[str, datetime] = self.hass.data.setdefault(
+            DATA_DELETED_DEVICE_RELOAD, {}
         )
+        # The cooldown survives reloads, so a cloud that keeps listing the
+        # deleted device cannot turn periodic detection into a reload loop.
+        if (previous := last_reload.get(self.config_entry.entry_id)) is not None and (
+            now - previous < DELETED_DEVICE_RELOAD_COOLDOWN
+        ):
+            _LOGGER.debug(
+                "Skipping reload for deleted device %s: last reload at %s",
+                self.device_name,
+                previous,
+            )
+            return
+        last_reload[self.config_entry.entry_id] = now
+        _LOGGER.info(
+            "A device was deleted from the LG ThinQ account, "
+            "reloading the integration to rediscover devices"
+        )
+        _LOGGER.debug("Deleted device: %s", self.device_name)
         self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
     def refresh_status(self) -> None:
@@ -192,27 +255,15 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def handle_update_status(self, status: dict[str, Any]) -> None:
         """Handle the status received from the mqtt connection."""
-        data = self.api.update_status(status)
-        if data is not None:
+        if (data := self.api.update_status(status)) is not None:
+            self.async_clear_device_deleted(notify_self=False)
             self.async_set_updated_data(data)
 
     def handle_notification_message(self, message: str | None) -> None:
         """Handle the status received from the mqtt connection."""
         data = self.api.update_notification(message)
         if data is not None:
+            self.async_clear_device_deleted(notify_self=False)
             self.async_set_updated_data(data)
-
-
-async def async_setup_device_coordinator(
-    hass: HomeAssistant, config_entry: ThinqConfigEntry, ha_bridge: HABridge
-) -> DeviceDataUpdateCoordinator:
-    """Create DeviceDataUpdateCoordinator and device_api per device."""
-    coordinator = DeviceDataUpdateCoordinator(hass, config_entry, ha_bridge)
-    await coordinator.async_refresh()
-
-    _LOGGER.debug(
-        "Setup device's coordinator: %s, model:%s",
-        coordinator.device_name,
-        coordinator.api.device.model_name,
-    )
-    return coordinator
+        else:
+            self.async_clear_device_deleted()

@@ -74,9 +74,27 @@ class ThinQMQTT:
         # Note that result code '1207' means 'Already subscribed push'
         # and is not actually fail.
         failed = 0
+        handled_deleted: set[str] = set()
         for coordinator, result in results:
-            if handle_deleted and isinstance(result, DeviceDeletedError):
-                coordinator.async_handle_device_deleted()
+            if isinstance(result, DeviceDeletedError):
+                # Push and event subscribes report the same deletion, and
+                # WashTower siblings share a device_id: handle and count
+                # it once per device.
+                if coordinator.device_id not in handled_deleted:
+                    handled_deleted.add(coordinator.device_id)
+                    if handle_deleted:
+                        coordinator.async_handle_device_deleted()
+                    failed += 1
+                continue
+            if handle_deleted and (
+                not isinstance(result, BaseException)
+                or (
+                    isinstance(result, ThinQAPIException)
+                    and result.code == ThinQAPIErrorCodes.ALREADY_SUBSCRIBED_PUSH
+                )
+            ):
+                # A successful subscription proves the device still exists.
+                coordinator.async_clear_device_deleted()
             if isinstance(result, (TypeError, ValueError)) or (
                 isinstance(result, ThinQAPIException)
                 and result.code != ThinQAPIErrorCodes.ALREADY_SUBSCRIBED_PUSH

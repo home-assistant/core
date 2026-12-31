@@ -859,9 +859,10 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
     def available(self) -> bool:
         """Return True if entity is available."""
         # A deleted device must not keep showing its last fetched value
-        # as available. Going unavailable only leaves a gap in long-term
-        # statistics; the total_increasing sum resumes from the last
-        # recorded value when the device is rediscovered.
+        # as available. Rediscovered with the same device ID, the
+        # total_increasing sum resumes from the last recorded value; a
+        # new device ID creates a new entity and its statistics do not
+        # carry over.
         return not self.coordinator.device_deleted and (
             super().available or self.native_value is not None
         )
@@ -898,6 +899,8 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                 end_date=end_date,
                 detail=False,
             )
+            # A successful energy fetch proves the device still exists.
+            self.coordinator.async_clear_device_deleted()
             if (
                 self.entity_description.reset_at_midnight
                 and start_date != self._last_fetch_date

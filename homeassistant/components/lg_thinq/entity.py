@@ -135,3 +135,6 @@ class ThinQEntity(CoordinatorEntity[DeviceDataUpdateCoordinator]):
                 translation_domain=DOMAIN,
                 translation_key="connection_error",
             ) from exc
+        else:
+            # A successful command proves the device still exists.
+            self.coordinator.async_clear_device_deleted()
