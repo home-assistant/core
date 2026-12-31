@@ -4,8 +4,9 @@ from asyncio import CancelledError, Lock, Task, gather, sleep
 from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import timedelta
 from logging import getLogger
+from time import monotonic
 from typing import Any
 
 from aiohttp import web
@@ -28,15 +29,8 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.util import dt as dt_util
 
-from .const import (
-    CONF_CLOUDHOOK_URL,
-    DEVICE_SUPPORT_MAP,
-    DOMAIN,
-    ENTRY_TITLE,
-    MOTION_BRIGHTNESS_REFRESH_INTERVAL,
-)
+from .const import CONF_CLOUDHOOK_URL, DEVICE_SUPPORT_MAP, DOMAIN, ENTRY_TITLE
 from .coordinator import SwitchBotCoordinator
 from .services import async_setup_services
 
@@ -96,6 +90,8 @@ class SwitchbotCloudData:
 
 type SwitchbotCloudConfigEntry = ConfigEntry[SwitchbotCloudData]
 
+MOTION_BRIGHTNESS_REFRESH_INTERVAL = timedelta(seconds=60)
+
 
 class _MotionBrightnessRefresher:
     """Queue throttled Motion Sensor brightness refreshes for a config entry."""
@@ -105,7 +101,7 @@ class _MotionBrightnessRefresher:
         self._hass = hass
         self._entry = entry
         self._pending: dict[SwitchBotCoordinator, dict[str, Any]] = {}
-        self._last_refresh: datetime | None = None
+        self._last_refresh: float | None = None
         self._task: Task[None] | None = None
         self._stopped = False
 
@@ -131,16 +127,16 @@ class _MotionBrightnessRefresher:
                 if self._last_refresh is not None:
                     remaining = (
                         self._last_refresh
-                        + MOTION_BRIGHTNESS_REFRESH_INTERVAL
-                        - dt_util.utcnow()
+                        + MOTION_BRIGHTNESS_REFRESH_INTERVAL.total_seconds()
+                        - monotonic()
                     )
-                    if remaining.total_seconds() > 0:
-                        await sleep(remaining.total_seconds())
+                    if remaining > 0:
+                        await sleep(remaining)
                 if not self._pending:
                     return
                 coordinator, context = next(iter(self._pending.items()))
                 del self._pending[coordinator]
-                self._last_refresh = dt_util.utcnow()
+                self._last_refresh = monotonic()
                 await coordinator.async_refresh_motion_brightness(context)
         except CancelledError:
             self._pending.clear()
@@ -584,9 +580,6 @@ def _create_handle_webhook(
             context = (coordinator.data or {}) | context
         if context["deviceType"] == "WoPresence":
             # The Motion Sensor webhook may carry a stale brightness value.
-            # Publish motion immediately with the cached status brightness,
-            # then refresh the brightness from the status API, throttled to
-            # avoid exhausting the API quota.
             context = context | {"brightness": coordinator.last_brightness}
             coordinator.async_set_webhook_data(context)
             motion_brightness_refresher.request(coordinator, context)

@@ -97,8 +97,6 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
 
     async def async_fetch_status(self) -> Status:
         """Fetch the current device status without updating the coordinator."""
-        if not self._should_poll:
-            return None
         async with timeout(10):
             status: Status = await self._api.get_status(self._device_id)
             return status
@@ -119,7 +117,8 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         self._update_last_brightness(status)
         brightness = status.get("brightness") if status else None
         if context.get("brightness") != brightness:
-            self.async_set_updated_data(context | {"brightness": brightness})
+            context = context | {"brightness": brightness}
+        self.async_set_updated_data(context)
 
     @override
     async def _async_update_data(self) -> Status:
