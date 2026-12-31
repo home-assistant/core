@@ -439,6 +439,43 @@ async def test_reauth_reloads_failed_entry(hass: HomeAssistant, mock_daikin) -> 
 
 
 @pytest.mark.parametrize(
+    ("adapter", "credentials"),
+    [
+        (DaikinBRP072C, {CONF_API_KEY: "old", CONF_UUID: "uuid"}),
+        (DaikinSkyFi, {CONF_PASSWORD: "old"}),
+    ],
+    ids=["api_key", "password"],
+)
+async def test_forbidden_first_refresh_starts_reauth(
+    hass: HomeAssistant,
+    mock_daikin,
+    adapter: type[Appliance],
+    credentials: dict[str, str],
+) -> None:
+    """Test credentials rejected by the first refresh start a reauth flow."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC, **credentials},
+    )
+    config_entry.add_to_hass(hass)
+    type(mock_daikin).mac = PropertyMock(return_value=MAC)
+    type(mock_daikin).values = PropertyMock(return_value=DATA)
+    mock_daikin.__class__ = adapter
+    # The factory connects, the first update is rejected
+    type(mock_daikin).update_status.side_effect = HTTPForbidden
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.error_reason_translation_key == "invalid_auth"
+    assert config_entry.error_reason_translation_placeholders == {"host": HOST}
+    flows = list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert len(flows) == 1
+
+
+@pytest.mark.parametrize(
     ("adapter", "credentials", "field"),
     [
         (DaikinBRP072C, {CONF_API_KEY: "old", CONF_UUID: "uuid"}, CONF_API_KEY),
