@@ -2084,10 +2084,12 @@ async def test_local_unit_sensors_follow_reordered_units(
         rows[1], rows[2] = rows[2], rows[1]
     mock_powerwall_components.side_effect = None
     mock_powerwall_components.return_value = components
+    mock_powerwall_components.reset_mock()
     freezer.tick(LOCAL_COMPONENTS_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    mock_powerwall_components.assert_awaited_once()
     assert [hass.states.get(entity_id).state for entity_id in entity_ids] == expected
 
 
