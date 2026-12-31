@@ -370,9 +370,9 @@ async def test_other_commands_wait_for_create(
     await hass.async_block_till_done()
 
     assert not results[5]["success"], results[5]
-    # Only find the username once the create has removed it again.
+    # Only looks up the credentials once the create has removed them again.
     assert not results[6]["success"], results[6]
-    assert results[6]["error"]["translation_key"] == "user_not_found"
+    assert results[6]["error"]["code"] == "credentials_not_found"
     assert not results[7]["success"], results[7]
     assert results[8]["success"], results[8]
     await local_auth.async_validate_login("new-user", "test-pass")
@@ -816,6 +816,36 @@ async def test_change_password_wrong_pw(
         await auth_provider.async_validate_login("test-user", "new-pass")
 
 
+async def test_change_password_verified_after_waiting(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    auth_provider: prov_ha.HassAuthProvider,
+) -> None:
+    """Test the old password can't overwrite a reset that ran first."""
+    client = await hass_ws_client(hass)
+
+    async with auth_provider.change_lock:
+        await client.send_json(
+            {
+                "id": 6,
+                "type": "config/auth_provider/homeassistant/change_password",
+                "current_password": "test-pass",
+                "new_password": "new-pass",
+            }
+        )
+        # The command has run as far as it can once the ping is answered and
+        # any password check it started is done.
+        await client.send_json({"id": 7, "type": "ping"})
+        assert await client.receive_json() == {"id": 7, "type": "pong"}
+        await hass.async_block_till_done()
+        await auth_provider.async_change_password_locked("test-user", "reset-pass")
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "invalid_current_password"
+    await auth_provider.async_validate_login("test-user", "reset-pass")
+
+
 async def test_change_password_no_creds(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
 ) -> None:
@@ -930,6 +960,41 @@ async def test_admin_change_password(
     assert result["success"], result
 
     await auth_provider.async_validate_login("test-user", "new-pass")
+
+
+async def test_admin_change_password_renamed_while_waiting(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    owner_access_token: str,
+    auth_provider: prov_ha.HassAuthProvider,
+) -> None:
+    """Test a waiting change follows the user, not the username it had."""
+    client = await hass_ws_client(hass, owner_access_token)
+
+    async with auth_provider.change_lock:
+        await client.send_json(
+            {
+                "id": 6,
+                "type": "config/auth_provider/homeassistant/admin_change_password",
+                "user_id": hass_admin_user.id,
+                "password": "new-pass",
+            }
+        )
+        # The command has run as far as it can once the ping is answered.
+        await client.send_json({"id": 7, "type": "ping"})
+        assert await client.receive_json() == {"id": 7, "type": "pong"}
+        await auth_provider.async_change_username(
+            hass_admin_user.credentials[0], "renamed-user"
+        )
+        await auth_provider.async_add_hashed_auth(
+            "test-user", await auth_provider.async_hash_password("other-pass")
+        )
+
+    result = await client.receive_json()
+    assert result["success"], result
+    await auth_provider.async_validate_login("renamed-user", "new-pass")
+    await auth_provider.async_validate_login("test-user", "other-pass")
 
 
 def _assert_username(

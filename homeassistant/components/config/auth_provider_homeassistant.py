@@ -151,23 +151,26 @@ async def websocket_change_password(
 
     provider = auth_ha.async_get_provider(hass)
 
-    if (username := provider.async_get_username(user)) is None:
-        connection.send_error(
-            msg["id"], "credentials_not_found", "Credentials not found"
-        )
-        return
+    # Verified under the lock, so a password that was reset while waiting can't
+    # be used to overwrite the reset.
+    async with provider.change_lock:
+        if (username := provider.async_get_username(user)) is None:
+            connection.send_error(
+                msg["id"], "credentials_not_found", "Credentials not found"
+            )
+            return
 
-    try:
-        await provider.async_verify_step_up(
-            user, {"password": msg["current_password"]}, None
-        )
-    except InvalidStepUpError:
-        connection.send_error(
-            msg["id"], "invalid_current_password", "Invalid current password"
-        )
-        return
+        try:
+            await provider.async_verify_step_up(
+                user, {"password": msg["current_password"]}, None
+            )
+        except InvalidStepUpError:
+            connection.send_error(
+                msg["id"], "invalid_current_password", "Invalid current password"
+            )
+            return
 
-    await provider.async_change_password(username, msg["new_password"])
+        await provider.async_change_password_locked(username, msg["new_password"])
 
     connection.send_result(msg["id"])
 
@@ -198,13 +201,15 @@ async def websocket_admin_change_password(
 
     provider = auth_ha.async_get_provider(hass)
 
-    if (username := provider.async_get_username(user)) is None:
-        connection.send_error(
-            msg["id"], "credentials_not_found", "Credentials not found"
-        )
-        return
+    # Looked up under the lock, as the user may be renamed while waiting.
+    async with provider.change_lock:
+        if (username := provider.async_get_username(user)) is None:
+            connection.send_error(
+                msg["id"], "credentials_not_found", "Credentials not found"
+            )
+            return
 
-    await provider.async_change_password(username, msg["password"])
+        await provider.async_change_password_locked(username, msg["password"])
     connection.send_result(msg["id"])
 
 

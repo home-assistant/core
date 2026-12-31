@@ -357,10 +357,15 @@ def test_adding_user_duplicate_username(data: hass_auth.Data) -> None:
     """Test adding a user with duplicate username."""
     data.add_auth("test-user", "test-pass")
 
-    with pytest.raises(
-        hass_auth.InvalidUsername, match='Username "test-user" already exists'
+    with (
+        patch.object(data, "hash_password") as hash_password,
+        pytest.raises(
+            hass_auth.InvalidUsername, match='Username "test-user" already exists'
+        ),
     ):
         data.add_auth("test-user", "other-pass")
+
+    hash_password.assert_not_called()
 
 
 async def test_validating_password_invalid_password(data: hass_auth.Data) -> None:

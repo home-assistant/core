@@ -179,6 +179,8 @@ class Data:
 
         Raises InvalidUsername if the new username is invalid.
         """
+        # Checked before hashing, so a taken username costs no hash.
+        self.validate_new_username(username)
         self.add_hashed_auth(username, self.hash_password(password, True))
 
     def add_hashed_auth(self, username: str, hashed_password: bytes) -> None:
@@ -421,11 +423,24 @@ class HassAuthProvider(AuthProvider):
             # The username may have been given to another user while waiting.
             if self.data.async_get_login(username) is not login:
                 raise InvalidUser(translation_key="user_not_found")
-            await self.hass.async_add_executor_job(
-                self.data.change_password, username, new_password
-            )
-            self._async_revoke_new_credentials(username)
-            await self.data.async_save()
+            await self.async_change_password_locked(username, new_password)
+
+    async def async_change_password_locked(
+        self, username: str, new_password: str
+    ) -> None:
+        """Change the password of a username looked up under the change lock.
+
+        Needs the change lock.
+        """
+        if self.data is None:
+            await self.async_initialize()
+            assert self.data is not None
+
+        await self.hass.async_add_executor_job(
+            self.data.change_password, username, new_password
+        )
+        self._async_revoke_new_credentials(username)
+        await self.data.async_save()
 
     async def async_change_username(
         self, credential: Credentials, new_username: str
