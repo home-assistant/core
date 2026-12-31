@@ -35,7 +35,6 @@ from . import (
     selector,
     service,
 )
-from .deprecation import deprecated_function
 from .singleton import singleton
 
 if TYPE_CHECKING:
@@ -67,16 +66,6 @@ DEFAULT_INSTRUCTIONS_PROMPT = """You are a voice assistant for Home Assistant.
 Answer questions about the world truthfully.
 Respond simply and to the point in plain text.
 """
-
-
-@deprecated_function("an empty string", breaks_in_ha_version="2027.2")
-@callback
-def async_render_no_api_prompt(hass: HomeAssistant) -> str:
-    """Return the prompt to be used when no API is configured.
-
-    No longer used since Home Assistant 2024.7.
-    """
-    return ""
 
 
 @singleton(APIS_CACHE)

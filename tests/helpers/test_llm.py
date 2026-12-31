@@ -2091,17 +2091,6 @@ async def test_merged_api_distinct_names(
     assert result.data == {"tool": "first__test_tool"}
 
 
-async def test_deprecated_async_render_no_api_prompt(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Test the deprecated async_render_no_api_prompt helper."""
-    assert llm.async_render_no_api_prompt(hass) == ""
-    assert (
-        "The deprecated function async_render_no_api_prompt was called. It will be "
-        "removed in HA Core 2027.2. Use an empty string instead"
-    ) in caplog.text
-
-
 @pytest.mark.parametrize(
     ("pairs", "expected"),
     [
