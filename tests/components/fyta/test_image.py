@@ -106,6 +106,31 @@ async def test_add_remove_entities(
     assert hass.states.get("image.tomatenpflanze_user_image") is not None
 
 
+async def test_add_plant_without_sensor(
+    hass: HomeAssistant,
+    mock_fyta_connector: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new plant without a sensor does not affect the other plants."""
+
+    await setup_platform(hass, mock_config_entry, [Platform.IMAGE])
+
+    # The plant list contains all plants, the plant data only those with a sensor
+    mock_fyta_connector.plant_list = {
+        0: "Gummibaum",
+        1: "Kakaobaum",
+        2: "Tomatenpflanze",
+    }
+
+    freezer.tick(delta=timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("image.gummibaum_plant_image").state != STATE_UNAVAILABLE
+    assert len(hass.states.async_all("image")) == 4
+
+
 async def test_update_image(
     hass: HomeAssistant,
     mock_fyta_connector: AsyncMock,

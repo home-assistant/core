@@ -64,6 +64,7 @@ async def async_setup_entry(
         async_add_entities(
             FytaPlantImageEntity(coordinator, entry, description, plant_id)
             for description in IMAGES
+            if plant_id in coordinator.data
         )
 
     coordinator.new_device_callbacks.append(_async_add_new_device)
