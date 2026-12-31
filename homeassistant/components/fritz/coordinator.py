@@ -667,20 +667,33 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         """Update device lists and return if device is new."""
         LOGGER.debug("Client dev_info: %s", dev_info)
 
+        device_registry = dr.async_get(self.hass)
+
         if dev_mac in self._devices:
-            self._devices[dev_mac].update(dev_info, consider_home)
+            device = self._devices[dev_mac]
+            previous_firmware = device.firmware_version
+            device.update(dev_info, consider_home)
+            if device.firmware_version != previous_firmware and (
+                device_entry := device_registry.async_get_device_by_connection(
+                    (CONNECTION_NETWORK_MAC, dr.format_mac(dev_mac)),
+                    self.config_entry.entry_id,
+                )
+            ):
+                device_registry.async_update_device(
+                    device_entry.id, sw_version=device.firmware_version
+                )
             return False
 
         device = FritzDevice(dev_mac, dev_info, consider_home)
         self._devices[dev_mac] = device
 
         # manually register device entry for new connected device
-        device_registry = dr.async_get(self.hass)
         device_registry.async_get_or_create(
             config_entry_id=self.config_entry.entry_id,
             connections={(CONNECTION_NETWORK_MAC, dev_mac)},
-            manufacturer="FRITZ!",
-            model="FRITZ!Box Tracked device",
+            manufacturer=dev_info.manufacturer or "FRITZ!",
+            model=dev_info.model or "FRITZ!Box Tracked device",
+            sw_version=dev_info.firmware_version,
             name=device.hostname,
             via_device_id=dr.async_get_device_id_by_identifier(
                 self.hass,
@@ -766,6 +779,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             return
 
         mesh_intf = {}
+        self.hosts = await self._async_update_hosts_info()
         # first get all meshed devices
         for node in topology.get("nodes", []):
             if not node["is_meshed"]:
@@ -789,8 +803,16 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 if dr.format_mac(int_mac) == self.mac:
                     self.mesh_role = MeshRoles(node["mesh_role"])
 
+                elif dev_info := self.hosts.get(int_mac):
+                    dev_info.manufacturer = node["device_manufacturer"] or None
+                    dev_info.model = node["device_model"] or None
+                    dev_info.firmware_version = normalize_version(
+                        node["device_firmware_version"] or None
+                    )
+                    if self.manage_device_info(dev_info, int_mac, consider_home):
+                        new_device = True
+
         # second get all client devices
-        self.hosts = await self._async_update_hosts_info()
         for node in topology.get("nodes", []):
             if node["is_meshed"]:
                 continue
@@ -801,7 +823,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 if dev_mac not in self.hosts:
                     continue
 
-                dev_info: Device = self.hosts[dev_mac]
+                dev_info = self.hosts[dev_mac]
 
                 for link in interf["node_links"]:
                     if link.get("state") != "CONNECTED":

@@ -954,7 +954,9 @@ class BackupManager:
         )
         for backup_id, backup in sorted(
             backups_to_delete.items(),
-            key=lambda backup_item: backup_item[1].date,
+            key=lambda backup_item: dt_util.parse_datetime(
+                backup_item[1].date, raise_on_error=True
+            ),
         ):
             for agent_id in backup.agents:
                 backups_to_delete_by_agent[agent_id][backup_id] = backup
@@ -1164,6 +1166,9 @@ class BackupManager:
         if with_automatic_settings:
             self.config.data.last_attempted_automatic_backup = dt_util.now()
             self.store.save()
+        elif include_homeassistant:
+            self.config.data.last_attempted_manual_backup = dt_util.now()
+            self.store.save()
 
         self.async_on_backup_event(
             CreateBackupEvent(
@@ -1342,6 +1347,12 @@ class BackupManager:
                     # last_completed_automatic_backup
                     self.config.data.last_completed_automatic_backup = dt_util.now()
                     self.config.data.last_completed_automatic_backup_size = (
+                        written_backup.backup.size
+                    )
+                    self.store.save()
+                elif written_backup.backup.homeassistant_included:
+                    self.config.data.last_completed_manual_backup = dt_util.now()
+                    self.config.data.last_completed_manual_backup_size = (
                         written_backup.backup.size
                     )
                     self.store.save()

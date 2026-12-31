@@ -281,9 +281,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             vehicle.api.navigation_gps_request(
                 lat=call.data[TeslemetryServiceArgument.GPS][CONF_LATITUDE],
                 lon=call.data[TeslemetryServiceArgument.GPS][CONF_LONGITUDE],
-                order=NAVIGATION_ORDERS[
-                    call.data.get(TeslemetryServiceArgument.ORDER, 0)
-                ],
+                order=call.data[TeslemetryServiceArgument.ORDER],
             ),
         )
 
@@ -298,8 +296,15 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     probatio.Required(CONF_LATITUDE): cv.latitude,
                     probatio.Required(CONF_LONGITUDE): cv.longitude,
                 },
-                probatio.Optional(TeslemetryServiceArgument.ORDER): probatio.All(
-                    cv.positive_int, probatio.In(NAVIGATION_ORDERS)
+                probatio.Optional(
+                    TeslemetryServiceArgument.ORDER, default=NavigationOrder.REPLACE
+                ): probatio.Any(
+                    probatio.Coerce(NavigationOrder),
+                    probatio.All(
+                        cv.positive_int,
+                        probatio.In(NAVIGATION_ORDERS),
+                        NAVIGATION_ORDERS.__getitem__,
+                    ),
                 ),
             }
         ),

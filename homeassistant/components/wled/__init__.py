@@ -60,6 +60,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: WLEDConfigEntry) -> Non
     """Unload WLED config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     coordinator = entry.runtime_data
+    await coordinator.async_shutdown()
 
     # Ensure disconnected and cleanup stop sub. Cleared once called, as the
     # WebSocket listener also cleans it up when the disconnect ends it.

@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, tzinfo
 import logging
 from typing import override
 
+from pyicloud.base import PCS_ACCESS_ERROR
 from pyicloud.exceptions import PyiCloudAPIResponseException, PyiCloudException
 from pyicloud.services.calendar import CalendarService, EventObject
 from pyicloud.services.reminders.client import RemindersApiError, RemindersAuthError
@@ -13,9 +14,12 @@ from pyicloud.services.reminders.service import RemindersService
 from requests.exceptions import RequestException
 
 from homeassistant.components.calendar import CalendarEvent
+from homeassistant.components.todo import DOMAIN as TODO_DOMAIN
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.issue_registry import IssueSeverity
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -176,13 +180,18 @@ def _event_timezone(event: EventObject) -> tzinfo:
 
 def _as_calendar_event(event: EventObject) -> CalendarEvent | None:
     """Convert a pyicloud event into a Home Assistant calendar event."""
-    start = _parse_apple_date(event.local_start_date) or _parse_apple_date(
-        event.start_date
-    )
+    start = _parse_apple_date(event.start_date)
+    end = _parse_apple_date(event.end_date)
+    zone = _event_timezone(event)
+
+    if start is None:
+        start = _parse_apple_date(event.local_start_date)
+        end = _parse_apple_date(event.local_end_date)
+        zone = dt_util.get_default_time_zone()
+
     if start is None:
         return None
 
-    end = _parse_apple_date(event.local_end_date) or _parse_apple_date(event.end_date)
     if end is None:
         end = start + timedelta(hours=1)
 
@@ -198,7 +207,6 @@ def _as_calendar_event(event: EventObject) -> CalendarEvent | None:
         # The wire format is a naive wall-clock time; only a `datetime` from a
         # future pyicloud can already carry a zone, and replacing it would
         # move the event to a different instant.
-        zone = _event_timezone(event)
         start_value = start if start.tzinfo else start.replace(tzinfo=zone)
         end_value = end if end.tzinfo else end.replace(tzinfo=zone)
         if end_value <= start_value:
@@ -275,6 +283,20 @@ def _is_zone_not_found_error(err: Exception) -> bool:
     )
 
 
+def _is_pcs_access_error(err: Exception) -> bool:
+    """Return True if pyicloud could not obtain PCS access.
+
+    Reminders are end-to-end encrypted when Advanced Data Protection is on,
+    so pyicloud needs a Protected Cloud Storage key to read them. Apple only
+    grants one after the account owner approves the request on a trusted
+    device, which is a consent state rather than something the integration
+    can fix by asking again.
+    """
+    return (
+        isinstance(err, PyiCloudAPIResponseException) and err.reason == PCS_ACCESS_ERROR
+    )
+
+
 @dataclass(slots=True)
 class IcloudReminder:
     """A single reminder."""
@@ -302,6 +324,8 @@ class IcloudReminderList:
 class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderList]]):
     """Fetch reminder lists and their contents."""
 
+    config_entry: IcloudConfigEntry
+
     def __init__(self, hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -317,6 +341,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         self._skipped_undecoded = False
         self._zone_missing = False
         self._fetch_offset = 0
+        self._pcs_unavailable = False
         # Fetching years of completed reminders means paging through tens of
         # thousands of CloudKit records on every refresh, which is what made
         # setup hang. The default excludes them; the option brings them back.
@@ -416,20 +441,31 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
     @override
     async def _async_update_data(self) -> dict[str, IcloudReminderList]:
         """Fetch reminders from iCloud, one bounded list at a time."""
-        previous = self.data or {}
+        if self._pcs_unavailable:
+            # Consent was refused; only a reload retries so no prompt is sent.
+            return self.data_or_none or {}
+        if not self._reminders_needed():
+            # Requesting the Reminders service asks Apple for PCS access,
+            # which prompts the user's devices. With nothing showing the
+            # lists there is no reason to ask, so keep the last snapshot.
+            return self.data_or_none or {}
+
+        previous = self.data_or_none or {}
         self._skipped_undecoded = False
         try:
             async with asyncio.timeout(FETCH_TIMEOUT):
                 data = await self._async_fetch_lists()
         except REMINDERS_ERRORS as err:
             if isinstance(err, PyiCloudAPIResponseException) and is_auth_error(err):
-                # A rejected session is not an outage: only logging in again
-                # recovers it, and the repair is raised from the reauth flow.
+                # A dead session is not a consent state; the PCS repair cannot recover it.
                 raise ConfigEntryAuthFailed from err
             if _is_zone_not_found_error(err):
                 self._handle_missing_zone()
                 # Keep the last snapshot: returning {} here would make
                 # _sync_lists() delete every to-do entity from the registry.
+                return previous
+            if _is_pcs_access_error(err):
+                self._handle_pcs_unavailable()
                 return previous
             raise UpdateFailed(f"Error fetching reminders: {err}") from err
         except TimeoutError:
@@ -440,7 +476,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
 
         # Keep fetching the next list promptly until the whole account was
         # visited. A None interval means another state (such as refused PCS
-        # access in the pause PR) stopped polling, so leave it alone.
+        # access) stopped polling, so leave it alone.
         if self.update_interval is not None:
             self.update_interval = (
                 REMINDERS_SCAN_INTERVAL
@@ -448,6 +484,24 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 else timedelta(seconds=REMINDERS_LIST_DELAY)
             )
         return data
+
+    def _reminders_needed(self) -> bool:
+        """Return whether an enabled to-do entity can show the reminder lists.
+
+        A disabled to-do entity is not updated and cannot be read, so fetching
+        for it only triggers the PCS access prompt on the user's Apple
+        devices. Before any to-do entity exists the lists are still
+        undiscovered, so the first fetch has to run.
+        """
+        registry = er.async_get(self.hass)
+        entries = [
+            entry
+            for entry in er.async_entries_for_config_entry(
+                registry, self.config_entry.entry_id
+            )
+            if entry.domain == TODO_DOMAIN
+        ]
+        return not entries or any(entry.disabled_by is None for entry in entries)
 
     def _handle_missing_zone(self) -> None:
         """Accept that the account has no Reminders and stop hammering the zone."""
@@ -461,6 +515,28 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         # Not an error: the user may simply not use Reminders. Poll gently so
         # the lists still appear on their own if the account starts using them.
         self.update_interval = MISSING_ZONE_SCAN_INTERVAL
+
+    def _handle_pcs_unavailable(self) -> None:
+        """Pause polling after PCS consent is refused."""
+        if not self._pcs_unavailable:
+            self._pcs_unavailable = True
+            _LOGGER.warning(
+                "Access to iCloud Reminders for '%s' was not granted; approve "
+                "web access to iCloud data on an Apple device and reload the "
+                "integration to update the to-do lists",
+                self._username,
+            )
+            if not self._shutdown_requested:
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    f"pcs_access_{self.config_entry.entry_id}",
+                    is_fixable=False,
+                    severity=IssueSeverity.WARNING,
+                    translation_key="pcs_access",
+                    translation_placeholders={"username": self._username},
+                )
+        self.update_interval = None
 
     def _handle_zone_restored(self) -> None:
         """Return to normal polling after a successful fetch."""

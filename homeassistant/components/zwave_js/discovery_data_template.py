@@ -156,7 +156,7 @@ class ConfigurableFanValueMappingDataTemplate(
     """Gets fan speeds based on a configuration value.
 
     Example:
-      NewZWaveDiscoverySchema(
+      ZWaveDiscoverySchema(
           platform=Platform.FAN,
           entity_class=ValueMappingZwaveFan,
           entity_description=FanEntityDescription(key="fan_value_mapping"),
@@ -240,7 +240,7 @@ class FixedFanValueMappingDataTemplate(
     """Specifies a fixed set of properties for a fan.
 
     Example:
-      NewZWaveDiscoverySchema(
+      ZWaveDiscoverySchema(
           platform=Platform.FAN,
           entity_class=ValueMappingZwaveFan,
           entity_description=FanEntityDescription(key="fan_value_mapping"),

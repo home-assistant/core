@@ -16,7 +16,13 @@ from python_overseerr import OverseerrConnectionError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.overseerr import DOMAIN
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_WEBHOOK_ID,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -83,6 +89,43 @@ async def test_event_does_not_write_state(
     assert hass.states.get(
         "event.overseerr_last_media_event"
     ).last_reported == datetime(2023, 10, 21, 0, 0, 0, tzinfo=UTC)
+
+
+async def test_event_only_updates_own_entry(
+    hass: HomeAssistant,
+    mock_overseerr_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test a webhook only updates the event entity of its own config entry."""
+    second_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Second",
+        data={
+            **mock_config_entry.data,
+            CONF_HOST: "second.test",
+            CONF_WEBHOOK_ID: "second-webhook-id",
+        },
+    )
+    await setup_integration(hass, mock_config_entry)
+    await setup_integration(hass, second_config_entry)
+
+    client = await hass_client_no_auth()
+
+    await call_webhook(
+        hass,
+        await async_load_json_object_fixture(
+            hass, "webhook_request_automatically_approved.json", DOMAIN
+        ),
+        client,
+        "second-webhook-id",
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("event.overseerr_last_media_event").state == STATE_UNKNOWN
+    state = hass.states.get("event.second_last_media_event")
+    assert state.state != STATE_UNKNOWN
+    assert state.attributes["event_type"] == "auto_approved"
 
 
 async def test_event_goes_unavailable(

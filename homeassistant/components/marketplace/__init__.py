@@ -25,11 +25,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers import (
-    config_validation as cv,
-    discovery_flow,
-    issue_registry as ir,
-)
+from homeassistant.helpers import config_validation as cv, discovery_flow
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
@@ -42,7 +38,6 @@ from .const import (
     DOMAIN,
     LEGACY_DASHBOARD_RESOURCE_BASE,
     LEGACY_HACS_SYSTEM_ID,
-    RESTART_ISSUE_PREFIX,
 )
 from .enums import DisabledReason, LovelaceMode, MarketplaceStage
 from .exceptions import MarketplaceError
@@ -90,7 +85,6 @@ class LegacyPanelRedirectView(HomeAssistantView):
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Marketplace integration."""
     await async_remove_duplicate_entries(hass)
-    _async_remove_restart_issues(hass)
 
     # Registered once per start, the handlers look the loaded entry up themselves
     async_register_websocket_commands(hass)
@@ -120,17 +114,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
 
     return True
-
-
-@callback
-def _async_remove_restart_issues(hass: HomeAssistant) -> None:
-    """Remove the restart issues of installs from before this start.
-
-    Home Assistant just started, so every one of them has been dealt with.
-    """
-    for domain, issue_id in list(ir.async_get(hass).issues):
-        if domain == DOMAIN and issue_id.startswith(RESTART_ISSUE_PREFIX):
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def _async_serve_legacy_plugin_path(

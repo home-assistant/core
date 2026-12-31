@@ -1,5 +1,7 @@
 """Constants for the Ruckus integration."""
 
+from typing import Final
+
 from homeassistant.const import Platform
 
 DOMAIN = "ruckus_unleashed"
@@ -17,23 +19,23 @@ KEY_SYS_CLIENTS = "clients"
 KEY_SYS_TITLE = "title"
 KEY_SYS_SERIAL = "serial"
 
-API_MESH_NAME = "name"
+API_MESH_NAME: Final = "name"
 API_MESH_PSK = "psk"
 
 API_CLIENT_HOSTNAME = "hostname"
-API_CLIENT_MAC = "mac"
+API_CLIENT_MAC: Final = "mac"
 API_CLIENT_IP = "ip"
 API_CLIENT_AP_MAC = "ap"
 
-API_AP_MAC = "mac"
+API_AP_MAC: Final = "mac"
 API_AP_SERIALNUMBER = "serial"
-API_AP_DEVNAME = "devname"
-API_AP_MODEL = "model"
-API_AP_FIRMWAREVERSION = "version"
+API_AP_DEVNAME: Final = "devname"
+API_AP_MODEL: Final = "model"
+API_AP_FIRMWAREVERSION: Final = "version"
 
-API_SYS_SYSINFO = "sysinfo"
-API_SYS_SYSINFO_VERSION = "version"
-API_SYS_SYSINFO_SERIAL = "serial"
+API_SYS_SYSINFO: Final = "sysinfo"
+API_SYS_SYSINFO_VERSION: Final = "version"
+API_SYS_SYSINFO_SERIAL: Final = "serial"
 API_SYS_IDENTITY = "identity"
 API_SYS_IDENTITY_NAME = "name"
 API_SYS_UNLEASHEDNETWORK = "unleashed-network"

@@ -53,7 +53,7 @@ def _suggested(result: dict, key: str) -> object:
     raise KeyError(key)
 
 
-@pytest.mark.usefixtures("mock_meteoalert")
+@pytest.mark.usefixtures("mock_meteoalert", "mock_update_geocodes")
 async def test_location_flow(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     """Test a location is added, and the form suggests the home location."""
     hass.config.country = "GB"
@@ -77,12 +77,13 @@ async def test_location_flow(hass: HomeAssistant, mock_setup_entry: AsyncMock) -
         CONF_LANGUAGE: "en",
         CONF_LATITUDE: LATITUDE,
         CONF_LONGITUDE: LONGITUDE,
+        CONF_GEOCODES: GEOCODES,
     }
     assert result["result"].unique_id == "united-kingdom_57.8950_-5.1600_en"
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
+@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry", "mock_update_geocodes")
 async def test_location_flow_home(hass: HomeAssistant) -> None:
     """Test the home location is titled with home's name."""
     result = await start_flow(hass, "location")
@@ -112,6 +113,7 @@ async def test_location_flow_home(hass: HomeAssistant) -> None:
         (ServerError("500"), "cannot_connect"),
     ],
 )
+@pytest.mark.usefixtures("mock_update_geocodes")
 async def test_location_flow_errors(
     hass: HomeAssistant,
     mock_meteoalert: MagicMock,
@@ -170,7 +172,7 @@ async def test_region_flow_suggests_home_country(hass: HomeAssistant) -> None:
     assert _suggested(result, CONF_COUNTRY) == "NO"
 
 
-@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
+@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry", "mock_update_geocodes")
 async def test_several_entries(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -213,7 +215,7 @@ async def test_setup_location(
     """Test a location gets its alerts with the stored areas, kept up to date."""
     newer = {**GEOCODES, "codes": ["UK012"], "known": ["UK012"]}
     mock_update_geocodes.return_value = newer
-    mock_meteoalert.return_value.async_get_alert.return_value = CURRENT_ALERT
+    mock_meteoalert.return_value.async_get_alerts.return_value = [CURRENT_ALERT]
     await _setup(hass, location_entry)
 
     assert location_entry.state is ConfigEntryState.LOADED
@@ -237,7 +239,7 @@ async def test_setup_location_without_alert(
     mock_meteoalert: MagicMock,
 ) -> None:
     """Test a location without an alert raises no partial-name issue."""
-    mock_meteoalert.return_value.async_get_alert.return_value = {}
+    mock_meteoalert.return_value.async_get_alerts.return_value = []
     mock_meteoalert.return_value.province_matched = False
     await _setup(hass, location_entry)
 
@@ -285,6 +287,8 @@ async def test_setup_location_retries_without_areas(
     await _setup(hass, location_entry)
 
     assert location_entry.state is ConfigEntryState.SETUP_RETRY
+    assert location_entry.error_reason_translation_key == "fetch_areas_failed"
+    assert location_entry.reason == "The MeteoAlarm areas can't be downloaded"
 
     mock_update_geocodes.side_effect = None
     mock_update_geocodes.reset_mock()
@@ -305,7 +309,7 @@ async def test_outdated_areas_are_updated(
     mock_update_geocodes: AsyncMock,
 ) -> None:
     """Test the areas are updated when the feed had a code they don't know."""
-    mock_meteoalert.return_value.async_get_alert.return_value = CURRENT_ALERT
+    mock_meteoalert.return_value.async_get_alerts.return_value = [CURRENT_ALERT]
     await _setup(hass, location_entry)
     newer = {**GEOCODES, "known": ["UK099"]}
     mock_update_geocodes.return_value = newer
@@ -340,7 +344,7 @@ async def test_areas_checked_on_every_update(
     await _setup(hass, location_entry)
     api = mock_meteoalert.return_value
     mock_update_geocodes.reset_mock()
-    api.async_get_alert.reset_mock()
+    api.async_get_alerts.reset_mock()
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -348,11 +352,10 @@ async def test_areas_checked_on_every_update(
 
     assert mock_update_geocodes.call_args.args[1:] == (LATITUDE, LONGITUDE, GEOCODES)
     assert mock_update_geocodes.call_args.kwargs == {"outdated": False}
-    # The areas didn't change, so the feed isn't matched again
-    assert api.async_get_alert.call_count == 1
+    assert api.async_get_alerts.call_count == 1
 
 
-async def test_alert_fetched_again_when_areas_change(
+async def test_alert_for_new_area_shown_in_same_update(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     location_entry: MockConfigEntry,
@@ -361,7 +364,7 @@ async def test_alert_fetched_again_when_areas_change(
 ) -> None:
     """Test a warning for a newly known area is shown in the same update."""
     api = mock_meteoalert.return_value
-    api.async_get_alert.return_value = {}
+    api.async_get_alerts.return_value = []
     await _setup(hass, location_entry)
     assert hass.states.get("binary_sensor.meteoalarm_ullapool").state == STATE_OFF
 
@@ -371,13 +374,151 @@ async def test_alert_fetched_again_when_areas_change(
         "codes": ["UK012"],
         "known": ["UK012"],
     }
-    api.async_get_alert.reset_mock()
-    api.async_get_alert.side_effect = [{}, CURRENT_ALERT]
+    api.async_get_alerts.reset_mock()
+    api.async_get_alerts.side_effect = lambda: (
+        [CURRENT_ALERT] if api.geocodes["codes"] == ["UK012"] else []
+    )
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_update_geocodes.call_args.kwargs == {"outdated": True}
-    assert api.async_get_alert.call_count == 2
+    assert api.async_get_alerts.call_count == 1
     assert hass.states.get("binary_sensor.meteoalarm_ullapool").state == STATE_ON
+
+
+# A point in Germany's areas only, in a file with areas for Germany and France
+GERMAN_POINT = {
+    **GEOCODES,
+    "codes": ["DE413"],
+    "countries": ["DE"],
+    "covered_countries": ["DE", "FR"],
+}
+
+
+@pytest.mark.parametrize(
+    ("country", "geocodes"),
+    [
+        # In the selected country's areas
+        ("DE", GERMAN_POINT),
+        # A country without areas in the file, so it can't tell
+        ("CH", GERMAN_POINT),
+        # In no area
+        ("FR", {**GERMAN_POINT, "codes": [], "countries": []}),
+        # Areas from meteoalarmapi before 0.12.0, without the countries
+        ("FR", GEOCODES),
+    ],
+)
+@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
+async def test_location_flow_in_country(
+    hass: HomeAssistant,
+    mock_update_geocodes: AsyncMock,
+    country: str,
+    geocodes: dict,
+) -> None:
+    """Test a location is added without a warning unless it seems to be abroad."""
+    mock_update_geocodes.return_value = geocodes
+    result = await start_flow(hass, "location")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**LOCATION_INPUT, CONF_COUNTRY: country}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_GEOCODES] == geocodes
+    # The areas were fetched for the point, without stored ones
+    assert mock_update_geocodes.call_args.args[1:] == (LATITUDE, LONGITUDE, None)
+
+
+@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
+async def test_location_flow_outside_country_add_anyway(
+    hass: HomeAssistant, mock_update_geocodes: AsyncMock
+) -> None:
+    """Test a location that seems to be abroad warns, and can be added anyway."""
+    mock_update_geocodes.return_value = GERMAN_POINT
+    result = await start_flow(hass, "location")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**LOCATION_INPUT, CONF_COUNTRY: "FR"}
+    )
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "outside_country"
+    assert result["menu_options"] == ["location", "add_anyway"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "add_anyway"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "MeteoAlarm 57.8950, -5.1600"
+    assert result["data"] == {
+        CONF_COUNTRY: "france",
+        CONF_LANGUAGE: "en",
+        CONF_LATITUDE: LATITUDE,
+        CONF_LONGITUDE: LONGITUDE,
+        CONF_GEOCODES: GERMAN_POINT,
+    }
+    assert result["result"].unique_id == "france_57.8950_-5.1600_en"
+
+
+@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
+async def test_location_flow_outside_country_change(
+    hass: HomeAssistant, mock_update_geocodes: AsyncMock
+) -> None:
+    """Test a location that seems to be abroad can be changed from the warning.
+
+    Changing only the country reuses the areas fetched for the point.
+    """
+    mock_update_geocodes.return_value = GERMAN_POINT
+    user_input = {**LOCATION_INPUT, CONF_COUNTRY: "FR"}
+    result = await start_flow(hass, "location")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+
+    # The form keeps what was entered
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+    assert _suggested(result, CONF_COUNTRY) == "FR"
+    assert _suggested(result, CONF_LOCATION) == user_input[CONF_LOCATION]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**user_input, CONF_COUNTRY: "DE"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_COUNTRY] == "germany"
+    assert result["data"][CONF_GEOCODES] == GERMAN_POINT
+    # The second check passed the areas from the first, so the library can
+    # reuse them for the same point instead of downloading them again
+    assert mock_update_geocodes.call_count == 2
+    assert mock_update_geocodes.call_args_list[0].args[3] is None
+    assert mock_update_geocodes.call_args_list[1].args[3] == GERMAN_POINT
+
+
+@pytest.mark.parametrize(
+    "side_effect", [ServerError("500"), UnexpectedError("timeout")]
+)
+@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
+async def test_location_flow_areas_cannot_connect(
+    hass: HomeAssistant, mock_update_geocodes: AsyncMock, side_effect: Exception
+) -> None:
+    """Test the location form shows an error when the areas can't be fetched."""
+    mock_update_geocodes.side_effect = side_effect
+    result = await start_flow(hass, "location")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], LOCATION_INPUT
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_update_geocodes.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], LOCATION_INPUT
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY

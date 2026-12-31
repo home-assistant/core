@@ -120,7 +120,7 @@ ADD_ON_DISCOVERY_INFO = {
     "protocol": "3.1.1",
     "ssl": False,
 }
-SOCKET_PATH = "/share/core-mosquitto/mosquitto.sock"
+SOCKET_PATH = "/path/to/core-mosquitto/mosquitto.sock"
 ADD_ON_SOCKET_DISCOVERY_INFO = ADD_ON_DISCOVERY_INFO | {"socket": SOCKET_PATH}
 ADD_ON_TCP_ENTRY_DATA = {
     "broker": "core-mosquitto",
@@ -984,7 +984,7 @@ async def test_addon_flow_with_supervisor_addon_running(
 
 
 @pytest.mark.usefixtures(
-    "mqtt_client_mock", "supervisor", "addon_info", "addon_installed", "start_addon"
+    "mqtt_client_mock", "supervisor", "addon_installed", "start_addon"
 )
 @pytest.mark.parametrize(
     "discovery_info",
@@ -999,15 +999,22 @@ async def test_addon_flow_with_supervisor_addon_running(
         ]
     ],
 )
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_addon_flow_with_supervisor_addon_installed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     mock_try_connection_success: MagicMock,
     mock_finish_setup: MagicMock,
+    addon_state: str,
 ) -> None:
     """Test we perform an auto config flow with a supervised install.
 
     Case: The Mosquitto add-on is installed, but not running.
     """
+    addon_info.return_value.state = addon_state
     # show menu
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -2715,7 +2722,7 @@ async def test_change_websockets_transport_to_tcp(
     }
 
 
-SOCKET_USER_INPUT_PATH = "/share/mosquitto/mosquitto.sock"
+SOCKET_USER_INPUT_PATH = "/path/to/mosquitto/mosquitto.sock"
 
 
 @pytest.mark.usefixtures("mqtt_client_mock")
@@ -3016,8 +3023,8 @@ async def test_reconfigure_unix_socket_entry_to_network(
             id="other_broker",
         ),
         pytest.param(
-            ADD_ON_TCP_SOCKET_ENTRY_DATA | {"socket": "/share/other/mosquitto.sock"},
-            "/share/other/mosquitto.sock",
+            ADD_ON_TCP_SOCKET_ENTRY_DATA | {"socket": "/path/to/other/mosquitto.sock"},
+            "/path/to/other/mosquitto.sock",
             id="entry_has_socket",
         ),
     ],
