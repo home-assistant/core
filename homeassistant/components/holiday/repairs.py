@@ -85,22 +85,22 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
             province: str | None = user_input.get(CONF_PROVINCE)
             data = {CONF_COUNTRY: self.country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
+            title = await self.hass.async_add_executor_job(
+                get_entry_name, self.hass.config.language, self.country, province
+            )
             # Like the config flows, don't create a second calendar for the same holidays
             match = {**data, **options}.items()
-            if any(
+            if await async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, self.entry
+            ) or any(
                 all(
                     item in other.data.items() or item in other.options.items()
                     for item in match
                 )
                 for other in self.hass.config_entries.async_entries(DOMAIN)
                 if other.entry_id != self.entry.entry_id
-            ) or await async_unmigrated_entry_exists(
-                self.hass, {**data, **options}, self.entry
             ):
                 return self.async_abort(reason="already_configured")
-            title = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, self.country, province
-            )
             self.hass.config_entries.async_update_entry(
                 self.entry, title=title, data=data, options=options
             )

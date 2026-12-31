@@ -247,9 +247,9 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
 
             data = {CONF_COUNTRY: selected_country, CONF_PROVINCE: None}
             options = get_entry_options({})
-            self._async_abort_entries_match({**data, **options})
             if await async_unmigrated_entry_exists(self.hass, {**data, **options}):
                 return self.async_abort(reason="already_configured")
+            self._async_abort_entries_match({**data, **options})
 
             try:
                 locale = Locale.parse(self.hass.config.language, sep="-")
@@ -285,13 +285,12 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
             data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
 
-            self._async_abort_entries_match({**data, **options})
-            if await async_unmigrated_entry_exists(self.hass, {**data, **options}):
-                return self.async_abort(reason="already_configured")
-
             name = await self.hass.async_add_executor_job(
                 get_entry_name, self.hass.config.language, country, province
             )
+            if await async_unmigrated_entry_exists(self.hass, {**data, **options}):
+                return self.async_abort(reason="already_configured")
+            self._async_abort_entries_match({**data, **options})
             return self.async_create_entry(title=name, data=data, options=options)
 
         options_schema = await self.hass.async_add_executor_job(
@@ -317,15 +316,14 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
             data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
 
-            self._async_abort_entries_match({**data, **options})
+            name = await self.hass.async_add_executor_job(
+                get_entry_name, self.hass.config.language, country, province
+            )
             if await async_unmigrated_entry_exists(
                 self.hass, {**data, **options}, reconfigure_entry
             ):
                 return self.async_abort(reason="already_configured")
-
-            name = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, country, province
-            )
+            self._async_abort_entries_match({**data, **options})
 
             return self.async_update_reload_and_abort(
                 reconfigure_entry, title=name, data=data, options=options
@@ -357,11 +355,11 @@ class HolidayOptionsFlowHandler(OptionsFlowWithReload):
         data: dict[str, Any] = {CONF_PROVINCE: None, **self.config_entry.data}
         if user_input is not None:
             options = get_entry_options(user_input)
-            self._async_abort_entries_match({**data, **options})
             if await async_unmigrated_entry_exists(
                 self.hass, {**data, **options}, self.config_entry
             ):
                 return self.async_abort(reason="already_configured")
+            self._async_abort_entries_match({**data, **options})
             return self.async_create_entry(data=options)
 
         schema = await self.hass.async_add_executor_job(
