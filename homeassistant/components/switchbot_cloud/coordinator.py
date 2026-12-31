@@ -40,6 +40,8 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     _webhooks_connected: bool = False
     _last_brightness: str | None = None
     _webhook_revision: int = 0
+    _status_request_seq: int = 0
+    _applied_status_seq: int = 0
 
     def __init__(
         self,
@@ -107,6 +109,9 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
 
     async def async_refresh_motion_brightness(self, context: dict[str, Any]) -> None:
         """Refresh Motion Sensor brightness and apply it if context is current."""
+        self._status_request_seq += 1
+        request_seq = self._status_request_seq
+        request_webhook_revision = self._webhook_revision
         try:
             status = await self.async_fetch_status()
         except SwitchBotAuthenticationError as err:
@@ -116,11 +121,15 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         except (ClientError, JSONDecodeError, SwitchBotError, TimeoutError) as err:
             _LOGGER.debug("Could not refresh Motion Sensor status: %s", err)
             return
-        if self.data is not context:
+        if self._webhook_revision != request_webhook_revision:
+            return
+        if request_seq < self._applied_status_seq:
             return
         self._update_last_brightness(status)
         brightness = status.get("brightness") if status else None
-        self.async_set_updated_data(context | {"brightness": brightness})
+        current = self.data if self.data is not None else context
+        self._applied_status_seq = request_seq
+        self.async_set_updated_data(current | {"brightness": brightness})
 
     @override
     async def _async_update_data(self) -> Status:
@@ -129,6 +138,8 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
             return None
         current = self.data
         current_revision = self._webhook_revision
+        self._status_request_seq += 1
+        request_seq = self._status_request_seq
         _LOGGER.debug("Refreshing %s", self._device_id)
         try:
             async with timeout(10):
@@ -149,6 +160,9 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
             raise
         if self._discard_stale_poll and self._webhook_revision != current_revision:
             return self.data
+        if self._discard_stale_poll and request_seq < self._applied_status_seq:
+            return self.data
         self._update_last_brightness(status)
+        self._applied_status_seq = request_seq
         _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
         return status

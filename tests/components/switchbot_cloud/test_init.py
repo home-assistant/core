@@ -1570,6 +1570,208 @@ async def test_motion_sensor_later_poll_after_unchanged_refresh_applies(
     assert hass.states.get(light_entity_id).state == "on"
 
 
+async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    mock_delete_webhook: AsyncMock,
+    mock_setup_webhook: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an older poll cannot overwrite newer refreshed brightness."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+        Device(
+            deviceId="motion-sensor-2",
+            deviceName="motion-sensor-name-2",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    statuses = {
+        "motion-sensor-1": {
+            "brightness": "dim",
+            "moveDetected": False,
+            "deviceId": "motion-sensor-1",
+        },
+        "motion-sensor-2": {
+            "brightness": "dim",
+            "moveDetected": False,
+            "deviceId": "motion-sensor-2",
+        },
+    }
+    manual_poll_pending = False
+    track_refresh = False
+    poll_started = asyncio.Event()
+    release_poll = asyncio.Event()
+    refresh_returned = asyncio.Event()
+
+    async def _get_status(device_id: str) -> dict[str, str | bool]:
+        nonlocal manual_poll_pending
+        if device_id == "motion-sensor-2" and manual_poll_pending:
+            manual_poll_pending = False
+            poll_started.set()
+            await release_poll.wait()
+            return {"brightness": "dim", "moveDetected": False, "deviceId": device_id}
+        if device_id == "motion-sensor-2" and track_refresh:
+            refresh_returned.set()
+        return statuses[device_id]
+
+    mock_get_status.side_effect = _get_status
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
+    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    assert hass.states.get(light_entity_1).state == "off"
+    assert hass.states.get(light_entity_2).state == "off"
+
+    statuses["motion-sensor-1"]["brightness"] = "bright"
+    statuses["motion-sensor-2"]["brightness"] = "bright"
+    track_refresh = True
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-1", "DETECTED", 123456789),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(light_entity_1).state == "on"
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-2", "DETECTED", 123456790),
+    )
+    await asyncio.sleep(0)
+    assert hass.states.get(light_entity_2).state == "off"
+
+    manual_poll_pending = True
+    poll_task = asyncio.create_task(async_update_entity(hass, light_entity_2))
+    await asyncio.wait_for(poll_started.wait(), timeout=2)
+
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
+    async_fire_time_changed(hass)
+    await asyncio.wait_for(refresh_returned.wait(), timeout=2)
+    await asyncio.sleep(0)
+    assert hass.states.get(light_entity_2).state == "on"
+
+    release_poll.set()
+    await asyncio.wait_for(poll_task, timeout=2)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(light_entity_2).state == "on"
+
+
+async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    mock_delete_webhook: AsyncMock,
+    mock_setup_webhook: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a later refresh applies over an earlier poll result."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+        Device(
+            deviceId="motion-sensor-2",
+            deviceName="motion-sensor-name-2",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    statuses = {
+        "motion-sensor-1": {
+            "brightness": "dim",
+            "moveDetected": False,
+            "deviceId": "motion-sensor-1",
+        },
+        "motion-sensor-2": {
+            "brightness": "dim",
+            "moveDetected": False,
+            "deviceId": "motion-sensor-2",
+        },
+    }
+    manual_poll_pending = False
+
+    async def _get_status(device_id: str) -> dict[str, str | bool]:
+        nonlocal manual_poll_pending
+        if device_id == "motion-sensor-2" and manual_poll_pending:
+            manual_poll_pending = False
+            return {"brightness": "dim", "moveDetected": False, "deviceId": device_id}
+        return statuses[device_id]
+
+    mock_get_status.side_effect = _get_status
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
+    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    assert hass.states.get(light_entity_2).state == "off"
+
+    statuses["motion-sensor-1"]["brightness"] = "bright"
+    statuses["motion-sensor-2"]["brightness"] = "bright"
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-1", "DETECTED", 123456789),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(light_entity_1).state == "on"
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-2", "DETECTED", 123456790),
+    )
+    await asyncio.sleep(0)
+    assert hass.states.get(light_entity_2).state == "off"
+
+    manual_poll_pending = True
+    await async_update_entity(hass, light_entity_2)
+    assert hass.states.get(light_entity_2).state == "off"
+
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(light_entity_2).state == "on"
+
+
 async def test_polling_is_only_disabled_after_webhook_delivery(
     hass: HomeAssistant,
     mock_list_devices,
