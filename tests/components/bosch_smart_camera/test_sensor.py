@@ -138,6 +138,30 @@ async def test_unreachable_and_recovery_logged_once(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_camera_removed_while_fetching(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_get_wifi_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a camera leaving the list during a request does not break the update."""
+    await setup_integration(hass, mock_config_entry)
+
+    async def _remove_and_fail(*args: object) -> None:
+        mock_config_entry.runtime_data.data = {}
+        raise BoschCameraConnectionError
+
+    mock_get_wifi_info.side_effect = _remove_and_fail
+    freezer.tick(WIFI_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert "is unreachable" in caplog.text
+    assert "Unexpected error" not in caplog.text
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_first_refresh_failure_keeps_setup_alive(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

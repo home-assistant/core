@@ -609,9 +609,11 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
         # The first poll runs before any entity exists; later ones only fetch
         # cameras that have an enabled sensor.
         subscribed = set(self.async_contexts())
+        # The camera list can change while a request is awaited.
+        cameras = self._cameras.data
         camera_ids = [
             camera_id
-            for camera_id in self._cameras.data
+            for camera_id in cameras
             if self.data is None or camera_id in subscribed
         ]
         for camera_id in camera_ids:
@@ -627,7 +629,7 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
                     self._unreachable.add(camera_id)
                     _LOGGER.info(
                         "The Wi-Fi signal of %s is unreachable",
-                        self._cameras.data[camera_id].title,
+                        cameras[camera_id].title,
                     )
                 _LOGGER.debug("Unable to read the Wi-Fi info", exc_info=True)
                 continue
@@ -635,7 +637,7 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
                 self._unreachable.discard(camera_id)
                 _LOGGER.info(
                     "The Wi-Fi signal of %s is reachable again",
-                    self._cameras.data[camera_id].title,
+                    cameras[camera_id].title,
                 )
             data[camera_id] = info.signal_strength
         return data
