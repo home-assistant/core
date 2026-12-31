@@ -1,6 +1,7 @@
 """Test init of Brother integration."""
 
 import logging
+from typing import Any
 from unittest.mock import AsyncMock
 
 from brother import SnmpError, UnsupportedModelError
@@ -14,9 +15,11 @@ from homeassistant.components.brother.const import (
     SECTION_ADVANCED_SETTINGS,
     UPDATE_INTERVAL,
 )
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import init_integration
 
@@ -113,27 +116,85 @@ async def test_unload_entry(
     assert not hass.data.get(DOMAIN)
 
 
+@pytest.mark.parametrize(
+    ("minor_version", "data"),
+    [
+        pytest.param(1, {CONF_HOST: "localhost", CONF_TYPE: "laser"}, id="1.1"),
+        pytest.param(
+            2,
+            {
+                CONF_HOST: "localhost",
+                CONF_TYPE: "laser",
+                SECTION_ADVANCED_SETTINGS: {CONF_PORT: 161, CONF_COMMUNITY: "public"},
+            },
+            id="1.2",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_migrate_entry(
     hass: HomeAssistant,
-    mock_brother_client: AsyncMock,
+    entity_registry: er.EntityRegistry,
+    minor_version: int,
+    data: dict[str, Any],
 ) -> None:
-    """Test entry migration to minor_version=2."""
+    """Test entry migration to minor_version=3."""
 
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         title="HL-L2340DW 0123456789",
         unique_id="0123456789",
-        data={CONF_HOST: "localhost", CONF_TYPE: "laser"},
-        minor_version=1,
+        data=data,
+        minor_version=minor_version,
     )
     config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "0123456789_b/w_counter",
+        suggested_object_id="hl_l2340dw_b_w_counter",
+        config_entry=config_entry,
+    )
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert config_entry.minor_version == 2
+    assert config_entry.minor_version == 3
     assert config_entry.data[SECTION_ADVANCED_SETTINGS][CONF_PORT] == 161
     assert config_entry.data[SECTION_ADVANCED_SETTINGS][CONF_COMMUNITY] == "public"
+    entry = entity_registry.async_get("sensor.hl_l2340dw_b_w_counter")
+    assert entry
+    assert entry.unique_id == "0123456789_bw_counter"
+
+
+@pytest.mark.usefixtures("mock_brother_client")
+async def test_both_counter_ids_registered(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Leave both entries intact if the new unique ID is already in use."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, minor_version=2)
+    legacy = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "0123456789_b/w_counter",
+        config_entry=mock_config_entry,
+    )
+    current = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "0123456789_bw_counter",
+        config_entry=mock_config_entry,
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.minor_version == 3
+    assert entity_registry.async_get(legacy.entity_id) == legacy
+    assert hass.states.get(current.entity_id)
 
 
 async def test_serial_mismatch(

@@ -26,7 +26,13 @@ from homeassistant.util.json import JsonObjectType
 TOOL_NAME = "repairs__get_issues"
 START_FIX_FLOW_TOOL = "repairs__start_fix_flow"
 CONFIGURE_FIX_FLOW_TOOL = "repairs__configure_fix_flow"
-ALL_TOOL_NAMES = [TOOL_NAME, START_FIX_FLOW_TOOL, CONFIGURE_FIX_FLOW_TOOL]
+IGNORE_ISSUE_TOOL = "repairs__ignore_issue"
+ALL_TOOL_NAMES = [
+    TOOL_NAME,
+    START_FIX_FLOW_TOOL,
+    CONFIGURE_FIX_FLOW_TOOL,
+    IGNORE_ISSUE_TOOL,
+]
 MOCK_DOMAINS = ["domain_a", "domain_b"]
 
 
@@ -378,6 +384,21 @@ async def test_get_issues_missing_translations_and_placeholders(
             CONFIGURE_FIX_FLOW_TOOL,
             {"flow_id": "flow_1", "abort": "not_a_bool"},
             id="configure_invalid_abort",
+        ),
+        pytest.param(
+            IGNORE_ISSUE_TOOL,
+            {"domain": "domain_a", "issue_id": "warn_1"},
+            id="ignore_missing_ignore",
+        ),
+        pytest.param(
+            IGNORE_ISSUE_TOOL,
+            {"domain": "domain_a", "issue_id": "warn_1", "ignore": "not_a_bool"},
+            id="ignore_invalid_ignore",
+        ),
+        pytest.param(
+            IGNORE_ISSUE_TOOL,
+            {"domain": "domain_a", "issue_id": "   ", "ignore": True},
+            id="ignore_whitespace_issue_id",
         ),
     ],
 )
@@ -1177,3 +1198,60 @@ async def test_configure_fix_flow_errors_and_deleted_issue(
     assert done_res == llm.ToolResult(
         data={"result": {"flow_id": flow_id, "type": "create_entry"}}
     )
+
+
+@pytest.mark.usefixtures("setup_issues")
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", [MOCK_DOMAINS])
+@pytest.mark.parametrize(
+    ("domain", "issue_id", "ignore"),
+    [
+        pytest.param("domain_a", "warn_1", True, id="ignore"),
+        pytest.param("DOMAIN_A", "warn_1", True, id="ignore_uppercase_domain"),
+        pytest.param("domain_a", "ignored_crit", True, id="ignore_already_ignored"),
+        pytest.param("domain_a", "ignored_crit", False, id="stop_ignoring"),
+        pytest.param("domain_a", "warn_1", False, id="stop_ignoring_not_ignored"),
+    ],
+)
+async def test_ignore_issue(
+    llm_api: llm.APIInstance,
+    issue_registry: ir.IssueRegistry,
+    domain: str,
+    issue_id: str,
+    ignore: bool,
+) -> None:
+    """Test ignore_issue ignores an issue and stops ignoring it."""
+    result = await llm_api.async_call_tool(
+        llm.ToolInput(
+            IGNORE_ISSUE_TOOL,
+            {"domain": domain, "issue_id": issue_id, "ignore": ignore},
+        )
+    )
+
+    assert result == llm.ToolResult(
+        data={"domain": "domain_a", "issue_id": issue_id, "ignored": ignore}
+    )
+    issue = issue_registry.async_get_issue("domain_a", issue_id)
+    assert (issue.dismissed_version is not None) is ignore
+
+
+@pytest.mark.usefixtures("setup_issues")
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", [MOCK_DOMAINS])
+@pytest.mark.parametrize("issue_id", ["missing", "inactive", "hidden"])
+async def test_ignore_issue_not_found(
+    llm_api: llm.APIInstance, issue_registry: ir.IssueRegistry, issue_id: str
+) -> None:
+    """Test ignore_issue rejects missing, inactive and hidden issues."""
+    issues = dict(issue_registry.issues)
+
+    result = await llm_api.async_call_tool(
+        llm.ToolInput(
+            IGNORE_ISSUE_TOOL,
+            {"domain": "domain_a", "issue_id": issue_id, "ignore": True},
+        )
+    )
+
+    assert result == llm.ToolResult(
+        data={"error": f"Repair issue '{issue_id}' for domain 'domain_a' not found."},
+        error=True,
+    )
+    assert issue_registry.issues == issues

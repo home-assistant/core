@@ -17,8 +17,21 @@ from homeassistant.const import CONF_EXCLUDE, CONF_HOSTS
 from homeassistant.core import HomeAssistant
 
 
+@pytest.mark.parametrize(
+    ("exclude", "expected_exclude"),
+    [
+        pytest.param(
+            "192.168.1.1,192.168.2.2",
+            ["192.168.1.1", "192.168.2.2"],
+            id="hosts",
+        ),
+        pytest.param("", [], id="empty"),
+    ],
+)
 @pytest.mark.usefixtures("mock_port_scanner")
-async def test_migrate_entry(hass: HomeAssistant) -> None:
+async def test_migrate_entry(
+    hass: HomeAssistant, exclude: str, expected_exclude: list[str]
+) -> None:
     """Test migrating a config entry from version 1 to version 2."""
     mock_entry = MockConfigEntry(
         unique_id="test_nmap_tracker",
@@ -28,7 +41,7 @@ async def test_migrate_entry(hass: HomeAssistant) -> None:
             CONF_HOSTS: "192.168.1.0/24,192.168.2.0/24",
             CONF_HOME_INTERVAL: 3,
             CONF_OPTIONS: DEFAULT_OPTIONS,
-            CONF_EXCLUDE: "192.168.1.1,192.168.2.2",
+            CONF_EXCLUDE: exclude,
         },
         title="Nmap Test Tracker",
     )
@@ -44,10 +57,10 @@ async def test_migrate_entry(hass: HomeAssistant) -> None:
     assert updated_entry.version == 1
     assert updated_entry.minor_version == 2
     assert updated_entry.options == {
-        CONF_EXCLUDE: "192.168.1.1,192.168.2.2",
+        CONF_EXCLUDE: exclude,
         CONF_HOME_INTERVAL: 3,
         CONF_HOSTS: "192.168.1.0/24,192.168.2.0/24",
-        CONF_HOSTS_EXCLUDE: ["192.168.1.1", "192.168.2.2"],
+        CONF_HOSTS_EXCLUDE: expected_exclude,
         CONF_HOSTS_LIST: ["192.168.1.0/24", "192.168.2.0/24"],
         CONF_MAC_EXCLUDE: [],
         CONF_OPTIONS: DEFAULT_OPTIONS,

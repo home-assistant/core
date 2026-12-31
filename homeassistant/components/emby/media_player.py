@@ -1,14 +1,22 @@
 """Support to interface with the Emby API."""
 
 from collections.abc import Awaitable, Callable, Coroutine
+from datetime import datetime
 from functools import wraps
 import logging
-from typing import Any, Concatenate, override
+from typing import TYPE_CHECKING, Any, Concatenate, override
 
 import probatio
-from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
+from pyemby import (
+    EmbyAuthError,
+    EmbyConnectionError,
+    EmbyDevice as PyEmbyDevice,
+    EmbyError,
+    EmbyServer,
+)
 
 from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
     PLATFORM_SCHEMA as MEDIA_PLAYER_PLATFORM_SCHEMA,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
@@ -26,7 +34,12 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -83,29 +96,68 @@ async def async_setup_platform(
 
 
 async def async_setup_entry(
-    _: HomeAssistant,
+    hass: HomeAssistant,
     entry: EmbyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Emby media players."""
     emby = entry.runtime_data
+    server_id = entry.unique_id
+    if TYPE_CHECKING:
+        assert server_id is not None
+    entity_registry = er.async_get(hass)
+    server_device_id = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, server_id), config_entry_id=entry.entry_id
+    )
 
     emby_devices: set[str] = set()
 
     @callback
-    def device_update_callback(data):
+    def device_update_callback(data: int) -> None:
         """Handle devices which are added to Emby."""
         new_devices = []
         for dev_id in emby.devices:
             if dev_id not in emby_devices:
                 emby_devices.add(dev_id)
-                new_devices.append(EmbyDevice(emby, dev_id))
+                _async_migrate_unique_id(entity_registry, entry, server_id, dev_id)
+                new_devices.append(
+                    EmbyDevice(emby, server_id, server_device_id, dev_id)
+                )
 
         if new_devices:
             _LOGGER.debug("Adding new devices: %s", new_devices)
             async_add_entities(new_devices, True)
 
     emby.add_new_devices_callback(device_update_callback)
+
+
+@callback
+def _async_migrate_unique_id(
+    entity_registry: er.EntityRegistry,
+    entry: EmbyConfigEntry,
+    server_id: str,
+    device_id: str,
+) -> None:
+    """Move a media player from the YAML platform's unique ID to this server's."""
+    # The YAML platform used the client key alone, which is not unique across servers
+    if not (
+        entity_id := entity_registry.async_get_entity_id(
+            MEDIA_PLAYER_DOMAIN, DOMAIN, device_id
+        )
+    ):
+        return
+    entity_entry = entity_registry.async_get(entity_id)
+    if TYPE_CHECKING:
+        assert entity_entry is not None
+    if entity_entry.config_entry_id not in (None, entry.entry_id):
+        return
+    new_unique_id = f"{server_id}_{device_id}"
+    # A downgrade and upgrade can leave a media player with each unique ID
+    if entity_registry.async_get_entity_id(MEDIA_PLAYER_DOMAIN, DOMAIN, new_unique_id):
+        return
+    entity_registry.async_update_entity(
+        entity_id, config_entry_id=entry.entry_id, new_unique_id=new_unique_id
+    )
 
 
 def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
@@ -136,19 +188,35 @@ def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
 class EmbyDevice(MediaPlayerEntity):
     """Representation of an Emby device."""
 
+    _attr_has_entity_name = True
+    _attr_name = None
     _attr_should_poll = False
 
-    def __init__(self, emby: EmbyServer, device_id: str) -> None:
+    def __init__(
+        self,
+        emby: EmbyServer,
+        server_id: str,
+        server_device_id: str,
+        device_id: str,
+    ) -> None:
         """Initialize the Emby device."""
         _LOGGER.debug("New Emby Device initialized with ID: %s", device_id)
         self.emby = emby
         self.device_id = device_id
-        self.device = self.emby.devices[self.device_id]
+        self.device: PyEmbyDevice = self.emby.devices[self.device_id]
 
-        self.media_status_last_position = None
-        self.media_status_received = None
+        self.media_status_last_position: float | None = None
+        self.media_status_received: datetime | None = None
 
-        self._attr_unique_id = device_id
+        self._attr_unique_id = f"{server_id}_{device_id}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)},
+            manufacturer="Emby",
+            model=self.device.client,
+            name=self.device.name or DEVICE_DEFAULT_NAME,
+            sw_version=self.device.app_version,
+            via_device_id=server_device_id,
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -170,17 +238,24 @@ class EmbyDevice(MediaPlayerEntity):
         self.async_write_ha_state()
 
     @callback
-    def async_update_callback(self, msg):
+    def async_update_callback(self, msg: str) -> None:
         """Handle device updates."""
         # Check if we should update progress
-        if self.device.media_position:
-            if self.device.media_position != self.media_status_last_position:
-                self.media_status_last_position = self.device.media_position
+        if position := self.device.media_position:
+            if position != self.media_status_last_position:
+                self.media_status_last_position = position
                 self.media_status_received = dt_util.utcnow()
         elif not self.device.is_nowplaying:
             # No position, but we have an old value and are still playing
             self.media_status_last_position = None
             self.media_status_received = None
+
+        if self.device_entry:
+            dr.async_get(self.hass).async_update_device(
+                self.device_entry.id,
+                name=self.device.name or DEVICE_DEFAULT_NAME,
+                sw_version=self.device.app_version,
+            )
 
         self.async_write_ha_state()
 
@@ -191,17 +266,9 @@ class EmbyDevice(MediaPlayerEntity):
         return self.emby.connected and self.device.is_active
 
     @property
-    def supports_remote_control(self):
+    def supports_remote_control(self) -> bool:
         """Return control ability."""
         return self.device.supports_remote_control
-
-    @property
-    @override
-    def name(self) -> str:
-        """Return the name of the device."""
-        if device_name := self.device.name:
-            return f"Emby {device_name}"
-        return DEVICE_DEFAULT_NAME
 
     @property
     @override
@@ -220,14 +287,14 @@ class EmbyDevice(MediaPlayerEntity):
 
     @property
     @override
-    def app_name(self):
+    def app_name(self) -> str | None:
         """Return current user as app_name."""
         # Ideally the media_player object would have a user property.
         return self.device.username
 
     @property
     @override
-    def media_content_id(self):
+    def media_content_id(self) -> str | None:
         """Content ID of current playing media."""
         return self.device.media_id
 
@@ -254,19 +321,23 @@ class EmbyDevice(MediaPlayerEntity):
 
     @property
     @override
-    def media_duration(self):
+    def media_duration(self) -> int | None:
         """Return the duration of current playing media in seconds."""
-        return self.device.media_runtime
+        if (runtime := self.device.media_runtime) is None:
+            return None
+        return int(runtime)
 
     @property
     @override
-    def media_position(self):
+    def media_position(self) -> int | None:
         """Return the position of current playing media in seconds."""
-        return self.media_status_last_position
+        if (position := self.media_status_last_position) is None:
+            return None
+        return int(position)
 
     @property
     @override
-    def media_position_updated_at(self):
+    def media_position_updated_at(self) -> datetime | None:
         """When was the position of the current playing media valid.
 
         Returns value from homeassistant.util.dt.utcnow().
@@ -275,49 +346,53 @@ class EmbyDevice(MediaPlayerEntity):
 
     @property
     @override
-    def media_image_url(self):
+    def media_image_url(self) -> str | None:
         """Return the image URL of current playing media."""
         return self.device.media_image_url
 
     @property
     @override
-    def media_title(self):
+    def media_title(self) -> str | None:
         """Return the title of current playing media."""
         return self.device.media_title
 
     @property
     @override
-    def media_season(self):
+    def media_season(self) -> str | None:
         """Season of current playing media (TV Show only)."""
-        return self.device.media_season
+        if (season := self.device.media_season) is None:
+            return None
+        return str(season)
 
     @property
     @override
-    def media_series_title(self):
+    def media_series_title(self) -> str | None:
         """Return the title of the series of current playing media (TV)."""
         return self.device.media_series_title
 
     @property
     @override
-    def media_episode(self):
+    def media_episode(self) -> str | None:
         """Return the episode of current playing media (TV only)."""
-        return self.device.media_episode
+        if (episode := self.device.media_episode) is None:
+            return None
+        return str(episode)
 
     @property
     @override
-    def media_album_name(self):
+    def media_album_name(self) -> str | None:
         """Return the album name of current playing media (Music only)."""
         return self.device.media_album_name
 
     @property
     @override
-    def media_artist(self):
+    def media_artist(self) -> str | None:
         """Return the artist of current playing media (Music track only)."""
         return self.device.media_artist
 
     @property
     @override
-    def media_album_artist(self):
+    def media_album_artist(self) -> str | None:
         """Return the album artist of current playing media (Music only)."""
         return self.device.media_album_artist
 

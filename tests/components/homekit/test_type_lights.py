@@ -77,6 +77,11 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     await hass.async_block_till_done()
     assert acc.char_on.value == 0
 
+    hass.states.async_set(
+        entity_id, STATE_OFF, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
+    await hass.async_block_till_done()
+
     # Set from HomeKit
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
@@ -1396,10 +1401,32 @@ async def test_light_rgb_or_w_lights(
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
     assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[LightServiceArgument.WHITE] == round(25 * 255 / 100)
+    assert call_turn_on[-1].data[LightServiceArgument.WHITE] is True
+    assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 25
+    assert LightServiceArgument.BRIGHTNESS not in call_turn_on[-1].data
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "brightness at 25%, color temperature at 153"
     assert acc.char_brightness.value == 25
+
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_color_temp_iid,
+                    HAP_REPR_VALUE: acc.max_mireds,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+    assert call_turn_on[-1].data[LightServiceArgument.WHITE] is True
+    assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS] == round(
+        25 * 255 / 100
+    )
+    assert LightServiceArgument.BRIGHTNESS_PCT not in call_turn_on[-1].data
+    assert len(events) == 3
 
     hass.states.async_set(
         entity_id,

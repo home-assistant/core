@@ -102,11 +102,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: RachioConfigEntry) -> No
         )
     _LOGGER.debug(
         (
-            "%d Rachio device(s) found; The url %s must be accessible from the internet"
-            " in order to receive updates"
+            "%d Rachio device(s) found; The webhook url must be accessible from the"
+            " internet in order to receive updates"
         ),
         len(person.controllers) + len(person.base_stations),
-        webhook_url,
     )
 
     for base in person.base_stations:

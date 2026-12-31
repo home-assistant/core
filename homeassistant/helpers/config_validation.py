@@ -603,7 +603,7 @@ def time_period_seconds(value: float | str) -> timedelta:
     """Validate and transform seconds to a time offset."""
     try:
         return _timedelta(seconds=float(value))
-    except (ValueError, TypeError) as err:
+    except (ValueError, TypeError, OverflowError) as err:
         raise probatio.Invalid(f"Expected seconds, got {value}") from err
 
 
@@ -656,7 +656,7 @@ def slug(value: Any) -> str:
 
 def underscore_slug(value: Any) -> str:
     """Validate value is a valid slug, possibly starting with an underscore."""
-    if value.startswith("_"):
+    if isinstance(value, str) and value.startswith("_"):
         return f"_{slug(value[1:])}"
     return slug(value)
 
@@ -834,7 +834,7 @@ def datetime(value: Any) -> datetime_sys:
 
 def time_zone(value: str) -> str:
     """Validate timezone."""
-    if dt_util.get_time_zone(value) is not None:
+    if isinstance(value, str) and dt_util.get_time_zone(value) is not None:
         return value
     raise probatio.Invalid(
         "Invalid time zone passed in. Valid options can be found here: "
@@ -907,7 +907,7 @@ def url_no_path(value: Any) -> str:
 def x10_address(value: str) -> str:
     """Validate an x10 address."""
     regex = re.compile(r"([A-Pa-p]{1})(?:[2-9]|1[0-6]?)\Z")
-    if not regex.match(value):
+    if not isinstance(value, str) or not regex.match(value):
         raise probatio.Invalid("Invalid X10 Address")
     return str(value).lower()
 
@@ -1773,10 +1773,7 @@ TRIGGER_CONDITION_SCHEMA = probatio.Schema(
     }
 )
 
-_CONDITION_LIST_SCHEMA = _list_of(
-    # pylint: disable-next=unnecessary-lambda
-    lambda value: CONDITION_SCHEMA(value)
-)
+_CONDITION_LIST_SCHEMA = _list_of(lambda value: CONDITION_SCHEMA(value))
 
 
 def _logical_condition_schemas(
@@ -2101,15 +2098,6 @@ _SCRIPT_DELAY_SCHEMA = probatio.Schema(
     }
 )
 
-_SCRIPT_WAIT_TEMPLATE_SCHEMA = probatio.Schema(
-    {
-        **SCRIPT_ACTION_BASE_SCHEMA,
-        probatio.Required(CONF_WAIT_TEMPLATE): template,
-        probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
-        probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
-    }
-)
-
 DEVICE_ACTION_BASE_SCHEMA = probatio.Schema(
     {
         **SCRIPT_ACTION_BASE_SCHEMA,
@@ -2171,7 +2159,7 @@ _SCRIPT_CHOOSE_SCHEMA = probatio.Schema(
 )
 
 
-def _validate_wait_for_trigger_branches(value: dict[str, Any]) -> dict[str, Any]:
+def _validate_wait_branches(value: dict[str, Any]) -> dict[str, Any]:
     """Only allow on_complete/on_timeout when the wait can time out and continue."""
     for key in (CONF_ON_COMPLETE, CONF_ON_TIMEOUT):
         if key not in value:
@@ -2199,7 +2187,21 @@ _SCRIPT_WAIT_FOR_TRIGGER_SCHEMA = probatio.All(
             probatio.Optional(CONF_ON_TIMEOUT): SCRIPT_SCHEMA,
         }
     ),
-    _validate_wait_for_trigger_branches,
+    _validate_wait_branches,
+)
+
+_SCRIPT_WAIT_TEMPLATE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            **SCRIPT_ACTION_BASE_SCHEMA,
+            probatio.Required(CONF_WAIT_TEMPLATE): template,
+            probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
+            probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
+            probatio.Optional(CONF_ON_COMPLETE): SCRIPT_SCHEMA,
+            probatio.Optional(CONF_ON_TIMEOUT): SCRIPT_SCHEMA,
+        }
+    ),
+    _validate_wait_branches,
 )
 
 _SCRIPT_IF_SCHEMA = probatio.Schema(

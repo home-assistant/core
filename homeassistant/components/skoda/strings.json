@@ -46,11 +46,17 @@
       "auxiliary_heating": {
         "name": "Auxiliary heating"
       },
+      "battery_care_mode": {
+        "name": "Battery care mode"
+      },
       "bonnet": {
         "name": "Hood"
       },
       "charging_cable": {
         "name": "Charging cable"
+      },
+      "charging_cable_lock": {
+        "name": "Charging cable lock"
       },
       "doors": {
         "name": "Doors"
@@ -63,6 +69,12 @@
       },
       "trunk": {
         "name": "Trunk"
+      },
+      "window_heating_front": {
+        "name": "Front window heating"
+      },
+      "window_heating_rear": {
+        "name": "Rear window heating"
       },
       "windows": {
         "name": "Windows"
@@ -78,7 +90,15 @@
         "name": "Charge limit"
       }
     },
+    "select": {
+      "max_charging_current": {
+        "name": "Maximum charging current"
+      }
+    },
     "sensor": {
+      "air_conditioning_captured_at": {
+        "name": "Last air conditioning report"
+      },
       "aux_heating_duration": {
         "name": "Auxiliary heating remaining duration"
       },
@@ -100,6 +120,9 @@
           "not_charging": "Not charging",
           "off": "[%key:common::state::off%]"
         }
+      },
+      "charging_captured_at": {
+        "name": "Last charging report"
       },
       "charging_power": {
         "name": "Charging power"
@@ -137,6 +160,9 @@
       "remaining_time_to_full_battery": {
         "name": "Time to full charge"
       },
+      "status_captured_at": {
+        "name": "Last vehicle status report"
+      },
       "total_range": {
         "name": "Total range"
       }
@@ -147,18 +173,33 @@
       },
       "charging": {
         "name": "Charging"
+      },
+      "reduced_charging_current": {
+        "name": "Reduced charging current"
       }
     }
   },
   "exceptions": {
+    "access_forbidden": {
+      "message": "[%key:component::skoda::config::error::access_forbidden%]"
+    },
+    "cannot_connect": {
+      "message": "[%key:component::skoda::config::error::cannot_connect%]"
+    },
     "command_failed": {
       "message": "Failed to send the command to the vehicle."
     },
     "command_not_supported": {
       "message": "The vehicle does not support this command."
     },
+    "invalid_auth": {
+      "message": "[%key:component::skoda::config::error::invalid_auth%]"
+    },
     "invalid_hvac_mode": {
       "message": "HVAC mode {hvac_mode} is not supported. Supported modes are: {hvac_modes}."
+    },
+    "invalid_response": {
+      "message": "The Škoda API returned a response that could not be read."
     },
     "invalid_step": {
       "message": "The value {value} does not match the supported increment of {step}."
@@ -168,6 +209,21 @@
     },
     "render_unavailable": {
       "message": "The vehicle render is currently unavailable."
+    },
+    "update_failed": {
+      "message": "Error communicating with the Škoda API ({error_type})."
+    },
+    "update_failed_status": {
+      "message": "The Škoda API returned an error with status code {status_code} ({error_type})."
+    },
+    "update_rate_limit_exceeded": {
+      "message": "[%key:component::skoda::config::error::rate_limit_exceeded%]"
+    },
+    "update_timeout": {
+      "message": "The request to the Škoda API timed out."
+    },
+    "vehicle_not_found": {
+      "message": "[%key:component::skoda::config::error::vehicle_not_found%]"
     },
     "vehicle_not_responding": {
       "message": "The vehicle did not respond in time. Try again later."

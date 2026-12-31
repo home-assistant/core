@@ -1,0 +1,413 @@
+"""Tests for the ZHA LLM API."""
+
+from collections.abc import Callable, Coroutine
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant.common import MockUser
+from syrupy.assertion import SnapshotAssertion
+from zigpy.const import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
+from zigpy.device import ZigbeeDevice
+import zigpy.profiles.zha
+from zigpy.types.named import EUI64, NWK, ExtendedPanId
+from zigpy.zcl.clusters import general
+import zigpy.zdo.types as zdo_types
+
+from homeassistant.components.zha.const import DOMAIN
+from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import Platform
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import device_registry as dr, llm
+from homeassistant.setup import async_setup_component
+
+GET_NETWORK_TOOL = "zha__get_network"
+LIST_DEVICES_TOOL = "zha__list_devices"
+GET_DEVICE_TOOL = "zha__get_device"
+
+IEEE_SWITCH = "01:2d:6f:00:0a:90:69:e8"
+IEEE_PLUG = "01:2d:6f:00:0a:90:69:e9"
+NWK_SWITCH = 0x1234
+NWK_PLUG = 0xB79C
+NODE_DESCRIPTOR_END_DEVICE = b"\x02@\x807\x10\x7fd\x00\x00*d\x00\x00"
+NODE_DESCRIPTOR_ROUTER = b"\x01@\x8e7\x10\x7fd\x00\x00*d\x00\x00"
+
+
+@pytest.fixture(autouse=True)
+def required_platform_only() -> Any:
+    """Only set up the switch platform to speed up tests."""
+    with patch("homeassistant.components.zha.PLATFORMS", (Platform.SWITCH,)):
+        yield
+
+
+def _plug_device_id(hass: HomeAssistant, device_registry: dr.DeviceRegistry) -> str:
+    """Return the device registry ID of the plug."""
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, IEEE_PLUG), get_zha_gateway_proxy(hass).config_entry.entry_id
+    )
+    assert device is not None
+    return device.id
+
+
+@pytest.fixture
+async def zha_devices(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> None:
+    """Set up ZHA with an available plug and an unavailable switch."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+    for ieee, nwk, model, node_descriptor in (
+        (IEEE_SWITCH, NWK_SWITCH, "Wall switch", NODE_DESCRIPTOR_END_DEVICE),
+        (IEEE_PLUG, NWK_PLUG, "Plug", NODE_DESCRIPTOR_ROUTER),
+    ):
+        zigpy_device = zigpy_device_mock(
+            {
+                1: {
+                    SIG_EP_INPUT: [general.OnOff.cluster_id, general.Basic.cluster_id],
+                    SIG_EP_OUTPUT: [],
+                    SIG_EP_TYPE: zigpy.profiles.zha.DeviceType.ON_OFF_SWITCH,
+                    SIG_EP_PROFILE: zigpy.profiles.zha.PROFILE_ID,
+                }
+            },
+            ieee=ieee,
+            nwk=nwk,
+            manufacturer="Example",
+            model=model,
+            node_descriptor=node_descriptor,
+        )
+        gateway.get_or_create_device(zigpy_device)
+        await gateway.async_device_initialized(zigpy_device)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    proxies = get_zha_gateway_proxy(hass).device_proxies
+    proxies[EUI64.convert(IEEE_SWITCH)].device.available = False
+    proxies[EUI64.convert(IEEE_SWITCH)].device.device.last_seen = None
+    proxies[EUI64.convert(IEEE_PLUG)].device.device.last_seen = 1700000000
+    device_registry.async_update_device(
+        _plug_device_id(hass, device_registry), name_by_user="Coffee machine"
+    )
+    gateway.application_controller.topology.neighbors[EUI64.convert(IEEE_PLUG)] = [
+        zdo_types.Neighbor(
+            extended_pan_id=ExtendedPanId.convert("2f:73:58:bd:fe:78:91:11"),
+            ieee=EUI64.convert(IEEE_SWITCH),
+            nwk=NWK(NWK_SWITCH),
+            device_type=zdo_types.Neighbor.DeviceType.EndDevice,
+            rx_on_when_idle=zdo_types.Neighbor.RxOnWhenIdle.Off,
+            relationship=zdo_types.Neighbor.Relationship.Child,
+            reserved1=0,
+            permit_joining=zdo_types.Neighbor.PermitJoins.Unknown,
+            reserved2=0,
+            depth=1,
+            lqi=180,
+        )
+    ]
+    gateway.application_controller.topology.routes[EUI64.convert(IEEE_PLUG)] = [
+        zdo_types.Route(
+            DstNWK=NWK(NWK_SWITCH),
+            RouteStatus=zdo_types.RouteStatus.Active,
+            MemoryConstrained=0,
+            ManyToOne=0,
+            RouteRecordRequired=0,
+            Reserved=0,
+            NextHop=NWK(NWK_SWITCH),
+        )
+    ]
+
+
+async def _async_get_api(
+    hass: HomeAssistant, user: MockUser, api_id: str = DOMAIN
+) -> llm.APIInstance:
+    """Return an LLM API."""
+    llm_context = llm.LLMContext(
+        platform="test",
+        context=Context(user_id=user.id),
+        language="*",
+        assistant="conversation",
+        device_id=None,
+    )
+    return await llm.async_get_api(hass, api_id, llm_context)
+
+
+async def _async_call_tool(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    name: str,
+    args: dict[str, Any] | None = None,
+) -> Any:
+    """Call a tool of the Zigbee API."""
+    llm_api = await _async_get_api(hass, hass_admin_user)
+    result = await llm_api.async_call_tool(
+        llm.ToolInput(tool_name=name, tool_args=args or {})
+    )
+    return result.data
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_api(
+    hass: HomeAssistant, hass_admin_user: MockUser, hass_read_only_user: MockUser
+) -> None:
+    """Test the API has the tools, and only for admin users."""
+    llm_api = await _async_get_api(hass, hass_admin_user)
+    assert llm_api.api.name == "Zigbee"
+    tools = llm_api.tools
+    assert [tool.name for tool in tools] == [
+        GET_NETWORK_TOOL,
+        LIST_DEVICES_TOOL,
+        GET_DEVICE_TOOL,
+    ]
+    assert all(
+        tool.annotations
+        == llm.ToolAnnotations(
+            read_only=True, destructive=False, idempotent=True, open_world=False
+        )
+        for tool in tools
+    )
+
+    with pytest.raises(Unauthorized):
+        await _async_get_api(hass, hass_read_only_user)
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_not_in_home_assistant_api(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the tools are not in the Home Assistant API."""
+    assert await async_setup_component(hass, "llm", {})
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    assert all(tool.integration != DOMAIN for tool in llm_api.tools)
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_get_network(
+    hass: HomeAssistant, hass_admin_user: MockUser, snapshot: SnapshotAssertion
+) -> None:
+    """Test the network state has the counts and no network key."""
+    result = await _async_call_tool(hass, hass_admin_user, GET_NETWORK_TOOL)
+
+    assert result == snapshot
+    assert result["devices"] == {
+        "total": 2,
+        "available": 1,
+        "unavailable": 1,
+        "by_type": {"EndDevice": 1, "Router": 1},
+    }
+    assert "key" not in str(result)
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        pytest.param(
+            {},
+            [
+                ("Coffee machine", True, False),
+                ("Coordinator Manufacturer Coordinator Model", True, True),
+                ("Example Wall switch", False, False),
+            ],
+            id="all",
+        ),
+        pytest.param(
+            {"unavailable_only": False},
+            [
+                ("Coffee machine", True, False),
+                ("Coordinator Manufacturer Coordinator Model", True, True),
+                ("Example Wall switch", False, False),
+            ],
+            id="not_unavailable_only",
+        ),
+        pytest.param(
+            {"unavailable_only": True},
+            [("Example Wall switch", False, False)],
+            id="unavailable_only",
+        ),
+    ],
+)
+async def test_list_devices(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    args: dict[str, Any],
+    expected: list[tuple[str, bool, bool]],
+) -> None:
+    """Test the devices are listed by name with their availability."""
+    result = await _async_call_tool(hass, hass_admin_user, LIST_DEVICES_TOOL, args)
+
+    assert [
+        (device["name"], device["available"], device["coordinator"])
+        for device in result["devices"]
+    ] == expected
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [
+        pytest.param(
+            0,
+            {
+                "names": [
+                    "Coffee machine",
+                    "Coordinator Manufacturer Coordinator Model",
+                ],
+                "total": 3,
+                "next_offset": 2,
+            },
+            id="first_page",
+        ),
+        pytest.param(
+            2,
+            {"names": ["Example Wall switch"], "total": 3, "next_offset": None},
+            id="last_page",
+        ),
+    ],
+)
+async def test_list_devices_paging(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    offset: int,
+    expected: dict[str, Any],
+) -> None:
+    """Test a long list is returned in pages."""
+    with patch("homeassistant.components.zha.llm_api._MAX_DEVICES", 2):
+        result = await _async_call_tool(
+            hass, hass_admin_user, LIST_DEVICES_TOOL, {"offset": offset}
+        )
+
+    assert {
+        "names": [device["name"] for device in result["devices"]],
+        "total": result["total"],
+        "next_offset": result.get("next_offset"),
+    } == expected
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_list_devices_fields(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test what the list holds of a device."""
+    result = await _async_call_tool(hass, hass_admin_user, LIST_DEVICES_TOOL)
+
+    plug = result["devices"][0]
+    assert plug.pop("device_id") == _plug_device_id(hass, device_registry)
+    assert plug.pop("last_seen") is not None
+    assert plug == snapshot
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize(
+    "key", ["ieee", "ieee_upper_case", "device_id", "child_device_id"]
+)
+async def test_get_device(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+    key: str,
+) -> None:
+    """Test the details of a device by its address and by its device ID."""
+    device_id = _plug_device_id(hass, device_registry)
+    child_device = device_registry.async_get_or_create_child(
+        config_entry_id=get_zha_gateway_proxy(hass).config_entry.entry_id,
+        identifiers={(DOMAIN, f"{IEEE_PLUG}-1")},
+        parent_device_id=device_id,
+    )
+    args = {
+        "ieee": {"ieee": IEEE_PLUG},
+        "ieee_upper_case": {"ieee": IEEE_PLUG.upper()},
+        "device_id": {"device_id": device_id},
+        "child_device_id": {"device_id": child_device.id},
+    }
+
+    result = await _async_call_tool(hass, hass_admin_user, GET_DEVICE_TOOL, args[key])
+
+    assert result.pop("device_id") == device_id
+    assert result.pop("last_seen") is not None
+    assert result == snapshot(name="plug")
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_last_seen(hass: HomeAssistant, hass_admin_user: MockUser) -> None:
+    """Test the last seen time is in UTC, and null for a device never seen."""
+    result = await _async_call_tool(hass, hass_admin_user, LIST_DEVICES_TOOL)
+    last_seen = {device["ieee"]: device["last_seen"] for device in result["devices"]}
+
+    assert last_seen[IEEE_PLUG] == "2023-11-14T22:13:20+00:00"
+    assert last_seen[IEEE_SWITCH] is None
+
+    plug = await _async_call_tool(
+        hass, hass_admin_user, GET_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+    )
+    assert plug["last_seen"] == "2023-11-14T22:13:20+00:00"
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_routes_match_devices(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a route names a device by the short address that the list returns."""
+    devices = await _async_call_tool(hass, hass_admin_user, LIST_DEVICES_TOOL)
+    names = {device["nwk"]: device["name"] for device in devices["devices"]}
+
+    plug = await _async_call_tool(
+        hass, hass_admin_user, GET_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+    )
+
+    assert names[plug["nwk"]] == "Coffee machine"
+    assert [
+        (names[route["dest_nwk"]], names[route["next_hop"]]) for route in plug["routes"]
+    ] == [("Example Wall switch", "Example Wall switch")]
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        pytest.param({}, "exactly one", id="no_argument"),
+        pytest.param(
+            {"ieee": IEEE_PLUG, "device_id": "abc"}, "exactly one", id="both_arguments"
+        ),
+        pytest.param(
+            {"ieee": "00:00:00:00:00:00:00:01"}, "not found", id="unknown_ieee"
+        ),
+        pytest.param({"device_id": "unknown"}, "not found", id="unknown_device_id"),
+        pytest.param({"ieee": "plug"}, "not a valid Zigbee address", id="invalid_ieee"),
+    ],
+)
+async def test_get_device_errors(
+    hass: HomeAssistant, hass_admin_user: MockUser, args: dict[str, Any], error: str
+) -> None:
+    """Test a device that does not exist and arguments that do not fit."""
+    with pytest.raises(HomeAssistantError, match=error):
+        await _async_call_tool(hass, hass_admin_user, GET_DEVICE_TOOL, args)
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize("tool", [GET_NETWORK_TOOL, LIST_DEVICES_TOOL])
+async def test_setup_failed(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str
+) -> None:
+    """Test the tools when the gateway is left from a failed setup."""
+    config_entry = get_zha_gateway_proxy(hass).config_entry
+    config_entry.mock_state(hass, ConfigEntryState.SETUP_ERROR)
+
+    with pytest.raises(HomeAssistantError, match="not loaded"):
+        await _async_call_tool(hass, hass_admin_user, tool)
+
+
+@pytest.mark.parametrize("tool", [GET_NETWORK_TOOL, LIST_DEVICES_TOOL])
+async def test_network_not_loaded(
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str
+) -> None:
+    """Test the tools without a loaded Zigbee network."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with pytest.raises(HomeAssistantError, match="not loaded"):
+        await _async_call_tool(hass, hass_admin_user, tool)
