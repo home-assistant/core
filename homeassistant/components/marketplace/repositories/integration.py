@@ -174,8 +174,8 @@ class IntegrationRepository(Repository):
         if not self.data.domain:
             return
 
-        # The repair of duplicate installs writes the files of the one to keep
-        if self.data.domain in self.marketplace.domains_in_repair:
+        # The repair of duplicate installs writes the files of the one it keeps
+        if self.marketplace.domains_in_repair.get(self.data.domain) == self.data.id:
             return
 
         for repository in self.marketplace.repositories.list_installed:

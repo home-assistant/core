@@ -93,18 +93,16 @@ async def async_resolve_duplicate_install(
             raise RepositoryBusyError(repository.data.full_name)
 
     # The install refuses a domain another installed repository has, but not
-    # while the domain is repaired. The others stay installed until the files
-    # of the kept one are written, a failed install changes nothing for them.
-    marketplace.domains_in_repair.add(domain)
+    # for the repository a repair keeps. The others stay installed until its
+    # files are written, a failed install changes nothing for them.
+    marketplace.domains_in_repair[domain] = keep.data.id
     try:
         # Only the version stored as installed, an error is left to the user
         await _async_install(keep, keep.data.installed_version)
     finally:
-        marketplace.domains_in_repair.discard(domain)
+        marketplace.domains_in_repair.pop(domain, None)
 
-    # Read again, an install of one more repository can have passed the
-    # ownership check while the domain was repaired. The kept repository
-    # wrote the folder last, the check is back before another install runs.
+    # Read again, what is installed for the domain now is what is forgotten
     for other in duplicate_installs(marketplace).get(domain, []):
         if other is keep:
             continue

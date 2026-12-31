@@ -601,8 +601,9 @@ async def test_duplicate_install_fix_flow_keeps_the_others_installed_meanwhile(
 ) -> None:
     """Test the other repositories stay installed until the install is done.
 
-    Only the ownership check lets go of the domain while it is repaired, so
-    what is stored meanwhile and a second flow both still see the duplicates.
+    Only the ownership check lets the kept repository through while the
+    domain is repaired, so what is stored meanwhile and a second flow both
+    still see the duplicates, and no other repository can take the folder.
     """
     assert await async_setup_component(hass, "repairs", {})
     repository, fork = _install_twice(marketplace)
@@ -617,16 +618,19 @@ async def test_duplicate_install_fix_flow_keeps_the_others_installed_meanwhile(
     async def _install(*args: Any, **kwargs: Any) -> None:
         """Look at the state while the install of the kept repository runs."""
         seen.append((fork.data.installed, domain in marketplace.domains_in_repair))
-        # The check an install makes passes for the domain being repaired
+        # The check an install makes passes for the repository that is kept
         await repository.async_pre_install()
+        # And for no other one, installed for the domain or not
+        for other in (fork, late):
+            with pytest.raises(MarketplaceError) as exc_info:
+                await other.async_pre_install()
+            assert exc_info.value.translation_key == "integration_owned"
         data = await process_repair_fix_flow(
             client, second["flow_id"], {"repository": FORK_ID}
         )
         assert data["step_id"] == "select"
         assert data["errors"] == {"base": "busy"}
         assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
-        # One more repository is installed for the domain during the repair
-        late.data.installed = True
 
     late = IntegrationRepository(marketplace, "late/integration-basic")
     late.data.id = "9002"
@@ -644,7 +648,6 @@ async def test_duplicate_install_fix_flow_keeps_the_others_installed_meanwhile(
     assert seen == [(True, True)]
     assert not marketplace.domains_in_repair
     assert fork.data.installed is False
-    # The repositories are read again after the install, none is left over
     assert late.data.installed is False
     assert repository.data.installed is True
 
