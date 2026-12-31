@@ -5,6 +5,12 @@ import logging
 from typing import Any, override
 
 import probatio
+from victron_ble_control import (
+    Charger,
+    PairingError,
+    VictronNotPaired,
+    VictronSmartError,
+)
 from victron_ble_ha_parser import VictronBluetoothDeviceData
 
 from homeassistant.components import bluetooth
@@ -12,10 +18,18 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
 )
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_ACCESS_TOKEN, CONF_ADDRESS
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.const import CONF_ACCESS_TOKEN, CONF_ADDRESS, CONF_PIN
+from homeassistant.core import callback
 
-from .const import DOMAIN, VICTRON_IDENTIFIER
+from . import VictronBLEConfigEntry
+from .const import CONF_ALLOW_CONTROL, DOMAIN, VICTRON_IDENTIFIER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,11 +39,25 @@ STEP_ACCESS_TOKEN_DATA_SCHEMA = probatio.Schema(
     }
 )
 
+STEP_OPTIONS_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_ALLOW_CONTROL, default=False): bool,
+        probatio.Optional(probatio.Secret(CONF_PIN)): str,
+    }
+)
+
 
 class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Victron Bluetooth Low Energy."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(config_entry: ConfigEntry) -> VictronBLEOptionsFlow:
+        """Return the options flow."""
+        return VictronBLEOptionsFlow()
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -174,3 +202,51 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"title": reauth_entry.title},
             errors=errors,
         )
+
+
+class VictronBLEOptionsFlow(OptionsFlowWithReload):
+    """Allow control, pairing with the charger if needed."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Save the options once the connection is known to work."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            pin = user_input.pop(CONF_PIN, "")
+            if not user_input[CONF_ALLOW_CONTROL] or not (
+                error := await self._async_connect(pin)
+            ):
+                return self.async_create_entry(data=user_input)
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_OPTIONS_DATA_SCHEMA, user_input or self.config_entry.options
+            ),
+            errors=errors,
+        )
+
+    async def _async_connect(self, pin: str) -> str | None:
+        """Connect once, pairing first if there is a PIN. Return an error key."""
+        if pin and not (len(pin) == 6 and pin.isascii() and pin.isdigit()):
+            return "pin_format"
+        entry: VictronBLEConfigEntry = self.config_entry
+        address = entry.unique_id
+        assert address is not None
+        if entry.state is ConfigEntryState.LOADED and entry.runtime_data.control:
+            # Shares its lock, as the charger accepts one connection at a time
+            charger = entry.runtime_data.control.charger
+        else:
+            charger = Charger(address, entry.title)
+        try:
+            await charger.connect(pin or None)
+        except PairingError as err:
+            _LOGGER.debug("Could not pair with %s: %s", address, err)
+            return err.reason
+        except VictronNotPaired:
+            return "not_paired"
+        except VictronSmartError as err:
+            _LOGGER.debug("Could not connect to %s: %s", address, err)
+            return "cannot_connect"
+        return None

@@ -47,6 +47,11 @@
     }
   },
   "entity": {
+    "number": {
+      "charge_current_limit": {
+        "name": "Charge current limit"
+      }
+    },
     "sensor": {
       "ac_apparent_power": {
         "name": "AC apparent power"
@@ -308,6 +313,35 @@
       },
       "yield_today": {
         "name": "Yield today"
+      }
+    }
+  },
+  "exceptions": {
+    "write_failed": {
+      "message": "Could not change the setting: {error}"
+    }
+  },
+  "options": {
+    "error": {
+      "cannot_connect": "Could not connect to the charger. The signal may be too weak, or a phone may be connected to it.",
+      "invalid_pin": "The charger did not accept that PIN",
+      "link_lost": "The signal dropped before pairing finished. Try again.",
+      "not_in_range": "The Bluetooth adapter of the computer Home Assistant runs on cannot hear the charger",
+      "not_paired": "The charger is not paired yet. Enter its Bluetooth PIN.",
+      "pairing_failed": "Pairing failed. The log has the reason.",
+      "pin_format": "The PIN has 6 digits"
+    },
+    "step": {
+      "init": {
+        "data": {
+          "allow_control": "Allow control",
+          "pin": "[%key:common::config_flow::data::pin%]"
+        },
+        "data_description": {
+          "allow_control": "Connect to the charger to read and change its settings.",
+          "pin": "The Bluetooth PIN used in VictronConnect. It is used once to pair and is not saved. Leave empty if already paired."
+        },
+        "description": "Sensors only need the encryption key. Changing settings also needs a paired Bluetooth connection."
       }
     }
   }
