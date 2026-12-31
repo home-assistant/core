@@ -1,0 +1,12 @@
+{
+  "washer": {
+    "runState": {
+      "currentState": "POWER_OFF"
+    }
+  },
+  "dryer": {
+    "runState": {
+      "currentState": "RUNNING"
+    }
+  }
+}
