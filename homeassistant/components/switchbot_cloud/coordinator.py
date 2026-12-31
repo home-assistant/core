@@ -4,6 +4,7 @@ from asyncio import timeout
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, override
 
+from aiohttp import ClientError
 from switchbot_api import (
     Device,
     Remote,
@@ -109,7 +110,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
             _LOGGER.debug("Authentication failed refreshing Motion Sensor: %s", err)
             self.config_entry.async_start_reauth(self.hass)
             return
-        except (SwitchBotError, TimeoutError) as err:
+        except (ClientError, SwitchBotError, TimeoutError) as err:
             _LOGGER.debug("Could not refresh Motion Sensor status: %s", err)
             return
         if self.data is not context:
@@ -135,11 +136,15 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
             ) from err
-        except SwitchBotConnectionError as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="update_connection_error",
-            ) from err
+        except (ClientError, SwitchBotError, TimeoutError) as err:
+            if self._discard_stale_poll and self.data is not current:
+                return self.data
+            if isinstance(err, SwitchBotConnectionError):
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="update_connection_error",
+                ) from err
+            raise
         if self._discard_stale_poll and self.data is not current:
             return self.data
         self._update_last_brightness(status)

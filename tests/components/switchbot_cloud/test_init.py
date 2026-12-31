@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -44,6 +45,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import configure_integration
 
@@ -907,6 +909,7 @@ async def test_motion_sensor_webhook_auth_failure_starts_reauth(
 @pytest.mark.parametrize(
     "error",
     [
+        ClientError,
         SwitchBotConnectionError,
         SwitchBotDeviceOfflineError,
         SwitchBotDeviceRequestError,
@@ -1199,10 +1202,61 @@ async def test_motion_sensor_refresh_restores_availability_when_brightness_uncha
     mock_get_webook_configuration: AsyncMock,
     mock_delete_webhook: AsyncMock,
     mock_setup_webhook: AsyncMock,
+) -> None:
+    """Test a successful refresh restores availability with unchanged brightness."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.return_value = {
+        "brightness": "dim",
+        "deviceId": "motion-sensor-1",
+        "moveDetected": False,
+    }
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
+    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "off"
+
+    coordinator = entry.runtime_data.devices.binary_sensors[0][1]
+    context = coordinator.data
+    coordinator.async_set_update_error(UpdateFailed("connection lost"))
+
+    assert hass.states.get(motion_entity_id).state == "unavailable"
+    assert hass.states.get(light_entity_id).state == "unavailable"
+
+    await coordinator.async_refresh_motion_brightness(context)
+
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "off"
+
+
+async def test_motion_sensor_superseded_poll_failure_preserves_state(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    mock_delete_webhook: AsyncMock,
+    mock_setup_webhook: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a successful refresh restores availability with unchanged brightness."""
+    """Test a failed superseded poll does not mark the sensor unavailable."""
     await async_process_ha_core_config(
         hass,
         {"external_url": "https://example.com"},
@@ -1219,8 +1273,7 @@ async def test_motion_sensor_refresh_restores_availability_when_brightness_uncha
 
     poll_started = asyncio.Event()
     release_poll = asyncio.Event()
-    refresh_started = asyncio.Event()
-    release_refresh = asyncio.Event()
+    brightness_refreshed = asyncio.Event()
     calls = 0
 
     async def _get_status(device_id: str) -> dict[str, str | bool]:
@@ -1232,9 +1285,8 @@ async def test_motion_sensor_refresh_restores_availability_when_brightness_uncha
             poll_started.set()
             await release_poll.wait()
             raise SwitchBotConnectionError
-        refresh_started.set()
-        await release_refresh.wait()
-        return {"brightness": "dim", "moveDetected": True, "deviceId": device_id}
+        brightness_refreshed.set()
+        return {"brightness": "bright", "moveDetected": True, "deviceId": device_id}
 
     mock_get_status.side_effect = _get_status
     mock_delete_webhook.return_value = {}
@@ -1245,7 +1297,6 @@ async def test_motion_sensor_refresh_restores_availability_when_brightness_uncha
 
     motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
     light_entity_id = "binary_sensor.motion_sensor_name_1_light"
-    assert hass.states.get(light_entity_id).state == "off"
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     freezer.tick(DEFAULT_SCAN_INTERVAL)
@@ -1258,19 +1309,13 @@ async def test_motion_sensor_refresh_restores_availability_when_brightness_uncha
         f"/api/webhook/{webhook_id}",
         json=_motion_webhook("motion-sensor-1", "DETECTED", 123456789),
     )
-    await asyncio.wait_for(refresh_started.wait(), timeout=2)
+    await asyncio.wait_for(brightness_refreshed.wait(), timeout=2)
 
     release_poll.set()
-    await hass.async_block_till_done()
-
-    assert hass.states.get(motion_entity_id).state == "unavailable"
-    assert hass.states.get(light_entity_id).state == "unavailable"
-
-    release_refresh.set()
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(motion_entity_id).state == "on"
-    assert hass.states.get(light_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "on"
 
 
 async def test_polling_is_only_disabled_after_webhook_delivery(
