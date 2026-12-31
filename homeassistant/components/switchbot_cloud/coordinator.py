@@ -39,6 +39,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     _manageable_by_webhook: bool
     _webhooks_connected: bool = False
     _last_brightness: str | None = None
+    _webhook_revision: int = 0
 
     def __init__(
         self,
@@ -77,6 +78,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     @callback
     def async_set_webhook_data(self, data: Status) -> None:
         """Apply a webhook without postponing required status polling."""
+        self._webhook_revision += 1
         if not self._poll_with_webhook:
             self.async_set_updated_data(data)
             return
@@ -126,6 +128,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         if not self._should_poll:
             return None
         current = self.data
+        current_revision = self._webhook_revision
         _LOGGER.debug("Refreshing %s", self._device_id)
         try:
             async with timeout(10):
@@ -144,7 +147,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                     translation_key="update_connection_error",
                 ) from err
             raise
-        if self._discard_stale_poll and self.data is not current:
+        if self._discard_stale_poll and self._webhook_revision != current_revision:
             return self.data
         self._update_last_brightness(status)
         _LOGGER.debug("Refreshing %s with %s", self._device_id, status)

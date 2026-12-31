@@ -1443,6 +1443,7 @@ async def test_motion_sensor_unchanged_refresh_supersedes_manual_poll(
     ]
     refresh_started = asyncio.Event()
     release_refresh = asyncio.Event()
+    refresh_returned = asyncio.Event()
     poll_started = asyncio.Event()
     release_poll = asyncio.Event()
     calls = 0
@@ -1455,6 +1456,7 @@ async def test_motion_sensor_unchanged_refresh_supersedes_manual_poll(
         if calls == 2:
             refresh_started.set()
             await release_refresh.wait()
+            refresh_returned.set()
             return {"brightness": "dim", "moveDetected": True, "deviceId": device_id}
         poll_started.set()
         await release_poll.wait()
@@ -1479,14 +1481,12 @@ async def test_motion_sensor_unchanged_refresh_supersedes_manual_poll(
     )
     await asyncio.wait_for(refresh_started.wait(), timeout=2)
 
-    coordinator = entry.runtime_data.devices.binary_sensors[0][1]
-    refresh_done = asyncio.Event()
-    coordinator.async_add_listener(refresh_done.set)
     update_task = asyncio.create_task(async_update_entity(hass, light_entity_id))
     await asyncio.wait_for(poll_started.wait(), timeout=2)
 
     release_refresh.set()
-    await asyncio.wait_for(refresh_done.wait(), timeout=2)
+    await asyncio.wait_for(refresh_returned.wait(), timeout=2)
+    await asyncio.sleep(0)
     release_poll.set()
     await asyncio.wait_for(update_task, timeout=2)
 
@@ -1494,7 +1494,7 @@ async def test_motion_sensor_unchanged_refresh_supersedes_manual_poll(
     assert hass.states.get(light_entity_id).state == "off"
 
 
-async def test_motion_sensor_unchanged_refresh_discards_later_poll(
+async def test_motion_sensor_later_poll_after_unchanged_refresh_applies(
     hass: HomeAssistant,
     mock_list_devices: AsyncMock,
     mock_get_status: AsyncMock,
@@ -1503,7 +1503,7 @@ async def test_motion_sensor_unchanged_refresh_discards_later_poll(
     mock_setup_webhook: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
-    """Test a stale poll completing after an unchanged refresh is discarded."""
+    """Test a later poll applies after an unchanged brightness refresh."""
     await async_process_ha_core_config(
         hass,
         {"external_url": "https://example.com"},
@@ -1519,6 +1519,7 @@ async def test_motion_sensor_unchanged_refresh_discards_later_poll(
     ]
     refresh_started = asyncio.Event()
     release_refresh = asyncio.Event()
+    refresh_returned = asyncio.Event()
     poll_started = asyncio.Event()
     release_poll = asyncio.Event()
     calls = 0
@@ -1531,6 +1532,7 @@ async def test_motion_sensor_unchanged_refresh_discards_later_poll(
         if calls == 2:
             refresh_started.set()
             await release_refresh.wait()
+            refresh_returned.set()
             return {"brightness": "dim", "moveDetected": True, "deviceId": device_id}
         poll_started.set()
         await release_poll.wait()
@@ -1555,19 +1557,17 @@ async def test_motion_sensor_unchanged_refresh_discards_later_poll(
     )
     await asyncio.wait_for(refresh_started.wait(), timeout=2)
 
-    coordinator = entry.runtime_data.devices.binary_sensors[0][1]
-    refresh_done = asyncio.Event()
-    coordinator.async_add_listener(refresh_done.set)
     update_task = asyncio.create_task(async_update_entity(hass, light_entity_id))
     await asyncio.wait_for(poll_started.wait(), timeout=2)
 
     release_refresh.set()
-    await asyncio.wait_for(refresh_done.wait(), timeout=2)
+    await asyncio.wait_for(refresh_returned.wait(), timeout=2)
+    await asyncio.sleep(0)
     release_poll.set()
     await asyncio.wait_for(update_task, timeout=2)
 
-    assert hass.states.get(motion_entity_id).state == "on"
-    assert hass.states.get(light_entity_id).state == "off"
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "on"
 
 
 async def test_polling_is_only_disabled_after_webhook_delivery(
