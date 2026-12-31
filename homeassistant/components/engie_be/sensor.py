@@ -2,9 +2,9 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import product
-from typing import TYPE_CHECKING, Any, NamedTuple, override
+from typing import TYPE_CHECKING, NamedTuple, override
 
 from aioengiebelgium import (
     EpexGranularity,
@@ -129,13 +129,9 @@ class _SensorTracker:
     @callback
     def clear_ean(self, ean: str) -> None:
         """Clear the known sensors of a device EAN so they get recreated."""
-        key_sets: tuple[set[Any], ...] = (
-            self.known_price,
-            self.known_tou,
-            self.known_solar,
-        )
-        for known in key_sets:
-            self._clear_where(known, lambda k: k.device_ean == ean)
+        self._clear_where(self.known_price, lambda k: k.device_ean == ean)
+        self._clear_where(self.known_tou, lambda k: k.device_ean == ean)
+        self._clear_where(self.known_solar, lambda k: k.device_ean == ean)
 
     @callback
     def ensure_ean_sensors(self, ean: str) -> None:
@@ -842,9 +838,14 @@ class EngieBeHappyHoursSensor(
         return None if window is None else self.entity_description.value_fn(window)
 
 
+def _brussels_today() -> date:
+    """Return the current date in Brussels."""
+    return dt_util.now(BRUSSELS_TIME_ZONE).date()
+
+
 def _solar_today_level(forecasts: SolarSurplusForecasts) -> str | None:
     """Return the surplus level of today, or None when ENGIE has none."""
-    today = dt_util.now(BRUSSELS_TIME_ZONE).date()
+    today = _brussels_today()
     level = next(
         (day.level for day in forecasts.forecasts if day.forecast_date == today), None
     )
@@ -859,7 +860,7 @@ def _solar_value_at(forecasts: SolarSurplusForecasts, moment: datetime) -> float
 
 def _solar_today_values(forecasts: SolarSurplusForecasts) -> list[float]:
     """Return the surplus values of today's slots."""
-    today = dt_util.now(BRUSSELS_TIME_ZONE).date()
+    today = _brussels_today()
     return [
         slot.value
         for slot in forecasts.slots_for_local_date(today, BRUSSELS_TIME_ZONE)

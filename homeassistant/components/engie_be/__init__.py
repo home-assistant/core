@@ -690,6 +690,10 @@ async def _async_sync_households(
         if removed_bans := runtime_data.households.keys() - agreements.keys():
             await _async_remove_households(runtime_data, removed_bans)
         _async_remove_stale_devices(dr.async_get(hass), entry, set(agreements))
+        previous_solar_eans = {
+            ban: household.solar_surplus.eans
+            for ban, household in runtime_data.households.items()
+        }
         results = await asyncio.gather(
             *(
                 _async_reconcile_ean_devices(
@@ -713,6 +717,13 @@ async def _async_sync_households(
             runtime_data.async_notify_ean_device_removed(ean)
         for ean in all_created:
             runtime_data.async_notify_ean_device_changed(ean)
+        await asyncio.gather(
+            *(
+                household.solar_surplus.async_refresh()
+                for ban, household in runtime_data.households.items()
+                if household.solar_surplus.eans != previous_solar_eans[ban]
+            )
+        )
         if new_agreements := {
             ban: agreement
             for ban, agreement in agreements.items()

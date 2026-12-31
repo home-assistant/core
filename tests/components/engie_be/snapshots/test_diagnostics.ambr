@@ -1146,6 +1146,21 @@
     }),
   })
 # ---
+# name: test_diagnostics_solar_surplus
+  dict({
+    'enabled': True,
+    'forecasts': dict({
+      '**REDACTED_473550ae0ee79134': dict({
+        'day_count': 1,
+        'has_solar': True,
+        'skipped_entries': 0,
+        'slot_count': 4,
+      }),
+    }),
+    'last_update_success': True,
+    'update_interval': '1:00:00',
+  })
+# ---
 # name: test_diagnostics_tou_with_network_schedule
   list([
     dict({

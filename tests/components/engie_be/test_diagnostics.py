@@ -10,6 +10,7 @@ from aioengiebelgium import (
     FeatureFlag,
     MonthlyPeaks,
     TouSchedule,
+    bare_ean,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -23,6 +24,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .conftest import (
+    OFFTAKE_INJECTION_EAN,
     build_bi_horaire_tou_schedule,
     build_epex_payload,
     build_happy_hour_event,
@@ -110,6 +112,7 @@ async def test_diagnostics_solar_surplus(
     hass_client: ClientSessionGenerator,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the diagnostics of a household with solar surplus forecasts."""
     client = mock_engie_client.return_value
@@ -122,10 +125,8 @@ async def test_diagnostics_solar_surplus(
     )
 
     (household,) = diagnostics["households"].values()
-    assert household["solar_surplus"]["enabled"] is True
-    assert list(household["solar_surplus"]["forecasts"].values()) == [
-        {"day_count": 1, "slot_count": 4, "has_solar": True, "skipped_entries": 0}
-    ]
+    assert household["solar_surplus"] == snapshot
+    assert bare_ean(OFFTAKE_INJECTION_EAN) not in str(diagnostics)
 
 
 @pytest.mark.usefixtures("frozen_afternoon")

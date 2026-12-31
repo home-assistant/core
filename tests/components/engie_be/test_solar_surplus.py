@@ -1,6 +1,7 @@
 """Test the solar surplus sensors of the ENGIE Belgium integration."""
 
 from datetime import datetime, timedelta
+from functools import partial
 from unittest.mock import MagicMock
 
 from aioengiebelgium import (
@@ -9,6 +10,7 @@ from aioengiebelgium import (
     FeatureFlag,
     FeatureFlagKey,
     SolarSurplusForecasts,
+    bare_ean,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -342,6 +344,64 @@ async def test_solar_surplus_meter_removed_and_returned(
 
     solar_client.async_get_service_points.return_value = build_service_points(BAN)
     await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
-    await advance_time(hass, freezer, SOLAR_SURPLUS_SCAN_INTERVAL)
 
     assert _registered(entity_registry) == len(KEYS)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_one_meter_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solar_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failing meter leaves the sensors of the other meter available."""
+    solar_client.async_get_service_points.side_effect = partial(
+        build_service_points, divisions={bare_ean(OFFTAKE_ONLY_EAN): "ELECTRICITY"}
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    def _forecasts(_ban: str, ean: str) -> SolarSurplusForecasts:
+        if ean == OFFTAKE_ONLY_EAN:
+            raise EngieBeCommunicationError("boom")
+        return build_solar_forecasts()
+
+    solar_client.async_get_solar_surplus_forecasts.side_effect = _forecasts
+    await advance_time(hass, freezer, SOLAR_SURPLUS_SCAN_INTERVAL)
+
+    failing = get_state(
+        hass,
+        entity_registry,
+        Platform.SENSOR,
+        f"{BAN}_{OFFTAKE_ONLY_EAN}_solar_surplus_forecast",
+    )
+    assert failing.state == STATE_UNAVAILABLE
+    assert STATE_UNAVAILABLE not in _states(hass, entity_registry)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_day_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solar_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the day sensors move to the next day at midnight in Brussels."""
+    tomorrow = build_solar_forecasts(
+        level="high_surplus",
+        values=(2.0, 3.0),
+        start=datetime(2026, 10, 4, 13, tzinfo=BRUSSELS_TIME_ZONE),
+    )
+    solar_client.async_get_solar_surplus_forecasts.return_value = SolarSurplusForecasts(
+        forecasts=build_solar_forecasts().forecasts + tomorrow.forecasts
+    )
+    await setup_entry(hass, mock_config_entry)
+    states = _states(hass, entity_registry)
+    assert [states[0], *states[3:]] == ["low_surplus", "2.7", "1.25"]
+
+    await advance_time(hass, freezer, timedelta(hours=10))
+
+    states = _states(hass, entity_registry)
+    assert [states[0], *states[3:]] == ["high_surplus", "5.0", "3.0"]
