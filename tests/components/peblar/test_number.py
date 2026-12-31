@@ -12,9 +12,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -292,7 +291,7 @@ async def test_charge_limit_maximum(
     """
     state = hass.states.get("number.peblar_ev_charger_charge_limit")
     assert state
-    assert state.attributes[ATTR_MAX] == expected_max
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == expected_max
 
 
 @pytest.mark.parametrize(
@@ -385,7 +384,7 @@ async def test_custom_solar_settings_take_a_negative_threshold(
     """
     state = hass.states.get("number.peblar_ev_charger_custom_solar_start_threshold")
     assert state
-    assert float(state.attributes[ATTR_MIN]) < 0
+    assert float(state.attributes[NumberEntityCapabilityAttribute.MIN]) < 0
 
 
 @pytest.mark.parametrize("init_integration", [Platform.NUMBER], indirect=True)

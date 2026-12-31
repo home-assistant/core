@@ -80,8 +80,9 @@ class ListTracesTool(Tool):
     description = (
         "List the stored runs of an automation or script, newest first, with when "
         "they started and finished, how they ended, what triggered them and their "
-        "error. Home Assistant keeps the last runs of each automation and script, "
-        "5 by default. A run with not_triggered was a trigger that did not fire. "
+        "error. Home Assistant keeps the last runs of each automation and script "
+        "for each way a run ended (finished, stopped, not run, error, other), 5 of "
+        "each by default. A run with not_triggered was a trigger that did not fire. "
         "Use the trace_id with trace__get_trace to see each step of a run."
     )
     annotations = ToolAnnotations(
@@ -137,6 +138,7 @@ class GetTraceTool(Tool):
     description = (
         "Get one run of an automation or script: each step in the order it ran, "
         "with its path in the configuration, result, error and changed variables. "
+        "'config' is the configuration at the time of the run. "
         "Use trace__list_traces to find the trace_id."
     )
     annotations = ToolAnnotations(
@@ -195,6 +197,7 @@ class GetTraceTool(Tool):
             "entity_id": er.async_get(hass).async_get_entity_id(
                 domain, domain, extended["item_id"]
             ),
+            "config": extended["config"],
             "steps": steps,
         }
         # Trace steps hold any variable. Each value that JSON cannot hold falls

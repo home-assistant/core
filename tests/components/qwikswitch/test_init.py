@@ -262,6 +262,46 @@ async def test_light_device(
     listen_mock.stop()
 
 
+async def test_light_turn_on_brightness(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    qs_devices: list[dict[str, str]],
+) -> None:
+    """Test turning on a dimmer with a brightness sends the scaled value."""
+
+    async def get_devices_json(method, url, data):
+        return AiohttpClientMockResponse(method=method, url=url, json=qs_devices)
+
+    config = {"qwikswitch": {}}
+    aioclient_mock.get("http://127.0.0.1:2020/&device", side_effect=get_devices_json)
+    listen_mock = MockLongPollSideEffect()
+    aioclient_mock.get("http://127.0.0.1:2020/&listen", side_effect=listen_mock)
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    aioclient_mock.mock_calls.clear()
+    aioclient_mock.get("http://127.0.0.1:2020/@a00003=50", json={"data": "OK"})
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": "light.dim_3", "brightness": 128},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert (
+        "GET",
+        URL("http://127.0.0.1:2020/@a00003=50"),
+        None,
+        None,
+    ) in aioclient_mock.mock_calls
+    state_obj = hass.states.get("light.dim_3")
+    assert state_obj.state == "on"
+    assert state_obj.attributes["brightness"] == 128
+
+    listen_mock.stop()
+
+
 async def test_button(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, qs_devices
 ) -> None:

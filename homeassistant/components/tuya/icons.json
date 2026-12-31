@@ -47,6 +47,9 @@
       "cook_time": {
         "default": "mdi:timer"
       },
+      "countdown": {
+        "default": "mdi:timer-cog-outline"
+      },
       "down_delay": {
         "default": "mdi:timer"
       },
@@ -59,22 +62,16 @@
       "heat_preservation_time": {
         "default": "mdi:timer"
       },
+      "indexed_maximum_brightness": {
+        "default": "mdi:lightbulb-on-outline"
+      },
+      "indexed_minimum_brightness": {
+        "default": "mdi:lightbulb-outline"
+      },
       "maximum_brightness": {
         "default": "mdi:lightbulb-on-outline"
       },
-      "maximum_brightness_2": {
-        "default": "mdi:lightbulb-on-outline"
-      },
-      "maximum_brightness_3": {
-        "default": "mdi:lightbulb-on-outline"
-      },
       "minimum_brightness": {
-        "default": "mdi:lightbulb-outline"
-      },
-      "minimum_brightness_2": {
-        "default": "mdi:lightbulb-outline"
-      },
-      "minimum_brightness_3": {
         "default": "mdi:lightbulb-outline"
       },
       "move_down": {
@@ -257,18 +254,6 @@
       }
     },
     "switch": {
-      "alarm_1": {
-        "default": "mdi:alarm"
-      },
-      "alarm_2": {
-        "default": "mdi:alarm"
-      },
-      "alarm_3": {
-        "default": "mdi:alarm"
-      },
-      "alarm_4": {
-        "default": "mdi:alarm"
-      },
       "anion": {
         "default": "mdi:atom"
       },
@@ -307,6 +292,9 @@
       },
       "humidification": {
         "default": "mdi:water-percent"
+      },
+      "indexed_alarm": {
+        "default": "mdi:alarm"
       },
       "ionizer": {
         "default": "mdi:minus-circle-outline"

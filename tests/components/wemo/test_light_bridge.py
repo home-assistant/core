@@ -3,24 +3,30 @@
 from unittest.mock import create_autospec
 
 import pytest
+from pytest_homeassistant.common import async_get_device_automations
+from pytest_homeassistant.typing import WebSocketGenerator
 import pywemo
 
+from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.components.wemo.const import DOMAIN
+from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import entity_test_helpers
+from .conftest import async_create_wemo_entity
 
 
 @pytest.fixture
@@ -89,7 +95,12 @@ async def test_available_after_update(
     pywemo_bridge_light.turn_on.side_effect = pywemo.exceptions.ActionException
     pywemo_bridge_light.state["onoff"] = 1
     await entity_test_helpers.test_avaliable_after_update(
-        hass, pywemo_registry, pywemo_device, wemo_entity, LIGHT_DOMAIN
+        hass,
+        pywemo_registry,
+        pywemo_device,
+        wemo_entity,
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
     )
 
 
@@ -97,7 +108,9 @@ async def test_turn_off_state(
     hass: HomeAssistant, pywemo_bridge_light, wemo_entity
 ) -> None:
     """Test that the device state is updated after turning off."""
-    await entity_test_helpers.test_turn_off_state(hass, wemo_entity, LIGHT_DOMAIN)
+    await entity_test_helpers.test_turn_off_state(
+        hass, wemo_entity, LIGHT_DOMAIN, LightService.TURN_OFF
+    )
 
 
 async def test_light_update_entity(
@@ -111,22 +124,57 @@ async def test_light_update_entity(
     pywemo_bridge_light.state["temperature_mireds"] = 432
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     state = hass.states.get(wemo_entity.entity_id)
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == 2314
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.COLOR_TEMP]
-    assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.COLOR_TEMP
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 2314
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.COLOR_TEMP]
+    assert (
+        state.attributes.get(LightEntityStateAttribute.COLOR_MODE)
+        == ColorMode.COLOR_TEMP
+    )
     assert state.state == STATE_ON
 
     # Off state.
     pywemo_bridge_light.state["onoff"] = 0
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
+
+
+async def test_bridge_light_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    pywemo_device: pywemo.WeMoDevice,
+) -> None:
+    """A light the bridge reports can't be removed and has no WeMo triggers."""
+    light = create_autospec(pywemo.ouimeaux_device.bridge.Light, instance=True)
+    light.uniqueID = "light_unique_id"
+    light.name = "Light"
+    light.bridge = pywemo_device
+    light.state = {"onoff": 0, "available": True}
+    light.capabilities = ["onoff"]
+    pywemo_device.Lights = {light.uniqueID: light}
+    assert await async_setup_component(hass, "config", {})
+    await async_create_wemo_entity(hass, pywemo_device, "")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    light_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, light.uniqueID), entry.entry_id
+    )
+    assert light_device is not None
+    client = await hass_ws_client(hass)
+
+    assert not (await client.remove_device(light_device.id))["success"]
+    triggers = await async_get_device_automations(
+        hass, DeviceAutomationType.TRIGGER, light_device.id
+    )
+    assert [trigger for trigger in triggers if trigger["domain"] == DOMAIN] == []

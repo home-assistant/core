@@ -1,6 +1,5 @@
 """Support for Zigbee Home Automation devices."""
 
-import contextlib
 import logging
 from zoneinfo import ZoneInfo
 
@@ -20,10 +19,13 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_register_firmware_info_provider,
 )
 from homeassistant.components.usb import (
+    USBDevice,
     async_find_moved_serial_port,
+    async_register_port_event_callback,
+    has_unique_serial_number,
     usb_device_from_path,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     CONF_TYPE,
     EVENT_CORE_CONFIG_UPDATE,
@@ -59,6 +61,7 @@ from .helpers import (
     get_config_entry_unique_id,
     get_zha_data,
 )
+from .llm_api import async_register_llm_api
 from .radio_manager import ZhaRadioManager
 from .repairs.network_settings_inconsistent import warn_on_inconsistent_network_settings
 from .repairs.wrong_silabs_firmware import (
@@ -135,6 +138,39 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_register_firmware_info_provider(hass, DOMAIN, homeassistant_hardware)
 
     async_setup_services(hass)
+    async_register_llm_api(hass)
+
+    @callback
+    def async_port_event_callback(
+        added: set[USBDevice], removed: set[USBDevice]
+    ) -> None:
+        """Retry setup when the radio is connected again."""
+        if not added:
+            return
+
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            # The setup retry backs off up to 10 minutes, and a setup that failed
+            # because of wrong firmware is never retried. A running radio reconnects
+            # by itself
+            if entry.state is not ConfigEntryState.SETUP_RETRY and not (
+                entry.state is ConfigEntryState.SETUP_ERROR
+                and ha_zha_data.wrong_firmware_installed
+            ):
+                continue
+
+            device_path = entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
+
+            if (
+                any(
+                    device_path in (device.device, device.resolved_device)
+                    for device in added
+                )
+                or async_find_moved_serial_port(hass, device_path) is not None
+            ):
+                _LOGGER.debug("Radio at %s is connected again, retrying", device_path)
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async_register_port_event_callback(hass, async_port_event_callback)
 
     return True
 
@@ -158,13 +194,17 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
     device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
     usb_device = await hass.async_add_executor_job(usb_device_from_path, device_path)
 
-    if usb_device is not None and device_path != usb_device.device:
+    if (
+        usb_device is not None
+        and device_path != usb_device.device
+        # Identical adapters without a unique serial number share one by-id link, which
+        # can point to either of them, so their path is kept as configured
+        and has_unique_serial_number(usb_device)
+    ):
         _LOGGER.info(
             "Migrating ZHA device path from %s to %s", device_path, usb_device.device
         )
-        new_data = {**config_entry.data}
-        new_data[CONF_DEVICE][CONF_DEVICE_PATH] = usb_device.device
-        hass.config_entries.async_update_entry(config_entry, data=new_data)
+        async_update_device_path(hass, config_entry, usb_device.device)
         device_path = usb_device.device
 
     # The radio may have moved between the host and a serial proxy, or between proxies
@@ -175,6 +215,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
 
     ha_zha_data: HAZHAData = get_zha_data(hass)
     ha_zha_data.config_entry = config_entry
+    ha_zha_data.wrong_firmware_installed = False
     zha_lib_data: ZHAData = create_zha_config(hass, ha_zha_data)
 
     zha_gateway = await Gateway.async_from_config(zha_lib_data)
@@ -234,6 +275,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
                 if await warn_on_wrong_silabs_firmware(
                     hass, device_path, config_entry.entry_id
                 ):
+                    ha_zha_data.wrong_firmware_installed = True
                     raise ConfigEntryError("Incorrect firmware installed") from exc
             except AlreadyRunningEZSP as ezsp_exc:
                 raise ConfigEntryNotReady from ezsp_exc
@@ -251,6 +293,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
 
     # Ensure the gateway is torn down if setup fails after this point
     config_entry.async_on_unload(ha_zha_data.gateway_proxy.shutdown)
+    # Drop the entity data of this gateway, else the next setup adds these stale
+    # entities in place of its own. This can't be done in `async_unload_entry`, as
+    # that isn't called after a failed setup.
+    config_entry.async_on_unload(ha_zha_data.platforms.clear)
 
     manufacturer = zha_gateway.state.node_info.manufacturer
     model = zha_gateway.state.node_info.model
@@ -310,14 +356,6 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     ha_zha_data.config_entry = None
     ha_zha_data.gateway_proxy = None
     ha_zha_data.update_coordinator = None
-
-    # clean up any remaining entity metadata
-    # (entities that have been discovered but not yet added to HA)
-    # suppress KeyError because we don't know what state we may
-    # be in when we get here in failure cases
-    with contextlib.suppress(KeyError):
-        for platform in PLATFORMS:
-            del ha_zha_data.platforms[platform]
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:

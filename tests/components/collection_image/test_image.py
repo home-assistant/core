@@ -1,4 +1,4 @@
-"""The tests for the Collection Image image platform."""
+"""The tests for the Image Collection image platform."""
 
 import errno
 from http import HTTPStatus
@@ -8,19 +8,21 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun import freeze_time
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, mock_restore_cache
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.collection_image import DOMAIN
+from homeassistant.components.collection_image.services import CollectionImageService
 from homeassistant.components.image import Image, async_get_image
-from homeassistant.components.media_source import PlayMedia, Unresolvable
+from homeassistant.components.media_source import MediaImage, PlayMedia, Unresolvable
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 
 from .conftest import MediaSourceMocks, MediaSourceState
@@ -55,6 +57,69 @@ async def _verify_path_image(
     expected_data = await hass.async_add_executor_job(TEST_IMAGE.read_bytes)
     body = await resp.read()
     assert body == expected_data
+
+
+@pytest.mark.usefixtures("mock_media_source")
+async def test_image_from_media_image(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test a picked camera shows a single image instead of its stream."""
+    camera_id = "media-source://camera/camera.front"
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Random Image",
+        version=2,
+        options={
+            "media": [
+                {"media_content_id": camera_id, "media_content_type": "image/jpeg"}
+            ]
+        },
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.collection_image.image.async_get_media_image",
+        return_value=MediaImage(content=b"snapshot", mime_type="image/jpeg"),
+    ) as mock_get_media_image:
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        client = await hass_client()
+        resp = await client.get(f"/api/image_proxy/{DEFAULT_ENTITY_ID}")
+
+    mock_get_media_image.assert_awaited_with(hass, camera_id)
+    mock_media_source.resolve.assert_not_called()
+    assert resp.status == HTTPStatus.OK
+    assert resp.content_type == "image/jpeg"
+    assert await resp.read() == b"snapshot"
+
+
+@pytest.mark.usefixtures("mock_media_source")
+async def test_image_from_media_image_error(hass: HomeAssistant) -> None:
+    """Test a failed snapshot clears the image and moves to the picked image."""
+    camera_id = "media-source://camera/camera.front"
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Random Image",
+        version=2,
+        options={
+            "media": [
+                {"media_content_id": camera_id, "media_content_type": "image/jpeg"}
+            ]
+        },
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.collection_image.image.async_get_media_image",
+        side_effect=HomeAssistantError("Unable to get image"),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.state == STATE_UNKNOWN
+    assert state.attributes["current_media_id"] == camera_id
 
 
 @pytest.mark.usefixtures("mock_media_source")
@@ -120,6 +185,14 @@ async def test_image(
             ],
             [MOCK_MEDIA_IMAGE_URI_1],
         ),
+        (
+            [MOCK_MEDIA_IMAGE_URI_2, MOCK_MEDIA_IMAGE_URI_3],
+            [MOCK_MEDIA_IMAGE_URI_2, MOCK_MEDIA_IMAGE_URI_3],
+        ),
+        (
+            [MOCK_MEDIA_IMAGE_URI_2, MOCK_MEDIA_DIR_URI_1],
+            [MOCK_MEDIA_IMAGE_URI_2, MOCK_MEDIA_IMAGE_URI_1],
+        ),
     ],
 )
 async def test_image_multi(
@@ -179,6 +252,84 @@ async def test_image_during_startup(
     assert state and state.state == TEST_TIME
 
     await _verify_path_image(hass, hass_client)
+
+
+async def test_restore_image(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Restore the selected occurrence of an image after startup."""
+    entry = config_entry_from_uri(
+        [MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_IMAGE_URI_2, MOCK_MEDIA_IMAGE_URI_1]
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_LAST,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    mock_media_source.resolve.reset_mock()
+    mock_media_source.image_browse.reset_mock()
+    hass.set_state(CoreState.starting)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    mock_media_source.resolve.assert_not_called()
+
+    with patch(
+        "homeassistant.components.collection_image.image.random.choice",
+        side_effect=lambda images: images[1],
+    ) as choice:
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    choice.assert_not_called()
+    mock_media_source.image_browse.assert_not_called()
+    mock_media_source.resolve.assert_awaited_once_with(
+        hass, MOCK_MEDIA_IMAGE_URI_1, DEFAULT_ENTITY_ID
+    )
+    await _verify_path_image(hass, hass_client)
+
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_PREVIOUS,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_2
+
+
+@pytest.mark.usefixtures("mock_media_source")
+async def test_restore_image_fallback(
+    hass: HomeAssistant, media_source_state: MediaSourceState
+) -> None:
+    """Pick another image if the saved image cannot be resolved."""
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                DEFAULT_ENTITY_ID,
+                TEST_TIME,
+                {"current_media_id": MOCK_MEDIA_IMAGE_URI_2},
+            )
+        ],
+    )
+    media_source_state.resolve_exceptions[MOCK_MEDIA_IMAGE_URI_2] = Unresolvable(
+        "Mock image failed to resolve"
+    )
+    entry = config_entry_from_uri([MOCK_MEDIA_IMAGE_URI_1, MOCK_MEDIA_IMAGE_URI_2])
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+    assert state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_1
 
 
 @pytest.mark.usefixtures("mock_media_source")

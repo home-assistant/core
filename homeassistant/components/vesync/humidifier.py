@@ -22,7 +22,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .common import is_humidifier
 from .const import (
     DOMAIN,
-    VS_DEVICES,
     VS_DISCOVERY,
     VS_HUMIDIFIER_MODE_AUTO,
     VS_HUMIDIFIER_MODE_HUMIDITY,
@@ -64,7 +63,9 @@ async def async_setup_entry(
         )
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -186,11 +187,6 @@ class VeSyncHumidifierHA(VeSyncBaseEntity[VeSyncHumidifier], HumidifierEntity):
                 },
             )
         await self._async_send_command(self.device.set_mode(self._get_vs_mode(mode)))
-
-        if mode == MODE_SLEEP:
-            # We successfully changed the mode. Consider it
-            # a success even if display operation fails.
-            await self.device.toggle_display(False)
 
         self.async_write_ha_state()
 

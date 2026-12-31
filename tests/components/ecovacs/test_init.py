@@ -287,9 +287,9 @@ async def test_device_info_updated_from_events(
 @pytest.mark.parametrize(
     ("device_fixture", "entities"),
     [
-        ("yna5x1", 27),
+        ("yna5x1", 28),
         ("5xu9h3", 25),
-        ("twunby", 53),
+        ("twunby", 55),
         ("123", 3),
     ],
 )

@@ -12,12 +12,11 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.ccm15.const import DOMAIN
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     SWING_OFF,
     SWING_ON,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -221,8 +220,8 @@ async def test_climate_fahrenheit_unit(hass: HomeAssistant) -> None:
     # be converted and differ.
     state = hass.states.get("climate.midea_0")
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 75
-    assert state.attributes[ATTR_TEMPERATURE] == 86
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 75
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 86
 
 
 @pytest.mark.usefixtures("ccm15_device")

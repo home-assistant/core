@@ -820,15 +820,23 @@ def get_current_goals(goals: Goals) -> set[str]:
 
 def get_registered_measurements(
     ent_reg: er.EntityRegistry, entry: WithingsConfigEntry
-) -> set[tuple[MeasurementType, MeasurementPosition | None]]:
-    """Return the measurements whose sensors are in the entity registry."""
+) -> dict[tuple[MeasurementType, MeasurementPosition | None], bool]:
+    """Return the measurements whose sensors are in the entity registry.
+
+    The value tells whether the sensor is enabled.
+    """
     return {
-        measurement
+        measurement: not registry_entry.disabled
         for measurement in product(MeasurementType, (None, *MeasurementPosition))
         if (description := get_measurement_description(measurement)) is not None
-        and ent_reg.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, f"withings_{entry.unique_id}_{description.key}"
+        and (
+            entity_id := ent_reg.async_get_entity_id(
+                Platform.SENSOR,
+                DOMAIN,
+                f"withings_{entry.unique_id}_{description.key}",
+            )
         )
+        and (registry_entry := ent_reg.async_get(entity_id))
     }
 
 
@@ -845,9 +853,19 @@ async def async_setup_entry(
     measurement_coordinator = withings_data.measurement_coordinator
 
     # The first refresh only looks back 14 days, so sensors set up before are
-    # added too; they stay unknown until their next reading.
+    # added too. Their latest reading is loaded from further back once; without
+    # one they stay unknown until their next reading.
+    registered_measurements = get_registered_measurements(ent_reg, entry)
+    if missing_measurements := {
+        measurement
+        for measurement, enabled in registered_measurements.items()
+        if enabled and measurement not in measurement_coordinator.data
+    }:
+        await measurement_coordinator.async_load_older_measurements(
+            missing_measurements
+        )
     current_measurement_types = set(measurement_coordinator.data)
-    current_measurement_types.update(get_registered_measurements(ent_reg, entry))
+    current_measurement_types.update(registered_measurements)
 
     entities: list[SensorEntity] = []
     entities.extend(

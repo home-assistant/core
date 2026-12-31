@@ -6,6 +6,7 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_headers": "One or more custom HTTP headers are invalid. Header names may not contain spaces or control characters, and values may only contain printable ASCII characters and tabs.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -19,13 +20,28 @@
         "description": "The API key for the LiteLLM proxy at {url} is no longer valid. Enter a new API key.",
         "title": "[%key:common::config_flow::title::reauth%]"
       },
+      "reconfigure": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "headers": "[%key:component::litellm::config::step::user::data::headers%]",
+          "url": "[%key:common::config_flow::data::url%]"
+        },
+        "data_description": {
+          "api_key": "[%key:component::litellm::config::step::user::data_description::api_key%]",
+          "headers": "[%key:component::litellm::config::step::user::data_description::headers%]",
+          "url": "[%key:component::litellm::config::step::user::data_description::url%]"
+        },
+        "description": "Update the connection to your LiteLLM proxy."
+      },
       "user": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
+          "headers": "Custom HTTP headers",
           "url": "[%key:common::config_flow::data::url%]"
         },
         "data_description": {
           "api_key": "An optional LiteLLM API key or virtual key. Leave empty if your proxy does not require authentication.",
+          "headers": "Optional HTTP headers sent with every request to the proxy. Use them to identify Home Assistant or the user to the proxy or to a usage tracking service.",
           "url": "The base URL of your LiteLLM proxy, including the host and port"
         }
       }
@@ -73,12 +89,16 @@
           "data": {
             "llm_hass_api": "[%key:common::config_flow::data::llm_hass_api%]",
             "model": "[%key:common::generic::model%]",
-            "prompt": "[%key:common::config_flow::data::prompt%]"
+            "prompt": "[%key:common::config_flow::data::prompt%]",
+            "reasoning_effort": "Reasoning effort",
+            "web_search": "Web search"
           },
           "data_description": {
             "llm_hass_api": "[%key:common::config_flow::data_description::llm_hass_api%]",
             "model": "The model to use for the conversation agent",
-            "prompt": "Instruct how the LLM should respond. This can be a template."
+            "prompt": "Instruct how the LLM should respond. This can be a template.",
+            "reasoning_effort": "How much the model reasons before it answers. Select Proxy default to let the proxy choose.",
+            "web_search": "Let the model search the web. The LiteLLM proxy runs the search server-side, so it needs a search tool configured and the `websearch_interception` callback enabled."
           },
           "description": "Configure the conversation agent"
         }
@@ -87,7 +107,7 @@
     "stt": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-        "entry_not_loaded": "The main integration entry is not loaded. Please ensure the integration is loaded before reconfiguring.",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
@@ -117,7 +137,7 @@
     "tts": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-        "entry_not_loaded": "[%key:component::litellm::config_subentries::stt::abort::entry_not_loaded%]",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
@@ -130,14 +150,28 @@
         "init": {
           "data": {
             "model": "[%key:common::generic::model%]",
+            "preferred_format": "Preferred audio format",
             "voice": "Voice"
           },
           "data_description": {
             "model": "The model to use to generate speech",
+            "preferred_format": "The audio format to request from the speech backend. Some backends only accept a subset of formats.",
             "voice": "The voice to speak with. The listed voices are OpenAI voices; enter the voice name of your backend for other models."
           },
-          "description": "Select the text-to-speech model and voice. LiteLLM does not report language capabilities for individual backend models."
+          "description": "Select the text-to-speech model, voice, and audio format. LiteLLM does not report language capabilities for individual backend models."
         }
+      }
+    }
+  },
+  "selector": {
+    "reasoning_effort": {
+      "options": {
+        "high": "[%key:common::state::high%]",
+        "low": "[%key:common::state::low%]",
+        "medium": "[%key:common::state::medium%]",
+        "minimal": "Minimal",
+        "none": "None",
+        "unset": "Proxy default"
       }
     }
   }

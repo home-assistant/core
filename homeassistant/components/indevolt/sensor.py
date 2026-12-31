@@ -509,6 +509,61 @@ SENSORS: Final = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
     ),
+    # Battery Pack SOH
+    IndevoltSensorEntityDescription(
+        key=IndevoltBattery.MAIN_SOH,
+        generation=(2,),
+        translation_key="main_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    IndevoltSensorEntityDescription(
+        key=IndevoltBattery.PACK_1_SOH,
+        generation=(2,),
+        translation_key="battery_pack_1_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    IndevoltSensorEntityDescription(
+        key=IndevoltBattery.PACK_2_SOH,
+        generation=(2,),
+        translation_key="battery_pack_2_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    IndevoltSensorEntityDescription(
+        key=IndevoltBattery.PACK_3_SOH,
+        generation=(2,),
+        translation_key="battery_pack_3_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    IndevoltSensorEntityDescription(
+        key=IndevoltBattery.PACK_4_SOH,
+        generation=(2,),
+        translation_key="battery_pack_4_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    IndevoltSensorEntityDescription(
+        key=IndevoltBattery.PACK_5_SOH,
+        generation=(2,),
+        translation_key="battery_pack_5_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
     # Battery Pack Temperature
     IndevoltSensorEntityDescription(
         key=IndevoltBattery.GEN_1_INVERTER_TEMPERATURE,
@@ -864,11 +919,12 @@ SENSORS: Final = (
     ),
 )
 
-# Sensors per battery pack (SN, SOC, Temperature, MOS Temperature, Voltage, Current, Cycles)
+# Sensors per battery pack (SN, SOC, SOH, Temperature, MOS Temperature, Voltage, Current, Cycles)
 BATTERY_PACK_SENSOR_KEYS = [
     (
         IndevoltBattery.PACK_1_SERIAL_NUMBER,
         IndevoltBattery.PACK_1_SOC,
+        IndevoltBattery.PACK_1_SOH,
         IndevoltBattery.PACK_1_TEMPERATURE,
         IndevoltBattery.PACK_1_MOS_TEMPERATURE,
         IndevoltBattery.PACK_1_VOLTAGE,
@@ -878,6 +934,7 @@ BATTERY_PACK_SENSOR_KEYS = [
     (
         IndevoltBattery.PACK_2_SERIAL_NUMBER,
         IndevoltBattery.PACK_2_SOC,
+        IndevoltBattery.PACK_2_SOH,
         IndevoltBattery.PACK_2_TEMPERATURE,
         IndevoltBattery.PACK_2_MOS_TEMPERATURE,
         IndevoltBattery.PACK_2_VOLTAGE,
@@ -887,6 +944,7 @@ BATTERY_PACK_SENSOR_KEYS = [
     (
         IndevoltBattery.PACK_3_SERIAL_NUMBER,
         IndevoltBattery.PACK_3_SOC,
+        IndevoltBattery.PACK_3_SOH,
         IndevoltBattery.PACK_3_TEMPERATURE,
         IndevoltBattery.PACK_3_MOS_TEMPERATURE,
         IndevoltBattery.PACK_3_VOLTAGE,
@@ -896,6 +954,7 @@ BATTERY_PACK_SENSOR_KEYS = [
     (
         IndevoltBattery.PACK_4_SERIAL_NUMBER,
         IndevoltBattery.PACK_4_SOC,
+        IndevoltBattery.PACK_4_SOH,
         IndevoltBattery.PACK_4_TEMPERATURE,
         IndevoltBattery.PACK_4_MOS_TEMPERATURE,
         IndevoltBattery.PACK_4_VOLTAGE,
@@ -905,6 +964,7 @@ BATTERY_PACK_SENSOR_KEYS = [
     (
         IndevoltBattery.PACK_5_SERIAL_NUMBER,
         IndevoltBattery.PACK_5_SOC,
+        IndevoltBattery.PACK_5_SOH,
         IndevoltBattery.PACK_5_TEMPERATURE,
         IndevoltBattery.PACK_5_MOS_TEMPERATURE,
         IndevoltBattery.PACK_5_VOLTAGE,

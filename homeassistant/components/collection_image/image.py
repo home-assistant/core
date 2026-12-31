@@ -1,4 +1,4 @@
-"""Support for Collection Image image."""
+"""Support for Image Collection images."""
 
 import logging
 from pathlib import Path
@@ -15,12 +15,16 @@ from homeassistant.components.media_player import (
     BrowseMedia,
     async_process_play_media_url,
 )
-from homeassistant.components.media_source import Unresolvable, async_resolve_media
+from homeassistant.components.media_source import (
+    async_get_media_image,
+    async_resolve_media,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.os_error import os_read_error
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
@@ -30,21 +34,24 @@ from .media import async_collection_images
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Collection Image image entities."""
+    """Set up the Image Collection image entities."""
     async_add_entities([CollectionImageImageEntity(hass, entry)])
 
 
-class CollectionImageImageEntity(ImageEntity):
-    """Implement the image entity for Collection Image."""
+class CollectionImageImageEntity(ImageEntity, RestoreEntity):
+    """Implement the image entity for Image Collection."""
 
     path: Path | None
     _current_image_id: str | None = None
+    _image_content: bytes | None = None
     # The same image can come from more than one configured media item, so
     # navigation also tracks the index of the media item it comes from. After
     # select_image, the source is unknown.
@@ -62,6 +69,7 @@ class CollectionImageImageEntity(ImageEntity):
         """Set the entity to unavailable state."""
         self._attr_available = False
         self.path = None
+        self._image_content = None
         self._attr_image_url = Undefined
         self._cached_image = None
         self.async_write_ha_state()
@@ -165,6 +173,7 @@ class CollectionImageImageEntity(ImageEntity):
         """Clear the displayed image."""
         self._attr_image_last_updated = None
         self.path = None
+        self._image_content = None
         self._attr_image_url = Undefined
         self._attr_content_type = DEFAULT_CONTENT_TYPE
         self.async_write_ha_state()
@@ -174,8 +183,14 @@ class CollectionImageImageEntity(ImageEntity):
 
         self._cached_image = None
         try:
-            resolved = await async_resolve_media(self.hass, image_id, self.entity_id)
-        except Unresolvable as err:
+            # Camera and image entities resolve to a stream, so get a single
+            # image from them instead.
+            media_image = await async_get_media_image(self.hass, image_id)
+            if media_image is None:
+                resolved = await async_resolve_media(
+                    self.hass, image_id, self.entity_id
+                )
+        except HomeAssistantError as err:
             # Store the source together with the ID after the await, so
             # overlapping actions cannot mix up the two.
             self._current_image_id = image_id
@@ -192,6 +207,15 @@ class CollectionImageImageEntity(ImageEntity):
         self._current_image_id = image_id
         self._current_source = source
 
+        if media_image is not None:
+            self.path = None
+            self._image_content = media_image.content
+            self._attr_image_url = Undefined
+            self._attr_content_type = media_image.mime_type
+            self._attr_image_last_updated = dt_util.utcnow()
+            self.async_write_ha_state()
+            return
+
         try:
             valid_image_content_type(resolved.mime_type)
         except ImageContentTypeError as err:
@@ -206,6 +230,7 @@ class CollectionImageImageEntity(ImageEntity):
                 },
             ) from err
 
+        self._image_content = None
         if resolved.url:
             self.path = None
             self._attr_image_url = async_process_play_media_url(self.hass, resolved.url)
@@ -223,23 +248,46 @@ class CollectionImageImageEntity(ImageEntity):
         """Return the state attributes."""
         return {"current_media_id": self._current_image_id}
 
+    @property
+    @override
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Keep the source index to distinguish duplicate images."""
+        return RestoredExtraData({"source": self._current_source})
+
+    async def _restore_image(self) -> bool:
+        """Restore the last selected image."""
+        if (state := await self.async_get_last_state()) is None or not (
+            image_id := state.attributes.get("current_media_id")
+        ):
+            return False
+
+        extra = await self.async_get_last_extra_data()
+        source = extra.as_dict()["source"] if extra else None
+        try:
+            await self.update_image(image_id, source)
+        except HomeAssistantError:
+            return False
+        return True
+
     @override
     async def async_added_to_hass(self) -> None:
-        """Initialize the first image after entity has been created."""
+        """Load the initial image once media sources are ready."""
+        await super().async_added_to_hass()
 
-        async def get_random_image_on_start(_hass: HomeAssistant) -> None:
+        async def load_initial_image(_hass: HomeAssistant) -> None:
             try:
-                await self.get_random_image()
+                if not await self._restore_image():
+                    await self.get_random_image()
             except HomeAssistantError:
-                _LOGGER.exception(
-                    "Unable to get an initial image",
-                )
+                _LOGGER.exception("Unable to get an initial image")
 
-        self.async_on_remove(async_at_started(self.hass, get_random_image_on_start))
+        self.async_on_remove(async_at_started(self.hass, load_initial_image))
 
     @override
     def image(self) -> bytes | None:
         """Return bytes of image."""
+        if self._image_content is not None:
+            return self._image_content
         if self.path:
             try:
                 return self.path.read_bytes()

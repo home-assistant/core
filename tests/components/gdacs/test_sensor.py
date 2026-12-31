@@ -16,12 +16,12 @@ from homeassistant.components.gdacs.sensor import (
     ATTR_UPDATED,
 )
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
     EVENT_HOMEASSISTANT_START,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -100,7 +100,7 @@ async def test_setup(hass: HomeAssistant) -> None:
         assert attributes[ATTR_LAST_UPDATE].tzinfo == dt_util.UTC
         assert attributes[ATTR_LAST_UPDATE_SUCCESSFUL].tzinfo == dt_util.UTC
         assert attributes[ATTR_LAST_UPDATE] == attributes[ATTR_LAST_UPDATE_SUCCESSFUL]
-        assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "alerts"
+        assert attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "alerts"
 
         # Simulate an update - two existing, one new entry, one outdated entry
         mock_feed_update.return_value = "OK", [mock_entry_1, mock_entry_4, mock_entry_3]

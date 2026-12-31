@@ -8,9 +8,7 @@
     "error": {
       "connection_aborted": "Registration failed, please try again.",
       "invalid_sgtin_or_pin": "Invalid SGTIN or PIN code, please try again.",
-      "press_the_button": "Please press the blue button.",
-      "register_failed": "Failed to register, please try again.",
-      "timeout_button": "Blue button press timeout, please try again."
+      "press_the_button": "Please press the blue button."
     },
     "step": {
       "init": {

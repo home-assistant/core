@@ -1,7 +1,8 @@
 """Component for the Slide local API."""
 
-from homeassistant.const import Platform
+from homeassistant.const import CONF_MAC, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .coordinator import SlideConfigEntry, SlideCoordinator
 
@@ -12,6 +13,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SlideConfigEntry) -> Non
     """Set up the slide_local integration."""
 
     coordinator = SlideCoordinator(hass, entry)
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    # Remove entity-free stale devices left by IP address changes.
+    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        if (
+            dr.CONNECTION_NETWORK_MAC,
+            entry.data[CONF_MAC],
+        ) not in device.connections and not er.async_entries_for_device(
+            entity_registry, device.id, include_disabled_entities=True
+        ):
+            device_registry.async_remove_device(device.id)
 
     await coordinator.async_config_entry_first_refresh()
 
