@@ -108,6 +108,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         self._existing_entry_data: dict[str, Any] | None = None
         self._description_placeholders: dict[str, str] | None = None
         self._removed = False
+        self._stop_keep_alive = False
 
     @callback
     @override
@@ -122,16 +123,17 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         if self.source != SOURCE_REAUTH:
             return
         self._removed = True
-        if self.api is None:
-            return
         # A deleted entry is gone from the registry before its reauth flows are
         # aborted, so it can be missing here, and nothing will unload it then.
         entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
-        if entry is None or entry.state is not ConfigEntryState.LOADED:
+        if entry is not None and entry.state is ConfigEntryState.LOADED:
+            return
+        self._stop_keep_alive = True
+        if self.api is not None:
             self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
 
     def _read_devices(self, api: PyiCloudService) -> Any:
-        """Read devices off the loop, stopping the monitor if the flow was removed.
+        """Read devices off the loop, stopping the monitor if the flow owns it.
 
         A flow removed during this read has no entry left to unload, so it has
         to stop the monitor the read just started. Both the read and stopping
@@ -139,12 +141,12 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         """
         try:
             devices = api.devices
+            if not devices:
+                raise PyiCloudNoDevicesException
         finally:
-            if self._removed:
+            if self._stop_keep_alive:
                 stop_find_my_monitor(api)
                 raise UnknownFlow
-        if not devices:
-            raise PyiCloudNoDevicesException
         return devices
 
     @property
@@ -451,7 +453,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         if self._removed and self.api is not None:
             # The entry was deleted while the service was still being built.
-            await self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
+            if self._stop_keep_alive:
+                await self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
             raise UnknownFlow
 
         if self._requires_2fa:

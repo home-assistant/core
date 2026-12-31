@@ -47,10 +47,10 @@ class MockDevices(list):
 
     user_info = USER_INFO
 
-    def __init__(self, *args: Any) -> None:
-        """Add the Find My keep-alive stop event pyicloud's manager has."""
-        super().__init__(*args)
-        self.stop_event = threading.Event()
+    @property
+    def devices(self) -> dict[str, MockDevice]:
+        """Return the cached devices by ID."""
+        return {device["id"]: device for device in self}
 
 
 @pytest.fixture(name="service_2fa")
