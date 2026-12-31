@@ -1,20 +1,22 @@
 """Test adding external statistics from Mill."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from mill import Heater, Mill, Sensor
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from homeassistant.components.mill.const import DOMAIN
+from homeassistant.components.mill.const import CLOUD, DOMAIN
 from homeassistant.components.mill.coordinator import MillHistoricDataUpdateCoordinator
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
+
+from . import setup_integration
 
 
 async def test_mill_historic_data(recorder_mock: Recorder, hass: HomeAssistant) -> None:
@@ -267,3 +269,30 @@ async def test_mill_historic_data_update_time(
     await coordinator._async_update_data()
 
     assert coordinator.update_interval == expected_interval
+
+
+@pytest.mark.parametrize("connection_type", [CLOUD])
+async def test_mill_historic_data_fetched_once_per_hour(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_mill_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a set up entry fetches statistics once an hour at its own time."""
+    freezer.move_to("2024-12-03T12:00:00+00:00")
+    with patch("homeassistant.components.mill.coordinator.randint", return_value=600):
+        await setup_integration(hass, mock_config_entry)
+    fetch = mock_mill_client.fetch_historic_energy_usage
+    assert fetch.call_count == 1
+
+    for moment, expected_calls in (
+        ("2024-12-03T12:09:00+00:00", 1),
+        ("2024-12-03T12:10:01+00:00", 2),
+        ("2024-12-03T12:40:00+00:00", 2),
+        ("2024-12-03T13:10:01+00:00", 3),
+    ):
+        freezer.move_to(moment)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert fetch.call_count == expected_calls
