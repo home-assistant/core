@@ -170,7 +170,15 @@ SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
     ),
     MideaSensorEntityDescription(
         key="outdoor_ambient_temperature",
-        translation_key="outdoor_temperature",
+        translation_key="outdoor_ambient_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    MideaSensorEntityDescription(
+        key="outdoor_coil_temperature",
+        translation_key="outdoor_coil_temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
@@ -407,6 +415,37 @@ SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
         models=[DeviceType.DB],
         device_class=SensorDeviceClass.ENUM,
         options=["normal", "factory_test", "service", "normal_continus"],
+    ),
+    MideaSensorEntityDescription(
+        key="mode",
+        translation_key="working_mode",
+        models=[DeviceType.E1],
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "none",
+            "auto_wash",
+            "strong_wash",
+            "standard_wash",
+            "eco_wash",
+            "glass_wash",
+            "hour_wash",
+            "fast_wash",
+            "soak_wash",
+            "90min",
+            "self_clean",
+            "fruit_wash",
+            "self_define",
+            "germ",
+            "bowl_wash",
+            "kill_germ",
+            "sea_food_wash",
+            "hot_pot_wash",
+            "quiet_night_wash",
+            "less_wash",
+            "oil_net_wash",
+            "cloud_wash",
+        ],
+        create_unset=True,
     ),
     MideaSensorEntityDescription(
         key="mode",
@@ -1171,6 +1210,13 @@ class MideaSensor(MideaEntity, SensorEntity):
         description = cast(MideaSensorEntityDescription, self.entity_description)
         value = self._device.get_attribute(description.attribute or description.key)
         if value == "unknown":
+            return None
+        # E1 starts at integer 0 and reports "none" for a decoded neutral program.
+        if (
+            description.key == "mode"
+            and self._device.device_type == DeviceType.E1
+            and value == 0
+        ):
             return None
         if (
             description.key

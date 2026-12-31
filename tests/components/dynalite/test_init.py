@@ -12,6 +12,7 @@ from homeassistant.components.dynalite import const as dynalite
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -63,14 +64,6 @@ async def test_service_request_area_preset(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
         mock_req_area_pres.assert_called_once_with(4, 1)
-        mock_req_area_pres.reset_mock()
-        await hass.services.async_call(
-            dynalite.DOMAIN,
-            "request_area_preset",
-            {"host": "6.5.4.3", "area": 5},
-        )
-        await hass.async_block_till_done()
-        mock_req_area_pres.assert_not_called()
         mock_req_area_pres.reset_mock()
         await hass.services.async_call(
             dynalite.DOMAIN,
@@ -137,6 +130,61 @@ async def test_service_request_channel_level(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
         assert mock_req_chan_lvl.mock_calls == [call(4, 5), call(4, 5)]
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data"),
+    [
+        ("request_area_preset", {"area": 2}),
+        ("request_channel_level", {"area": 2, "channel": 3}),
+    ],
+)
+async def test_service_without_gateway(
+    hass: HomeAssistant, service: str, service_data: dict[str, int]
+) -> None:
+    """Test that the actions fail if there is no loaded gateway to send to."""
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
+        patch(f"dynalite_devices_lib.dynalite.Dynalite.{service}") as mock_request,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        # A host that no gateway has
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                dynalite.DOMAIN,
+                service,
+                {"host": "6.5.4.3", **service_data},
+                blocking=True,
+            )
+        assert exc_info.value.translation_key == "gateway_not_found"
+        assert exc_info.value.translation_placeholders == {"host": "6.5.4.3"}
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+        # The host of a gateway that is not loaded
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                dynalite.DOMAIN,
+                service,
+                {"host": "1.2.3.4", **service_data},
+                blocking=True,
+            )
+        assert exc_info.value.translation_key == "gateway_not_found"
+
+        # All gateways, but none is loaded
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                dynalite.DOMAIN, service, service_data, blocking=True
+            )
+        assert exc_info.value.translation_key == "no_gateway_loaded"
+    mock_request.assert_not_called()
 
 
 async def test_unload_entry(hass: HomeAssistant) -> None:

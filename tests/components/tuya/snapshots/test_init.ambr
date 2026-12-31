@@ -5469,6 +5469,36 @@
     'via_device_id': None,
   })
 # ---
+# name: test_device_registry[ilimozibbqu3gnd4jbz]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'tuya',
+        'ilimozibbqu3gnd4jbz',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Tuya',
+    'model': 'VL1520',
+    'model_id': '4dng3uqbbizomili',
+    'name': 'VL1520',
+    'name_by_user': None,
+    'serial_number': None,
+    'sw_version': None,
+    'via_device_id': None,
+  })
+# ---
 # name: test_device_registry[ilms5pwjzzsxuxmvsc]
   DeviceRegistryEntrySnapshot({
     'area_id': None,

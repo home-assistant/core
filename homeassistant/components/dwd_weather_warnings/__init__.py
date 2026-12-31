@@ -1,5 +1,6 @@
 """The dwd_weather_warnings component."""
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 from dwdwfsapi import DwdWeatherWarningsAPI
@@ -13,6 +14,7 @@ from .const import (
     CONF_REGION_DEVICE_TRACKER,
     CONF_REGION_IDENTIFIER,
     CURRENT_WARNING_SENSOR,
+    DEFAULT_TIMEOUT,
     DOMAIN,
     LOGGER,
     PLATFORMS,
@@ -69,7 +71,11 @@ async def async_migrate_entry(
     if entry.version < 2:
         if region_identifier := entry.data.get(CONF_REGION_IDENTIFIER):
             api = await hass.async_add_executor_job(
-                DwdWeatherWarningsAPI, region_identifier
+                partial(
+                    DwdWeatherWarningsAPI,
+                    identifier=region_identifier,
+                    timeout=DEFAULT_TIMEOUT,
+                )
             )
             if api and api.warncell_id is not None:
                 unique_id = str(api.warncell_id)

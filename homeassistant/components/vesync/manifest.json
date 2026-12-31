@@ -12,7 +12,8 @@
     "@TheGardenMonkey",
     "@cdnninja",
     "@iprak",
-    "@SapuSeven"
+    "@SapuSeven",
+    "@KindOfNerdy"
   ],
   "config_flow": true,
   "connectivity": ["cloud"],
