@@ -203,7 +203,7 @@ class VodafoneStationConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         try:
-            await validate_input(self.hass, user_input)
+            info = await validate_input(self.hass, user_input)
         except aiovodafone_exceptions.AlreadyLogged:
             errors["base"] = "already_logged"
         except aiovodafone_exceptions.CannotConnect:
@@ -215,7 +215,13 @@ class VodafoneStationConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = "unknown"
         else:
             return self.async_update_reload_and_abort(
-                reconfigure_entry, data_updates={CONF_HOST: updated_host}
+                reconfigure_entry,
+                data_updates={
+                    CONF_HOST: updated_host,
+                    CONF_USERNAME: user_input[CONF_USERNAME],
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                    CONF_DEVICE_DETAILS: info[CONF_DEVICE_DETAILS],
+                },
             )
 
         return self.async_show_form(

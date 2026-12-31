@@ -261,13 +261,15 @@ async def test_reconfigure_successful(
     assert mock_config_entry.data[CONF_HOST] == TEST_HOST
 
     new_host = "192.168.100.60"
+    new_username = "new-fake-username"
+    new_password = "new-fake-password"
 
     reconfigure_result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={
             CONF_HOST: new_host,
-            CONF_PASSWORD: TEST_PASSWORD,
-            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: new_password,
+            CONF_USERNAME: new_username,
         },
     )
 
@@ -275,7 +277,15 @@ async def test_reconfigure_successful(
     assert reconfigure_result["reason"] == "reconfigure_successful"
 
     # changed entry
-    assert mock_config_entry.data[CONF_HOST] == new_host
+    assert mock_config_entry.data == {
+        CONF_HOST: new_host,
+        CONF_USERNAME: new_username,
+        CONF_PASSWORD: new_password,
+        CONF_DEVICE_DETAILS: {
+            DEVICE_TYPE: TEST_TYPE,
+            DEVICE_URL: TEST_URL,
+        },
+    }
 
 
 @pytest.mark.parametrize(
