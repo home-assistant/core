@@ -858,7 +858,13 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
     @override
     def available(self) -> bool:
         """Return True if entity is available."""
-        return super().available or self.native_value is not None
+        # A deleted device must not keep showing its last fetched value
+        # as available. Going unavailable only leaves a gap in long-term
+        # statistics; the total_increasing sum resumes from the last
+        # recorded value when the device is rediscovered.
+        return not self.coordinator.device_deleted and (
+            super().available or self.native_value is not None
+        )
 
     @override
     async def async_update(self, now: datetime | None = None) -> None:
@@ -900,8 +906,6 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                     start_date, time.min, local_now.tzinfo
                 )
                 self._last_fetch_date = start_date
-        except DeviceDeletedError:
-            self.coordinator.async_handle_device_deleted()
         except ThinQAPIException as exc:
             _LOGGER.warning(
                 "[%s:%s] Failed to fetch energy usage data. reason=%s",
@@ -909,6 +913,8 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                 self.entity_description.key,
                 exc,
             )
+            if isinstance(exc, DeviceDeletedError):
+                self.coordinator.async_handle_device_deleted()
         finally:
             _LOGGER.debug(
                 "[%s:%s] async_update_and_schedule next_update: %s, native_value: %s",

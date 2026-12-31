@@ -15,6 +15,7 @@ from thinqconnect.integration import NotConnectedDeviceError
 
 from homeassistant.components.lg_thinq import ThinqData, async_cleanup_device_registry
 from homeassistant.components.lg_thinq.const import DEVICE_STATUS_MESSAGE, DOMAIN
+from homeassistant.components.lg_thinq.coordinator import DeviceDataUpdateCoordinator
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -28,6 +29,15 @@ from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
+
+
+def _deleted_error() -> DeviceDeletedError:
+    """Return an ALREADY_DEVICE_DELETED error."""
+    return DeviceDeletedError(
+        code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
+        message="Already device deleted",
+        headers={},
+    )
 
 
 async def test_load_unload_entry(
@@ -401,11 +411,20 @@ async def test_deleted_device_during_setup_does_not_reload(
     ):
         await setup_integration(hass, mock_config_entry)
 
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    state = hass.states.get("switch.test_washer_power")
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
-    mock_schedule_reload.assert_not_called()
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+        state = hass.states.get("switch.test_washer_power")
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+        mock_schedule_reload.assert_not_called()
+
+        # The setup detection did not consume the single reload, so the
+        # next detection after setup still schedules one.
+        mock_thinq_api.async_post_event_subscribe.side_effect = _deleted_error()
+        mqtt_client = mock_config_entry.runtime_data.mqtt_client
+        assert mqtt_client is not None
+        await mqtt_client.async_refresh_subscribe()
+        await hass.async_block_till_done()
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
 @pytest.mark.parametrize("device_fixture", ["washer"])
@@ -441,3 +460,130 @@ async def test_deleted_device_on_command_marks_unavailable_and_reloads_once(
         assert state is not None
         assert state.state == STATE_UNAVAILABLE
         mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize("device_fixture", ["washer"])
+@pytest.mark.usefixtures("devices")
+async def test_deleted_device_reload_end_to_end_and_flag_reset(
+    hass: HomeAssistant,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the scheduled reload rediscovers the device and resets the flag."""
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, mock_config_entry)
+
+    entity_id = "switch.test_washer_power"
+    old_coordinator = next(iter(mock_config_entry.runtime_data.coordinators.values()))
+    mqtt_client = mock_config_entry.runtime_data.mqtt_client
+    assert mqtt_client is not None
+
+    mock_thinq_api.async_post_event_subscribe.side_effect = _deleted_error()
+    await mqtt_client.async_refresh_subscribe()
+    # The device is back in the list by the time the reload runs, as after
+    # re-registering it in the LG ThinQ app.
+    mock_thinq_api.async_post_event_subscribe.side_effect = None
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    new_coordinator = next(iter(mock_config_entry.runtime_data.coordinators.values()))
+    assert new_coordinator is not old_coordinator
+    assert mock_config_entry.runtime_data.reload_scheduled is False
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        # A late detection from the previous setup's coordinator must not
+        # mark the new generation unavailable or consume its reload.
+        old_coordinator.async_handle_device_deleted()
+        await hass.async_block_till_done()
+        mock_schedule_reload.assert_not_called()
+        assert new_coordinator.device_deleted is False
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state != STATE_UNAVAILABLE
+
+        # Deleting the device again is recovered the same way, as the
+        # reload flag was reset by the new setup.
+        mock_thinq_api.async_post_event_subscribe.side_effect = _deleted_error()
+        mqtt_client = mock_config_entry.runtime_data.mqtt_client
+        assert mqtt_client is not None
+        await mqtt_client.async_refresh_subscribe()
+        await hass.async_block_till_done()
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("device_fixture", ["washer"])
+@pytest.mark.usefixtures("devices")
+async def test_deleted_device_on_unsubscribe_does_not_reload(
+    hass: HomeAssistant,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test unsubscribing a deleted device does not mark or reload."""
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, mock_config_entry)
+
+    mock_thinq_api.async_delete_push_subscribe.side_effect = _deleted_error()
+    mock_thinq_api.async_delete_event_subscribe.side_effect = _deleted_error()
+    mqtt_client = mock_config_entry.runtime_data.mqtt_client
+    assert mqtt_client is not None
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        await mqtt_client.async_end_subscribes()
+        await hass.async_block_till_done()
+
+    mock_schedule_reload.assert_not_called()
+    coordinator = next(iter(mock_config_entry.runtime_data.coordinators.values()))
+    assert coordinator.device_deleted is False
+    state = hass.states.get("switch.test_washer_power")
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("device_fixture", ["washtower_dryer"])
+@pytest.mark.usefixtures("devices")
+async def test_deleted_washtower_sibling_marked_unavailable(
+    hass: HomeAssistant,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test deleting a WashTower marks the sibling coordinator unavailable."""
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SELECT]):
+        await setup_integration(hass, mock_config_entry)
+
+    coordinator = next(iter(mock_config_entry.runtime_data.coordinators.values()))
+    # There is no combined washer+dryer fixture, so register a sibling
+    # coordinator sharing the same device_id, as a WashTower setup does.
+    sibling = DeviceDataUpdateCoordinator(hass, mock_config_entry, coordinator.api)
+    sibling.sub_id = "washer"
+    sibling.unique_id = f"{sibling.device_id}_washer"
+    mock_config_entry.runtime_data.coordinators[sibling.unique_id] = sibling
+
+    mock_thinq_api.async_get_device_status.side_effect = _deleted_error()
+    with (
+        # Keep the sibling from detecting the deletion on its own fetch,
+        # so only the sibling marking can make it unavailable.
+        patch.object(sibling, "async_refresh", AsyncMock()),
+        patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as mock_schedule_reload,
+    ):
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"unit_system": "imperial"})
+        await hass.async_block_till_done()
+
+    assert coordinator.device_deleted is True
+    assert sibling.device_deleted is True
+    assert sibling.last_update_success is False
+    mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+    state = hass.states.get("select.test_washtower_dryer_operation")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE

@@ -118,14 +118,11 @@ class ThinQEntity(CoordinatorEntity[DeviceDataUpdateCoordinator]):
         """Call the given api and handle exception."""
         try:
             await target
-        except DeviceDeletedError as exc:
-            if on_fail_method:
-                on_fail_method()
-            self.coordinator.async_handle_device_deleted()
-            raise ServiceValidationError(exc.message) from exc
         except ThinQAPIException as exc:
             if on_fail_method:
                 on_fail_method()
+            if isinstance(exc, DeviceDeletedError):
+                self.coordinator.async_handle_device_deleted()
             raise ServiceValidationError(exc.message) from exc
         except ValueError as exc:
             if on_fail_method:

@@ -78,6 +78,11 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # (randomly assigned when device is first created in Home Assistant)
         self.update_energy_at_time_of_day: time | None = None
 
+        # Set when the cloud reports the device was deleted from the
+        # account. Energy sensors check this because they otherwise stay
+        # available with their last fetched value.
+        self.device_deleted = False
+
     async def _handle_update_config(self, _: Event) -> None:
         """Handle update core config."""
         self._update_preferred_temperature_unit()
@@ -110,6 +115,7 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="device_not_connected",
             ) from e
         except DeviceDeletedError as e:
+            self._async_mark_device_deleted()
             self._async_schedule_reload()
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
@@ -121,6 +127,7 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def async_handle_device_deleted(self) -> None:
         """Mark the device unavailable and reload the entry to rediscover devices."""
+        self._async_mark_device_deleted()
         self.async_set_update_error(
             UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
@@ -130,16 +137,48 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._async_schedule_reload()
 
     @callback
+    def _async_mark_device_deleted(self) -> None:
+        """Flag the device as deleted and mark WashTower siblings unavailable.
+
+        The caller marks this coordinator unavailable itself, either by
+        raising UpdateFailedUnreachable or via async_set_update_error.
+        """
+        self.device_deleted = True
+        runtime_data = self.config_entry.runtime_data
+        if runtime_data.coordinators.get(self.unique_id) is not self:
+            # Coordinator from a previous setup: the current setup's
+            # coordinators are a new generation and must not be marked
+            # based on this one's detection.
+            return
+        # WashTower sub-devices share one device_id, so deleting the
+        # device deletes every sibling coordinator as well.
+        for coordinator in runtime_data.coordinators.values():
+            if coordinator is not self and coordinator.device_id == self.device_id:
+                coordinator.device_deleted = True
+                coordinator.async_set_update_error(
+                    UpdateFailedUnreachable(
+                        translation_domain=DOMAIN,
+                        translation_key="device_deleted",
+                    )
+                )
+
+    @callback
     def _async_schedule_reload(self) -> None:
         """Schedule a reload once per setup to re-fetch the device list."""
+        runtime_data = self.config_entry.runtime_data
+        if runtime_data.coordinators.get(self.unique_id) is not self:
+            # Coordinator from a previous setup: its detection must not
+            # consume the current setup's single reload.
+            return
         # Setup just fetched the device list, so reloading then could loop
-        # if the cloud still returns the deleted device.
+        # if the cloud still returns the deleted device. The flag stays
+        # unset, so the next detection after setup still schedules one.
         if (
-            self.config_entry.runtime_data.reload_scheduled
+            runtime_data.reload_scheduled
             or self.config_entry.state is not ConfigEntryState.LOADED
         ):
             return
-        self.config_entry.runtime_data.reload_scheduled = True
+        runtime_data.reload_scheduled = True
         _LOGGER.info(
             "Device %s was deleted from the LG ThinQ account, "
             "reloading the integration to rediscover devices",

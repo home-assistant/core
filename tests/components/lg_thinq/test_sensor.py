@@ -185,6 +185,7 @@ async def test_energy_today_last_reset_advances_on_new_day_fetch(
 @pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
 async def test_deleted_device_on_energy_fetch_reloads_once(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     devices: AsyncMock,
     mock_config_entry: MockConfigEntry,
     mock_thinq_api: AsyncMock,
@@ -192,12 +193,24 @@ async def test_deleted_device_on_energy_fetch_reloads_once(
 ) -> None:
     """Test a deleted device found on energy fetch becomes unavailable."""
     await hass.config.async_set_time_zone("UTC")
+    mock_thinq_api.async_get_device_energy_usage.return_value = (
+        await async_load_json_object_fixture(
+            hass, "air_conditioner/energy_today.json", DOMAIN
+        )
+    )
     await setup_integration(hass, mock_config_entry)
 
     entity_id = "sensor.test_air_conditioner_humidity"
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state != STATE_UNAVAILABLE
+
+    # The energy sensors hold a fetched value, which normally keeps them
+    # available even when the coordinator update fails.
+    energy_entity_id = "sensor.test_air_conditioner_energy_today"
+    state = hass.states.get(energy_entity_id)
+    assert state is not None
+    assert float(state.state) == 150.0
 
     mock_thinq_api.async_get_device_energy_usage.side_effect = DeviceDeletedError(
         code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
@@ -215,6 +228,16 @@ async def test_deleted_device_on_energy_fetch_reloads_once(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_UNAVAILABLE
+        # The energy sensors themselves must not keep showing the stale
+        # fetched value as available.
+        for energy_id in (
+            energy_entity_id,
+            "sensor.test_air_conditioner_energy_this_month",
+        ):
+            state = hass.states.get(energy_id)
+            assert state is not None
+            assert state.state == STATE_UNAVAILABLE
+        assert "Failed to fetch energy usage data" in caplog.text
         mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
 
         # The next hourly energy fetch must not schedule another reload.

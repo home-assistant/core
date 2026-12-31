@@ -67,13 +67,15 @@ class ThinQMQTT:
     def _process_subscribe_results(
         self,
         results: list[tuple[DeviceDataUpdateCoordinator, dict | BaseException | None]],
+        *,
+        handle_deleted: bool = True,
     ) -> int:
         """Handle deleted devices and return the number of failed subscriptions."""
         # Note that result code '1207' means 'Already subscribed push'
         # and is not actually fail.
         failed = 0
         for coordinator, result in results:
-            if isinstance(result, DeviceDeletedError):
+            if handle_deleted and isinstance(result, DeviceDeletedError):
                 coordinator.async_handle_device_deleted()
             if isinstance(result, (TypeError, ValueError)) or (
                 isinstance(result, ThinQAPIException)
@@ -148,7 +150,11 @@ class ThinQMQTT:
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
             paired = list(zip(coordinators * 2, results, strict=True))
-            if (count := self._process_subscribe_results(paired)) > 0:
+            # Unsubscribing happens while unloading, so a deleted device
+            # needs no unavailable marking or reload from here.
+            if (
+                count := self._process_subscribe_results(paired, handle_deleted=False)
+            ) > 0:
                 _LOGGER.error("Failed to end subscription on %s devices", count)
 
     def on_message_received(
