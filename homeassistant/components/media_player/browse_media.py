@@ -7,6 +7,7 @@ import logging
 from typing import Any, override
 from urllib.parse import quote
 
+from rapidfuzz import fuzz, process, utils
 import yarl
 
 from homeassistant.components.http.auth import async_sign_path
@@ -186,6 +187,27 @@ class SearchMedia:
         return {
             "result": [item.as_dict(parent=parent) for item in self.result],
         }
+
+    @staticmethod
+    def filter_from_BrowseMedia_array(
+        input_media: list[BrowseMedia], query: SearchMediaQuery, score_cutoff: int = 80
+    ) -> SearchMedia:
+        """Filter BrowseMedia list based on query using fuzzy matching."""
+        titles_list = [bm.title for bm in input_media]
+        matching_list = process.extract(
+            query.search_query,
+            titles_list,
+            scorer=fuzz.WRatio,
+            processor=utils.default_process,
+            score_cutoff=score_cutoff,
+            limit=None,
+        )
+
+        matching_media = [
+            input_media[idx] for (label, fuzz_score, idx) in matching_list
+        ]
+
+        return SearchMedia(result=matching_media)
 
 
 @dataclass(kw_only=True, frozen=True)
