@@ -28,7 +28,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MAC, CONF_MODEL, CONF_TOKEN
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
+from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -294,7 +294,7 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
         # A QR code works only once, so submissions are handled one by one
         async with self._qr_lock:
             if self._removed or self._qr_finished:
-                # Another submission already ended the flow or moved it on
+                # The flow ended, or another submission moved it to the next step
                 raise UnknownFlow
             return await self._async_handle_qr(user_input)
 
@@ -340,11 +340,8 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                 if self._removed:
                     return self.async_abort(reason="unknown")
                 if not errors:
-                    result = await self._async_set_up_qr_device(devices)
-                    # When the flow ends here instead, it can still be interrupted
-                    # while the entry is added, and has to stay usable
-                    self._qr_finished = result["type"] is FlowResultType.FORM
-                    return result
+                    self._qr_finished = True
+                    return await self._async_select_qr_device(devices)
 
         if self._qr_code is None:
             session = async_create_clientsession(self.hass, auto_cleanup=False)
@@ -393,14 +390,14 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="qr_unavailable", errors={"base": "cannot_connect"}
         )
 
-    async def _async_set_up_qr_device(
+    async def _async_select_qr_device(
         self, devices: list[dict[str, Any]]
     ) -> ConfigFlowResult:
-        """Set up the only device, or let the user select one."""
-        if len(devices) == 1:
-            self.extract_cloud_info(devices[0])
-            return await self.async_step_connect()
+        """Let the user select a device.
 
+        Also when there is only one: the device is set up in a step of its own, so
+        that an interrupted setup does not need the used QR code again.
+        """
         names = Counter((device["name"], device["model"]) for device in devices)
         self.cloud_devices = {}
         for device in devices:

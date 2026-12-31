@@ -1356,6 +1356,17 @@ async def async_start_qr(hass: HomeAssistant) -> ConfigFlowResult:
     )
 
 
+async def async_submit_qr(hass: HomeAssistant, flow_id: str) -> ConfigFlowResult:
+    """Submit an approved QR code and select the only device."""
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select"
+    [option] = result["data_schema"].schema["select_device"].container
+    return await hass.config_entries.flow.async_configure(
+        flow_id, {"select_device": option}
+    )
+
+
 async def test_qr_login(hass: HomeAssistant, qr_login: Mock) -> None:
     """Test a device is set up with a QR code, without storing credentials."""
     result = await async_start_qr(hass)
@@ -1366,7 +1377,7 @@ async def test_qr_login(hass: HomeAssistant, qr_login: Mock) -> None:
     assert result["description_placeholders"] == {"login_url": "https://login"}
     assert result["data_schema"].schema["qr_code"].config["data"] == "https://qr"
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_submit_qr(hass, result["flow_id"])
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
@@ -1428,7 +1439,7 @@ async def test_qr_login_not_approved_yet(hass: HomeAssistant, qr_login: Mock) ->
     qr_login.get_code.assert_awaited_once()
 
     approved.set()
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_submit_qr(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
@@ -1462,7 +1473,7 @@ async def test_qr_login_errors(
     assert qr_login.get_code.await_count == 2
 
     qr_login.get_devices.side_effect = None
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_submit_qr(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
@@ -1490,7 +1501,7 @@ async def test_qr_code_unavailable(hass: HomeAssistant, qr_login: Mock) -> None:
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "qr"
     assert result["errors"] == {}
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_submit_qr(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
@@ -1527,7 +1538,7 @@ async def test_qr_login_reauth(hass: HomeAssistant, qr_login: Mock) -> None:
         replace(TEST_QR_DEVICE, host=TEST_HOST2),
     ]
     entry, result = await async_start_qr_reauth(hass, format_mac(TEST_MAC_DEVICE))
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_submit_qr(hass, result["flow_id"])
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
@@ -1548,7 +1559,7 @@ async def test_qr_login_reauth_other_account(
     assert entry.data[CONF_TOKEN] == "0" * 32
 
     qr_login.get_devices.return_value = [replace(TEST_QR_DEVICE, mac=TEST_MAC_DEVICE2)]
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_submit_qr(hass, result["flow_id"])
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_TOKEN] == TEST_TOKEN
 
@@ -1666,14 +1677,21 @@ async def test_qr_code_requested_after_flow_ended(
     qr_login.wait.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "devices",
+    [
+        [TEST_QR_DEVICE],
+        [
+            TEST_QR_DEVICE,
+            replace(TEST_QR_DEVICE, did="2", name=TEST_NAME2, mac=TEST_MAC_DEVICE2),
+        ],
+    ],
+)
 async def test_qr_login_concurrent_submissions(
-    hass: HomeAssistant, qr_login: Mock
+    hass: HomeAssistant, qr_login: Mock, devices: list[Device]
 ) -> None:
     """Test only one submission uses the QR code."""
-    qr_login.get_devices.return_value = [
-        TEST_QR_DEVICE,
-        replace(TEST_QR_DEVICE, did="2", name=TEST_NAME2, mac=TEST_MAC_DEVICE2),
-    ]
+    qr_login.get_devices.return_value = devices
     result = await async_start_qr(hass)
     flow_id = result["flow_id"]
     result, error = await asyncio.gather(
@@ -1718,37 +1736,7 @@ async def test_qr_login_lookup_cancelled(hass: HomeAssistant, qr_login: Mock) ->
     assert result["step_id"] == "qr"
     assert qr_login.get_code.await_count == 2
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
-
-
-async def test_qr_login_cancelled_while_adding_entry(
-    hass: HomeAssistant, qr_login: Mock
-) -> None:
-    """Test the flow stays usable when the client disconnected at the end."""
-    adding = asyncio.Event()
-
-    async def async_add(*args: Any) -> None:
-        adding.set()
-        await asyncio.Event().wait()
-
-    result = await async_start_qr(hass)
-    with patch.object(hass.config_entries, "async_add", side_effect=async_add):
-        submission = hass.async_create_task(
-            hass.config_entries.flow.async_configure(result["flow_id"], {})
-        )
-        async with asyncio.timeout(1):
-            await adding.wait()
-            submission.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await submission
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["step_id"] == "qr"
-    assert qr_login.get_code.await_count == 2
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_submit_qr(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
