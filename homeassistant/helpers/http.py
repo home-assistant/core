@@ -43,6 +43,10 @@ current_request: ContextVar[Request | None] = ContextVar(
 )
 
 
+class HTTPAuthenticationRequired(HTTPUnauthorized):
+    """Unauthenticated request to a view that requires authentication."""
+
+
 def request_handler_factory(
     hass: HomeAssistant, view: HomeAssistantView, handler: Callable
 ) -> Callable[[web.Request], Awaitable[web.StreamResponse]]:
@@ -69,11 +73,11 @@ def request_handler_factory(
                 url_prefix = get_url(hass, require_current_request=True)
             except NoURLAvailableError:
                 # Omit header to avoid leaking configured URLs
-                raise HTTPUnauthorized from None
+                raise HTTPAuthenticationRequired from None
             resource_path = (
                 "" if request.rel_url.raw_path == "/" else request.rel_url.raw_path
             )
-            raise HTTPUnauthorized(
+            raise HTTPAuthenticationRequired(
                 headers={
                     "WWW-Authenticate": (
                         f'Bearer resource_metadata="{url_prefix}'
