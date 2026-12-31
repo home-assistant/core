@@ -3,6 +3,10 @@
 from typing import Any
 
 from homeassistant.components.automation import EVENT_AUTOMATION_TRIGGERED
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
+)
 from homeassistant.components.event import EventEntityStateAttribute
 from homeassistant.components.script import EVENT_SCRIPT_STARTED
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
@@ -46,10 +50,21 @@ LOGBOOK_ENTRY_SERVICE = "service"
 LOGBOOK_ENTRY_SERVICE_DATA = "service_data"
 LOGBOOK_ENTRY_STATE = "state"
 LOGBOOK_ENTRY_ATTRIBUTES = "attributes"
+LOGBOOK_ENTRY_ATTRIBUTE_CHANGES = "attribute_changes"
 LOGBOOK_ENTRY_WHEN = "when"
 
 # State attributes surfaced in logbook entries; extend as needed.
 EXPOSED_STATE_ATTRIBUTES = {EventEntityStateAttribute.EVENT_TYPE}
+
+# Attributes, by domain, whose changes are logged even if the state is the same.
+# Only list recorded attributes, or the history misses what the live stream shows.
+LOGGED_ATTRIBUTE_CHANGES: dict[str, tuple[str, ...]] = {
+    CLIMATE_DOMAIN: (
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH,
+    ),
+}
 
 # Automation events that can affect an entity_id or device_id
 AUTOMATION_EVENTS = {EVENT_AUTOMATION_TRIGGERED, EVENT_SCRIPT_STARTED}

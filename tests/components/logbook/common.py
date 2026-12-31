@@ -58,6 +58,8 @@ class MockRow:
         self.row_id = None
         self.shared_attrs = None
         self.attributes = None
+        self.old_state = None
+        self.old_attributes = None
         self.context_only = False
 
     def __getitem__(self, idx: int) -> Any:

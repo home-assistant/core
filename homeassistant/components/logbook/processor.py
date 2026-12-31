@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime as dt
 import logging
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from lru import LRU
 from sqlalchemy.engine import Result
@@ -49,6 +49,7 @@ from .const import (
     CONTEXT_USER_ID,
     DOMAIN,
     EXPOSED_STATE_ATTRIBUTES,
+    LOGBOOK_ENTRY_ATTRIBUTE_CHANGES,
     LOGBOOK_ENTRY_ATTRIBUTES,
     LOGBOOK_ENTRY_CONTEXT_ID,
     LOGBOOK_ENTRY_DOMAIN,
@@ -62,7 +63,7 @@ from .const import (
     LOGBOOK_ENTRY_STATE,
     LOGBOOK_ENTRY_WHEN,
 )
-from .helpers import is_sensor_continuous
+from .helpers import get_attribute_changes, is_sensor_continuous
 from .models import (
     ATTRIBUTES_POS,
     CONTEXT_ID_BIN_POS,
@@ -73,6 +74,8 @@ from .models import (
     ENTITY_ID_POS,
     EVENT_TYPE_POS,
     ICON_POS,
+    OLD_ATTRIBUTES_POS,
+    OLD_STATE_POS,
     ROW_ID_POS,
     STATE_POS,
     TIME_FIRED_TS_POS,
@@ -288,16 +291,33 @@ class EventProcessor:
         )
 
 
+def _row_attributes(
+    row: Row | EventAsRow, position: int, attr_cache: dict[str, dict[str, Any]]
+) -> Mapping[str, Any] | None:
+    """Return the attributes at a position of a state change row."""
+    if type(row) is EventAsRow:
+        return cast(Mapping[str, Any] | None, row[position])
+    return decode_attributes_from_source(row[position], attr_cache)
+
+
+def _row_attribute_changes(
+    row: Row | EventAsRow, attr_cache: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Return the changes of the logged attributes for a state change row."""
+    if not (old_attributes := _row_attributes(row, OLD_ATTRIBUTES_POS, attr_cache)):
+        return {}
+    return get_attribute_changes(
+        split_entity_id(row[ENTITY_ID_POS])[0],
+        old_attributes,
+        _row_attributes(row, ATTRIBUTES_POS, attr_cache) or {},
+    )
+
+
 def _exposed_state_attributes(
     row: Row | EventAsRow, attr_cache: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
     """Return the allowlisted state attributes for a state change row."""
-    attributes: Mapping[str, Any] | None
-    if type(row) is EventAsRow:
-        attributes = row[ATTRIBUTES_POS]
-    else:
-        attributes = decode_attributes_from_source(row[ATTRIBUTES_POS], attr_cache)
-    if not attributes:
+    if not (attributes := _row_attributes(row, ATTRIBUTES_POS, attr_cache)):
         return {}
     return {
         name: attributes[name]
@@ -337,6 +357,14 @@ def _humanify(  # noqa: C901
 
     # Process rows
     for row in rows:
+        event_type = row[EVENT_TYPE_POS]
+        if event_type is PSEUDO_EVENT_STATE_CHANGED and not row[CONTEXT_ONLY_POS]:
+            attribute_changes = _row_attribute_changes(row, attr_cache)
+            state_changed = row[STATE_POS] != row[OLD_STATE_POS]
+            # The query does not know which attribute changed. Skip the row before its
+            # context is stored, so it is not named as the cause of another entry.
+            if not state_changed and not attribute_changes:
+                continue
         context_id_bin = row[CONTEXT_ID_BIN_POS]
         if memoize_new_contexts and context_id_bin not in context_lookup:
             context_lookup[context_id_bin] = row
@@ -348,7 +376,6 @@ def _humanify(  # noqa: C901
             context_user_ids[context_id_bin] = context_user_id_bin
         if row[CONTEXT_ONLY_POS]:
             continue
-        event_type = row[EVENT_TYPE_POS]
         if event_type == EVENT_CALL_SERVICE:
             if not action_calls:
                 continue
@@ -373,10 +400,18 @@ def _humanify(  # noqa: C901
             if is_continuous:
                 continue
 
-            data = {
-                LOGBOOK_ENTRY_STATE: row[STATE_POS],
-                LOGBOOK_ENTRY_ENTITY_ID: entity_id,
-            }
+            data = {LOGBOOK_ENTRY_ENTITY_ID: entity_id}
+            if state_changed:
+                data[LOGBOOK_ENTRY_STATE] = row[STATE_POS]
+            else:
+                # Without a state, clients that do not know attribute changes show
+                # the message instead of a state change that did not happen.
+                data[LOGBOOK_ENTRY_MESSAGE] = "set " + ", ".join(
+                    f"{name} to {change['new']}"
+                    for name, change in attribute_changes.items()
+                )
+            if attribute_changes:
+                data[LOGBOOK_ENTRY_ATTRIBUTE_CHANGES] = attribute_changes
             if include_entity_name:
                 data[LOGBOOK_ENTRY_NAME] = entity_name_cache_get(entity_id)
             if icon := row[ICON_POS]:

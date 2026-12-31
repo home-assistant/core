@@ -20,6 +20,8 @@ def test_lazy_event_partial_state_context() -> None:
             entity_id="entity_id",
             icon="icon",
             attributes=None,
+            old_state="old_state",
+            old_attributes=None,
             context_only=False,
             data={},
             context=Mock(),

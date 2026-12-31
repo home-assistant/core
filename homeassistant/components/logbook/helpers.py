@@ -38,6 +38,7 @@ from .const import (
     LOGBOOK_ENTRY_ENTITY_ID,
     LOGBOOK_ENTRY_MESSAGE,
     LOGBOOK_ENTRY_NAME,
+    LOGGED_ATTRIBUTE_CHANGES,
 )
 from .models import LogbookConfig
 
@@ -300,15 +301,40 @@ def is_sensor_continuous(
     )
 
 
+def get_attribute_changes(
+    domain: str, old_attributes: Mapping[str, Any], new_attributes: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Return the old and new value of each logged attribute that changed.
+
+    An attribute without an old or new value is skipped, because it only became
+    available or unavailable.
+    """
+    return {
+        name: {"old": old, "new": new}
+        for name in LOGGED_ATTRIBUTE_CHANGES.get(domain, ())
+        if (old := old_attributes.get(name)) is not None
+        and (new := new_attributes.get(name)) is not None
+        and old != new
+    }
+
+
 def _is_state_filtered(new_state: State, old_state: State) -> bool:
     """Check if the logbook should filter a state.
 
     Used when we are in live mode to ensure
     we only get significant changes (state.last_changed != state.last_updated)
+    or changes of a logged attribute.
     """
     return bool(
-        new_state.state == old_state.state
-        or new_state.last_changed != new_state.last_updated
+        (
+            (
+                new_state.state == old_state.state
+                or new_state.last_changed != new_state.last_updated
+            )
+            and not get_attribute_changes(
+                new_state.domain, old_state.attributes, new_state.attributes
+            )
+        )
         or new_state.domain in ALWAYS_CONTINUOUS_DOMAINS
         or (
             new_state.domain == SENSOR_DOMAIN

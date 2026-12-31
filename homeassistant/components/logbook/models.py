@@ -107,10 +107,12 @@ STATE_POS: Final = 7
 ENTITY_ID_POS: Final = 8
 ICON_POS: Final = 9
 ATTRIBUTES_POS: Final = 10
-CONTEXT_ONLY_POS: Final = 11
+OLD_STATE_POS: Final = 11
+OLD_ATTRIBUTES_POS: Final = 12
+CONTEXT_ONLY_POS: Final = 13
 # - For EventAsRow, additional fields are:
-DATA_POS: Final = 12
-CONTEXT_POS: Final = 13
+DATA_POS: Final = 14
+CONTEXT_POS: Final = 15
 
 
 @final  # Final to allow direct checking of the type instead of using isinstance
@@ -131,6 +133,8 @@ class EventAsRow(NamedTuple):
     entity_id: str | None
     icon: str | None
     attributes: Mapping[str, Any] | None
+    old_state: str | None
+    old_attributes: Mapping[str, Any] | None
     context_only: bool | None
 
     # Additional fields for EventAsRow
@@ -155,6 +159,8 @@ def async_event_to_row(event: Event) -> EventAsRow:
             entity_id=None,
             icon=None,
             attributes=None,
+            old_state=None,
+            old_attributes=None,
             context_only=None,
             data=event.data,
             context=context,
@@ -163,6 +169,7 @@ def async_event_to_row(event: Event) -> EventAsRow:
     # that are missing new_state or old_state
     # since the logbook does not show these
     new_state: State = event.data["new_state"]
+    old_state: State | None = event.data["old_state"]
     # Use the event's context rather than the state's context because
     # State.expire() replaces the context with a copy that loses
     # origin_event, which is needed for context augmentation.
@@ -179,6 +186,8 @@ def async_event_to_row(event: Event) -> EventAsRow:
         entity_id=new_state.entity_id,
         icon=new_state.attributes.get(EntityStateAttribute.ICON),
         attributes=new_state.attributes,
+        old_state=old_state.state if old_state else None,
+        old_attributes=old_state.attributes if old_state else None,
         context_only=None,
         data=event.data,
         context=context,

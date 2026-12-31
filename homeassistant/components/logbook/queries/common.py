@@ -5,6 +5,7 @@ from typing import Final
 
 import sqlalchemy
 from sqlalchemy import lambda_stmt, select, union_all
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import BooleanClauseList, ColumnElement
 from sqlalchemy.sql.expression import literal
 from sqlalchemy.sql.lambdas import StatementLambdaElement
@@ -27,7 +28,11 @@ from homeassistant.components.recorder.db_schema import (
 )
 from homeassistant.components.recorder.filters import like_domain_matchers
 
-from ..const import ALWAYS_CONTINUOUS_DOMAINS, CONDITIONALLY_CONTINUOUS_DOMAINS
+from ..const import (
+    ALWAYS_CONTINUOUS_DOMAINS,
+    CONDITIONALLY_CONTINUOUS_DOMAINS,
+    LOGGED_ATTRIBUTE_CHANGES,
+)
 
 # Domains that are continuous if there is a UOM set on the entity
 CONDITIONALLY_CONTINUOUS_ENTITY_ID_LIKE = like_domain_matchers(
@@ -35,6 +40,11 @@ CONDITIONALLY_CONTINUOUS_ENTITY_ID_LIKE = like_domain_matchers(
 )
 # Domains that are always continuous
 ALWAYS_CONTINUOUS_ENTITY_ID_LIKE = like_domain_matchers(ALWAYS_CONTINUOUS_DOMAINS)
+# Domains that have attributes whose changes are logged
+LOGGED_ATTRIBUTE_CHANGES_ENTITY_ID_LIKE = like_domain_matchers(LOGGED_ATTRIBUTE_CHANGES)
+
+OLD_STATE_ATTRIBUTES = aliased(StateAttributes, name="old_state_attributes")
+LOGGED_ATTRIBUTE_CHANGES_META = aliased(StatesMeta, name="attribute_changes_meta")
 
 UNIT_OF_MEASUREMENT_JSON = '"unit_of_measurement":'
 UNIT_OF_MEASUREMENT_JSON_LIKE = f"%{UNIT_OF_MEASUREMENT_JSON}%"
@@ -67,6 +77,8 @@ STATE_COLUMNS = (
     StatesMeta.entity_id.label("entity_id"),
     ICON_OR_OLD_FORMAT_ICON_JSON,
     SHARED_ATTR_OR_LEGACY_ATTRIBUTES,
+    OLD_STATE.state.label("old_state"),
+    OLD_STATE_ATTRIBUTES.shared_attrs.label("old_attributes"),
 )
 
 STATE_CONTEXT_ONLY_COLUMNS = (
@@ -74,6 +86,8 @@ STATE_CONTEXT_ONLY_COLUMNS = (
     StatesMeta.entity_id.label("entity_id"),
     literal(value=None, type_=sqlalchemy.String).label("icon"),
     literal(value=None, type_=sqlalchemy.String).label("attributes"),
+    literal(value=None, type_=sqlalchemy.String).label("old_state"),
+    literal(value=None, type_=sqlalchemy.String).label("old_attributes"),
 )
 
 EVENT_COLUMNS_FOR_STATE_SELECT = (
@@ -97,6 +111,8 @@ EMPTY_STATE_COLUMNS = (
     literal(value=None, type_=sqlalchemy.String).label("entity_id"),
     literal(value=None, type_=sqlalchemy.String).label("icon"),
     literal(value=None, type_=sqlalchemy.String).label("attributes"),
+    literal(value=None, type_=sqlalchemy.String).label("old_state"),
+    literal(value=None, type_=sqlalchemy.String).label("old_attributes"),
 )
 
 
@@ -193,7 +209,9 @@ def apply_states_filters(sel: Select, start_day: float, end_day: float) -> Selec
 
     Filters states that do not have an old state or new state (added / removed)
     Filters states that are in a continuous domain with a UOM.
-    Filters states that do not have matching last_updated_ts and last_changed_ts.
+    Filters states that do not have matching last_updated_ts and last_changed_ts,
+    unless the domain has logged attributes. Which attribute changed is left to
+    the caller, so the database does not have to parse the attributes.
     """
     return (
         sel.filter(
@@ -205,9 +223,15 @@ def apply_states_filters(sel: Select, start_day: float, end_day: float) -> Selec
         .where(
             (States.last_updated_ts == States.last_changed_ts)
             | States.last_changed_ts.is_(None)
+            | _logged_attribute_changes_domain_matcher()
         )
         .outerjoin(
             StateAttributes, (States.attributes_id == StateAttributes.attributes_id)
+        )
+        .outerjoin(
+            OLD_STATE_ATTRIBUTES,
+            (OLD_STATE.attributes_id == OLD_STATE_ATTRIBUTES.attributes_id)
+            & _logged_attribute_changes_domain_matcher(),
         )
         .outerjoin(StatesMeta, (States.metadata_id == StatesMeta.metadata_id))
     )
@@ -219,8 +243,30 @@ def _missing_state_matcher() -> ColumnElement[bool]:
     # or the new_state is missing (removed entities)
     return sqlalchemy.and_(
         OLD_STATE.state_id.is_not(None),
-        (States.state != OLD_STATE.state),
+        (States.state != OLD_STATE.state)
+        | (
+            _logged_attribute_changes_domain_matcher()
+            & (States.attributes_id != OLD_STATE.attributes_id)
+        ),
         States.state.is_not(None),
+    )
+
+
+def _logged_attribute_changes_domain_matcher() -> ColumnElement[bool]:
+    """Match the domains that have logged attributes.
+
+    Matches on the metadata_id, so the rows of all other domains are ruled out
+    before any join.
+    """
+    return States.metadata_id.in_(
+        select(LOGGED_ATTRIBUTE_CHANGES_META.metadata_id).where(
+            sqlalchemy.or_(
+                *[
+                    LOGGED_ATTRIBUTE_CHANGES_META.entity_id.like(entity_domain)
+                    for entity_domain in LOGGED_ATTRIBUTE_CHANGES_ENTITY_ID_LIKE
+                ]
+            )
+        )
     )
 
 
