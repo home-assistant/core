@@ -132,7 +132,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         if self.api is not None:
             self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
 
-    def _read_devices(self, api: PyiCloudService) -> Any:
+    def _read_devices(self, api: PyiCloudService) -> None:
         """Read devices off the loop, stopping the monitor if the flow owns it.
 
         A flow removed during this read has no entry left to unload, so it has
@@ -140,17 +140,19 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         the monitor can block on an in-flight iCloud request.
         """
         try:
-            devices = api.devices
-        except Exception:
+            if not api.devices:
+                raise PyiCloudNoDevicesException
+        finally:
             if self._stop_keep_alive:
                 stop_find_my_monitor(api)
-            raise
-        if self._stop_keep_alive:
-            stop_find_my_monitor(api)
-            raise UnknownFlow
-        if not devices:
-            raise PyiCloudNoDevicesException
-        return devices
+
+    async def _async_read_devices(self, api: PyiCloudService) -> None:
+        """Validate devices and reject results from a removed flow."""
+        try:
+            await self.hass.async_add_executor_job(self._read_devices, api)
+        finally:
+            if self._removed:
+                raise UnknownFlow
 
     @property
     def _requires_2fa(self) -> bool:
@@ -468,7 +470,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return await self.async_step_trusted_device()
 
         try:
-            await self.hass.async_add_executor_job(self._read_devices, self.api)
+            await self._async_read_devices(self.api)
         except PyiCloudServiceNotActivatedException, PyiCloudNoDevicesException:
             _LOGGER.error("No device found in the iCloud account: %s", self._username)
             self.api = None
@@ -534,6 +536,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(title=self._username, data=data)
 
         entry = await self.async_set_unique_id(self.unique_id)
+        if self._removed:
+            raise UnknownFlow
         self.hass.config_entries.async_update_entry(entry, data=data)
         await self.hass.config_entries.async_reload(entry.entry_id)
         return self.async_abort(reason="reauth_successful")
