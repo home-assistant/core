@@ -53,10 +53,8 @@ class NoIpConfigFlow(ConfigFlow, domain=DOMAIN):
         except NoIpHostError:
             return "host_not_found"
         except NoIpError:
-            _LOGGER.debug("Update failed", exc_info=True)
             return "update_failed"
         except ClientError, TimeoutError:
-            _LOGGER.debug("Cannot connect", exc_info=True)
             return "cannot_connect"
         except Exception:
             _LOGGER.exception("Unexpected exception")
