@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
-from aioecosmart import Forecast, Identity, Spot
+from aioecosmart import FinalPrices, Forecast, Identity, Spot
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
@@ -31,6 +31,11 @@ def load_forecast(filename: str = "forecast.json") -> Forecast:
     return Forecast.from_dict(load_json_object_fixture(filename, DOMAIN))
 
 
+def load_final_prices(filename: str = "final_prices.json") -> FinalPrices:
+    """Build a FinalPrices from a recorded, redacted fixture."""
+    return FinalPrices.from_dict(load_json_object_fixture(filename, DOMAIN))
+
+
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
@@ -56,6 +61,7 @@ def mock_ecosmart_client() -> Generator[AsyncMock]:
         client.me.return_value = load_identity()
         client.spot.return_value = load_spot()
         client.forecast.return_value = load_forecast()
+        client.final_prices.return_value = load_final_prices()
         yield client
 
 
