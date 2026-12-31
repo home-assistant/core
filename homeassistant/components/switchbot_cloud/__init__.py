@@ -1,10 +1,12 @@
 """SwitchBot via API integration."""
 
-from asyncio import Lock, gather
+from asyncio import CancelledError, Lock, Task, gather, sleep
 from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass, field
+from datetime import datetime
 from logging import getLogger
+from typing import Any
 
 from aiohttp import web
 from switchbot_api import (
@@ -26,8 +28,15 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
-from .const import CONF_CLOUDHOOK_URL, DEVICE_SUPPORT_MAP, DOMAIN, ENTRY_TITLE
+from .const import (
+    CONF_CLOUDHOOK_URL,
+    DEVICE_SUPPORT_MAP,
+    DOMAIN,
+    ENTRY_TITLE,
+    MOTION_BRIGHTNESS_REFRESH_INTERVAL,
+)
 from .coordinator import SwitchBotCoordinator
 from .services import async_setup_services
 
@@ -86,6 +95,65 @@ class SwitchbotCloudData:
 
 
 type SwitchbotCloudConfigEntry = ConfigEntry[SwitchbotCloudData]
+
+
+class _MotionBrightnessRefresher:
+    """Queue throttled Motion Sensor brightness refreshes for a config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry: SwitchbotCloudConfigEntry) -> None:
+        """Initialize the refresher."""
+        self._hass = hass
+        self._entry = entry
+        self._pending: dict[SwitchBotCoordinator, dict[str, Any]] = {}
+        self._last_refresh: datetime | None = None
+        self._task: Task[None] | None = None
+        self._stopped = False
+
+    def request(
+        self, coordinator: SwitchBotCoordinator, context: dict[str, Any]
+    ) -> None:
+        """Queue a brightness refresh for a coordinator."""
+        if self._stopped:
+            return
+        self._pending[coordinator] = context
+        if self._task is None or self._task.done():
+            self._task = self._entry.async_create_background_task(
+                self._hass,
+                self._async_process(),
+                f"{DOMAIN} motion brightness refresh",
+                eager_start=False,
+            )
+
+    async def _async_process(self) -> None:
+        """Refresh queued coordinators while respecting the rate limit."""
+        try:
+            while self._pending:
+                if self._last_refresh is not None:
+                    remaining = (
+                        self._last_refresh
+                        + MOTION_BRIGHTNESS_REFRESH_INTERVAL
+                        - dt_util.utcnow()
+                    )
+                    if remaining.total_seconds() > 0:
+                        await sleep(remaining.total_seconds())
+                if not self._pending:
+                    return
+                coordinator, context = next(iter(self._pending.items()))
+                del self._pending[coordinator]
+                self._last_refresh = dt_util.utcnow()
+                await coordinator.async_refresh_motion_brightness(context)
+        except CancelledError:
+            self._pending.clear()
+            raise
+        finally:
+            self._task = None
+
+    def async_stop(self) -> None:
+        """Cancel pending refreshes."""
+        self._stopped = True
+        self._pending.clear()
+        if self._task is not None:
+            self._task.cancel()
 
 
 async def coordinator_for_device(
@@ -279,13 +347,22 @@ async def async_setup_entry(
     )
     entry.runtime_data = SwitchbotCloudData(api=api, devices=switchbot_devices)
 
+    motion_brightness_refresher = _MotionBrightnessRefresher(hass, entry)
+    entry.async_on_unload(motion_brightness_refresher.async_stop)
+
     # One at a time, so the cloud connecting cannot register a webhook next to
     # the one being registered here
     webhook_lock = Lock()
 
     async def _async_initialize_webhook() -> None:
         async with webhook_lock:
-            await _initialize_webhook(hass, entry, api, coordinators_by_id)
+            await _initialize_webhook(
+                hass,
+                entry,
+                api,
+                coordinators_by_id,
+                motion_brightness_refresher,
+            )
 
     async def _handle_cloud_connection_change(
         state: cloud.CloudConnectionState,
@@ -327,6 +404,7 @@ async def _initialize_webhook(
     entry: SwitchbotCloudConfigEntry,
     api: SwitchBotAPI,
     coordinators_by_id: dict[str, SwitchBotCoordinator],
+    motion_brightness_refresher: _MotionBrightnessRefresher,
 ) -> None:
     """Initialize webhook if needed."""
     if any(
@@ -359,7 +437,7 @@ async def _initialize_webhook(
             DOMAIN,
             webhook_name,
             entry.data[CONF_WEBHOOK_ID],
-            _create_handle_webhook(coordinators_by_id),
+            _create_handle_webhook(coordinators_by_id, motion_brightness_refresher),
         )
 
         # check if webhook is configured in switchbot cloud
@@ -457,6 +535,7 @@ async def async_remove_entry(
 
 def _create_handle_webhook(
     coordinators_by_id: dict[str, SwitchBotCoordinator],
+    motion_brightness_refresher: _MotionBrightnessRefresher,
 ) -> Callable[[HomeAssistant, str, web.Request], Awaitable[None]]:
     """Create a webhook handler."""
 
@@ -503,6 +582,15 @@ def _create_handle_webhook(
         if context["deviceType"] == ROBOT_VACUUM_K11_PRO:
             # Keep the last battery reading when an event only reports activity.
             context = (coordinator.data or {}) | context
+        if context["deviceType"] == "WoPresence":
+            # The Motion Sensor webhook may carry a stale brightness value.
+            # Publish motion immediately with the cached status brightness,
+            # then refresh the brightness from the status API, throttled to
+            # avoid exhausting the API quota.
+            context = context | {"brightness": coordinator.last_brightness}
+            coordinator.async_set_webhook_data(context)
+            motion_brightness_refresher.request(coordinator, context)
+            return
         coordinator.async_set_webhook_data(context)
 
     return _internal_handle_webhook
