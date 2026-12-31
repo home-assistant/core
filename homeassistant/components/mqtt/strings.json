@@ -1284,7 +1284,7 @@
         },
         "step": {
           "confirm": {
-            "description": "The Mosquitto broker app offers a unix socket, which Home Assistant can use to connect to MQTT broker {broker} without using the network. Select **Submit** to connect through the unix socket. The network settings are kept, and Home Assistant connects over the network if the unix socket is not available.",
+            "description": "The Mosquitto broker app offers a unix socket, which Home Assistant can use to connect to MQTT broker {broker} without using the network. Select **Submit** to connect through the unix socket. The network settings are kept, and Home Assistant connects over the network if the unix socket is not available.\n\n**Support for unix sockets is experimental and may change in a future release.**",
             "title": "[%key:component::mqtt::issues::unix_socket_available::title%]"
           }
         }
