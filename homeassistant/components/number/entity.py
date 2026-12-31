@@ -4,7 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 import dataclasses
 import logging
-from math import ceil, floor, isclose, log10
+from math import ceil, floor, isclose, log10, remainder
 from typing import TYPE_CHECKING, Any, Self, final, override
 
 from propcache.api import cached_property
@@ -128,6 +128,10 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         max_value = self._convert_to_state_value(
             self.native_max_value, ceil_decimal, device_class
         )
+        if self.native_step and (ratio := self._get_state_ratio(device_class)):
+            # Sliders count their steps from the shown min, so it is not rounded.
+            # The rounded one is still accepted.
+            min_value = max(min_value, _drop_noise(self.native_min_value * ratio))
         return {
             NumberEntityCapabilityAttribute.MIN: min_value,
             NumberEntityCapabilityAttribute.MAX: max_value,
@@ -462,8 +466,20 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 native_unit_of_measurement,
             )(value)
             # Other conversions, like between °C and °F, are left as they are
-            if self._get_state_ratio(device_class):
-                return _drop_noise(native_value)
+            if not self._get_state_ratio(device_class):
+                return native_value
+
+            native_value = _drop_noise(native_value)
+            if (native_step := self.native_step or 0) > 0:
+                # The state is rounded: 3660 s is shown as 1.017 h, which is 3661.2 s.
+                # Browsers send up to 15 digits, like 1.14285714285714 weeks for 8 days.
+                # Set the nearest multiple of the step in both cases.
+                offset = remainder(native_value, native_step)
+                nearest = _drop_noise(native_value - offset)
+                if abs(offset) < native_step / 1e6 or (
+                    value == self._convert_to_state_value(nearest, round, device_class)
+                ):
+                    return nearest
             return native_value
 
         return value

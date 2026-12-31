@@ -1170,7 +1170,7 @@ async def test_custom_unit_step_up(
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
-    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == custom_min_value
+    assert entity0.min_value == custom_min_value
     assert state.attributes[NumberEntityCapabilityAttribute.MAX] == custom_max_value
 
     for native_value in range(
@@ -1212,12 +1212,171 @@ async def test_custom_unit_step_up(
 
 
 @pytest.mark.parametrize(
-    ("device_class", "native_unit", "custom_unit", "custom_value", "native_value"),
+    (
+        "device_class",
+        "native_unit",
+        "custom_unit",
+        "native_min_value",
+        "native_max_value",
+        "native_step",
+        "custom_min_value",
+        "accepted_min_value",
+    ),
+    [
+        pytest.param(
+            NumberDeviceClass.POWER,
+            UnitOfPower.WATT,
+            UnitOfPower.KILO_WATT,
+            500,
+            2500,
+            1000,
+            0.5,
+            0.0,
+            id="min_half_a_step",
+        ),
+        pytest.param(
+            NumberDeviceClass.DISTANCE,
+            UnitOfLength.CENTIMETERS,
+            UnitOfLength.INCHES,
+            66.0,
+            131.0,
+            1.0,
+            66 / 2.54,
+            25.9,
+            id="step_0.39",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.MINUTES,
+            20,
+            600,
+            5,
+            1 / 3,
+            0.0,
+            id="step_1/12",
+        ),
+        pytest.param(
+            NumberDeviceClass.POWER,
+            UnitOfPower.WATT,
+            UnitOfPower.KILO_WATT,
+            -2500,
+            2500,
+            500,
+            -2.5,
+            -3.0,
+            id="negative_min",
+        ),
+        pytest.param(
+            NumberDeviceClass.DISTANCE,
+            UnitOfLength.METERS,
+            UnitOfLength.CENTIMETERS,
+            0.07,
+            0.14,
+            0.07,
+            7.0,
+            7.0,
+            id="no_floating_point_noise",
+        ),
+        # Without a step, the min is not changed
+        pytest.param(
+            NumberDeviceClass.POWER,
+            UnitOfPower.WATT,
+            UnitOfPower.KILO_WATT,
+            500,
+            2500,
+            None,
+            0.0,
+            0.0,
+            id="no_step",
+        ),
+        # A min with floating point noise is not shown below the accepted one
+        pytest.param(
+            NumberDeviceClass.SPEED,
+            UnitOfSpeed.METERS_PER_SECOND,
+            UnitOfSpeed.MILLIMETERS_PER_SECOND,
+            4.3100000000000005,
+            5.0,
+            1.0,
+            4310.000000000001,
+            4310.000000000001,
+            id="floating_point_noise",
+        ),
+    ],
+)
+async def test_custom_unit_slider(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_class: NumberDeviceClass,
+    native_unit: str,
+    custom_unit: str,
+    native_min_value: float,
+    native_max_value: float,
+    native_step: float | None,
+    custom_min_value: float,
+    accepted_min_value: float,
+) -> None:
+    """Test each position of a slider, which counts from the min, is a native step."""
+    entry = entity_registry.async_get_or_create(DOMAIN, "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, DOMAIN, {"unit_of_measurement": custom_unit}
+    )
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_min_value=native_min_value,
+        native_max_value=native_max_value,
+        native_step=native_step,
+        native_value=native_max_value,
+        native_unit_of_measurement=native_unit,
+        device_class=device_class,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {CONF_PLATFORM: "test"}})
+    await hass.async_block_till_done()
+
+    attributes = hass.states.get(entity0.entity_id).attributes
+    min_value = attributes[NumberEntityCapabilityAttribute.MIN]
+    step = attributes[NumberEntityCapabilityAttribute.STEP]
+    assert min_value == custom_min_value
+    assert entity0.min_value == accepted_min_value
+
+    values = [(accepted_min_value, native_min_value), (min_value, native_min_value)]
+    if native_step:
+        steps = int((native_max_value - native_min_value) / native_step)
+        values += [
+            (min_value + i * step, native_min_value + i * native_step)
+            for i in range(1, steps + 1)
+        ]
+    for value, native_value in values:
+        await hass.services.async_call(
+            DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                NumberServiceArgument.VALUE: value,
+                TargetKey.ENTITY_ID: entity0.entity_id,
+            },
+            blocking=True,
+        )
+        assert entity0.native_value == native_value
+
+
+@pytest.mark.parametrize(
+    (
+        "device_class",
+        "native_unit",
+        "custom_unit",
+        "native_step",
+        "custom_value",
+        "native_value",
+    ),
     [
         pytest.param(
             NumberDeviceClass.DATA_SIZE,
             UnitOfInformation.BYTES,
             UnitOfInformation.GIBIBYTES,
+            1,
             (10**13 + 1) / 2**30,
             10**13 + 1,
             id="whole_number",
@@ -1226,6 +1385,7 @@ async def test_custom_unit_step_up(
             NumberDeviceClass.DATA_SIZE,
             UnitOfInformation.BYTES,
             UnitOfInformation.GIGABYTES,
+            None,
             (10**13 - 1) / 10**9,
             10**13 - 1,
             id="whole_number_with_floating_point_noise",
@@ -1234,6 +1394,7 @@ async def test_custom_unit_step_up(
             NumberDeviceClass.DATA_SIZE,
             UnitOfInformation.MEBIBYTES,
             UnitOfInformation.GIBIBYTES,
+            1,
             12345678.900001 / 2**10,
             12345678.900001,
             id="fraction",
@@ -1242,9 +1403,83 @@ async def test_custom_unit_step_up(
             NumberDeviceClass.TEMPERATURE,
             UnitOfTemperature.CELSIUS,
             UnitOfTemperature.KELVIN,
+            1,
             306.2,
             306.2 - 273.15,
             id="temperature",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.HOURS,
+            60,
+            1.017,
+            3660,
+            id="rounded_up_state_of_a_step",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.HOURS,
+            60,
+            0.083,
+            300,
+            id="rounded_down_state_of_a_step",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.MINUTES,
+            0.1,
+            0.0117,
+            0.7,
+            id="rounded_state_of_a_step_with_decimals",
+        ),
+        # What Chromium sends for the arrow keys of a number box
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.DAYS,
+            UnitOfTime.WEEKS,
+            1,
+            1.14285714285714,
+            8,
+            id="step_with_15_digits",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.WEEKS,
+            1,
+            0.3306878306878,
+            200000,
+            id="step_with_13_digits",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.HOURS,
+            60,
+            1.016,
+            3657.6,
+            id="between_two_steps",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.HOURS,
+            60,
+            1.01667,
+            3660.012,
+            id="close_to_a_step",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.HOURS,
+            None,
+            1.017,
+            3661.2,
+            id="no_step",
         ),
     ],
 )
@@ -1254,10 +1489,11 @@ async def test_set_value_custom_unit_digits(
     device_class: NumberDeviceClass,
     native_unit: str,
     custom_unit: str,
+    native_step: float | None,
     custom_value: float,
     native_value: float,
 ) -> None:
-    """Test only the noise of a multiplication is removed from the native value."""
+    """Test the native value has all digits, and is a step if the value stands for one."""
     entry = entity_registry.async_get_or_create(DOMAIN, "test", "very_unique")
     entity_registry.async_update_entity_options(
         entry.entity_id, DOMAIN, {"unit_of_measurement": custom_unit}
@@ -1266,7 +1502,7 @@ async def test_set_value_custom_unit_digits(
         name="Test",
         native_min_value=0,
         native_max_value=10**14,
-        native_step=1,
+        native_step=native_step,
         native_value=0,
         native_unit_of_measurement=native_unit,
         device_class=device_class,
