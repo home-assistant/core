@@ -640,3 +640,53 @@ async def test_wake_word_select_keeps_secondary_wake_word_after_restart(
     state_2 = hass.states.get("select.test_wake_word_2")
     assert state_2 is not None
     assert state_2.state == "Hey Jarvis"
+
+
+async def test_wake_words_sent_in_select_order_after_restart(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test the first select's wake word is sent first when Home Assistant restarts."""
+    mock_restore_cache(
+        hass,
+        (
+            State("select.test_wake_word", "Okay Nabu"),
+            State("select.test_wake_word_2", "Hey Jarvis"),
+        ),
+    )
+    mock_client.get_voice_assistant_configuration.return_value = (
+        AssistSatelliteConfiguration(
+            available_wake_words=[
+                AssistSatelliteWakeWord("okay_nabu", "Okay Nabu", ["en"]),
+                AssistSatelliteWakeWord("hey_jarvis", "Hey Jarvis", ["en"]),
+                AssistSatelliteWakeWord("hey_mycroft", "Hey Mycroft", ["en"]),
+            ],
+            active_wake_words=["okay_nabu", "hey_jarvis"],
+            max_active_wake_words=2,
+        )
+    )
+
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.test_wake_word_2",
+            SelectServiceArgument.OPTION: "Hey Mycroft",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    mock_client.set_voice_assistant_configuration.assert_called_once_with(
+        active_wake_words=["okay_nabu", "hey_mycroft"]
+    )
