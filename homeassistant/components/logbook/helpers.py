@@ -312,16 +312,20 @@ def get_attribute_changes(
 ) -> dict[str, dict[str, Any]]:
     """Return the new value, and the old one if any, of each changed logged attribute.
 
-    An attribute without an old value only counts if the state changed too, like
-    a target that comes with a new mode. Otherwise it only became available.
+    An attribute without an old value only counts if the state changed too, or if
+    it replaces another one, like a target range that replaces a single target.
+    Otherwise it only became available.
     """
-    include_added = old_state != new_state and old_state not in (
-        None,
-        STATE_UNAVAILABLE,
-        STATE_UNKNOWN,
+    names = LOGGED_ATTRIBUTE_CHANGES.get(domain, ())
+    include_added = (
+        old_state != new_state
+        and old_state not in (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
+    ) or any(
+        old_attributes.get(name) is not None and new_attributes.get(name) is None
+        for name in names
     )
     changes: dict[str, dict[str, Any]] = {}
-    for name in LOGGED_ATTRIBUTE_CHANGES.get(domain, ()):
+    for name in names:
         old = old_attributes.get(name)
         new = new_attributes.get(name)
         if new is None or old == new:

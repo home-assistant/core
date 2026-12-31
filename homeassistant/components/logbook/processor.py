@@ -376,9 +376,7 @@ def _humanify(  # noqa: C901
         if event_type is PSEUDO_EVENT_STATE_CHANGED and not row[CONTEXT_ONLY_POS]:
             attribute_changes = _row_attribute_changes(row, attr_cache)
             state_changed = row[STATE_POS] != row[OLD_STATE_POS]
-            # The query can return a value that only changed its number format. Skip
-            # the row before its context is stored, so it is not named as the cause
-            # of another entry.
+            # Skip before storing the context, so this row is not named as a cause
             if not state_changed and not attribute_changes:
                 continue
         context_id_bin = row[CONTEXT_ID_BIN_POS]
@@ -420,8 +418,7 @@ def _humanify(  # noqa: C901
             if state_changed:
                 data[LOGBOOK_ENTRY_STATE] = row[STATE_POS]
             else:
-                # Without a state, clients that do not know attribute changes show
-                # the message instead of a state change that did not happen.
+                # Fallback for clients that do not know attribute_changes
                 data[LOGBOOK_ENTRY_MESSAGE] = "set " + ", ".join(
                     f"{name} to {change['new']}"
                     for name, change in attribute_changes.items()

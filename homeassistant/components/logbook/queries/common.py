@@ -85,7 +85,7 @@ STATE_COLUMNS = (
     SHARED_ATTR_OR_LEGACY_ATTRIBUTES,
 )
 
-# The old state is only needed to tell which logged attributes changed
+# A NULL old state means the query already checked that the state changed
 NO_OLD_STATE_COLUMNS = (
     literal(value=None, type_=sqlalchemy.String).label("old_state"),
     literal(value=None, type_=sqlalchemy.String).label("old_attributes"),
@@ -236,10 +236,7 @@ def apply_states_filters(sel: Select, start_day: float, end_day: float) -> Selec
         .where(_missing_state_matcher())
         .where(_not_continuous_entity_matcher())
         .where(~_logged_attributes_domain_matcher())
-        .where(
-            (States.last_updated_ts == States.last_changed_ts)
-            | States.last_changed_ts.is_(None)
-        )
+        .where(_state_change_matcher())
         .outerjoin(
             StateAttributes, (States.attributes_id == StateAttributes.attributes_id)
         )
@@ -257,7 +254,7 @@ def select_states_with_logged_attributes(
 ) -> Select:
     """Generate a states select for the domains that have logged attributes.
 
-    Only these domains need the old attributes, and rows without a new state. Takes
+    Only these domains need the old attributes, and rows with the same state. Takes
     the metadata ids, because PostgreSQL scans all states if it has to look them up.
     The caller still has to compare the values, because some databases compare
     text here, where 68 and 68.0 differ.
@@ -276,13 +273,15 @@ def select_states_with_logged_attributes(
         .where(States.state.is_not(None))
         .join(OLD_STATE, (States.old_state_id == OLD_STATE.state_id))
         .where(
-            (States.state != OLD_STATE.state)
+            ((States.state != OLD_STATE.state) & _state_change_matcher())
             | (
-                (States.attributes_id != OLD_STATE.attributes_id)
+                (States.state == OLD_STATE.state)
+                & (States.attributes_id != OLD_STATE.attributes_id)
                 & sqlalchemy.or_(
                     *[
-                        SHARED_ATTRS_JSON[name].as_string()
-                        != OLD_SHARED_ATTRS_JSON[name].as_string()
+                        SHARED_ATTRS_JSON[name]
+                        .as_string()
+                        .is_distinct_from(OLD_SHARED_ATTRS_JSON[name].as_string())
                         for name in LOGGED_ATTRIBUTE_NAMES
                     ]
                 )
@@ -307,6 +306,13 @@ def _logged_attributes_domain_matcher() -> ColumnElement[bool]:
             for entity_domain in LOGGED_ATTRIBUTE_CHANGES_ENTITY_ID_LIKE
         ]
     ).self_group()
+
+
+def _state_change_matcher() -> ColumnElement[bool]:
+    """Match the rows written when the state changed."""
+    return (
+        States.last_updated_ts == States.last_changed_ts
+    ) | States.last_changed_ts.is_(None)
 
 
 def _missing_state_matcher() -> ColumnElement[bool]:
