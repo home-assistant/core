@@ -5,7 +5,7 @@ import logging
 from typing import Any, override
 
 from aiohttp import ClientError
-from thinqconnect import ThinQAPIException
+from thinqconnect import DeviceDeletedError, ThinQAPIException
 from thinqconnect.devices.const import Location
 from thinqconnect.integration import PropertyState
 
@@ -118,6 +118,11 @@ class ThinQEntity(CoordinatorEntity[DeviceDataUpdateCoordinator]):
         """Call the given api and handle exception."""
         try:
             await target
+        except DeviceDeletedError as exc:
+            if on_fail_method:
+                on_fail_method()
+            self.coordinator.async_handle_device_deleted()
+            raise ServiceValidationError(exc.message) from exc
         except ThinQAPIException as exc:
             if on_fail_method:
                 on_fail_method()

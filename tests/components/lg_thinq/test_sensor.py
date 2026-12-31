@@ -12,9 +12,10 @@ from pytest_homeassistant.common import (
     snapshot_platform,
 )
 from syrupy.assertion import SnapshotAssertion
+from thinqconnect import DeviceDeletedError, ThinQAPIErrorCodes
 
 from homeassistant.components.lg_thinq.const import DOMAIN
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import utcnow
@@ -178,3 +179,46 @@ async def test_energy_today_last_reset_advances_on_new_day_fetch(
 
     state = hass.states.get(entity_id)
     assert state.attributes.get("last_reset") == "2024-10-10T00:00:00+00:00"
+
+
+@pytest.mark.parametrize("device_fixture", ["air_conditioner"])
+@pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
+async def test_deleted_device_on_energy_fetch_reloads_once(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_thinq_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a deleted device found on energy fetch becomes unavailable."""
+    await hass.config.async_set_time_zone("UTC")
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = "sensor.test_air_conditioner_humidity"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+
+    mock_thinq_api.async_get_device_energy_usage.side_effect = DeviceDeletedError(
+        code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
+        message="Already device deleted",
+        headers={},
+    )
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+        # The next hourly energy fetch must not schedule another reload.
+        freezer.move_to(datetime(2024, 10, 9, 12, 0, tzinfo=UTC))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)

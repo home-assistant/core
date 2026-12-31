@@ -7,7 +7,13 @@ import logging
 import random
 from typing import override
 
-from thinqconnect import USAGE_DAILY, USAGE_MONTHLY, DeviceType, ThinQAPIException
+from thinqconnect import (
+    USAGE_DAILY,
+    USAGE_MONTHLY,
+    DeviceDeletedError,
+    DeviceType,
+    ThinQAPIException,
+)
 from thinqconnect.devices.const import Property as ThinQProperty
 from thinqconnect.integration import ActiveMode, ThinQPropertyEx, TimerProperty
 
@@ -894,6 +900,8 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                     start_date, time.min, local_now.tzinfo
                 )
                 self._last_fetch_date = start_date
+        except DeviceDeletedError:
+            self.coordinator.async_handle_device_deleted()
         except ThinQAPIException as exc:
             _LOGGER.warning(
                 "[%s:%s] Failed to fetch energy usage data. reason=%s",

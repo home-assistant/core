@@ -5,9 +5,10 @@ from datetime import time
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from thinqconnect import ThinQAPIException
+from thinqconnect import DeviceDeletedError, ThinQAPIException
 from thinqconnect.integration import HABridge, NotConnectedDeviceError
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import (
@@ -108,8 +109,43 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="device_not_connected",
             ) from e
+        except DeviceDeletedError as e:
+            self._async_schedule_reload()
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="device_deleted",
+            ) from e
         except ThinQAPIException as e:
             raise UpdateFailed(e) from e
+
+    @callback
+    def async_handle_device_deleted(self) -> None:
+        """Mark the device unavailable and reload the entry to rediscover devices."""
+        self.async_set_update_error(
+            UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="device_deleted",
+            )
+        )
+        self._async_schedule_reload()
+
+    @callback
+    def _async_schedule_reload(self) -> None:
+        """Schedule a reload once per setup to re-fetch the device list."""
+        # Setup just fetched the device list, so reloading then could loop
+        # if the cloud still returns the deleted device.
+        if (
+            self.config_entry.runtime_data.reload_scheduled
+            or self.config_entry.state is not ConfigEntryState.LOADED
+        ):
+            return
+        self.config_entry.runtime_data.reload_scheduled = True
+        _LOGGER.info(
+            "Device %s was deleted from the LG ThinQ account, "
+            "reloading the integration to rediscover devices",
+            self.device_name,
+        )
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
     def refresh_status(self) -> None:
         """Refresh current status."""

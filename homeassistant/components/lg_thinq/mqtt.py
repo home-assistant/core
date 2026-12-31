@@ -8,6 +8,7 @@ from typing import Any
 
 from aiohttp import ClientError
 from thinqconnect import (
+    DeviceDeletedError,
     DeviceType,
     ThinQApi,
     ThinQAPIErrorCodes,
@@ -63,34 +64,39 @@ class ThinQMQTT:
                 # Saying goodbye is a courtesy, never a reason to fail the unload
                 _LOGGER.exception("Failed to disconnect")
 
-    def _get_failed_device_count(
-        self, results: list[dict | BaseException | None]
+    def _process_subscribe_results(
+        self,
+        results: list[tuple[DeviceDataUpdateCoordinator, dict | BaseException | None]],
     ) -> int:
-        """Check if there exists errors while performing tasks and then return count."""
+        """Handle deleted devices and return the number of failed subscriptions."""
         # Note that result code '1207' means 'Already subscribed push'
         # and is not actually fail.
-        return sum(
-            isinstance(result, (TypeError, ValueError))
-            or (
+        failed = 0
+        for coordinator, result in results:
+            if isinstance(result, DeviceDeletedError):
+                coordinator.async_handle_device_deleted()
+            if isinstance(result, (TypeError, ValueError)) or (
                 isinstance(result, ThinQAPIException)
                 and result.code != ThinQAPIErrorCodes.ALREADY_SUBSCRIBED_PUSH
-            )
-            for result in results
-        )
+            ):
+                failed += 1
+        return failed
 
     async def async_refresh_subscribe(self, now: datetime | None = None) -> None:
         """Update event subscribes."""
         _LOGGER.debug("async_refresh_subscribe: now=%s", now)
 
+        coordinators = list(self.coordinators.values())
         tasks = [
             self.hass.async_create_task(
                 self.thinq_api.async_post_event_subscribe(coordinator.device_id)
             )
-            for coordinator in self.coordinators.values()
+            for coordinator in coordinators
         ]
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            if (count := self._get_failed_device_count(results)) > 0:
+            paired = list(zip(coordinators, results, strict=True))
+            if (count := self._process_subscribe_results(paired)) > 0:
                 _LOGGER.error("Failed to refresh subscription on %s devices", count)
 
     async def async_start_subscribes(self) -> None:
@@ -101,21 +107,23 @@ class ThinQMQTT:
             _LOGGER.error("Failed to start subscription: No client")
             return
 
+        coordinators = list(self.coordinators.values())
         tasks = [
             self.hass.async_create_task(
                 self.thinq_api.async_post_push_subscribe(coordinator.device_id)
             )
-            for coordinator in self.coordinators.values()
+            for coordinator in coordinators
         ]
         tasks.extend(
             self.hass.async_create_task(
                 self.thinq_api.async_post_event_subscribe(coordinator.device_id)
             )
-            for coordinator in self.coordinators.values()
+            for coordinator in coordinators
         )
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            if (count := self._get_failed_device_count(results)) > 0:
+            paired = list(zip(coordinators * 2, results, strict=True))
+            if (count := self._process_subscribe_results(paired)) > 0:
                 _LOGGER.error("Failed to start subscription on %s devices", count)
 
         await self.client.async_connect_mqtt()
@@ -124,21 +132,23 @@ class ThinQMQTT:
         """Start push/event unsubscribes."""
         _LOGGER.debug("async_end_subscribes")
 
+        coordinators = list(self.coordinators.values())
         tasks = [
             self.hass.async_create_task(
                 self.thinq_api.async_delete_push_subscribe(coordinator.device_id)
             )
-            for coordinator in self.coordinators.values()
+            for coordinator in coordinators
         ]
         tasks.extend(
             self.hass.async_create_task(
                 self.thinq_api.async_delete_event_subscribe(coordinator.device_id)
             )
-            for coordinator in self.coordinators.values()
+            for coordinator in coordinators
         )
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            if (count := self._get_failed_device_count(results)) > 0:
+            paired = list(zip(coordinators * 2, results, strict=True))
+            if (count := self._process_subscribe_results(paired)) > 0:
                 _LOGGER.error("Failed to end subscription on %s devices", count)
 
     def on_message_received(

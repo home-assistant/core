@@ -1204,6 +1204,9 @@
     "connection_error": {
       "message": "Failed to connect to the LG ThinQ cloud. Please try again later."
     },
+    "device_deleted": {
+      "message": "Device was deleted from the LG ThinQ account"
+    },
     "device_not_connected": {
       "message": "Device is not connected to the LG ThinQ cloud"
     },

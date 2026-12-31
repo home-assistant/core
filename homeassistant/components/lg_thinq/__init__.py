@@ -35,6 +35,7 @@ class ThinqData:
     coordinators: dict[str, DeviceDataUpdateCoordinator] = field(default_factory=dict)
     location_names: dict[str, str] = field(default_factory=dict)
     mqtt_client: ThinQMQTT | None = None
+    reload_scheduled: bool = False
 
 
 type ThinqConfigEntry = ConfigEntry[ThinqData]

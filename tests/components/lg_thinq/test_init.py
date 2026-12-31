@@ -5,15 +5,26 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
-from thinqconnect import DeviceType, ThinQAPIErrorCodes, ThinQAPIException
+from thinqconnect import (
+    DeviceDeletedError,
+    DeviceType,
+    ThinQAPIErrorCodes,
+    ThinQAPIException,
+)
 from thinqconnect.integration import NotConnectedDeviceError
 
 from homeassistant.components.lg_thinq import ThinqData, async_cleanup_device_registry
 from homeassistant.components.lg_thinq.const import DEVICE_STATUS_MESSAGE, DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    EVENT_CORE_CONFIG_UPDATE,
+    STATE_OFF,
+    STATE_UNAVAILABLE,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
@@ -286,3 +297,147 @@ async def test_cleanup_device_registry_keeps_device_with_foreign_identifier(
     assert device_registry.async_get(kept_device.id) is not None
     assert device_registry.async_get(removed_device.id) is None
     assert device_registry.async_get(foreign_device.id) is not None
+
+
+@pytest.mark.parametrize("device_fixture", ["washer"])
+@pytest.mark.usefixtures("devices")
+async def test_deleted_device_marks_unavailable_and_reloads_once(
+    hass: HomeAssistant,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a deleted device becomes unavailable and reloads the entry once."""
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, mock_config_entry)
+
+    entity_id = "switch.test_washer_power"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+
+    mock_thinq_api.async_post_event_subscribe.side_effect = DeviceDeletedError(
+        code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
+        message="Already device deleted",
+        headers={},
+    )
+    mqtt_client = mock_config_entry.runtime_data.mqtt_client
+    assert mqtt_client is not None
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        await mqtt_client.async_refresh_subscribe()
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+        # A repeated detection must not schedule another reload.
+        await mqtt_client.async_refresh_subscribe()
+        await hass.async_block_till_done()
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize("device_fixture", ["washer"])
+@pytest.mark.usefixtures("devices")
+async def test_deleted_device_on_fetch_marks_unavailable_and_reloads_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a deleted device found on fetch becomes unavailable and reloads once."""
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, mock_config_entry)
+
+    mock_thinq_api.async_get_device_status.side_effect = DeviceDeletedError(
+        code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
+        message="Already device deleted",
+        headers={},
+    )
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        # A unit system change is what triggers a coordinator refresh,
+        # as the coordinator has no poll interval.
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"unit_system": "imperial"})
+        await hass.async_block_till_done()
+
+        state = hass.states.get("switch.test_washer_power")
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+        assert (
+            "is unavailable: Device was deleted from the LG ThinQ account"
+            in caplog.text
+        )
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"unit_system": "metric"})
+        await hass.async_block_till_done()
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize("device_fixture", ["washer"])
+@pytest.mark.usefixtures("devices")
+async def test_deleted_device_during_setup_does_not_reload(
+    hass: HomeAssistant,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a deleted device found during setup does not schedule a reload."""
+    mock_thinq_api.async_get_device_status.side_effect = DeviceDeletedError(
+        code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
+        message="Already device deleted",
+        headers={},
+    )
+
+    with (
+        patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SWITCH]),
+        patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as mock_schedule_reload,
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    state = hass.states.get("switch.test_washer_power")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    mock_schedule_reload.assert_not_called()
+
+
+@pytest.mark.parametrize("device_fixture", ["washer"])
+@pytest.mark.usefixtures("devices")
+async def test_deleted_device_on_command_marks_unavailable_and_reloads_once(
+    hass: HomeAssistant,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a deleted device found on a command becomes unavailable."""
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, mock_config_entry)
+
+    mock_thinq_api.async_post_device_control.side_effect = DeviceDeletedError(
+        code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
+        message="Already device deleted",
+        headers={},
+    )
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                "turn_on",
+                {"entity_id": "switch.test_washer_power"},
+                blocking=True,
+            )
+        await hass.async_block_till_done()
+
+        state = hass.states.get("switch.test_washer_power")
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+        mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
