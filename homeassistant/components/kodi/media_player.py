@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
+from itertools import batched
 import logging
 import math
 import re
@@ -34,6 +35,7 @@ from .browse_media import (
     get_media_info,
     library_payload,
     media_source_content_filter,
+    resolve_season,
 )
 from .connection import KodiConfigEntry, _error_text
 from .const import DOMAIN, EVENT_TURN_OFF, EVENT_TURN_ON
@@ -85,8 +87,8 @@ MAP_KODI_MEDIA_TYPES: dict[MediaType | str, str] = {
     MediaType.EPISODE: "episodeid",
 }
 VIDEO_PLAYLIST = 1
-# Invalid params up to Kodi 21, not found since Kodi 22
-KODI_UNKNOWN_ID_ERRORS = (-32602, -32098)
+# Kodi loads the details of every episode in a request before it answers
+EPISODES_PER_REQUEST = 50
 
 
 async def async_setup_entry(
@@ -721,24 +723,10 @@ class KodiEntity(MediaPlayerEntity):
         season: int | None = None
         if media_type == MediaType.TVSHOW:
             tv_show_id = _media_id(media_id)
-        elif "/" in media_id:
-            tv_show_text, season_text = media_id.split("/", 1)
-            if not (tv_show_text.isdecimal() and season_text.isdecimal()):
-                raise _validation_error("invalid_season_id", media_id=media_id)
-            tv_show_id = int(tv_show_text)
-            season = int(season_text)
         else:
-            season_id = _media_id(media_id)
-            try:
-                details = await self._kodi.get_season_details(
-                    season_id, ["tvshowid", "season"]
-                )
-            except ProtocolError as err:
-                if not err.args or err.args[0] not in KODI_UNKNOWN_ID_ERRORS:
-                    raise
-                raise _validation_error("invalid_season_id", media_id=media_id) from err
-            tv_show_id = details["seasondetails"]["tvshowid"]
-            season = details["seasondetails"]["season"]
+            if (resolved := await resolve_season(self._kodi, media_id)) is None:
+                raise _validation_error("invalid_season_id", media_id=media_id)
+            tv_show_id, season = resolved
 
         episodes: list[dict[str, Any]] = []
         # For a TV show ID of 0 Kodi returns the episodes of every TV show
@@ -764,10 +752,11 @@ class KodiEntity(MediaPlayerEntity):
             )
 
         await self._kodi.clear_playlist(VIDEO_PLAYLIST)
-        await self._kodi.add_to_playlist(
-            VIDEO_PLAYLIST,
-            [{"episodeid": episode["episodeid"]} for episode in episodes],
-        )
+        for batch in batched(episodes, EPISODES_PER_REQUEST, strict=False):
+            await self._kodi.add_to_playlist(
+                VIDEO_PLAYLIST,
+                [{"episodeid": episode["episodeid"]} for episode in batch],
+            )
         await self._kodi.play_playlist(VIDEO_PLAYLIST)
 
     @cmd

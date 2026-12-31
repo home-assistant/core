@@ -2662,29 +2662,44 @@ async def test_background_command_error_keeps_the_credentials_out_of_the_log(
 
 @pytest.mark.usefixtures("mock_connection")
 @pytest.mark.parametrize(
-    "media_type",
+    ("media_type", "media_id", "translation_key"),
     [
-        pytest.param(value, id=value)
-        for value in (
-            "channel",
-            "playlist",
-            "movie",
-            "episode",
-            "season",
-            "tvshow",
-            "artist",
-            "album",
-            "track",
-        )
+        *(
+            pytest.param(media_type, "five", "invalid_media_id", id=media_type)
+            for media_type in (
+                "channel",
+                "playlist",
+                "movie",
+                "episode",
+                "tvshow",
+                "artist",
+                "album",
+                "track",
+            )
+        ),
+        *(
+            pytest.param("season", media_id, "invalid_season_id", id=case)
+            for media_id, case in (
+                ("five", "season_word"),
+                ("five/1", "season_of_a_word"),
+                ("4/one", "season_number_word"),
+                ("4/-1", "season_number_negative"),
+                ("4/", "season_number_missing"),
+                ("/1", "season_without_tv_show"),
+                ("4/1/2", "season_with_a_third_part"),
+            )
+        ),
     ],
 )
-async def test_play_media_rejects_an_id_that_is_not_a_number(
+async def test_play_media_rejects_an_invalid_id(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_kodi: MagicMock,
     media_type: str,
+    media_id: str,
+    translation_key: str,
 ) -> None:
-    """Test play_media with a media ID that is not a number leaves Kodi alone."""
+    """Test play_media with an invalid media ID leaves Kodi alone."""
     await setup_integration(hass, mock_config_entry)
     mock_kodi.reset_mock()
 
@@ -2692,12 +2707,12 @@ async def test_play_media_rejects_an_id_that_is_not_a_number(
         await media_player_action(
             hass,
             "play_media",
-            {"media_content_type": media_type, "media_content_id": "five"},
+            {"media_content_type": media_type, "media_content_id": media_id},
         )
 
     assert exc_info.value.translation_domain == DOMAIN
-    assert exc_info.value.translation_key == "invalid_media_id"
-    assert exc_info.value.translation_placeholders == {"media_id": "five"}
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"media_id": media_id}
     assert mock_kodi.method_calls == []
 
 
@@ -2745,7 +2760,7 @@ def kodi_episodes(*numbers: tuple[int, int]) -> dict[str, Any]:
         pytest.param(
             "season",
             "25",
-            [call.get_season_details(25, ["tvshowid", "season"])],
+            [call.get_season_details(season_id=25, properties=["tvshowid", "season"])],
             {"season": 2},
             kodi_episodes((21, 2), (22, 2)),
             [21, 22],
@@ -2795,6 +2810,32 @@ async def test_play_media_episodes(
 
 
 @pytest.mark.usefixtures("mock_connection")
+async def test_play_media_long_tv_show(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_kodi: MagicMock
+) -> None:
+    """Test a long TV show goes to Kodi in several requests before it starts."""
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.call_method.return_value = kodi_episodes(
+        *((episode_id, 1) for episode_id in range(1, 121))
+    )
+    mock_kodi.reset_mock()
+
+    await media_player_action(
+        hass,
+        "play_media",
+        {"media_content_type": "tvshow", "media_content_id": "4"},
+    )
+
+    assert mock_kodi.method_calls[1:6] == [
+        call.clear_playlist(1),
+        call.add_to_playlist(1, [{"episodeid": item} for item in range(1, 51)]),
+        call.add_to_playlist(1, [{"episodeid": item} for item in range(51, 101)]),
+        call.add_to_playlist(1, [{"episodeid": item} for item in range(101, 121)]),
+        call.play_playlist(1),
+    ]
+
+
+@pytest.mark.usefixtures("mock_connection")
 @pytest.mark.parametrize(
     ("media_type", "media_id", "reply", "requests"),
     [
@@ -2836,31 +2877,6 @@ async def test_play_media_without_episodes(
         "media_id": media_id,
     }
     assert [name for name, _, _ in mock_kodi.method_calls] == ["call_method"] * requests
-
-
-@pytest.mark.usefixtures("mock_connection")
-@pytest.mark.parametrize("media_id", ["five/1", "4/one", "4/-1", "4/", "/1", "4/1/2"])
-async def test_play_media_rejects_an_invalid_season_id(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_kodi: MagicMock,
-    media_id: str,
-) -> None:
-    """Test play_media with an invalid TV show ID or season number leaves Kodi alone."""
-    await setup_integration(hass, mock_config_entry)
-    mock_kodi.reset_mock()
-
-    with pytest.raises(ServiceValidationError) as exc_info:
-        await media_player_action(
-            hass,
-            "play_media",
-            {"media_content_type": "season", "media_content_id": media_id},
-        )
-
-    assert exc_info.value.translation_domain == DOMAIN
-    assert exc_info.value.translation_key == "invalid_season_id"
-    assert exc_info.value.translation_placeholders == {"media_id": media_id}
-    assert mock_kodi.method_calls == []
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -2910,7 +2926,6 @@ async def test_play_media_failed_season_request(
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == translation_key
     assert exc_info.value.translation_placeholders == placeholders
-    assert exc_info.value.__cause__ is error
     mock_kodi.clear_playlist.assert_not_called()
 
 

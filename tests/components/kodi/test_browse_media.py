@@ -311,12 +311,17 @@ async def test_malformed_season_id_returns_not_found(search_id: str) -> None:
     library.get_season_details.assert_not_awaited()
 
 
-async def test_unknown_bare_season_id_returns_not_found() -> None:
-    """Kodi JSON-RPC -32602 Invalid params on an unknown seasonid maps to not found."""
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ProtocolError(-32602, "Invalid params."), id="kodi_21"),
+        pytest.param(ProtocolError(-32098, "Not found."), id="kodi_22"),
+    ],
+)
+async def test_unknown_bare_season_id_returns_not_found(error: ProtocolError) -> None:
+    """The error of Kodi for an unknown seasonid maps to not found."""
     library = create_media_library()
-    library.get_season_details = AsyncMock(
-        side_effect=ProtocolError(-32602, "Invalid params.")
-    )
+    library.get_season_details = AsyncMock(side_effect=error)
     library.get_episodes = AsyncMock()
 
     thumbnail, title, media = await get_media_info(library, "999", MediaType.SEASON)
@@ -326,7 +331,7 @@ async def test_unknown_bare_season_id_returns_not_found() -> None:
 
 
 async def test_unexpected_protocol_error_on_season_propagates() -> None:
-    """Protocol errors other than -32602 are not swallowed."""
+    """Protocol errors other than an unknown ID are not swallowed."""
     library = create_media_library()
     library.get_season_details = AsyncMock(
         side_effect=ProtocolError(-32603, "Internal error.")

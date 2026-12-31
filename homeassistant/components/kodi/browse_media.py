@@ -2,8 +2,10 @@
 
 import asyncio
 import contextlib
+from typing import Any
 
 from jsonrpc_base.jsonrpc import ProtocolError
+from pykodi import Kodi
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
@@ -48,7 +50,13 @@ LIBRARY_ID_MEDIA_TYPES = [
     MediaType.TVSHOW,
 ]
 
-KODI_INVALID_PARAMS = -32602
+# Invalid params up to Kodi 21, not found since Kodi 22
+KODI_UNKNOWN_ID_ERRORS = (-32602, -32098)
+
+
+def _is_unknown_id_error(err: ProtocolError) -> bool:
+    """Return whether Kodi does not know the requested ID."""
+    return bool(err.args) and err.args[0] in KODI_UNKNOWN_ID_ERRORS
 
 
 async def build_item_response(media_library, payload, get_thumbnail_url=None):
@@ -240,36 +248,43 @@ async def library_payload(hass):
     return library_info
 
 
-async def _get_season_info(media_library, search_id, properties):
-    """Fetch episodes and metadata for a TV show season."""
-    if "/" in search_id:
-        tv_show_id, season_id = search_id.split("/", 1)
-    elif search_id.isdecimal():
+async def resolve_season(media_library: Kodi, media_id: str) -> tuple[int, int] | None:
+    """Return the TV show ID and the season number of a season, None if invalid."""
+    if "/" in media_id:
+        ids: list[Any] = media_id.split("/", 1)
+    elif media_id.isdecimal():
         try:
             details = await media_library.get_season_details(
-                season_id=int(search_id), properties=["tvshowid", "season"]
+                season_id=int(media_id), properties=["tvshowid", "season"]
             )
         except ProtocolError as err:
-            if not err.args or err.args[0] != KODI_INVALID_PARAMS:
+            if not _is_unknown_id_error(err):
                 raise
-            return None, None, None
+            return None
         season_details = details.get("seasondetails") or {}
-        tv_show_id = season_details.get("tvshowid")
-        season_id = season_details.get("season")
+        ids = [season_details.get("tvshowid"), season_details.get("season")]
     else:
-        return None, None, None
+        return None
 
-    if not (str(tv_show_id).isdecimal() and str(season_id).isdecimal()):
+    if not all(str(item).isdecimal() for item in ids):
+        return None
+    return int(ids[0]), int(ids[1])
+
+
+async def _get_season_info(media_library, search_id, properties):
+    """Fetch episodes and metadata for a TV show season."""
+    if (resolved := await resolve_season(media_library, search_id)) is None:
         return None, None, None
+    tv_show_id, season_id = resolved
 
     try:
         episodes = await media_library.get_episodes(
-            tv_show_id=int(tv_show_id),
-            season_id=int(season_id),
+            tv_show_id=tv_show_id,
+            season_id=season_id,
             properties=["thumbnail", "art"],
         )
     except ProtocolError as err:
-        if not err.args or err.args[0] != KODI_INVALID_PARAMS:
+        if not _is_unknown_id_error(err):
             raise
         return None, None, None
 
@@ -279,18 +294,18 @@ async def _get_season_info(media_library, search_id, properties):
     if media is not None:
         # The episodes of a season can include specials Kodi sorts into it
         seasons = await media_library.get_seasons(
-            tv_show_id=int(tv_show_id), properties=["season", *properties]
+            tv_show_id=tv_show_id, properties=["season", *properties]
         )
         season = next(
             (
                 item
                 for item in seasons.get("seasons") or []
-                if item["season"] == int(season_id)
+                if item["season"] == season_id
             ),
             None,
         )
         if season is None:
-            title = f"Season {int(season_id)}"
+            title = f"Season {season_id}"
         else:
             thumbnail = media_library.thumbnail_url(
                 season["art"].get("poster", season.get("thumbnail"))
