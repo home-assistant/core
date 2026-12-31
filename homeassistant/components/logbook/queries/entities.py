@@ -28,6 +28,7 @@ from .common import (
     select_events_without_states,
     select_states,
     select_states_context_only,
+    select_states_with_logged_attributes,
 )
 
 
@@ -58,6 +59,7 @@ def _apply_entities_context_union(
     end_day: float,
     event_type_ids: tuple[int, ...],
     states_metadata_ids: Collection[int],
+    logged_attributes_metadata_ids: Collection[int],
     json_quoted_entity_ids: list[str],
 ) -> CompoundSelect:
     """Generate a CTE to find entity/device context ids and linked rows."""
@@ -75,6 +77,11 @@ def _apply_entities_context_union(
     # set on them the impact is minimal.
     return sel.union_all(
         states_select_for_entity_ids(start_day, end_day, states_metadata_ids),
+        apply_entities_hints(
+            select_states_with_logged_attributes(
+                start_day, end_day, logged_attributes_metadata_ids
+            )
+        ),
         apply_events_context_hints(
             select_events_context_only()
             .select_from(entities_cte)
@@ -96,6 +103,7 @@ def entities_stmt(
     end_day: float,
     event_type_ids: tuple[int, ...],
     states_metadata_ids: Collection[int],
+    logged_attributes_metadata_ids: Collection[int],
     json_quoted_entity_ids: list[str],
 ) -> StatementLambdaElement:
     """Generate a logbook query for multiple entities."""
@@ -108,6 +116,7 @@ def entities_stmt(
             end_day,
             event_type_ids,
             states_metadata_ids,
+            logged_attributes_metadata_ids,
             json_quoted_entity_ids,
         ).order_by(Events.time_fired_ts)
     )

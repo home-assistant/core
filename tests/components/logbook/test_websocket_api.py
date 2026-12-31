@@ -1759,6 +1759,18 @@ async def _async_get_live_and_history_events(
             id="mode only",
         ),
         pytest.param(
+            ("heat", {"temperature": 68, "current_temperature": 70}),
+            ("heat", {"temperature": 68.0, "current_temperature": 71}),
+            [],
+            id="target in another number format",
+        ),
+        pytest.param(
+            ("heat", {"temperature": 68, "target_temp_low": None}),
+            ("heat", {"temperature": None, "target_temp_high": 72}),
+            [],
+            id="target becomes unknown",
+        ),
+        pytest.param(
             ("heat", {"temperature": 68}),
             (
                 "heat_cool",
@@ -1864,6 +1876,72 @@ async def test_logged_attribute_changes(
         {"entity_id": "climate.hallway", "when": ANY, **entry} for entry in expected
     ]
     assert history == live
+
+
+@pytest.mark.parametrize(
+    ("config", "request_data"),
+    [
+        pytest.param({}, {}, id="all"),
+        pytest.param(
+            {"logbook": {"include": {"domains": ["climate", "light"]}}},
+            {},
+            id="all with a filter",
+        ),
+        pytest.param({}, {"context_id": "01GTDGKBCH00GW0X276W5TEDDD"}, id="context"),
+        pytest.param(
+            {}, {"entity_ids": ["climate.hallway", "light.hallway"]}, id="entities"
+        ),
+        pytest.param(
+            {},
+            {
+                "entity_ids": ["climate.hallway", "light.hallway"],
+                "device_ids": ["device"],
+            },
+            id="entities and devices",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("recorder_mock")
+async def test_logged_attribute_changes_order(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    config: dict[str, Any],
+    request_data: dict[str, Any],
+) -> None:
+    """Test attribute and state changes are listed once and in order."""
+    await async_setup_component(hass, "logbook", config)
+    await async_recorder_block_till_done(hass)
+    start_time = dt_util.utcnow().isoformat()
+    context = core.Context(id="01GTDGKBCH00GW0X276W5TEDDD")
+    for entity_id, state, attributes in (
+        ("climate.hallway", "heat", {"temperature": 72}),
+        ("light.hallway", STATE_OFF, {}),
+        ("climate.hallway", "heat", {"temperature": 68}),
+        ("light.hallway", STATE_ON, {}),
+        ("climate.hallway", "cool", {"temperature": 76}),
+        ("climate.hallway", "cool", {"temperature": 76, "current_temperature": 80}),
+        ("climate.hallway", "cool", {"temperature": 74, "current_temperature": 80}),
+        ("light.hallway", STATE_OFF, {}),
+    ):
+        hass.states.async_set(entity_id, state, attributes, context=context)
+    await async_wait_recording_done(hass)
+
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {"type": "logbook/get_events", "start_time": start_time, **request_data}
+    )
+    msg = await asyncio.wait_for(client.receive_json(), 2)
+
+    assert [
+        (entry["entity_id"], entry.get("state"), entry.get("attribute_changes"))
+        for entry in msg["result"]
+    ] == [
+        ("climate.hallway", None, {"temperature": {"old": 72, "new": 68}}),
+        ("light.hallway", STATE_ON, None),
+        ("climate.hallway", "cool", {"temperature": {"old": 68, "new": 76}}),
+        ("climate.hallway", None, {"temperature": {"old": 76, "new": 74}}),
+        ("light.hallway", STATE_OFF, None),
+    ]
 
 
 @pytest.mark.usefixtures("recorder_mock")

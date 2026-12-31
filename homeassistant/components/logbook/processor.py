@@ -62,6 +62,7 @@ from .const import (
     LOGBOOK_ENTRY_SOURCE,
     LOGBOOK_ENTRY_STATE,
     LOGBOOK_ENTRY_WHEN,
+    LOGGED_ATTRIBUTE_CHANGES,
 )
 from .helpers import get_attribute_changes, is_sensor_continuous
 from .models import (
@@ -89,6 +90,7 @@ from .queries.action_calls import action_calls_stmt
 from .queries.common import (
     PSEUDO_EVENT_STATE_CHANGED,
     select_context_user_ids_for_context_ids,
+    select_logged_attributes_metadata_ids,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -190,12 +192,22 @@ class EventProcessor:
         """Get events for a period of time."""
         with session_scope(hass=self.hass, read_only=True) as session:
             metadata_ids: list[int] | None = None
+            logged_attributes_metadata_ids: list[int] | None = None
             instance = get_instance(self.hass)
             if self.entity_ids:
-                metadata_ids = extract_metadata_ids(
-                    instance.states_meta_manager.get_many(
-                        self.entity_ids, session, False
-                    )
+                metadata_ids_by_entity_id = instance.states_meta_manager.get_many(
+                    self.entity_ids, session, False
+                )
+                metadata_ids = extract_metadata_ids(metadata_ids_by_entity_id)
+                logged_attributes_metadata_ids = [
+                    metadata_id
+                    for entity_id, metadata_id in metadata_ids_by_entity_id.items()
+                    if metadata_id is not None
+                    and split_entity_id(entity_id)[0] in LOGGED_ATTRIBUTE_CHANGES
+                ]
+            elif not self.device_ids and not self.action_calls:
+                logged_attributes_metadata_ids = list(
+                    session.scalars(select_logged_attributes_metadata_ids())
                 )
             event_type_ids = tuple(
                 extract_event_type_ids(
@@ -213,6 +225,7 @@ class EventProcessor:
                     event_type_ids,
                     self.entity_ids,
                     metadata_ids,
+                    logged_attributes_metadata_ids,
                     self.device_ids,
                     self.filters,
                     self.context_id,
@@ -363,8 +376,9 @@ def _humanify(  # noqa: C901
         if event_type is PSEUDO_EVENT_STATE_CHANGED and not row[CONTEXT_ONLY_POS]:
             attribute_changes = _row_attribute_changes(row, attr_cache)
             state_changed = row[STATE_POS] != row[OLD_STATE_POS]
-            # The query does not know which attribute changed. Skip the row before its
-            # context is stored, so it is not named as the cause of another entry.
+            # The query can return a value that only changed its number format. Skip
+            # the row before its context is stored, so it is not named as the cause
+            # of another entry.
             if not state_changed and not attribute_changes:
                 continue
         context_id_bin = row[CONTEXT_ID_BIN_POS]
