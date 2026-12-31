@@ -120,7 +120,7 @@ ADD_ON_DISCOVERY_INFO = {
     "protocol": "3.1.1",
     "ssl": False,
 }
-SOCKET_PATH = "/share/core-mosquitto/mosquitto.sock"
+SOCKET_PATH = "/path/to/core-mosquitto/mosquitto.sock"
 ADD_ON_SOCKET_DISCOVERY_INFO = ADD_ON_DISCOVERY_INFO | {"socket": SOCKET_PATH}
 ADD_ON_TCP_ENTRY_DATA = {
     "broker": "core-mosquitto",
@@ -2722,7 +2722,7 @@ async def test_change_websockets_transport_to_tcp(
     }
 
 
-SOCKET_USER_INPUT_PATH = "/share/mosquitto/mosquitto.sock"
+SOCKET_USER_INPUT_PATH = "/path/to/mosquitto/mosquitto.sock"
 
 
 @pytest.mark.usefixtures("mqtt_client_mock")
@@ -3023,8 +3023,8 @@ async def test_reconfigure_unix_socket_entry_to_network(
             id="other_broker",
         ),
         pytest.param(
-            ADD_ON_TCP_SOCKET_ENTRY_DATA | {"socket": "/share/other/mosquitto.sock"},
-            "/share/other/mosquitto.sock",
+            ADD_ON_TCP_SOCKET_ENTRY_DATA | {"socket": "/path/to/other/mosquitto.sock"},
+            "/path/to/other/mosquitto.sock",
             id="entry_has_socket",
         ),
     ],
