@@ -69,12 +69,11 @@ class ThinQMQTT:
     ) -> int:
         """Check if there exists errors while performing tasks and then return count."""
         # Note that result code '1207' means 'Already subscribed push'
-        # and is not actually fail. A deleted device has nothing to subscribe.
+        # and is not actually fail.
         return sum(
             isinstance(result, (TypeError, ValueError))
             or (
                 isinstance(result, ThinQAPIException)
-                and not isinstance(result, DeviceDeletedError)
                 and result.code != ThinQAPIErrorCodes.ALREADY_SUBSCRIBED_PUSH
             )
             for result in results
@@ -93,10 +92,13 @@ class ThinQMQTT:
         ]
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
+            unhandled_results = []
             for coordinator, result in zip(coordinators, results, strict=True):
                 if isinstance(result, DeviceDeletedError):
-                    coordinator.async_set_update_error(result)
-            if (count := self._get_failed_device_count(results)) > 0:
+                    coordinator.async_set_device_deleted(result)
+                else:
+                    unhandled_results.append(result)
+            if (count := self._get_failed_device_count(unhandled_results)) > 0:
                 _LOGGER.error("Failed to refresh subscription on %s devices", count)
 
     async def async_start_subscribes(self) -> None:

@@ -902,7 +902,7 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                 )
                 self._last_fetch_date = start_date
         except DeviceDeletedError as exc:
-            self.coordinator.async_set_update_error(exc)
+            self.coordinator.async_set_device_deleted(exc)
         except ThinQAPIException as exc:
             _LOGGER.warning(
                 "[%s:%s] Failed to fetch energy usage data. reason=%s",

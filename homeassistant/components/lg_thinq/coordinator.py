@@ -80,6 +80,7 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Time of day for fetching the device's energy usage
         # (randomly assigned when device is first created in Home Assistant)
         self.update_energy_at_time_of_day: time | None = None
+        self.device_deleted = False
 
     async def _handle_update_config(self, _: Event) -> None:
         """Handle update core config."""
@@ -106,22 +107,37 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Request to the server to update the status from full response data."""
         try:
-            return await self.api.fetch_data()
+            data = await self.api.fetch_data()
         except NotConnectedDeviceError as e:
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="device_not_connected",
             ) from e
+        except DeviceDeletedError as e:
+            self.async_set_device_deleted(e)
+            raise UpdateFailed(e) from e
         except ThinQAPIException as e:
             raise UpdateFailed(e) from e
 
-    @property
-    def device_deleted(self) -> bool:
-        """Return True if the last error says the device was deleted."""
-        error = self.last_exception
-        if isinstance(error, UpdateFailed):
-            return isinstance(error.__cause__, DeviceDeletedError)
-        return isinstance(error, DeviceDeletedError)
+        self.device_deleted = False
+        return data
+
+    @callback
+    def async_set_device_deleted(self, error: DeviceDeletedError) -> None:
+        """Mark the device as deleted until it reports data again."""
+        self.device_deleted = True
+        was_available = self.last_update_success
+        self.async_set_update_error(error)
+        if not was_available:
+            # Energy sensors stay available on other errors, so notify them.
+            self.async_update_listeners()
+
+    @callback
+    @override
+    def async_set_updated_data(self, data: dict[str, Any]) -> None:
+        """Update data and clear the deleted state."""
+        self.device_deleted = False
+        super().async_set_updated_data(data)
 
     def refresh_status(self) -> None:
         """Refresh current status."""
