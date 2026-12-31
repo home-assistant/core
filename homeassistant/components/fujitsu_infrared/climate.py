@@ -182,6 +182,21 @@ class FujitsuAcClimateEntity(
             self._attr_native_target_temperature = self._snap_temperature(temperature)
 
     @override
+    async def async_turn_on(self) -> None:
+        """Turn the entity on using a preferred mode, or the first configured one."""
+        for mode in (HVACMode.HEAT_COOL, HVACMode.HEAT, HVACMode.COOL):
+            if mode in self.hvac_modes:
+                await self.async_set_hvac_mode(mode)
+                return
+
+        for mode in self.hvac_modes:
+            if mode is not HVACMode.OFF:
+                await self.async_set_hvac_mode(mode)
+                return
+
+        await super().async_turn_on()
+
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set HVAC mode."""
         await self._async_send_mode(hvac_mode)
