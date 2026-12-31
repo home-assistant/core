@@ -420,6 +420,7 @@ async def test_ws_get_entity_suggestions_overlapping(
     ):
         result = await get_entity_suggestions()
         by_platform = await get_entity_suggestions(platform=Platform.SWITCH)
+        by_sensor = await get_entity_suggestions(platform=Platform.SENSOR)
 
     assert {
         s["id"]: s["overlapping_suggestion_ids"] for s in result["suggestions"]
@@ -450,4 +451,12 @@ async def test_ws_get_entity_suggestions_overlapping(
         "other_same_switch": ["other_copied_switch"],
         "other_copied_switch": ["other_same_switch"],
         "other_other_switch": [],
+    }
+    # filtered by a platform, only its config relates them: both climates offer
+    # their shared room temperature as the same sensor
+    assert {
+        s["id"]: s["overlapping_suggestion_ids"] for s in by_sensor["suggestions"]
+    } == {
+        "other_climate": ["other_other_climate"],
+        "other_other_climate": ["other_climate"],
     }

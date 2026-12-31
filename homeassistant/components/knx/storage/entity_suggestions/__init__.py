@@ -89,19 +89,25 @@ _MAIN_KEYS: dict[str, tuple[str, ...]] = {
 
 
 def _addresses(
-    suggestion: ProviderSuggestion, keys: dict[str, tuple[str, ...]], slot: str
+    suggestion: ProviderSuggestion,
+    keys: dict[str, tuple[str, ...]],
+    slot: str,
+    platform_filter: str | None,
 ) -> set[str]:
     """Return the addresses of a slot of the given keys of a suggestion."""
     return {
         address
         for platform, platform_suggestion in suggestion["suggestions"].items()
+        if platform_filter in (None, platform)
         for path, ga_config in iter_ga_configs(platform_suggestion["knx"])
         if platform not in keys or path[0] in keys[platform]
         if (address := project_address(ga_config.get(slot))) is not None
     }
 
 
-def _key_addresses(suggestion: ProviderSuggestion) -> tuple[set[str], set[str]]:
+def _key_addresses(
+    suggestion: ProviderSuggestion, platform_filter: str | None
+) -> tuple[set[str], set[str]]:
     """Return the main and the channel addresses of a suggestion.
 
     These are write addresses - or, if no platform of the suggestion writes,
@@ -109,19 +115,24 @@ def _key_addresses(suggestion: ProviderSuggestion) -> tuple[set[str], set[str]]:
     moved by position, is identified by its channel addresses.
     """
     for slot in (CONF_GA_WRITE, CONF_GA_STATE):
-        if channel := _addresses(suggestion, _CHANNEL_KEYS, slot):
-            return _addresses(suggestion, _MAIN_KEYS, slot) or channel, channel
+        if channel := _addresses(suggestion, _CHANNEL_KEYS, slot, platform_filter):
+            main = _addresses(suggestion, _MAIN_KEYS, slot, platform_filter)
+            return main or channel, channel
     return set(), set()
 
 
-def _set_overlapping_suggestion_ids(suggestions: list[EntitySuggestion]) -> None:
+def _set_overlapping_suggestion_ids(
+    suggestions: list[EntitySuggestion], platform_filter: str | None
+) -> None:
     """Relate suggestions that may control the same channel.
 
     Two suggestions are related if a main address of one is a channel address
     of the other - a shared central brightness or position alone doesn't
-    relate them.
+    relate them. With a platform filter, only that platform's config counts.
     """
-    key_addresses = [_key_addresses(suggestion) for suggestion in suggestions]
+    key_addresses = [
+        _key_addresses(suggestion, platform_filter) for suggestion in suggestions
+    ]
     positions_by_main: dict[str, set[int]] = {}
     positions_by_channel: dict[str, set[int]] = {}
     for position, (main, channel) in enumerate(key_addresses):
@@ -202,6 +213,6 @@ async def async_get_entity_suggestions(
             if _matches(suggestion, suggestion_filter):
                 suggestions.append(suggestion)
     # related within the result, so every id can be resolved
-    _set_overlapping_suggestion_ids(suggestions)
+    _set_overlapping_suggestion_ids(suggestions, suggestion_filter.platform)
     result["suggestions"] = suggestions
     return result
