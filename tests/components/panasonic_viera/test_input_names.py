@@ -183,8 +183,44 @@ async def test_standby(
     mock_remote.get_mute.side_effect = SOAPError()
     await _configure(hass, init_integration, {"hdmi1": "Player"})
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
-    with pytest.raises(HomeAssistantError, match="Turn on"):
+    with pytest.raises(HomeAssistantError, match="Turn on") as err:
         await _select(hass, "Player")
+    assert err.value.translation_key == "tv_off"
+    mock_remote.send_key.assert_not_called()
+    mock_remote.set_input.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("probe_error", "selection", "expected_sources", "expected_source"),
+    [
+        pytest.param(SOAPError(), "Games", ["Games"], None, id="manual"),
+        pytest.param(None, "HDMI2", MOCK_INPUTS, "HDMI1", id="discovered"),
+    ],
+)
+async def test_input_after_reload(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_remote: Mock,
+    probe_error: SOAPError | None,
+    selection: str,
+    expected_sources: list[str],
+    expected_source: str | None,
+) -> None:
+    """Keep the input list but only restore a selection reported by the TV."""
+    mock_remote.list_inputs.side_effect = probe_error
+    await _configure(hass, init_integration, {"hdmi2": "Games"})
+    await _select(hass, selection)
+    assert hass.states.get(ENTITY_ID).attributes[SOURCE] == selection
+
+    mock_remote.get_input.return_value = "HDMI1"
+    mock_remote.reset_mock()
+    await hass.config_entries.async_reload(init_integration.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert state.attributes[SOURCES] == expected_sources
+    assert state.attributes.get(SOURCE) == expected_source
     mock_remote.send_key.assert_not_called()
     mock_remote.set_input.assert_not_called()
 
@@ -235,6 +271,8 @@ async def test_renamed_source(
     state = hass.states.get(ENTITY_ID)
     assert state.attributes[SOURCES] == ["Console"]
     assert SOURCE not in state.attributes
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError) as err:
         await _select(hass, "Player")
+    assert err.value.translation_key == "unknown_input"
+    assert err.value.translation_placeholders == {"source": "Player"}
     mock_remote.send_key.assert_called_once_with(Keys.HMDI_1.value)
