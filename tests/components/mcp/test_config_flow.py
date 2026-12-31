@@ -27,6 +27,7 @@ from homeassistant.components.mcp.auth import AuthenticateHeader
 from homeassistant.components.mcp.const import (
     CONF_AUTHORIZATION_URL,
     CONF_SCOPE,
+    CONF_SERVER_NAME,
     CONF_SLUG,
     CONF_TOKEN_URL,
     DOMAIN,
@@ -48,6 +49,7 @@ from .conftest import (
     OAUTH_AUTHORIZE_URL,
     OAUTH_TOKEN_URL,
     TEST_API_NAME,
+    TEST_SERVER_NAME,
 )
 
 MCP_SERVER_BASE_URL = "http://1.1.1.1:8080"
@@ -2344,14 +2346,70 @@ async def test_reconfigure_oauth_invalid_url(
     assert result["reason"] == "reconfigure_successful"
 
 
-@pytest.mark.usefixtures("mock_setup_entry", "credential")
-async def test_reconfigure_oauth_different_origin_no_auth(
-    hass: HomeAssistant,
-    mock_mcp_client: Mock,
-    config_entry_with_auth: MockConfigEntry,
+@pytest.mark.parametrize(
+    "extra_data",
+    [
+        pytest.param(
+            {
+                "auth_implementation": AUTH_DOMAIN,
+                CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+                CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+                CONF_SCOPE: ["read", "write"],
+                CONF_TOKEN: {
+                    CONF_ACCESS_TOKEN: "test-access-token",
+                    "refresh_token": "test-refresh-token",
+                },
+            },
+            id="oauth",
+        ),
+        pytest.param(
+            {CONF_API_TOKEN: ADDON_TOKEN, CONF_SLUG: "test_slug"},
+            id="addon_token",
+        ),
+        pytest.param({"future_key": "value"}, id="unknown_key"),
+    ],
+)
+async def test_reconfigure_origin_change_requires_new_entry(
+    hass: HomeAssistant, extra_data: dict[str, Any]
 ) -> None:
-    """Test reconfigure to a different origin drops the stored OAuth fields."""
-    result = await config_entry_with_auth.start_reconfigure_flow(hass)
+    """Test reconfiguring to a different origin aborts when data is stored."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: MCP_SERVER_URL, **extra_data},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://192.0.2.1:8080/mcp"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "origin_change_not_supported"
+    assert config_entry.data[CONF_URL] == MCP_SERVER_URL
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_origin_change_preserves_metadata(
+    hass: HomeAssistant, mock_mcp_client: Mock
+) -> None:
+    """Test reconfiguring to a different origin keeps non-credential data."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_URL: MCP_SERVER_URL,
+            CONF_SLUG: "test_slug",
+            CONF_SERVER_NAME: TEST_SERVER_NAME,
+        },
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
 
     response = Mock()
@@ -2359,33 +2417,33 @@ async def test_reconfigure_oauth_different_origin_no_auth(
     response.server_info.title = None
     mock_mcp_client.return_value.initialize.return_value = response
 
-    # Reconfigure on a different origin
-    RECONF_URL = "http://192.0.2.1:8080/mcp"
-
+    reconf_url = "http://192.0.2.1:8080/mcp"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_URL: RECONF_URL},
+        {CONF_URL: reconf_url},
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert config_entry_with_auth.data == {CONF_URL: RECONF_URL}
-    assert config_entry_with_auth.title == TEST_API_NAME
+    assert config_entry.data == {
+        CONF_URL: reconf_url,
+        CONF_SLUG: "test_slug",
+        CONF_SERVER_NAME: TEST_SERVER_NAME,
+    }
 
 
 @pytest.mark.usefixtures("credential", "current_request_with_host")
 @respx.mock
-async def test_reconfigure_oauth_different_origin_reauth(
+async def test_reconfigure_oauth_same_origin_reauth(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
     mock_mcp_client: Mock,
-    config_entry_with_auth: MockConfigEntry,
+    config_entry_with_auth_and_slug: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
-    """Test reconfigure to a different origin re-authenticates on 401."""
-    # Reconfigure on a different origin
-    RECONF_URL = "http://192.0.2.1:8080/mcp"
+    """Test re-authenticating during a same-origin reconfigure keeps metadata."""
+    reconf_url = "http://1.1.1.1:8080/mcp2"
 
     mock_mcp_client.side_effect = httpx2.HTTPStatusError(
         "Authentication required",
@@ -2395,13 +2453,113 @@ async def test_reconfigure_oauth_different_origin_reauth(
             headers={
                 "WWW-Authenticate": (
                     'Bearer resource_metadata="'
-                    "http://192.0.2.1:8080/.well-known/oauth-protected-resource/mcp"
+                    "http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2"
+                    ', scope="read write"'
+                )
+            },
+        ),
+    )
+    respx.get("http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2").mock(
+        return_value=httpx2.Response(
+            200,
+            json={
+                "resource": reconf_url,
+                "authorization_servers": [AUTHORIZATION_SERVER],
+                "scopes_supported": SCOPES_SUPPORTED,
+                "bearer_methods_supported": ["header"],
+            },
+        )
+    )
+    respx.get(OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT).mock(
+        return_value=OAUTH_SERVER_METADATA_RESPONSE
+    )
+
+    result = await config_entry_with_auth_and_slug.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: reconf_url},
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "pick_implementation"},
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    result = await perform_oauth_flow(
+        hass,
+        aioclient_mock,
+        hass_client_no_auth,
+        result,
+        authorize_url=OAUTH_AUTHORIZE_URL,
+        token_url=OAUTH_TOKEN_URL,
+        scopes=["read", "write"],
+        resource=reconf_url,
+    )
+
+    mock_mcp_client.side_effect = None
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    data = {**config_entry_with_auth_and_slug.data}
+    token = data.pop(CONF_TOKEN)
+    assert data == {
+        "auth_implementation": AUTH_DOMAIN,
+        CONF_URL: reconf_url,
+        CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+        CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+        CONF_SCOPE: ["read", "write"],
+        CONF_SLUG: "test_slug",
+    }
+    token.pop("expires_at")
+    assert token == OAUTH_TOKEN_PAYLOAD
+
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("credential", "current_request_with_host", "mock_setup_entry")
+@respx.mock
+async def test_reconfigure_oauth_duplicate_url(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    config_entry_with_auth: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test reconfigure to an existing entry's URL aborts after OAuth."""
+    RECONF_URL = "http://1.1.1.1:8080/mcp2"
+
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: RECONF_URL},
+        title="Other Server",
+    )
+    other_entry.add_to_hass(hass)
+
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required",
+        request=None,
+        response=httpx2.Response(
+            401,
+            headers={
+                "WWW-Authenticate": (
+                    'Bearer resource_metadata="'
+                    "http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2"
                     '", scope="read write"'
                 )
             },
         ),
     )
-    respx.get("http://192.0.2.1:8080/.well-known/oauth-protected-resource/mcp").mock(
+    respx.get("http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2").mock(
         return_value=httpx2.Response(
             200,
             json={
@@ -2451,21 +2609,7 @@ async def test_reconfigure_oauth_different_origin_reauth(
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-
-    data = {**config_entry_with_auth.data}
-    token = data.pop(CONF_TOKEN)
-    assert data == {
-        "auth_implementation": AUTH_DOMAIN,
-        CONF_URL: RECONF_URL,
-        CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
-        CONF_TOKEN_URL: OAUTH_TOKEN_URL,
-        CONF_SCOPE: ["read", "write"],
-    }
-    token.pop("expires_at")
-    assert token == OAUTH_TOKEN_PAYLOAD
-
-    assert len(mock_setup_entry.mock_calls) == 1
+    assert result["reason"] == "already_configured"
 
 
 async def test_reconfigure_oauth_implementation_unavailable(

@@ -7,6 +7,7 @@
       "invalid_discovery_info": "Invalid discovery information received",
       "missing_capabilities": "The MCP server does not support a required capability (Tools)",
       "oauth2_implementation_unavailable": "[%key:common::config_flow::abort::oauth2_implementation_unavailable%]",
+      "origin_change_not_supported": "Entries that store credentials cannot be reconfigured to a different server origin. Remove the integration and add it again instead.",
       "reauth_account_mismatch": "The authenticated user does not match the MCP Server user that needed re-authentication.",
       "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"

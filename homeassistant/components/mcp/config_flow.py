@@ -36,7 +36,14 @@ from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from . import _create_token_manager, async_get_config_entry_implementation
 from .application_credentials import authorization_server_context
 from .auth import AuthenticateHeader, canonical_resource_uri
-from .const import CONF_AUTHORIZATION_URL, CONF_SCOPE, CONF_SLUG, CONF_TOKEN_URL, DOMAIN
+from .const import (
+    CONF_AUTHORIZATION_URL,
+    CONF_SCOPE,
+    CONF_SERVER_NAME,
+    CONF_SLUG,
+    CONF_TOKEN_URL,
+    DOMAIN,
+)
 from .coordinator import (
     TIMEOUT,
     TokenManager,
@@ -54,6 +61,9 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
 )
 
 OAUTH_PROTECTED_RESOURCE_ENDPOINT = "/.well-known/oauth-protected-resource"
+
+# Config entry keys permitted when the origin changes during reconfigure.
+RECONF_ALLOWED_KEYS = {CONF_URL, CONF_SLUG, CONF_SERVER_NAME}
 
 
 @dataclass
@@ -460,8 +470,9 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 self._get_reauth_entry(), data=config_entry_data
             )
         if self.source == SOURCE_RECONFIGURE:
+            self._async_abort_entries_match({CONF_URL: config_entry_data[CONF_URL]})
             return self.async_update_reload_and_abort(
-                self._get_reconfigure_entry(), data=config_entry_data
+                self._get_reconfigure_entry(), data_updates=config_entry_data
             )
         return self.async_create_entry(
             title=info["title"],
@@ -475,18 +486,22 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         info: dict[str, Any] | None = None
-        origin_changed = False
         if user_input is not None:
             try:
-                # A token is only valid for the origin it was issued to.
                 origin_changed = (
-                    "auth_implementation" in entry.data
-                    and URL(user_input[CONF_URL]).origin()
+                    URL(user_input[CONF_URL]).origin()
                     != URL(entry.data[CONF_URL]).origin()
                 )
-                token_manager: TokenManager | None = None
-                if not origin_changed:
-                    token_manager = await _create_token_manager(self.hass, entry)
+            except ValueError:
+                # An unparsable URL is reported as invalid_url below
+                origin_changed = False
+
+            # Fail to reconfigure if the origin changed and the config entry contains any authorization data
+            if origin_changed and not entry.data.keys() <= RECONF_ALLOWED_KEYS:
+                return self.async_abort(reason="origin_change_not_supported")
+
+            try:
+                token_manager = await _create_token_manager(self.hass, entry)
                 info = await self._async_validate_input(
                     errors, user_input, token_manager
                 )
@@ -505,13 +520,10 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 errors["base"] = "unknown"
             if info is not None:
                 self._async_abort_entries_match({CONF_URL: user_input[CONF_URL]})
-                data = (
-                    {CONF_URL: user_input[CONF_URL]}
-                    if origin_changed
-                    else {**entry.data, CONF_URL: user_input[CONF_URL]}
-                )
                 return self.async_update_reload_and_abort(
-                    entry, title=info["title"], data=data
+                    entry,
+                    title=info["title"],
+                    data_updates={CONF_URL: user_input[CONF_URL]},
                 )
 
         return self.async_show_form(
