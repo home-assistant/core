@@ -212,4 +212,4 @@ class ThinQMQTT:
             return
 
         for coordinator in coordinators:
-            coordinator.handle_sub_device_notification_message(message.get("pushCode"))
+            coordinator.handle_notification_message(message.get("pushCode"))
