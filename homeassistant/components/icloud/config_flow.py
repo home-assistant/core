@@ -141,12 +141,15 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         """
         try:
             devices = api.devices
-            if not devices:
-                raise PyiCloudNoDevicesException
-        finally:
+        except Exception:
             if self._stop_keep_alive:
                 stop_find_my_monitor(api)
-                raise UnknownFlow
+            raise
+        if self._stop_keep_alive:
+            stop_find_my_monitor(api)
+            raise UnknownFlow
+        if not devices:
+            raise PyiCloudNoDevicesException
         return devices
 
     @property
