@@ -140,7 +140,7 @@ class AllowlistDirectCheckChecker(BaseChecker):
                 return
 
         if (url := _url_argument(node)) is not None and any(
-            _downloads(call, url)
+            call.scope() is node.scope() and _downloads(call, url)
             for statement in _guarded_statements(node)
             for call in statement.nodes_of_class(nodes.Call)
         ):

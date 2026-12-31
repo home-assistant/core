@@ -290,6 +290,29 @@ def download(url):
             """
 import requests
 
+def check(hass, url):
+    if hass.config.is_allowed_external_url(url):
+        def download():
+            requests.get(url)
+""",
+            _MODULE,
+            id="download_in_nested_function",
+        ),
+        pytest.param(
+            """
+import requests
+
+def check(hass, url):
+    if hass.config.is_allowed_external_url(url):
+        return lambda: requests.get(url)
+""",
+            _MODULE,
+            id="download_in_lambda",
+        ),
+        pytest.param(
+            """
+import requests
+
 def download(hass, url):
     if hass.config.is_allowed_path(url):
         requests.get(url)
