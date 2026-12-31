@@ -280,8 +280,8 @@ async def test_scanner_skipped_when_bluetooth_entry_disabled(
 
 
 @pytest.mark.usefixtures("mock_rpc_device")
-async def test_scanner_unregistered_when_start_fails(hass: HomeAssistant) -> None:
-    """Test the scanner is unregistered when starting it fails."""
+async def test_scanner_not_registered_when_start_fails(hass: HomeAssistant) -> None:
+    """Test the scanner is not registered when starting it fails."""
     with patch(
         "homeassistant.components.shelly.bluetooth.async_start_scanner",
         side_effect=DeviceConnectionError,
