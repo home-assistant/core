@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Generator
 from datetime import timedelta
 import logging
+import shlex
 import struct
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
@@ -968,11 +969,11 @@ async def test_camera_stream_source_filters_before_scaling(
 
     open_kwargs = working_ffmpeg.open.await_args.kwargs
     assert open_kwargs["input_source"] == "-i rtsp://cam"
-    assert (
-        "-vf 'hflip,drawtext=text='\"'\"'Front'\"'\"',"
+    args = shlex.split(open_kwargs["output"])
+    assert args[args.index("-vf") + 1] == (
+        "hflip,drawtext=text='Front',"
         "scale=min(1280\\,iw):min(720\\,ih):"
-        "force_original_aspect_ratio=decrease:force_divisible_by=2'"
-        in open_kwargs["output"]
+        "force_original_aspect_ratio=decrease:force_divisible_by=2"
     )
 
 

@@ -120,7 +120,7 @@ RTP_HEADER_SIZE = 12
 # Opus is VBR, so a packet can be larger than bitrate * packet time
 OPUS_PACKET_HEADROOM = 2
 
-RECORDING_LEVELS = ("3.1", "3.2", "4.0")
+H264_LEVELS = ("3.1", "3.2", "4.0")
 # Keyframe interval for transcoded live streams so UDP packet loss recovers quickly.
 STREAM_KEYFRAME_SECONDS = 2
 
@@ -201,9 +201,7 @@ def _stream_video_args(
     ]
     encoder_args = ""
     if video_codec == VIDEO_CODEC_LIBX264:
-        level = RECORDING_LEVELS[
-            int.from_bytes(stream_config["v_level"], byteorder="big")
-        ]
+        level = H264_LEVELS[int.from_bytes(stream_config["v_level"], byteorder="big")]
         # Hardware encoders take no level string or x264 preset/tune.
         encoder_args = f"-level:v {level} -preset veryfast -tune zerolatency "
     input_args, filters = _extract_video_filters(input_args)
@@ -246,7 +244,7 @@ def recording_ffmpeg_args(
         if video_codec == VIDEO_CODEC_LIBX264:
             # Hardware encoders take no level string.
             encoder_args = (
-                f"-level:v {RECORDING_LEVELS[int(video.level)]} "
+                f"-level:v {H264_LEVELS[int(video.level)]} "
                 "-preset veryfast -tune zerolatency "
             )
         input_args, filters = _extract_video_filters(input_args)
