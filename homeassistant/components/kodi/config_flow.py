@@ -326,7 +326,9 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
                 await validate_ws(self.hass, data)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
-            except CannotConnect, WSCannotConnect:
+            except WSCannotConnect:
+                errors["base"] = "ws_cannot_connect"
+            except CannotConnect:
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception")

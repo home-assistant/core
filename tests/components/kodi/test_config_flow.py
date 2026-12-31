@@ -1333,7 +1333,7 @@ async def test_reconfigure(
         pytest.param(
             None,
             MockConnection(connected=False),
-            "cannot_connect",
+            "ws_cannot_connect",
             id="ws_cannot_connect",
         ),
         pytest.param(Exception, MockConnection(), "unknown", id="unknown"),

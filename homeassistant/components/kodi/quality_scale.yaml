@@ -7,9 +7,7 @@ rules:
   config-flow-test-coverage:
     status: todo
     comment: The user flow sets no unique ID, so its tests do not check one.
-  config-flow:
-    status: todo
-    comment: Only the host field has a data_description, and the notify platform can only be set up in YAML.
+  config-flow: done
   dependency-transparency: done
   docs-actions: done
   docs-conditions:
