@@ -48,7 +48,10 @@ class OVHcloudAIEndpointsConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: OVHcloudAIEndpointsConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this handler."""
-        return {"conversation": ConversationFlowHandler}
+        return {
+            "conversation": ConversationFlowHandler,
+            "ai_task_data": AITaskFlowHandler,
+        }
 
     @override
     async def async_step_user(
@@ -147,86 +150,23 @@ class OVHcloudAIEndpointsConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-class ConversationFlowHandler(ConfigSubentryFlow):
-    """Handle conversation subentry flow."""
-
-    def __init__(self) -> None:
-        """Initialize the subentry flow."""
-        self.models: list[str] = []
-        self.options: dict[str, Any] = {}
-
-    async def _get_models(self) -> None:
-        """Fetch models from OVHcloud AI Endpoints."""
-        client: AsyncOpenAI = self._get_entry().runtime_data
-        self.models = [
-            model.id async for model in client.with_options(timeout=10.0).models.list()
-        ]
+class ModelFlowHandler(ConfigSubentryFlow):
+    """Handle model selection for a subentry."""
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """User flow to create a conversation agent."""
-        self.options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
+        """Create a model subentry."""
         return await self.async_step_init(user_input)
 
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Reconfigure a conversation agent (prompt + LLM APIs; model is fixed)."""
-        subentry = self._get_reconfigure_subentry()
-        existing = subentry.data
-
-        if user_input is not None:
-            if user_input.get(CONF_LLM_HASS_API) is None:
-                user_input.pop(CONF_LLM_HASS_API, None)
-            user_input[CONF_MODEL] = existing[CONF_MODEL]
-            return self.async_update_and_abort(
-                self._get_entry(), subentry, data=user_input
-            )
-
-        hass_apis: list[SelectOptionDict] = [
-            SelectOptionDict(label=api.name, value=api.id)
-            for api in llm.async_get_apis(self.hass)
-        ]
-        valid_api_ids = {api["value"] for api in hass_apis}
-        selected_apis = [
-            api
-            for api in existing.get(
-                CONF_LLM_HASS_API, RECOMMENDED_CONVERSATION_OPTIONS[CONF_LLM_HASS_API]
-            )
-            if api in valid_api_ids
-        ]
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Optional(
-                        CONF_PROMPT,
-                        description={
-                            "suggested_value": existing.get(
-                                CONF_PROMPT,
-                                RECOMMENDED_CONVERSATION_OPTIONS[CONF_PROMPT],
-                            )
-                        },
-                    ): TemplateSelector(),
-                    probatio.Optional(
-                        CONF_LLM_HASS_API,
-                        default=selected_apis,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=hass_apis,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    ),
-                }
-            ),
-        )
+    def _additional_fields(self, existing: Mapping[str, Any] | None) -> dict[Any, Any]:
+        """Return additional fields for this subentry."""
+        return {}
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Manage conversation agent configuration."""
+        """Select a model."""
         if self._get_entry().state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
@@ -237,59 +177,101 @@ class ConversationFlowHandler(ConfigSubentryFlow):
                 title=user_input[CONF_MODEL], data=user_input
             )
 
+        return await self._async_model_form("init", None)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Reconfigure a model subentry."""
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        subentry = self._get_reconfigure_subentry()
+        if user_input is not None:
+            if user_input.get(CONF_LLM_HASS_API) is None:
+                user_input.pop(CONF_LLM_HASS_API, None)
+            return self.async_update_and_abort(
+                self._get_entry(), subentry, data=user_input
+            )
+
+        return await self._async_model_form("reconfigure", subentry.data)
+
+    async def _async_model_form(
+        self, step_id: str, existing: Mapping[str, Any] | None
+    ) -> SubentryFlowResult:
+        """Show model selection with the applicable agent options."""
+        client: AsyncOpenAI = self._get_entry().runtime_data
         try:
-            await self._get_models()
+            models = [
+                model.id
+                async for model in client.with_options(timeout=10.0).models.list()
+            ]
         except OpenAIError:
             return self.async_abort(reason="cannot_connect")
         except Exception:
             _LOGGER.exception("Unexpected exception")
             return self.async_abort(reason="unknown")
 
-        options = [
-            SelectOptionDict(value=model_id, label=model_id) for model_id in self.models
-        ]
-
-        hass_apis: list[SelectOptionDict] = [
-            SelectOptionDict(
-                label=api.name,
-                value=api.id,
+        options = [SelectOptionDict(value=model, label=model) for model in models]
+        fields: dict[Any, Any] = {
+            probatio.Required(
+                CONF_MODEL,
+                description=(
+                    {"suggested_value": existing[CONF_MODEL]} if existing else None
+                ),
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=options,
+                    mode=SelectSelectorMode.DROPDOWN,
+                    sort=True,
+                )
             )
+        }
+        fields.update(self._additional_fields(existing))
+        return self.async_show_form(
+            step_id=step_id, data_schema=probatio.Schema(fields)
+        )
+
+
+class AITaskFlowHandler(ModelFlowHandler):
+    """Handle AI task subentry flow."""
+
+
+class ConversationFlowHandler(ModelFlowHandler):
+    """Handle conversation subentry flow."""
+
+    @override
+    def _additional_fields(self, existing: Mapping[str, Any] | None) -> dict[Any, Any]:
+        """Return conversation-specific configuration fields."""
+        hass_apis: list[SelectOptionDict] = [
+            SelectOptionDict(label=api.name, value=api.id)
             for api in llm.async_get_apis(self.hass)
         ]
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_MODEL): SelectSelector(
-                        SelectSelectorConfig(
-                            options=options,
-                            mode=SelectSelectorMode.DROPDOWN,
-                            sort=True,
-                        ),
-                    ),
-                    probatio.Optional(
-                        CONF_PROMPT,
-                        description={
-                            "suggested_value": self.options.get(
-                                CONF_PROMPT,
-                                RECOMMENDED_CONVERSATION_OPTIONS[CONF_PROMPT],
-                            )
-                        },
-                    ): TemplateSelector(),
-                    probatio.Optional(
-                        CONF_LLM_HASS_API,
-                        default=self.options.get(
-                            CONF_LLM_HASS_API,
-                            RECOMMENDED_CONVERSATION_OPTIONS[CONF_LLM_HASS_API],
-                        ),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=hass_apis,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    ),
-                }
-            ),
+        options = existing if existing is not None else RECOMMENDED_CONVERSATION_OPTIONS
+        selected_apis = options.get(
+            CONF_LLM_HASS_API, RECOMMENDED_CONVERSATION_OPTIONS[CONF_LLM_HASS_API]
         )
+        if existing is not None:
+            valid_api_ids = {api["value"] for api in hass_apis}
+            selected_apis = [api for api in selected_apis if api in valid_api_ids]
+
+        return {
+            probatio.Optional(
+                CONF_PROMPT,
+                description={
+                    "suggested_value": options.get(
+                        CONF_PROMPT, RECOMMENDED_CONVERSATION_OPTIONS[CONF_PROMPT]
+                    )
+                },
+            ): TemplateSelector(),
+            probatio.Optional(
+                CONF_LLM_HASS_API,
+                default=selected_apis,
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=hass_apis,
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                )
+            ),
+        }

@@ -17,7 +17,7 @@ from openai.types.chat.chat_completion_chunk import (
     ChoiceDeltaToolCallFunction,
 )
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation
@@ -115,10 +115,20 @@ async def test_all_entities(
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test entity registry snapshot for conversation entities."""
+    """Test entity registry snapshots for configured model entities."""
     await setup_integration(hass, mock_config_entry, mock_openai_client)
 
-    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+    for entity_id in (
+        "ai_task.mistral_nemo_instruct_2407",
+        "conversation.meta_llama_3_3_70b_instruct",
+    ):
+        entity_entry = entity_registry.async_get(entity_id)
+        assert entity_entry is not None
+        assert entity_entry == snapshot(name=f"{entity_entry.entity_id}-entry")
+
+        state = hass.states.get(entity_entry.entity_id)
+        assert state is not None
+        assert state == snapshot(name=f"{entity_entry.entity_id}-state")
 
 
 async def test_default_prompt(

@@ -5,6 +5,42 @@
       'api_key': '**REDACTED**',
     }),
     'entities': dict({
+      'ai_task.mistral_nemo_instruct_2407': dict({
+        'aliases': list([
+          None,
+        ]),
+        'area_id': None,
+        'capabilities': None,
+        'categories': dict({
+        }),
+        'device_class': None,
+        'disabled_by': None,
+        'domain': 'ai_task',
+        'entity_category': None,
+        'entity_id': 'ai_task.mistral_nemo_instruct_2407',
+        'has_entity_name': True,
+        'hidden_by': None,
+        'icon': None,
+        'labels': list([
+        ]),
+        'name': None,
+        'object_id_base': None,
+        'options': dict({
+          'conversation': dict({
+            'should_expose': False,
+          }),
+        }),
+        'original_device_class': None,
+        'original_icon': None,
+        'original_name': None,
+        'original_unit_of_measurement': None,
+        'platform': 'ovhcloud_ai_endpoints',
+        'previous_unique_id': None,
+        'suggested_object_id': None,
+        'supported_features': 1,
+        'translation_key': None,
+        'unit_of_measurement': None,
+      }),
       'conversation.meta_llama_3_3_70b_instruct': dict({
         'aliases': list([
           None,
@@ -54,6 +90,13 @@
         }),
         'subentry_type': 'conversation',
         'title': 'Meta-Llama-3_3-70B-Instruct',
+      }),
+      dict({
+        'data': dict({
+          'model': 'Mistral-Nemo-Instruct-2407',
+        }),
+        'subentry_type': 'ai_task_data',
+        'title': 'Mistral-Nemo-Instruct-2407',
       }),
     ]),
     'title': 'OVHcloud AI Endpoints',

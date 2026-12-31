@@ -63,9 +63,16 @@ def mock_config_entry(
         subentries_data=[
             ConfigSubentryData(
                 data=conversation_subentry_data,
-                subentry_id="ABCDEF",
+                subentry_id="AI_COMPLETION",
                 subentry_type="conversation",
                 title="Meta-Llama-3_3-70B-Instruct",
+                unique_id=None,
+            ),
+            ConfigSubentryData(
+                data={CONF_MODEL: "Mistral-Nemo-Instruct-2407"},
+                subentry_id="AI_TASK",
+                subentry_type="ai_task_data",
+                title="Mistral-Nemo-Instruct-2407",
                 unique_id=None,
             ),
         ],
