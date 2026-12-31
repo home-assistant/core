@@ -31,6 +31,12 @@
     }
   },
   "exceptions": {
+    "command_rejected": {
+      "message": "Spotify rejected the command. It may not be available for the current playback or device"
+    },
+    "communication_error": {
+      "message": "An error occurred while communicating with Spotify"
+    },
     "invalid_account": {
       "message": "Invalid Spotify account specified"
     },
@@ -43,8 +49,17 @@
     "missing_scopes": {
       "message": "The Spotify access token is missing required permissions. Please reauthenticate"
     },
+    "rate_limit_exceeded": {
+      "message": "Too many requests were sent to Spotify. Try again later"
+    },
+    "resource_not_found": {
+      "message": "Spotify could not find the requested resource. Check that a playback device is active and that the requested media is available"
+    },
     "token_refresh_failed": {
       "message": "An error occurred while refreshing the Spotify access token: {error}"
+    },
+    "unsupported_enqueue_media_type": {
+      "message": "Media type {media_type} cannot be added to the Spotify queue"
     },
     "update_failed": {
       "message": "An error occurred while communicating with Spotify: {error}"

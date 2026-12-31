@@ -8809,3 +8809,37 @@ async def test_validate_action_config_returns_validated_copy(
     assert config["choose"][0]["sequence"] == [
         {"if": [condition], "then": [{"delay": 1}]}
     ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "same"),
+    [
+        ({"alias": "a", "mode": "single"}, {"mode": "single", "alias": "a"}, True),
+        (
+            {"actions": [{"event": "e", "event_data": {"a": 1, "b": 2}}]},
+            {"actions": [{"event_data": {"b": 2, "a": 1}, "event": "e"}]},
+            True,
+        ),
+        ({"variables": {"a": 1, "b": 2}}, {"variables": {"b": 2, "a": 1}}, False),
+        (
+            {"trigger_variables": {"a": 1, "b": 2}},
+            {"trigger_variables": {"b": 2, "a": 1}},
+            False,
+        ),
+        (
+            {"actions": [{"then": [{"variables": {"a": 1, "b": 2}}]}]},
+            {"actions": [{"then": [{"variables": {"b": 2, "a": 1}}]}]},
+            False,
+        ),
+        (
+            {"variables": {"a": [{"b": 1, "c": 2}]}},
+            {"variables": {"a": [{"c": 2, "b": 1}]}},
+            False,
+        ),
+        ({"alias": "a"}, {"alias": "b"}, False),
+        ({"actions": [1, 2]}, {"actions": [2, 1]}, False),
+    ],
+)
+def test_is_same_config(old: dict[str, Any], new: dict[str, Any], same: bool) -> None:
+    """Test key order only counts below variables."""
+    assert script.is_same_config(old, new) is same

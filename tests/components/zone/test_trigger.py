@@ -9,16 +9,10 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed, mock_component
 from pytest_homeassistant.components.common import (
     TargetSupport,
-    TriggerStateDescription,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
     assert_trigger_options_supported,
-    assert_triggers_target_support,
-    parametrize_target_entities,
     parametrize_trigger_states,
-    target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components import automation, zone
 from homeassistant.components.automation import AutomationService
@@ -645,44 +639,6 @@ IN_ZONES_NONE: dict[str, list[str]] = {"in_zones": []}
 TRIGGER_ZONE = ZONE_HOME
 
 
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "_": TargetSupport.NONE,
-    "entered": TargetSupport.STANDARD,
-    "left": TargetSupport.STANDARD,
-    "occupancy_detected": TargetSupport.NONE,
-    "occupancy_cleared": TargetSupport.NONE,
-}
-
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
-        ("zone.entered", {"zone": TRIGGER_ZONE}, True, True),
-        ("zone.left", {"zone": TRIGGER_ZONE}, True, True),
-    ],
-)
-async def test_zone_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that zone triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
-
-
 @pytest.mark.parametrize("trigger_key", ["zone.entered", "zone.left"])
 async def test_zone_trigger_rejects_non_zone_entity_id(
     hass: HomeAssistant, trigger_key: str
@@ -699,14 +655,6 @@ async def test_zone_trigger_rejects_non_zone_entity_id(
                 }
             ],
         )
-
-
-@pytest.fixture
-async def target_zone_entities(
-    hass: HomeAssistant, domain: str
-) -> dict[str, list[str]]:
-    """Create multiple zone-trackable entities associated with different targets."""
-    return await target_entities(hass, domain, domain_excluded="sensor")
 
 
 _ZONE_TRIGGER_STATES = [
@@ -735,106 +683,25 @@ _ZONE_TRIGGER_STATES = [
 ]
 
 
-def _parametrize_zone_target_entities() -> list[tuple[dict[str, Any], str, int, str]]:
-    """Parametrize target entities for all supported zone trigger domains."""
-    return [
-        (*params, domain)
-        for domain in ("person", "device_tracker")
-        for params in parametrize_target_entities(domain)
+class TestZoneTriggers(EntityTriggerTests):
+    """Test the zone triggers."""
+
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "_": TargetSupport.NONE,
+        "entered": TargetSupport.STANDARD,
+        "left": TargetSupport.STANDARD,
+        "occupancy_detected": TargetSupport.NONE,
+        "occupancy_cleared": TargetSupport.NONE,
+    }
+    TRIGGER_OPTIONS = [
+        ("zone.entered", {"zone": TRIGGER_ZONE}, True, True),
+        ("zone.left", {"zone": TRIGGER_ZONE}, True, True),
     ]
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target", "domain"),
-    _parametrize_zone_target_entities(),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    _ZONE_TRIGGER_STATES,
-)
-async def test_zone_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_zone_entities: dict[str, list[str]],
-    trigger_target_config: dict[str, Any],
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test zone triggers fire when any targeted entity changes."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_zone_entities,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target", "domain"),
-    _parametrize_zone_target_entities(),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    _ZONE_TRIGGER_STATES,
-)
-async def test_zone_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_zone_entities: dict[str, list[str]],
-    trigger_target_config: dict[str, Any],
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test zone triggers fire when first targeted entity changes."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_zone_entities,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target", "domain"),
-    _parametrize_zone_target_entities(),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    _ZONE_TRIGGER_STATES,
-)
-async def test_zone_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_zone_entities: dict[str, list[str]],
-    trigger_target_config: dict[str, Any],
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test zone triggers fire when last targeted entity changes."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_zone_entities,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+    TRIGGER_STATES = {
+        "person": _ZONE_TRIGGER_STATES,
+        "device_tracker": _ZONE_TRIGGER_STATES,
+    }
 
 
 # --- Zone occupancy trigger tests ---
