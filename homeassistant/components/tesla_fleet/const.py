@@ -55,6 +55,15 @@ ENERGY_HISTORY_FIELDS = [
     "total_grid_energy_exported",
 ]
 
+CHARGE_STATES = {
+    "Starting": "starting",
+    "Charging": "charging",
+    "Stopped": "stopped",
+    "Complete": "complete",
+    "Disconnected": "disconnected",
+    "NoPower": "no_power",
+}
+
 
 class TeslaFleetState(StrEnum):
     """Teslemetry Vehicle States."""

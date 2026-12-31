@@ -34,7 +34,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.variance import ignore_variance
 
 from . import TeslaFleetConfigEntry
-from .const import ENERGY_HISTORY_FIELDS
+from .const import CHARGE_STATES, ENERGY_HISTORY_FIELDS
 from .entity import (
     TeslaFleetEnergyHistoryEntity,
     TeslaFleetEnergyInfoEntity,
@@ -48,15 +48,6 @@ PARALLEL_UPDATES = 0
 
 CHARGE_ENERGY_RESET_KEYS = frozenset({"charge_state_charge_energy_added"})
 CHARGE_ENERGY_RESET_THRESHOLD = 1.0  # kWh
-
-CHARGE_STATES = {
-    "Starting": "starting",
-    "Charging": "charging",
-    "Stopped": "stopped",
-    "Complete": "complete",
-    "Disconnected": "disconnected",
-    "NoPower": "no_power",
-}
 
 SHIFT_STATES = {"P": "p", "D": "d", "R": "r", "N": "n"}
 

@@ -16,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from . import TeslaFleetConfigEntry
-from .const import TeslaFleetState
+from .const import CHARGE_STATES, TeslaFleetState
 from .entity import (
     TeslaFleetEnergyInfoEntity,
     TeslaFleetEnergyLiveEntity,
@@ -27,11 +27,17 @@ from .models import TeslaFleetEnergyData, TeslaFleetVehicleData
 PARALLEL_UPDATES = 0
 
 
+def _is_charging(value: StateType) -> bool | None:
+    """Return if the battery is charging, or None for an unrecognized state."""
+    state = CHARGE_STATES.get(str(value))
+    return None if state is None else state == "charging"
+
+
 @dataclass(frozen=True, kw_only=True)
 class TeslaFleetBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Describes Tesla Fleet binary sensor entity."""
 
-    is_on: Callable[[StateType], bool] = bool
+    is_on: Callable[[StateType], bool | None] = bool
 
 
 VEHICLE_DESCRIPTIONS: tuple[TeslaFleetBinarySensorEntityDescription, ...] = (
@@ -76,6 +82,11 @@ VEHICLE_DESCRIPTIONS: tuple[TeslaFleetBinarySensorEntityDescription, ...] = (
         is_on=lambda x: x != "<invalid>",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
+    ),
+    TeslaFleetBinarySensorEntityDescription(
+        key="charge_state_charging_state",
+        device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+        is_on=_is_charging,
     ),
     TeslaFleetBinarySensorEntityDescription(
         key="climate_state_cabin_overheat_protection_actively_cooling",
