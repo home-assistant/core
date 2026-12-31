@@ -194,8 +194,7 @@ class Data:
 
         users = self.users
         found = False
-        # Storage may hold duplicates. Delete in place, as add_auth appends
-        # from an executor thread.
+        # Remove all duplicates in place; add_auth appends from another thread.
         for index in reversed(range(len(users))):
             if self.normalize_username(users[index]["username"]) == username:
                 del users[index]
@@ -210,8 +209,7 @@ class Data:
         Raises InvalidUser if user cannot be found.
         """
         username = self.normalize_username(username)
-        # Storage may hold duplicates. Find them before the slow hash, so a
-        # login added meanwhile is not changed.
+        # Match duplicates before hashing, so a login added meanwhile is unchanged.
         matches = [
             user
             for user in self.users
@@ -258,8 +256,7 @@ class Data:
         self._validate_new_username(new_username)
 
         found = False
-        # Update every matching entry (not just the first) in case a past bug
-        # left duplicate entries for the same normalized username in storage.
+        # Storage may hold duplicates of a username; rename all of them.
         for user in self.users:
             if self.normalize_username(user["username"]) == username:
                 user["username"] = new_username
