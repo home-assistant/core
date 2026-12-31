@@ -61,7 +61,7 @@ async def test_model_support(
     mock_aircon2_api.get_eco_mode.return_value = True
     await init_integration(hass)
 
-    assert hass.states.async_entity_ids(Platform.SWITCH) == [ECO]
+    assert hass.states.async_entity_ids(SWITCH_DOMAIN) == [ECO]
     assert hass.states.is_state(ECO, STATE_UNKNOWN)
 
 
