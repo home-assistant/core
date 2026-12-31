@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Collection, Generator, Sequence
 import logging
 import math
-from typing import Any
+from typing import Any, cast
 
 import probatio
 from zwave_js_server.client import Client as ZwaveClient
@@ -900,7 +900,8 @@ async def _async_multicast_set_value(call: ServiceCall) -> None:
     property_key: int | str | None = call.data.get(ZWaveJSServiceArgument.PROPERTY_KEY)
     endpoint: int | None = call.data.get(ZWaveJSServiceArgument.ENDPOINT)
 
-    value = ValueDataType(commandClass=command_class, property=property_)
+    # The multicast command only needs the value ID fields of the value data
+    value = cast(ValueDataType, {"commandClass": command_class, "property": property_})
     if property_key is not None:
         value["propertyKey"] = property_key
     if endpoint is not None:
