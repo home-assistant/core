@@ -29,6 +29,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.const import EnergyExportMode
 from tesla_fleet_api.exceptions import (
+    BadGateway,
     BluetoothCommandFailed,
     BluetoothTransportError,
     BluetoothUnconfirmedCommand,
@@ -37,6 +38,7 @@ from tesla_fleet_api.exceptions import (
     InvalidResponse,
     InvalidToken,
     LoginRequired,
+    OAuthExpired,
     PrivateKeyError,
     RateLimited,
     SubscriptionRequired,
@@ -78,6 +80,7 @@ from homeassistant.components.select import (
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.teslemetry import (
+    ENERGY_SITE_RETRY_MIN,
     STREAM_TOPICS,
     _async_get_rsa_key_pem,
     _get_access_token,
@@ -105,10 +108,16 @@ from homeassistant.components.teslemetry.coordinator import (
     METADATA_INTERVAL,
     VEHICLE_INTERVAL,
 )
-from homeassistant.components.teslemetry.helpers import async_get_ble_parent
+from homeassistant.components.teslemetry.helpers import (
+    async_get_ble_parent,
+    energy_site_not_paired_issue_id,
+    gateway_issue_id,
+    remote_services_disabled_issue_id,
+)
 from homeassistant.components.teslemetry.models import TeslemetryData
 from homeassistant.components.teslemetry.oauth import TeslemetryImplementation
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
@@ -141,6 +150,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
+from homeassistant.util.json import JsonObjectType
 
 from . import mock_ble_config_entry, mock_config_entry, setup_platform
 from .const import (
@@ -152,6 +162,7 @@ from .const import (
     METADATA,
     METADATA_NOSCOPE,
     PRODUCTS,
+    PRODUCTS_ENERGY,
     PRODUCTS_MODERN,
     SITE_INFO,
     UNIQUE_ID,
@@ -190,11 +201,30 @@ CONNECTION_ERRORS = [
     pytest.param(TimeoutError(), ConfigEntryState.SETUP_RETRY, id="timeout"),
 ]
 
+# Errors about the sign-in, the account or the connection rather than one energy site.
+ENERGY_ACCOUNT_ERRORS = [
+    (InvalidToken, ConfigEntryState.SETUP_ERROR),
+    (LoginRequired, ConfigEntryState.SETUP_ERROR),
+    (SubscriptionRequired, ConfigEntryState.SETUP_ERROR),
+    (OAuthExpired, ConfigEntryState.SETUP_RETRY),
+    (InsufficientCredits, ConfigEntryState.SETUP_RETRY),
+    (RateLimited, ConfigEntryState.SETUP_RETRY),
+    *CONNECTION_ERRORS,
+]
+
 VEHICLE_ERRORS = [
     *ERRORS,
     (InsufficientCredits, ConfigEntryState.SETUP_RETRY),
     (Forbidden, ConfigEntryState.SETUP_RETRY),
 ]
+
+
+def _reauth_started(hass: HomeAssistant) -> bool:
+    """Return whether the user is being asked to sign in again."""
+    return any(
+        flow["context"]["source"] == SOURCE_REAUTH
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    )
 
 
 async def test_load_unload(hass: HomeAssistant) -> None:
@@ -250,17 +280,18 @@ async def test_vehicle_refresh_error(
 
 
 # Test Energy Live Coordinator
-@pytest.mark.parametrize(("side_effect", "state"), [*ERRORS, *CONNECTION_ERRORS])
+@pytest.mark.parametrize(("side_effect", "state"), ENERGY_ACCOUNT_ERRORS)
 async def test_energy_live_refresh_error(
     hass: HomeAssistant,
     mock_live_status: AsyncMock,
     side_effect: BaseException,
     state: ConfigEntryState,
 ) -> None:
-    """Test coordinator refresh with an error."""
+    """Test an account-wide live status error fails setup, or asks to sign in."""
     mock_live_status.side_effect = side_effect
     entry = await setup_platform(hass)
     assert entry.state is state
+    assert _reauth_started(hass) is (state is ConfigEntryState.SETUP_ERROR)
 
 
 async def test_stream_config_error(
@@ -276,17 +307,254 @@ async def test_stream_config_error(
 
 
 # Test Energy Site Coordinator
-@pytest.mark.parametrize(("side_effect", "state"), ERRORS)
+@pytest.mark.parametrize(("side_effect", "state"), ENERGY_ACCOUNT_ERRORS)
 async def test_energy_site_refresh_error(
     hass: HomeAssistant,
     mock_site_info: AsyncMock,
-    side_effect: TeslaFleetError,
+    side_effect: BaseException,
     state: ConfigEntryState,
 ) -> None:
-    """Test coordinator refresh with an error."""
+    """Test an account-wide site info error fails setup, or asks to sign in."""
     mock_site_info.side_effect = side_effect
     entry = await setup_platform(hass)
     assert entry.state is state
+    assert _reauth_started(hass) is (state is ConfigEntryState.SETUP_ERROR)
+
+
+@pytest.mark.usefixtures("mock_energy_only")
+async def test_only_energy_site_failing_retries_setup(
+    hass: HomeAssistant, mock_site_info: AsyncMock
+) -> None:
+    """Test setup is retried when the failing energy site is all there is to load."""
+    mock_site_info.side_effect = BadGateway
+    entry = await setup_platform(hass)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize("failing_read", ["site_info", "live_status"])
+async def test_one_energy_site_failing(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_products: AsyncMock,
+    mock_metadata: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    failing_read: str,
+) -> None:
+    """Test one failing energy site is retried alone while the rest is loaded."""
+    products = deepcopy(PRODUCTS)
+    second_site = deepcopy(PRODUCTS_ENERGY["response"][0])
+    second_site["energy_site_id"] = 654321
+    second_site["site_name"] = "Second Site"
+    del second_site["components"]["wall_connectors"]
+    products["response"].append(second_site)
+    metadata = deepcopy(METADATA)
+    metadata["energy_sites"]["654321"] = {"access": True, "name": "Second Site"}
+    mock_products.return_value = products
+    mock_metadata.return_value = metadata
+
+    failing = False
+    reads: list[tuple[str, int]] = []
+
+    def answer(site: EnergySite, read: str, response: JsonObjectType) -> JsonObjectType:
+        reads.append((read, site.energy_site_id))
+        if failing and read == failing_read and site.energy_site_id == SITE_ID:
+            raise BadGateway
+        return response
+
+    async def site_info(site: EnergySite) -> JsonObjectType:
+        response = deepcopy(SITE_INFO)
+        if site.energy_site_id != SITE_ID:
+            del response["response"]["components"]["wall_connectors"]
+        return answer(site, "site_info", response)
+
+    async def live_status(site: EnergySite) -> JsonObjectType:
+        response = deepcopy(LIVE_STATUS)
+        if site.energy_site_id != SITE_ID:
+            del response["response"]["wall_connectors"]
+        return answer(site, "live_status", response)
+
+    def registered() -> tuple[set[str], set[str]]:
+        return (
+            {
+                identifier
+                for device in dr.async_entries_for_config_entry(
+                    device_registry, entry.entry_id
+                )
+                for _, identifier in device.identifiers
+            },
+            {
+                entity.entity_id
+                for entity in er.async_entries_for_config_entry(
+                    entity_registry, entry.entry_id
+                )
+            },
+        )
+
+    with (
+        patch("tesla_fleet_api.tesla.energysite.EnergySite.site_info", new=site_info),
+        patch(
+            "tesla_fleet_api.tesla.energysite.EnergySite.live_status", new=live_status
+        ),
+    ):
+        entry = await setup_platform(hass)
+        # A battery unit of a paired gateway, which the product list does not name.
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, f"{SITE_ID}-TG123456789012")},
+            manufacturer="Tesla",
+            name="Powerwall",
+            via_device_id=device_registry.async_get_device_by_identifier(
+                (DOMAIN, str(SITE_ID)), entry.entry_id
+            ).id,
+        )
+        before = registered()
+
+        failing = True
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert hass.states.get("lock.test_lock").state != STATE_UNAVAILABLE
+        assert hass.states.get("sensor.second_site_battery_power").state == "5.06"
+        assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == STATE_UNAVAILABLE
+        assert registered() == before
+
+        # Only the failing site is read again, and nothing is reloaded for it.
+        reads.clear()
+        mock_products.reset_mock()
+        freezer.tick(ENERGY_SITE_RETRY_MIN)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert (failing_read, SITE_ID) in reads
+        assert {site_id for _, site_id in reads} == {SITE_ID}
+        mock_products.assert_not_called()
+        assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == STATE_UNAVAILABLE
+
+        failing = False
+        freezer.tick(ENERGY_SITE_RETRY_MIN * 2)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == "5.06"
+
+
+@pytest.mark.parametrize("polling_disabled", [False, True])
+async def test_energy_site_retry_backoff(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    polling_disabled: bool,
+) -> None:
+    """Test the retry starts at 5 seconds and slows to 10 minutes, polling on or off."""
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=polling_disabled)
+    mock_site_info.side_effect = BadGateway
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    async def wait(seconds: int) -> None:
+        freezer.tick(seconds)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    for delay in (5, 10, 20, 40, 80, 160, 320, 600, 600):
+        mock_site_info.reset_mock()
+        await wait(delay - 1)
+        mock_site_info.assert_not_called()
+        await wait(1)
+        mock_site_info.assert_called_once()
+
+    mock_site_info.side_effect = None
+    await wait(600)
+    assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == "5.06"
+
+
+async def test_energy_site_retry_stops_on_unload(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a read that succeeds after the entry is unloaded does not load it again."""
+    mock_site_info.side_effect = BadGateway
+    entry = await setup_platform(hass)
+
+    async def unload_during_read() -> JsonObjectType:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        return deepcopy(SITE_INFO)
+
+    mock_site_info.side_effect = unload_during_read
+    freezer.tick(ENERGY_SITE_RETRY_MIN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    ("failing_read", "side_effect", "reauth"),
+    [
+        ("mock_site_info", LoginRequired, True),
+        ("mock_live_status", Forbidden, True),
+        ("mock_site_info", Forbidden, False),
+    ],
+)
+async def test_energy_site_retry_reauth(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    failing_read: str,
+    side_effect: type[TeslaFleetError],
+    reauth: bool,
+) -> None:
+    """Test a failed sign-in on a retry starts reauth, but refused settings do not."""
+    mock_site_info.side_effect = BadGateway
+    entry = await setup_platform(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    assert not _reauth_started(hass)
+
+    request.getfixturevalue(failing_read).side_effect = side_effect
+    freezer.tick(ENERGY_SITE_RETRY_MIN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _reauth_started(hass) is reauth
+
+
+@pytest.mark.parametrize(
+    "issue_id",
+    [
+        gateway_issue_id,
+        energy_site_not_paired_issue_id,
+        remote_services_disabled_issue_id,
+    ],
+    ids=["gateway_not_found", "not_paired", "remote_services_disabled"],
+)
+async def test_failing_energy_site_keeps_repairs(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_live_status: AsyncMock,
+    issue_id: Callable[[str, int], str],
+) -> None:
+    """Test the repairs of an energy site that cannot be read are kept."""
+    entry = await setup_platform(hass)
+    _create_gateway_issue(
+        hass,
+        SITE_ID,
+        entry.entry_id,
+        entry.entry_id,
+        issue_id=issue_id(entry.entry_id, SITE_ID),
+    )
+
+    mock_live_status.side_effect = BadGateway
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id(entry.entry_id, SITE_ID))
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -677,6 +945,7 @@ RETRY_EXCEPTIONS = [
 
 
 @pytest.mark.parametrize(("exception", "expected_retry_after"), RETRY_EXCEPTIONS)
+@pytest.mark.usefixtures("mock_energy_only")
 async def test_site_info_retry_exceptions(
     hass: HomeAssistant,
     mock_site_info: AsyncMock,
@@ -3310,7 +3579,7 @@ async def test_gateway_repairs_refresh_cancelled_on_setup_failure(
     entry = mock_config_entry()
     entry.add_to_hass(hass)
     issue_id = _create_gateway_issue(hass, 111, entry.entry_id, entry.entry_id)
-    mock_live_status.side_effect = TeslaFleetError
+    mock_live_status.side_effect = ClientConnectionError()
 
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
