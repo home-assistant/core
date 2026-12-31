@@ -125,12 +125,19 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def async_set_device_deleted(self, error: DeviceDeletedError) -> None:
         """Mark the device as deleted until it reports data again."""
-        self.device_deleted = True
-        was_available = self.last_update_success
-        self.async_set_update_error(error)
-        if not was_available:
-            # Energy sensors stay available on other errors, so notify them.
-            self.async_update_listeners()
+        # The washer and the dryer of a washtower share the same device.
+        siblings = [
+            coordinator
+            for coordinator in self.config_entry.runtime_data.coordinators.values()
+            if coordinator is not self and coordinator.device_id == self.device_id
+        ]
+        for coordinator in (self, *siblings):
+            coordinator.device_deleted = True
+            was_available = coordinator.last_update_success
+            coordinator.async_set_update_error(error)
+            if not was_available:
+                # Energy sensors stay available on other errors, so notify them.
+                coordinator.async_update_listeners()
 
     @callback
     @override
