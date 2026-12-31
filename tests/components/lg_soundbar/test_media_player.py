@@ -291,6 +291,42 @@ async def test_state_stays_on_without_a_reported_power_status(
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.ON
 
 
+async def test_initial_refresh_restores_state_after_an_early_report(
+    hass: HomeAssistant,
+    mock_temescal: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that the initial refresh restores state after an early report."""
+    reports = 0
+
+    def report_volume() -> None:
+        """Report a different volume on each speaker-info request."""
+        nonlocal reports
+        reports += 1
+        volume = 10 if reports == 1 else 50
+        find_update_callback(mock_temescal)(
+            {
+                "msg": "SPK_LIST_VIEW_INFO",
+                "data": {
+                    "i_vol": volume,
+                    "i_vol_min": 0,
+                    "i_vol_max": 100,
+                    "b_mute": False,
+                },
+            }
+        )
+
+    mock_temescal.return_value.get_info.side_effect = report_volume
+    await setup_integration(hass, mock_config_entry)
+
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
+        == 0.5
+    )
+
+
 @pytest.mark.parametrize(
     ("powered_on", "expected_state"),
     [
