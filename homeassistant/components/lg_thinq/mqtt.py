@@ -14,6 +14,7 @@ from thinqconnect import (
     ThinQAPIException,
     ThinQMQTTClient,
 )
+from thinqconnect.integration import DeviceDeletedError
 
 from homeassistant.core import Event, HomeAssistant
 
@@ -82,15 +83,22 @@ class ThinQMQTT:
         """Update event subscribes."""
         _LOGGER.debug("async_refresh_subscribe: now=%s", now)
 
+        coordinators = list(self.coordinators.values())
         tasks = [
             self.hass.async_create_task(
                 self.thinq_api.async_post_event_subscribe(coordinator.device_id)
             )
-            for coordinator in self.coordinators.values()
+            for coordinator in coordinators
         ]
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            if (count := self._get_failed_device_count(results)) > 0:
+            unhandled_results = []
+            for coordinator, result in zip(coordinators, results, strict=True):
+                if isinstance(result, DeviceDeletedError):
+                    coordinator.async_set_device_deleted(result)
+                else:
+                    unhandled_results.append(result)
+            if (count := self._get_failed_device_count(unhandled_results)) > 0:
                 _LOGGER.error("Failed to refresh subscription on %s devices", count)
 
     async def async_start_subscribes(self) -> None:

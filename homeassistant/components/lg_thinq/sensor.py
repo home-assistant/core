@@ -9,7 +9,12 @@ from typing import override
 
 from thinqconnect import USAGE_DAILY, USAGE_MONTHLY, DeviceType, ThinQAPIException
 from thinqconnect.devices.const import Property as ThinQProperty
-from thinqconnect.integration import ActiveMode, ThinQPropertyEx, TimerProperty
+from thinqconnect.integration import (
+    ActiveMode,
+    DeviceDeletedError,
+    ThinQPropertyEx,
+    TimerProperty,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -852,7 +857,9 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
     @override
     def available(self) -> bool:
         """Return True if entity is available."""
-        return super().available or self.native_value is not None
+        return super().available or (
+            self.native_value is not None and not self.coordinator.device_deleted
+        )
 
     @override
     async def async_update(self, now: datetime | None = None) -> None:
@@ -894,6 +901,8 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                     start_date, time.min, local_now.tzinfo
                 )
                 self._last_fetch_date = start_date
+        except DeviceDeletedError as exc:
+            self.coordinator.async_set_device_deleted(exc)
         except ThinQAPIException as exc:
             _LOGGER.warning(
                 "[%s:%s] Failed to fetch energy usage data. reason=%s",

@@ -3,13 +3,22 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
 from thinqconnect import DeviceType, ThinQAPIErrorCodes, ThinQAPIException
-from thinqconnect.integration import NotConnectedDeviceError
+from thinqconnect.integration import DeviceDeletedError, NotConnectedDeviceError
 
 from homeassistant.components.lg_thinq import ThinqData, async_cleanup_device_registry
-from homeassistant.components.lg_thinq.const import DEVICE_STATUS_MESSAGE, DOMAIN
+from homeassistant.components.lg_thinq.const import (
+    DEVICE_STATUS_MESSAGE,
+    DOMAIN,
+    MQTT_SUBSCRIPTION_INTERVAL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -222,6 +231,39 @@ async def test_device_not_connected(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_OFF
+
+
+@pytest.mark.parametrize("device_fixture", ["washer"])
+@pytest.mark.usefixtures("devices")
+async def test_device_deleted_on_subscription_refresh(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_thinq_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the subscription refresh marks a deleted device unavailable."""
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, mock_config_entry)
+
+    entity_id = "switch.test_washer_power"
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_OFF
+
+    mock_thinq_api.async_post_event_subscribe.side_effect = DeviceDeletedError(
+        code=ThinQAPIErrorCodes.ALREADY_DEVICE_DELETED,
+        message="Already device deleted",
+        headers={},
+    )
+    for _ in range(2):
+        freezer.tick(MQTT_SUBSCRIPTION_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNAVAILABLE
+    assert caplog.text.count("Error requesting") == 1
+    assert "Failed to refresh subscription" not in caplog.text
 
 
 @pytest.mark.parametrize("device_fixture", ["washer"])
