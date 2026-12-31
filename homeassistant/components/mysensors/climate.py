@@ -2,6 +2,8 @@
 
 from typing import Any, override
 
+from mysensors.const_24 import Presentation, SetReq
+
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
@@ -10,14 +12,11 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
-from . import setup_mysensors_platform
-from .const import MYSENSORS_DISCOVERY, DiscoveryInfo
 from .entity import MySensorsChildEntity
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 DICT_HA_TO_MYS = {
     HVACMode.AUTO: "AutoChangeOver",
@@ -42,24 +41,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-
-    async def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors climate."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.CLIMATE,
-            discovery_info,
-            MySensorsHVAC,
-            async_add_entities,
-        )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.CLIMATE),
-            async_discover,
-        ),
-    )
+    config_entry.runtime_data.add_entities[Platform.CLIMATE] = async_add_entities
 
 
 class MySensorsHVAC(MySensorsChildEntity, ClimateEntity):
@@ -208,3 +190,13 @@ class MySensorsHVAC(MySensorsChildEntity, ClimateEntity):
         """Update the controller with the latest value from a sensor."""
         super()._async_update()
         self._values[self.value_type] = DICT_MYS_TO_HA[self._values[self.value_type]]
+
+
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.CLIMATE,
+        entity_class=MySensorsHVAC,
+        child_types=frozenset({Presentation.S_HVAC}),
+        primary_value_types=(SetReq.V_HVAC_FLOW_STATE,),
+    ),
+]

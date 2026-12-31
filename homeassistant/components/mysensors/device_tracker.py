@@ -2,16 +2,15 @@
 
 from typing import override
 
+from mysensors.const_24 import Presentation, SetReq
+
 from homeassistant.components.device_tracker import TrackerEntity
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import setup_mysensors_platform
-from .const import MYSENSORS_DISCOVERY, DiscoveryInfo
 from .entity import MySensorsChildEntity
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 
 async def async_setup_entry(
@@ -20,25 +19,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-
-    @callback
-    def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors device tracker."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.DEVICE_TRACKER,
-            discovery_info,
-            MySensorsDeviceTracker,
-            async_add_entities,
-        )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.DEVICE_TRACKER),
-            async_discover,
-        ),
-    )
+    config_entry.runtime_data.add_entities[Platform.DEVICE_TRACKER] = async_add_entities
 
 
 class MySensorsDeviceTracker(MySensorsChildEntity, TrackerEntity):
@@ -55,3 +36,13 @@ class MySensorsDeviceTracker(MySensorsChildEntity, TrackerEntity):
         latitude, longitude, _ = position.split(",")
         self._attr_latitude = float(latitude)
         self._attr_longitude = float(longitude)
+
+
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.DEVICE_TRACKER,
+        entity_class=MySensorsDeviceTracker,
+        child_types=frozenset({Presentation.S_GPS}),
+        primary_value_types=(SetReq.V_POSITION,),
+    ),
+]

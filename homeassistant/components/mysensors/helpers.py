@@ -1,7 +1,6 @@
 """Helper functions for mysensors package."""
 
 from collections import defaultdict
-from collections.abc import Callable
 from enum import IntEnum
 import logging
 from typing import cast
@@ -14,7 +13,6 @@ from homeassistant.const import CONF_NAME, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.util.decorator import Registry
 
 from .const import (
     ATTR_DEVICES,
@@ -34,10 +32,6 @@ from .discovery import SUPPORTED_CHILD_TYPES
 from .models import MySensorsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
-SCHEMAS: Registry[
-    tuple[str, str],
-    Callable[[BaseAsyncGateway, ChildSensor, ValueType], probatio.Schema],
-] = Registry()
 
 
 @callback
@@ -90,51 +84,6 @@ def default_schema(
 ) -> probatio.Schema:
     """Return a default validation schema for value types."""
     schema = {value_type_name: cv.string}
-    return get_child_schema(gateway, child, value_type_name, schema)
-
-
-@SCHEMAS.register(("light", "V_DIMMER"))
-def light_dimmer_schema(
-    gateway: BaseAsyncGateway, child: ChildSensor, value_type_name: ValueType
-) -> probatio.Schema:
-    """Return a validation schema for V_DIMMER."""
-    schema = {"V_DIMMER": cv.string, "V_LIGHT": cv.string}
-    return get_child_schema(gateway, child, value_type_name, schema)
-
-
-@SCHEMAS.register(("light", "V_PERCENTAGE"))
-def light_percentage_schema(
-    gateway: BaseAsyncGateway, child: ChildSensor, value_type_name: ValueType
-) -> probatio.Schema:
-    """Return a validation schema for V_PERCENTAGE."""
-    schema = {"V_PERCENTAGE": cv.string, "V_STATUS": cv.string}
-    return get_child_schema(gateway, child, value_type_name, schema)
-
-
-@SCHEMAS.register(("light", "V_RGB"))
-def light_rgb_schema(
-    gateway: BaseAsyncGateway, child: ChildSensor, value_type_name: ValueType
-) -> probatio.Schema:
-    """Return a validation schema for V_RGB."""
-    schema = {"V_RGB": cv.string, "V_STATUS": cv.string}
-    return get_child_schema(gateway, child, value_type_name, schema)
-
-
-@SCHEMAS.register(("light", "V_RGBW"))
-def light_rgbw_schema(
-    gateway: BaseAsyncGateway, child: ChildSensor, value_type_name: ValueType
-) -> probatio.Schema:
-    """Return a validation schema for V_RGBW."""
-    schema = {"V_RGBW": cv.string, "V_STATUS": cv.string}
-    return get_child_schema(gateway, child, value_type_name, schema)
-
-
-@SCHEMAS.register(("switch", "V_IR_SEND"))
-def switch_ir_send_schema(
-    gateway: BaseAsyncGateway, child: ChildSensor, value_type_name: ValueType
-) -> probatio.Schema:
-    """Return a validation schema for V_IR_SEND."""
-    schema = {"V_IR_SEND": cv.string, "V_LIGHT": cv.string}
     return get_child_schema(gateway, child, value_type_name, schema)
 
 
@@ -220,8 +169,7 @@ def validate_child(
             v_names = platform_v_names & child_value_names
 
         for v_name in v_names:
-            child_schema_gen = SCHEMAS.get((platform, v_name), default_schema)
-            child_schema = child_schema_gen(gateway, child, v_name)
+            child_schema = default_schema(gateway, child, v_name)
             try:
                 child_schema(child.values)
             except probatio.Invalid as exc:

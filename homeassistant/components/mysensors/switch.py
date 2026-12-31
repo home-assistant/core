@@ -2,16 +2,15 @@
 
 from typing import Any, override
 
+from mysensors.const_24 import Presentation, SetReq
+
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import STATE_ON, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import setup_mysensors_platform
-from .const import MYSENSORS_DISCOVERY, DiscoveryInfo, SensorType
 from .entity import MySensorsChildEntity
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 
 async def async_setup_entry(
@@ -20,38 +19,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-    device_class_map: dict[SensorType, type[MySensorsSwitch]] = {
-        "S_DOOR": MySensorsSwitch,
-        "S_MOTION": MySensorsSwitch,
-        "S_SMOKE": MySensorsSwitch,
-        "S_LIGHT": MySensorsSwitch,
-        "S_LOCK": MySensorsSwitch,
-        "S_BINARY": MySensorsSwitch,
-        "S_SPRINKLER": MySensorsSwitch,
-        "S_WATER_LEAK": MySensorsSwitch,
-        "S_SOUND": MySensorsSwitch,
-        "S_VIBRATION": MySensorsSwitch,
-        "S_MOISTURE": MySensorsSwitch,
-        "S_WATER_QUALITY": MySensorsSwitch,
-    }
-
-    async def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors switch."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.SWITCH,
-            discovery_info,
-            device_class_map,
-            async_add_entities,
-        )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.SWITCH),
-            async_discover,
-        ),
-    )
+    config_entry.runtime_data.add_entities[Platform.SWITCH] = async_add_entities
 
 
 class MySensorsSwitch(MySensorsChildEntity, SwitchEntity):
@@ -76,3 +44,41 @@ class MySensorsSwitch(MySensorsChildEntity, SwitchEntity):
         self.gateway.set_child_value(
             self.node_id, self.child_id, self.value_type, 0, ack=1
         )
+
+
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_class=MySensorsSwitch,
+        child_types=frozenset(
+            {
+                Presentation.S_BINARY,
+                Presentation.S_SPRINKLER,
+                Presentation.S_WATER_QUALITY,
+            }
+        ),
+        primary_value_types=(SetReq.V_STATUS,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_class=MySensorsSwitch,
+        child_types=frozenset(
+            {
+                Presentation.S_DOOR,
+                Presentation.S_MOISTURE,
+                Presentation.S_MOTION,
+                Presentation.S_SMOKE,
+                Presentation.S_SOUND,
+                Presentation.S_VIBRATION,
+                Presentation.S_WATER_LEAK,
+            }
+        ),
+        primary_value_types=(SetReq.V_ARMED,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_class=MySensorsSwitch,
+        child_types=frozenset({Presentation.S_LOCK}),
+        primary_value_types=(SetReq.V_LOCK_STATUS,),
+    ),
+]

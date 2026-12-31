@@ -2,17 +2,16 @@
 
 from typing import Any, cast, override
 
+from mysensors.const_24 import Presentation, SetReq
+
 from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import STATE_ON, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.color import rgb_hex_to_rgb_list
 
-from . import setup_mysensors_platform
-from .const import MYSENSORS_DISCOVERY, DiscoveryInfo, SensorType
 from .entity import MySensorsChildEntity
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 
 async def async_setup_entry(
@@ -21,29 +20,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-    device_class_map: dict[SensorType, type[MySensorsChildEntity]] = {
-        "S_DIMMER": MySensorsLightDimmer,
-        "S_RGB_LIGHT": MySensorsLightRGB,
-        "S_RGBW_LIGHT": MySensorsLightRGBW,
-    }
-
-    async def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors light."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.LIGHT,
-            discovery_info,
-            device_class_map,
-            async_add_entities,
-        )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.LIGHT),
-            async_discover,
-        ),
-    )
+    config_entry.runtime_data.add_entities[Platform.LIGHT] = async_add_entities
 
 
 class MySensorsLight(MySensorsChildEntity, LightEntity):
@@ -209,3 +186,28 @@ class MySensorsLightRGBW(MySensorsLightRGB):
         self._attr_rgbw_color = cast(
             tuple[int, int, int, int], tuple(rgb_hex_to_rgb_list(value))
         )
+
+
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.LIGHT,
+        entity_class=MySensorsLightDimmer,
+        child_types=frozenset({Presentation.S_DIMMER}),
+        primary_value_types=(SetReq.V_PERCENTAGE,),
+        required_value_types=frozenset({SetReq.V_STATUS}),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.LIGHT,
+        entity_class=MySensorsLightRGB,
+        child_types=frozenset({Presentation.S_RGB_LIGHT}),
+        primary_value_types=(SetReq.V_RGB,),
+        required_value_types=frozenset({SetReq.V_STATUS}),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.LIGHT,
+        entity_class=MySensorsLightRGBW,
+        child_types=frozenset({Presentation.S_RGBW_LIGHT}),
+        primary_value_types=(SetReq.V_RGBW,),
+        required_value_types=frozenset({SetReq.V_STATUS}),
+    ),
+]

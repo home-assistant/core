@@ -3,6 +3,8 @@
 from collections.abc import Iterable
 from typing import Any, cast, override
 
+from mysensors.const_24 import Presentation, SetReq
+
 from homeassistant.components.remote import (
     RemoteEntity,
     RemoteEntityFeature,
@@ -10,13 +12,10 @@ from homeassistant.components.remote import (
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import setup_mysensors_platform
-from .const import MYSENSORS_DISCOVERY, DiscoveryInfo
 from .entity import MySensorsChildEntity
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 
 async def async_setup_entry(
@@ -25,25 +24,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-
-    @callback
-    def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors remote."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.REMOTE,
-            discovery_info,
-            MySensorsRemote,
-            async_add_entities,
-        )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.REMOTE),
-            async_discover,
-        ),
-    )
+    config_entry.runtime_data.add_entities[Platform.REMOTE] = async_add_entities
 
 
 class MySensorsRemote(MySensorsChildEntity, RemoteEntity):
@@ -125,3 +106,13 @@ class MySensorsRemote(MySensorsChildEntity, RemoteEntity):
         self._current_command = cast(
             str | None, self._child.values.get(self.value_type)
         )
+
+
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.REMOTE,
+        entity_class=MySensorsRemote,
+        child_types=frozenset({Presentation.S_IR}),
+        primary_value_types=(SetReq.V_IR_SEND,),
+    ),
+]
