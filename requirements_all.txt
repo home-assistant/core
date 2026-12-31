@@ -1349,10 +1349,10 @@ heatmiserV3==2.0.6
 hegel-ip-client==0.1.4
 
 # homeassistant.components.here_travel_time
-here-routing==1.2.0
+here-routing==1.2.1
 
 # homeassistant.components.here_travel_time
-here-transit==1.2.1
+here-transit==1.2.2
 
 # homeassistant.components.hikvisioncam
 hikvision==0.4

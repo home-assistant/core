@@ -165,10 +165,6 @@ FORBIDDEN_PACKAGE_EXCEPTIONS: dict[str, dict[str, set[str]]] = {
     "github": {"aiogithubapi": {"backoff"}},
     "google_maps": {"locationsharinglib": {"coloredlogs"}},
     "harmony": {"aioharmony": {"async-timeout"}},
-    "here_travel_time": {
-        "here-routing": {"async-timeout"},
-        "here-transit": {"async-timeout"},
-    },
     "hydrawise": {"gql": {"backoff"}},
     "imeon_inverter": {"imeon-inverter-api": {"async-timeout"}},
     "iqvia": {"pyiqvia": {"backoff"}},
