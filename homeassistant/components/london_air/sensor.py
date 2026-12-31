@@ -1,7 +1,7 @@
 """Sensor for checking the status of London air."""
 
 import logging
-from typing import Any, ClassVar, override
+from typing import Any, override
 
 import probatio
 from pylondonair import NO_SPECIES_DATA, Site
@@ -21,11 +21,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
-from homeassistant.helpers.device_registry import (
-    ChildDeviceInfo,
-    DeviceEntryType,
-    DeviceInfo,
-)
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -41,6 +37,7 @@ from .const import (
     INTEGRATION_TITLE,
 )
 from .coordinator import LondonAirConfigEntry, LondonAirCoordinator
+from .entity import SitePollutantEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +48,13 @@ BREAKS_IN_HA_VERSION = "2027.6.0"
 MANUFACTURER = "Imperial College London"
 
 AIR_QUALITY_BANDS = ["Low", "Moderate", "High", "Very high"]
+
+BAND_STATE_MAP = {
+    "Low": "low",
+    "Moderate": "moderate",
+    "High": "high",
+    "Very high": "very_high",
+}
 
 KNOWN_POLLUTANT_CODES = {"NO2", "PM10", "PM25", "O3", "SO2", "CO"}
 
@@ -246,12 +250,11 @@ def _site_to_dict(site: Site) -> dict[str, Any]:
     }
 
 
-class SitePollutantSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
-    """Base class for per-site pollutant sensors."""
+class SiteIndexSensor(SitePollutantEntity, SensorEntity):
+    """Numeric air quality index for a single pollutant at a monitoring site."""
 
-    _attr_has_entity_name = True
-    _attr_entity_registry_enabled_default = False
-    _band: ClassVar[bool] = False
+    _attr_device_class = SensorDeviceClass.AQI
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(
         self,
@@ -262,38 +265,12 @@ class SitePollutantSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity)
         code: str,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(coordinator)
-        self._name = name
-        self._site_code = site_code
-        self._site_name = site_name
-        self._code = code
-        suffix = "_band" if self._band else ""
-        self._attr_unique_id = f"{name}_{site_code}_{code}{suffix}"
+        super().__init__(coordinator, name, site_code, site_name, code)
+        self._attr_unique_id = f"{name}_{site_code}_{code}"
         if code in KNOWN_POLLUTANT_CODES:
-            self._attr_translation_key = f"{code.lower()}{suffix}"
+            self._attr_translation_key = code.lower()
         else:
-            self._attr_name = f"{code} band" if self._band else code
-
-    @property
-    @override
-    def device_info(self) -> ChildDeviceInfo:
-        """Return the child device for the monitoring site."""
-        return ChildDeviceInfo(
-            identifiers={(DOMAIN, f"{self._name}_{self._site_code}")},
-            name=self._site_name,
-            parent_device_id=dr.async_get_device_id_by_identifier(
-                self.hass,
-                (DOMAIN, self._name),
-                config_entry_id=self.coordinator.config_entry.entry_id,
-            ),
-        )
-
-
-class SiteIndexSensor(SitePollutantSensor):
-    """Numeric air quality index for a single pollutant at a monitoring site."""
-
-    _attr_device_class = SensorDeviceClass.AQI
-    _attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_name = code
 
     @property
     @override
@@ -310,12 +287,27 @@ class SiteIndexSensor(SitePollutantSensor):
             return None
 
 
-class SiteBandSensor(SitePollutantSensor):
+class SiteBandSensor(SitePollutantEntity, SensorEntity):
     """Air quality band for a single pollutant at a monitoring site."""
 
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = AIR_QUALITY_BANDS
-    _band: ClassVar[bool] = True
+    _attr_options = list(BAND_STATE_MAP.values())
+
+    def __init__(
+        self,
+        coordinator: LondonAirCoordinator,
+        name: str,
+        site_code: str,
+        site_name: str,
+        code: str,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, name, site_code, site_name, code)
+        self._attr_unique_id = f"{name}_{site_code}_{code}_band"
+        if code in KNOWN_POLLUTANT_CODES:
+            self._attr_translation_key = f"{code.lower()}_band"
+        else:
+            self._attr_name = f"{code} band"
 
     @property
     @override
@@ -326,7 +318,7 @@ class SiteBandSensor(SitePollutantSensor):
         )
         if pollutant is None:
             return None
-        return pollutant.quality or None
+        return BAND_STATE_MAP.get(pollutant.quality)
 
 
 @callback
@@ -377,6 +369,7 @@ def setup_site_discovery(
 
     known_pollutants, known_sites, _ = _current_state()
     _log_unknown_codes(known_pollutants)
+    _reconcile_stale_site_entities(hass, entry, known_pollutants, known_sites)
 
     @callback
     def _sync_site_sensors() -> None:
@@ -450,3 +443,48 @@ def _remove_site_device(
     )
     if child_device is not None:
         device_registry.async_remove_device(child_device.id)
+
+
+def _reconcile_stale_site_entities(
+    hass: HomeAssistant,
+    entry: LondonAirConfigEntry,
+    pollutants: set[tuple[str, str, str]],
+    sites: set[tuple[str, str]],
+) -> None:
+    """Remove site sensors and devices that are no longer in the data."""
+    expected_unique_ids = {
+        f"{name}_{site_code}_{code}{suffix}"
+        for name, site_code, code in pollutants
+        for suffix in ("", "_band")
+    } | set(entry.options[CONF_LOCATIONS])
+    entity_registry = er.async_get(hass)
+    stale_entity_ids = [
+        entity_entry.entity_id
+        for entity_entry in er.async_entries_for_config_entry(
+            entity_registry, entry.entry_id
+        )
+        if (
+            entity_entry.domain == SENSOR_DOMAIN
+            and entity_entry.platform == DOMAIN
+            and entity_entry.unique_id not in expected_unique_ids
+        )
+    ]
+    for entity_id in stale_entity_ids:
+        entity_registry.async_remove(entity_id)
+    expected_identifiers = {f"{name}_{site_code}" for name, site_code in sites} | set(
+        entry.options[CONF_LOCATIONS]
+    )
+    device_registry = dr.async_get(hass)
+    stale_device_ids = [
+        device_entry.id
+        for device_entry in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        )
+        if not any(
+            identifier in expected_identifiers
+            for domain, identifier in device_entry.identifiers
+            if domain == DOMAIN
+        )
+    ]
+    for device_id in stale_device_ids:
+        device_registry.async_remove_device(device_id)

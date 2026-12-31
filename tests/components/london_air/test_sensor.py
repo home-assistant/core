@@ -424,12 +424,12 @@ async def test_site_sensor_values(
 
     band_state = hass.states.get(band_entity_id)
     assert band_state is not None
-    assert band_state.state == "Low"
+    assert band_state.state == "low"
     assert band_state.attributes["options"] == [
-        "Low",
-        "Moderate",
-        "High",
-        "Very high",
+        "low",
+        "moderate",
+        "high",
+        "very_high",
     ]
 
 
@@ -712,4 +712,45 @@ async def test_dynamic_addition_skipped_when_borough_device_removed(
 
     assert (
         entity_registry.async_get_entity_id("sensor", DOMAIN, "Merton_ME2_NO2") is None
+    )
+
+
+async def test_setup_removes_stale_site_entities(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that site entities that vanished while stopped are removed on setup."""
+    await hass.config_entries.async_unload(setup_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Simulate a site and its sensors left in the registries from a previous
+    # session after the site disappeared from the API.
+    stale_entity = entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        unique_id="Merton_ME5_O3",
+        config_entry=setup_entry,
+    )
+    stale_band_entity = entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        unique_id="Merton_ME5_O3_band",
+        config_entry=setup_entry,
+    )
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=setup_entry.entry_id,
+        identifiers={(DOMAIN, "Merton_ME5")},
+    )
+
+    await hass.config_entries.async_setup(setup_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(stale_entity.entity_id) is None
+    assert entity_registry.async_get(stale_band_entity.entity_id) is None
+    assert device_registry.async_get(stale_device.id) is None
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, "Merton_ME2_PM10")
+        is not None
     )
