@@ -187,7 +187,6 @@ class ModelContextProtocolTool(llm.Tool):
         title: str | None,
         description: str | None,
         parameters: probatio.Schema,
-        server_url: str,
         config_entry: ModelContextProtocolConfigEntry,
         token_manager: TokenManager | None = None,
         annotations: llm.ToolAnnotations = llm.ToolAnnotations(),
@@ -198,7 +197,6 @@ class ModelContextProtocolTool(llm.Tool):
         self.description = description
         self.parameters = parameters
         self.annotations = annotations
-        self.server_url = server_url
         self.config_entry = config_entry
         self.token_manager = token_manager
 
@@ -222,9 +220,12 @@ class ModelContextProtocolTool(llm.Tool):
         ):
             # mypy does not support the extra_items of this TypedDict (PEP 728)
             meta = cast(RequestParamsMeta, {META_USER_ID: user_id})
+        # Read on every call, as ongoing conversations keep their tools
+        # when a discovery moves the server to a new URL
+        server_url = self.config_entry.data[CONF_URL]
         try:
             async with asyncio.timeout(TIMEOUT):
-                async with mcp_client(hass, self.server_url, self.token_manager) as (
+                async with mcp_client(hass, server_url, self.token_manager) as (
                     session,
                     _,
                 ):
@@ -243,9 +244,7 @@ class ModelContextProtocolTool(llm.Tool):
         except httpx2.HTTPStatusError as error:
             _LOGGER.debug("Error when calling tool: %s", error)
             if error.response.status_code == 401:
-                auth_header = AuthenticateHeader.from_header(
-                    self.server_url, error.response
-                )
+                auth_header = AuthenticateHeader.from_header(server_url, error.response)
                 self.config_entry.async_start_reauth(
                     hass, data={"auth_header": auth_header}
                 )
@@ -343,7 +342,6 @@ class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):
                     tool.title,
                     tool.description,
                     parameters,
-                    self.config_entry.data[CONF_URL],
                     self.config_entry,
                     self.token_manager,
                     _tool_annotations(tool.annotations),
