@@ -158,6 +158,41 @@ async def test_poll_skips_device_during_command(
     assert "is updating again" not in caplog.text
 
 
+async def test_overdue_poll_waits_for_command(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a running command does not make a device miss an overdue poll."""
+    command_started = asyncio.Event()
+    finish_command = asyncio.Event()
+    device = MagicMock(cid="device", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([device])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+    entity = VeSyncBaseEntity(device, coordinator)
+
+    async def command() -> bool:
+        command_started.set()
+        await finish_command.wait()
+        return True
+
+    await coordinator._async_update_data()
+    device.update.reset_mock()
+    freezer.tick(timedelta(seconds=MAX_COMMAND_HOLD))
+
+    send = hass.async_create_task(entity._async_send_command(command()))
+    await command_started.wait()
+    poll = hass.async_create_task(coordinator._async_update_data())
+    await asyncio.sleep(0)
+    device.update.assert_not_called()
+    finish_command.set()
+    await asyncio.gather(send, poll)
+
+    device.update.assert_called_once()
+
+
 async def test_cancelled_command_is_closed(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
