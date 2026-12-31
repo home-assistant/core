@@ -153,7 +153,7 @@ async def test_setup_entry_without_zones(
     zone_device: ZoneDevice,
     zones: list[ZoneDefinition] | None,
 ) -> None:
-    """A device without zones only gets the main climate and the power switch."""
+    """The climate and switch platforms add no zone entities without zones."""
     zone_device.zones = zones
 
     config_entry = await _async_setup_daikin(hass, zone_device)

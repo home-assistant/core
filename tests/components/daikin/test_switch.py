@@ -1,6 +1,6 @@
 """Tests for Daikin switches."""
 
-from unittest.mock import Mock, call, patch
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -125,10 +125,13 @@ async def test_switch_commands(
         SWITCH_DOMAIN, DOMAIN, f"{zone_device.mac}-{unique_id_suffix}"
     )
     assert entity_id is not None
+    command = getattr(zone_device, method)
     zone_device.update_status.reset_mock()
-    device_calls = Mock()
-    device_calls.attach_mock(getattr(zone_device, method), "command")
-    device_calls.attach_mock(zone_device.update_status, "update_status")
+    # Record how often the command had been awaited when the device is polled
+    awaited_before_poll: list[int] = []
+    zone_device.update_status.side_effect = lambda: awaited_before_poll.append(
+        command.await_count
+    )
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -137,7 +140,5 @@ async def test_switch_commands(
         blocking=True,
     )
 
-    assert device_calls.mock_calls == [call.command(*args), call.update_status()]
-    # A call that is not awaited would be recorded as well
-    getattr(zone_device, method).assert_awaited_once_with(*args)
-    zone_device.update_status.assert_awaited_once()
+    command.assert_awaited_once_with(*args)
+    assert awaited_before_poll == [1]
