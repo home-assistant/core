@@ -1,5 +1,6 @@
 """The tests for the london_air platform."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -757,5 +758,46 @@ async def test_setup_removes_stale_site_entities(
     assert device_registry.async_get(stale_device.id) is None
     assert (
         entity_registry.async_get_entity_id("sensor", DOMAIN, "Merton_ME2_PM10")
+        is not None
+    )
+
+
+async def test_setup_keeps_site_device_without_readings(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    mock_london_air_client: AsyncMock,
+    london_air_data: LondonAirData,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that a site device is kept when the site has no current readings."""
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, "Merton_ME2"), config_entry_id=setup_entry.entry_id
+        )
+        is not None
+    )
+
+    await hass.config_entries.async_unload(setup_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The API still lists ME2, but all of its readings are "No data".
+    merton = london_air_data.authorities["Merton"]
+    me2 = merton.sites[0]
+    me2_no_readings = replace(
+        me2, pollutants=(), status=NO_SPECIES_DATA, number_of_pollutants=0
+    )
+    new_merton = replace(merton, sites=(me2_no_readings, *merton.sites[1:]))
+    mock_london_air_client.async_update.return_value = replace(
+        london_air_data,
+        authorities={**london_air_data.authorities, "Merton": new_merton},
+    )
+
+    await hass.config_entries.async_setup(setup_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, "Merton_ME2"), config_entry_id=setup_entry.entry_id
+        )
         is not None
     )

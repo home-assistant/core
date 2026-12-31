@@ -349,8 +349,7 @@ def setup_site_discovery(
             for site in authority.sites:
                 site_key = (name, site.site_code)
                 site_names[site_key] = site.site_name
-                if site.pollutants:
-                    sites.add(site_key)
+                sites.add(site_key)
                 for pollutant in site.pollutants:
                     pollutants.add((name, site.site_code, pollutant.code))
         return pollutants, sites, site_names
@@ -438,7 +437,7 @@ def _remove_site_device(
     name: str,
     site_code: str,
 ) -> None:
-    """Remove the site device if it no longer has any pollutants."""
+    """Remove the site device for a site that is no longer in the data."""
     device_registry = dr.async_get(hass)
     child_device = device_registry.async_get_child_device_by_identifier(
         (DOMAIN, f"{name}_{site_code}"), config_entry_id=entry.entry_id
