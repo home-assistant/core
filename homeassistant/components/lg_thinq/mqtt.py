@@ -14,6 +14,7 @@ from thinqconnect import (
     ThinQAPIException,
     ThinQMQTTClient,
 )
+from thinqconnect.integration import DeviceDeletedError
 
 from homeassistant.core import Event, HomeAssistant
 
@@ -68,11 +69,12 @@ class ThinQMQTT:
     ) -> int:
         """Check if there exists errors while performing tasks and then return count."""
         # Note that result code '1207' means 'Already subscribed push'
-        # and is not actually fail.
+        # and is not actually fail. A deleted device has nothing to subscribe.
         return sum(
             isinstance(result, (TypeError, ValueError))
             or (
                 isinstance(result, ThinQAPIException)
+                and not isinstance(result, DeviceDeletedError)
                 and result.code != ThinQAPIErrorCodes.ALREADY_SUBSCRIBED_PUSH
             )
             for result in results
@@ -82,14 +84,18 @@ class ThinQMQTT:
         """Update event subscribes."""
         _LOGGER.debug("async_refresh_subscribe: now=%s", now)
 
+        coordinators = list(self.coordinators.values())
         tasks = [
             self.hass.async_create_task(
                 self.thinq_api.async_post_event_subscribe(coordinator.device_id)
             )
-            for coordinator in self.coordinators.values()
+            for coordinator in coordinators
         ]
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
+            for coordinator, result in zip(coordinators, results, strict=True):
+                if isinstance(result, DeviceDeletedError):
+                    coordinator.async_set_update_error(result)
             if (count := self._get_failed_device_count(results)) > 0:
                 _LOGGER.error("Failed to refresh subscription on %s devices", count)
 

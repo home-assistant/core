@@ -6,7 +6,11 @@ import logging
 from typing import TYPE_CHECKING, Any, override
 
 from thinqconnect import ThinQAPIException
-from thinqconnect.integration import HABridge, NotConnectedDeviceError
+from thinqconnect.integration import (
+    DeviceDeletedError,
+    HABridge,
+    NotConnectedDeviceError,
+)
 
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import Event, HomeAssistant, callback
@@ -110,6 +114,14 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from e
         except ThinQAPIException as e:
             raise UpdateFailed(e) from e
+
+    @property
+    def device_deleted(self) -> bool:
+        """Return True if the last error says the device was deleted."""
+        error = self.last_exception
+        if isinstance(error, UpdateFailed):
+            return isinstance(error.__cause__, DeviceDeletedError)
+        return isinstance(error, DeviceDeletedError)
 
     def refresh_status(self) -> None:
         """Refresh current status."""
