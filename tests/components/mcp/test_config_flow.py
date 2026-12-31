@@ -2432,6 +2432,31 @@ async def test_reconfigure_origin_change_preserves_metadata(
     }
 
 
+async def test_reconfigure_app_entry_url_change_not_supported(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfiguring an app-discovered entry to another URL aborts."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_HASSIO,
+        data={CONF_URL: MCP_SERVER_URL, CONF_SLUG: "test_slug"},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://192.0.2.1:8080/mcp"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "app_entry_url_change_not_supported"
+    assert config_entry.data[CONF_URL] == MCP_SERVER_URL
+
+
 @pytest.mark.usefixtures("credential", "current_request_with_host")
 @respx.mock
 async def test_reconfigure_oauth_same_origin_reauth(

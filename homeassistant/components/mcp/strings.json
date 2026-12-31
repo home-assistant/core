@@ -2,6 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "app_entry_url_change_not_supported": "Entries discovered from an app are managed by the Supervisor and cannot be reconfigured to a different URL.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "invalid_discovery_info": "Invalid discovery information received",

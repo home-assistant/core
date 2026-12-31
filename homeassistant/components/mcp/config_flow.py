@@ -13,6 +13,7 @@ from yarl import URL
 
 from homeassistant.components.application_credentials import AuthorizationServer
 from homeassistant.config_entries import (
+    SOURCE_HASSIO,
     SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigEntryState,
@@ -487,6 +488,11 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         errors: dict[str, str] = {}
         info: dict[str, Any] | None = None
         if user_input is not None:
+            # Reject URL changes of supervisor controlled servers
+            if entry.source == SOURCE_HASSIO and (
+                user_input[CONF_URL] != entry.data[CONF_URL]
+            ):
+                return self.async_abort(reason="app_entry_url_change_not_supported")
             try:
                 origin_changed = (
                     URL(user_input[CONF_URL]).origin()
