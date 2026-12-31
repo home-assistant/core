@@ -513,13 +513,13 @@ async def test_sixth_sense_state(
     ).state == HVACMode.AUTO
 
     mock_aircon1_api.get_power_on.return_value = None
-    assert (
-        await update_ac_state(hass, entity_id, mock_aircon1_api)
-    ).state == STATE_UNKNOWN
+    state = await update_ac_state(hass, entity_id, mock_aircon1_api)
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
     mock_aircon1_api.get_power_on.return_value = False
-    assert (
-        await update_ac_state(hass, entity_id, mock_aircon1_api)
-    ).state == HVACMode.OFF
+    state = await update_ac_state(hass, entity_id, mock_aircon1_api)
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
     mock_aircon1_api.get_power_on.return_value = True
     mock_aircon1_api.get_sixthsense_mode.return_value = False
@@ -556,6 +556,7 @@ async def test_set_sixth_sense(
     mock_aircon1_api.set_temp.assert_not_awaited()
 
 
+@pytest.mark.parametrize("power_on", [True, False, None])
 @pytest.mark.parametrize(
     ("sixth_sense", "mode_data"),
     [
@@ -569,11 +570,13 @@ async def test_set_sixth_sense(
 async def test_sixth_sense_rejects_temperature(
     hass: HomeAssistant,
     mock_aircon1_api: MagicMock,
+    power_on: bool | None,
     sixth_sense: bool,
     mode_data: dict[str, HVACMode],
 ) -> None:
     """Reject manual targets before changing mode, temperature or power."""
     mock_aircon1_api.get_supported_modes.return_value = set(whirlpool.aircon.Mode)
+    mock_aircon1_api.get_power_on.return_value = power_on
     mock_aircon1_api.get_sixthsense_mode.return_value = sixth_sense
     await init_integration(hass)
     data: dict[str, str | int] = {
