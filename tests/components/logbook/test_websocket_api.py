@@ -1742,6 +1742,28 @@ async def _async_get_live_and_history_events(
             id="target range",
         ),
         pytest.param(
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": 72}),
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": 74}),
+            [
+                {
+                    "message": "set target_temp_high to 74",
+                    "attribute_changes": {"target_temp_high": {"old": 72, "new": 74}},
+                }
+            ],
+            id="upper target only",
+        ),
+        pytest.param(
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": 72}),
+            ("heat_cool", {"target_temp_low": 65, "target_temp_high": 72}),
+            [
+                {
+                    "message": "set target_temp_low to 65",
+                    "attribute_changes": {"target_temp_low": {"old": 67, "new": 65}},
+                }
+            ],
+            id="lower target only",
+        ),
+        pytest.param(
             ("heat", {"temperature": 72}),
             ("cool", {"temperature": 76}),
             [
