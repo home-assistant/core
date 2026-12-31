@@ -101,12 +101,12 @@ class SchlageSwitch(SchlageEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         await self._async_send_command(
-            self.entity_description.on_fn(self.coordinator.api, self._lock)
+            lambda lock: self.entity_description.on_fn(self.coordinator.api, lock)
         )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         await self._async_send_command(
-            self.entity_description.off_fn(self.coordinator.api, self._lock)
+            lambda lock: self.entity_description.off_fn(self.coordinator.api, lock)
         )

@@ -67,14 +67,14 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the device."""
         await self._async_send_command(
-            self.coordinator.api.set_locked(self._lock, True)
+            lambda lock: self.coordinator.api.set_locked(lock, True)
         )
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
         await self._async_send_command(
-            self.coordinator.api.set_locked(self._lock, False)
+            lambda lock: self.coordinator.api.set_locked(lock, False)
         )
 
     @staticmethod

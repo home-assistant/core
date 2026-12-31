@@ -1,15 +1,14 @@
 """Base entity class for Schlage."""
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import override
 
 from pyschlage.aio import Lock
 
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import API_ERRORS, AUTH_ERRORS, DOMAIN, MANUFACTURER
+from .const import DOMAIN, MANUFACTURER
 from .coordinator import LockData, SchlageDataUpdateCoordinator
 
 
@@ -54,18 +53,8 @@ class SchlageEntity(CoordinatorEntity[SchlageDataUpdateCoordinator]):
             and self._lock.connected
         )
 
-    async def _async_send_command(self, coro: Awaitable[Lock]) -> None:
-        """Send a command to the lock, updating coordinator data with the returned snapshot."""
-        try:
-            lock = await coro
-        except (*AUTH_ERRORS, *API_ERRORS) as ex:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="schlage_command_failed"
-            ) from ex
-        if (lock_data := self.coordinator.data.get(self.device_id)) is None:
-            return
-        self.coordinator.data = {
-            **self.coordinator.data,
-            self.device_id: LockData(lock=lock, logs=lock_data.logs),
-        }
-        self.coordinator.async_update_listeners()
+    async def _async_send_command(
+        self, command: Callable[[Lock], Awaitable[Lock]]
+    ) -> None:
+        """Send a command to the lock."""
+        await self.coordinator.async_send_command(self.device_id, command)

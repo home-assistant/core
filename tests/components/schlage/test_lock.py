@@ -28,7 +28,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.schlage.const import DOMAIN, UPDATE_INTERVAL
 from homeassistant.components.schlage.services import SchlageService
-from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -156,14 +157,140 @@ async def test_lock_service_device_removed_during_command(
 
     mock_schlage.set_locked.side_effect = _set_locked
 
+    first_task = hass.async_create_task(
+        hass.services.async_call(
+            LOCK_DOMAIN,
+            LockService.LOCK,
+            service_data={TargetKey.ENTITY_ID: "lock.vault_door"},
+            blocking=True,
+        )
+    )
+    queued_task = hass.async_create_task(
+        hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            service_data={TargetKey.ENTITY_ID: "switch.vault_door_keypress_beep"},
+            blocking=True,
+        )
+    )
+    await asyncio.gather(first_task, queued_task)
+    await hass.async_block_till_done()
+    assert coordinator.data == {}
+    mock_schlage.set_beeper.assert_not_called()
+
+
+async def test_lock_command_preserved_during_inflight_poll(
+    hass: HomeAssistant,
+    mock_schlage: Mock,
+    mock_lock_factory: Callable[[], Mock],
+    mock_added_config_entry: MockSchlageConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an older in-flight poll does not overwrite a newer command snapshot."""
+    stale_unlocked_lock = mock_lock_factory()
+    stale_unlocked_lock.is_locked = False
+    locked_lock = mock_lock_factory()
+    locked_lock.is_locked = True
+
+    logs_started = asyncio.Event()
+    release_logs = asyncio.Event()
+
+    async def _slow_get_logs(lock: Mock) -> list[Any]:
+        logs_started.set()
+        await release_logs.wait()
+        return []
+
+    mock_schlage.get_locks.return_value = [stale_unlocked_lock]
+    mock_schlage.get_logs.side_effect = _slow_get_logs
+    mock_schlage.set_locked.return_value = locked_lock
+
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await logs_started.wait()
+
     await hass.services.async_call(
         LOCK_DOMAIN,
         LockService.LOCK,
         service_data={TargetKey.ENTITY_ID: "lock.vault_door"},
         blocking=True,
     )
+    lock = hass.states.get("lock.vault_door")
+    assert lock is not None
+    assert lock.state == LockState.LOCKED
+
+    release_logs.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    lock = hass.states.get("lock.vault_door")
+    assert lock is not None
+    assert lock.state == LockState.LOCKED
+
+
+async def test_overlapping_cross_platform_commands_serialized(
+    hass: HomeAssistant,
+    mock_schlage: Mock,
+    mock_lock: Mock,
+    mock_lock_factory: Callable[[], Mock],
+    mock_added_config_entry: MockSchlageConfigEntry,
+) -> None:
+    """Test cross-platform commands on the same device are serialized."""
+    beeper_off_lock = mock_lock_factory()
+    beeper_off_lock.beeper_enabled = False
+    beeper_off_lock.is_locked = False
+
+    beeper_started = asyncio.Event()
+    release_beeper = asyncio.Event()
+
+    async def _slow_set_beeper(lock: Mock, enabled: bool) -> Mock:
+        assert lock is mock_lock
+        assert not enabled
+        beeper_started.set()
+        await release_beeper.wait()
+        return beeper_off_lock
+
+    async def _set_locked(lock: Mock, locked: bool) -> Mock:
+        assert lock is beeper_off_lock
+        assert locked
+        updated = mock_lock_factory()
+        updated.beeper_enabled = lock.beeper_enabled
+        updated.is_locked = True
+        return updated
+
+    mock_schlage.set_beeper.side_effect = _slow_set_beeper
+    mock_schlage.set_locked.side_effect = _set_locked
+
+    beeper_task = hass.async_create_task(
+        hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            service_data={TargetKey.ENTITY_ID: "switch.vault_door_keypress_beep"},
+            blocking=True,
+        )
+    )
+    await beeper_started.wait()
+
+    lock_task = hass.async_create_task(
+        hass.services.async_call(
+            LOCK_DOMAIN,
+            LockService.LOCK,
+            service_data={TargetKey.ENTITY_ID: "lock.vault_door"},
+            blocking=True,
+        )
+    )
+    await asyncio.sleep(0)
+    mock_schlage.set_locked.assert_not_called()
+
+    release_beeper.set()
+    await asyncio.gather(beeper_task, lock_task)
     await hass.async_block_till_done()
-    assert coordinator.data == {}
+
+    mock_schlage.set_locked.assert_called_once_with(beeper_off_lock, True)
+    beeper_state = hass.states.get("switch.vault_door_keypress_beep")
+    assert beeper_state is not None
+    assert beeper_state.state == STATE_OFF
+    lock_state = hass.states.get("lock.vault_door")
+    assert lock_state is not None
+    assert lock_state.state == LockState.LOCKED
 
 
 @pytest.mark.parametrize(

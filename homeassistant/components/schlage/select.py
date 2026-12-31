@@ -69,5 +69,5 @@ class SchlageSelect(SchlageEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Set the current option."""
         await self._async_send_command(
-            self.coordinator.api.set_auto_lock_time(self._lock, int(option))
+            lambda lock: self.coordinator.api.set_auto_lock_time(lock, int(option))
         )
