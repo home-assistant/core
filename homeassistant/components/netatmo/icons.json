@@ -61,9 +61,6 @@
     "clear_temperature_setting": {
       "service": "mdi:thermometer"
     },
-    "register_webhook": {
-      "service": "mdi:link-variant"
-    },
     "set_camera_light": {
       "service": "mdi:led-on"
     },
@@ -84,9 +81,6 @@
     },
     "set_temperature_with_time_period": {
       "service": "mdi:thermometer"
-    },
-    "unregister_webhook": {
-      "service": "mdi:link-variant-off"
     }
   }
 }

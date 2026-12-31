@@ -236,8 +236,6 @@ class NetatmoService(StrEnum):
     CLEAR_TEMPERATURE_SETTING = "clear_temperature_setting"
     SET_PERSONS_HOME = "set_persons_home"
     SET_PERSON_AWAY = "set_person_away"
-    REGISTER_WEBHOOK = "register_webhook"
-    UNREGISTER_WEBHOOK = "unregister_webhook"
 
 
 class NetatmoServiceArgument(StrEnum):

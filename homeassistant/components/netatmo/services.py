@@ -4,64 +4,17 @@ import probatio
 
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
-from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_platform_entity_service
 
 from .climate import THERM_MODES
 from .const import CAMERA_LIGHT_MODES, DOMAIN, NetatmoService, NetatmoServiceArgument
-from .coordinator import NetatmoConfigEntry, async_get_loaded_entry
-
-
-def _get_loaded_entry(hass: HomeAssistant) -> NetatmoConfigEntry:
-    """Return the loaded config entry or raise if unavailable."""
-    if (entry := async_get_loaded_entry(hass)) is None:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="entry_not_loaded",
-        )
-    return entry
-
-
-def _deprecate(hass: HomeAssistant, service: str) -> None:
-    """Warn and raise a repair issue for the deprecated webhook actions."""
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        f"deprecated_service_{service}",
-        breaks_in_ha_version="2027.2.0",
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="deprecated_webhook_service",
-    )
-
-
-async def _register_webhook(call: ServiceCall) -> None:
-    """Handle the deprecated register_webhook action."""
-    _deprecate(call.hass, NetatmoService.REGISTER_WEBHOOK)
-    manager = _get_loaded_entry(call.hass).runtime_data.webhook_manager
-    # Drop any existing registration first so re-registering an already-active
-    # webhook does not raise "Handler is already defined!".
-    await manager.async_unregister()
-    await manager.async_ensure_registered()
-
-
-async def _unregister_webhook(call: ServiceCall) -> None:
-    """Handle the deprecated unregister_webhook action."""
-    _deprecate(call.hass, NetatmoService.UNREGISTER_WEBHOOK)
-    await _get_loaded_entry(call.hass).runtime_data.webhook_manager.async_unregister()
 
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the Netatmo services."""
-    hass.services.async_register(
-        DOMAIN, NetatmoService.REGISTER_WEBHOOK, _register_webhook
-    )
-    hass.services.async_register(
-        DOMAIN, NetatmoService.UNREGISTER_WEBHOOK, _unregister_webhook
-    )
     async_register_platform_entity_service(
         hass,
         DOMAIN,

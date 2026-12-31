@@ -44,15 +44,8 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.exceptions import (
-    OAuth2TokenRequestReauthError,
-    ServiceValidationError,
-)
-from homeassistant.helpers import (
-    device_registry as dr,
-    entity_registry as er,
-    issue_registry as ir,
-)
+from homeassistant.exceptions import OAuth2TokenRequestReauthError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -238,74 +231,6 @@ async def test_setup_component_with_webhook(
     await hass.async_block_till_done()
     assert len(hass.states.async_all()) == 0
     assert len(hass.config_entries.async_entries(DOMAIN)) == 0
-
-
-async def test_no_deprecation_issue_on_setup(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    netatmo_auth: AsyncMock,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test the automatic webhook lifecycle does not raise the deprecation issue."""
-    with selected_platforms([Platform.CLIMATE]):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert not issue_registry.async_get_issue(
-        DOMAIN, "deprecated_service_register_webhook"
-    )
-    assert not issue_registry.async_get_issue(
-        DOMAIN, "deprecated_service_unregister_webhook"
-    )
-
-
-@pytest.mark.parametrize(
-    ("service", "expected_registered"),
-    [
-        pytest.param("register_webhook", True, id="register"),
-        pytest.param("unregister_webhook", False, id="unregister"),
-    ],
-)
-async def test_deprecated_webhook_service(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    netatmo_auth: AsyncMock,
-    issue_registry: ir.IssueRegistry,
-    service: str,
-    expected_registered: bool,
-) -> None:
-    """Test the deprecated webhook actions still work and raise a repair issue."""
-    with selected_platforms([Platform.CLIMATE]):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
-        webhook_id = config_entry.data[CONF_WEBHOOK_ID]
-        assert webhook_id in hass.data[webhook.DOMAIN]
-
-        # register_webhook re-registers the already-active webhook without
-        # raising; unregister_webhook tears it down.
-        await hass.services.async_call(DOMAIN, service, blocking=True)
-
-        assert (webhook_id in hass.data[webhook.DOMAIN]) is expected_registered
-
-    assert issue_registry.async_get_issue(DOMAIN, f"deprecated_service_{service}")
-
-
-@pytest.mark.parametrize("service", ["register_webhook", "unregister_webhook"])
-async def test_deprecated_webhook_service_not_loaded(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    netatmo_auth: AsyncMock,
-    service: str,
-) -> None:
-    """Test calling a webhook action without a loaded entry raises."""
-    with selected_platforms([Platform.CLIMATE]):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(DOMAIN, service, blocking=True)
 
 
 async def test_setup_without_https(
@@ -2360,53 +2285,6 @@ async def test_an_unload_waits_for_a_registration_in_flight(
 
     # A drop that overtakes the add leaves the registration live at Netatmo
     assert calls == ["add", "drop"]
-
-
-async def test_the_register_action_settles_the_registration(
-    hass: HomeAssistant, config_entry: MockConfigEntry
-) -> None:
-    """Test that a webhook the action registered is not registered again."""
-    with (
-        _cloud_subscribed(hass),
-        patch(
-            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
-        ) as mock_auth,
-        patch("homeassistant.components.netatmo.coordinator.PLATFORMS", []),
-        patch(
-            "homeassistant.components.netatmo.async_get_config_entry_implementation",
-        ),
-    ):
-        mock_auth.return_value.async_post_api_request.side_effect = partial(
-            fake_post_request, hass
-        )
-        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
-        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
-
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
-        # Drop what setup registered, so the action is what registers again
-        async_dispatcher_send(
-            hass,
-            SIGNAL_CLOUD_CONNECTION_STATE,
-            cloud.CloudConnectionState.CLOUD_DISCONNECTED,
-        )
-        await hass.async_block_till_done()
-
-        await hass.services.async_call(DOMAIN, "register_webhook", blocking=True)
-        await hass.async_block_till_done()
-
-        mock_auth.return_value.async_addwebhook.reset_mock()
-
-        # The action left the webhook registered, so the reconnect has nothing to do
-        async_dispatcher_send(
-            hass,
-            SIGNAL_CLOUD_CONNECTION_STATE,
-            cloud.CloudConnectionState.CLOUD_CONNECTED,
-        )
-        await hass.async_block_till_done()
-
-    mock_auth.return_value.async_addwebhook.assert_not_called()
 
 
 @pytest.mark.parametrize(
