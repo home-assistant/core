@@ -101,7 +101,12 @@ async def async_setup_entry(
     async_add_entities([entity], update_before_add=True)
 
 
-def _kodi_error(entity: KodiEntity, func: str, exc: Exception) -> HomeAssistantError:
+def _kodi_error(
+    entity: KodiEntity,
+    func: str,
+    exc: Exception,
+    error: type[HomeAssistantError] = HomeAssistantError,
+) -> HomeAssistantError:
     """Return the translated error of a failed Kodi request."""
     _LOGGER.debug(
         "Running %s on %s failed: %s", func, entity.device_name, _error_text(exc)
@@ -112,7 +117,7 @@ def _kodi_error(entity: KodiEntity, func: str, exc: Exception) -> HomeAssistantE
         translation_key = "kodi_error"
     else:
         translation_key = "communication_error"
-    return HomeAssistantError(
+    return error(
         translation_domain=DOMAIN,
         translation_key=translation_key,
         translation_placeholders={"name": entity.device_name},
@@ -907,15 +912,26 @@ class KodiEntity(MediaPlayerEntity):
                 self.hass, media_content_id, content_filter=media_source_content_filter
             )
 
+        search_id = media_content_id or ""
         payload = {
             "search_type": media_content_type,
-            "search_id": media_content_id,
+            "search_id": search_id,
         }
 
-        response = await build_item_response(self._kodi, payload, _get_thumbnail_url)
+        try:
+            response = await build_item_response(
+                self._kodi, payload, _get_thumbnail_url
+            )
+        except (TransportError, ProtocolError) as exc:
+            raise _kodi_error(self, "async_browse_media", exc, BrowseError) from exc
         if response is None:
             raise BrowseError(
-                f"Media not found: {media_content_type} / {media_content_id}"
+                translation_domain=DOMAIN,
+                translation_key="media_not_found",
+                translation_placeholders={
+                    "media_content_type": str(media_content_type),
+                    "media_content_id": search_id,
+                },
             )
         return response
 
