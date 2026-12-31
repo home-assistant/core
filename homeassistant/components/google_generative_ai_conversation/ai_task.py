@@ -32,7 +32,6 @@ from .const import (
     LOGGER,
     MAX_EVALUATION_ATTACHMENT_BYTES,
     RECOMMENDED_AI_TASK_MAX_TOKENS,
-    RECOMMENDED_EVALUATION_MODEL,
     RECOMMENDED_IMAGE_MODEL,
 )
 from .entity import (
@@ -311,7 +310,7 @@ class GoogleGenerativeAIEvaluationEntity(
         subentry: ConfigSubentry,
     ) -> None:
         """Initialize the entity."""
-        super().__init__(entry, subentry, RECOMMENDED_EVALUATION_MODEL)
+        super().__init__(entry, subentry)
         self._decisions_warmed = False
 
     @override
@@ -356,6 +355,9 @@ class GoogleGenerativeAIEvaluationEntity(
             )
         except InteractionsAPIError as err:
             raise HomeAssistantError(f"Error evaluating Gemini task: {err}") from err
+
+        if response.usage is not None:
+            self._async_report_usage(TokenUsage.from_interaction_usage(response.usage))
 
         if response.prompt_feedback and response.prompt_feedback.block_reason:
             raise HomeAssistantError(

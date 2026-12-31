@@ -5,6 +5,7 @@ from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
 from google.genai import interactions, types
+from google.genai.decisions import CreateDecisionResponse
 from google.genai.types import (
     Candidate,
     Content,
@@ -162,7 +163,7 @@ async def test_sensors_share_device_with_primary_entities(
                 device_registry, mock_config_entry.entry_id
             )
         )
-        == 5
+        == 6
     )
 
     for subentry_type, primary_entity_id, sensor_prefix in (
@@ -172,6 +173,11 @@ async def test_sensors_share_device_with_primary_entities(
             "google_ai_conversation",
         ),
         ("ai_task_data", "ai_task.google_ai_task", "google_ai_task"),
+        (
+            "ai_task_evaluate",
+            "ai_task.google_ai_evaluation",
+            "google_ai_evaluation",
+        ),
         ("live", "conversation.google_ai_live", "google_ai_live"),
         ("stt", "stt.google_ai_stt", "google_ai_stt"),
         ("tts", "tts.google_ai_tts", "google_ai_tts"),
@@ -741,3 +747,61 @@ async def test_restore_usage(
 
     _assert_state(hass, entity_id, "101500")
     _assert_state(hass, "sensor.google_ai_conversation_output_tokens", "42")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
+async def test_evaluation_usage(
+    hass: HomeAssistant,
+) -> None:
+    """Test AI task evaluation updates evaluation token usage sensors."""
+    decision_response = CreateDecisionResponse.model_validate(
+        {
+            "answers": {
+                "delivered": {"type": "noul", "noul": 0.97, "confidence": 0.97}
+            },
+            "usage": interactions.Usage(
+                total_input_tokens=400,
+                total_tool_use_tokens=50,
+                total_cached_tokens=80,
+                total_output_tokens=0,
+                total_thought_tokens=0,
+            ),
+        }
+    )
+    questions = {
+        "delivered": {"type": "noul", "instructions": "Was a package delivered?"}
+    }
+    with patch(
+        "google.genai._gaos.decisions.AsyncDecisions.create",
+        new_callable=AsyncMock,
+        return_value=decision_response,
+    ) as mock_decisions:
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.google_ai_evaluation",
+            state="Delivered",
+            questions=questions,
+        )
+        _assert_state(hass, "sensor.google_ai_evaluation_input_tokens", "450")
+        _assert_state(hass, "sensor.google_ai_evaluation_cached_input_tokens", "80")
+        _assert_state(hass, "sensor.google_ai_evaluation_output_tokens", "0")
+        _assert_state(hass, "sensor.google_ai_evaluation_thought_tokens", "0")
+
+        # Even if prompt feedback blocks the response, billed usage is still counted
+        mock_decisions.return_value = CreateDecisionResponse.model_validate(
+            {
+                "prompt_feedback": {"block_reason": "SAFETY"},
+                "usage": interactions.Usage(total_input_tokens=100),
+            }
+        )
+        with pytest.raises(HomeAssistantError):
+            await ai_task.async_evaluate(
+                hass,
+                task_name="Delivery",
+                entity_id="ai_task.google_ai_evaluation",
+                state="Delivered",
+                questions=questions,
+            )
+
+    _assert_state(hass, "sensor.google_ai_evaluation_input_tokens", "550")
