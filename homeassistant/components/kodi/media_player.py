@@ -85,6 +85,8 @@ MAP_KODI_MEDIA_TYPES: dict[MediaType | str, str] = {
     MediaType.EPISODE: "episodeid",
 }
 VIDEO_PLAYLIST = 1
+# Invalid params up to Kodi 21, not found since Kodi 22
+KODI_UNKNOWN_ID_ERRORS = (-32602, -32098)
 
 
 async def async_setup_entry(
@@ -181,7 +183,7 @@ class KodiEntity(MediaPlayerEntity):
         self._media_position = None
         # Asks a running refresh to read Kodi once more
         self._refresh_requested = False
-        # Actions run in parallel, and two of them must not mix their items
+        # Actions run in parallel, and two of them must not mix on a playlist
         self._playlist_lock = asyncio.Lock()
 
     @property
@@ -678,14 +680,18 @@ class KodiEntity(MediaPlayerEntity):
             )
             media_id = play_item.url
 
+        # Kodi starts nearly everything through a playlist it clears first
+        async with self._playlist_lock:
+            await self._async_play(media_type, media_id)
+
+    async def _async_play(self, media_type: str, media_id: str) -> None:
+        """Start the media on Kodi."""
         media_type_lower = media_type.lower()
 
         if media_type_lower == MediaType.CHANNEL:
             await self._kodi.play_channel(_media_id(media_id))
         elif media_type_lower == MediaType.PLAYLIST:
-            playlist_id = _media_id(media_id)
-            async with self._playlist_lock:
-                await self._kodi.play_playlist(playlist_id)
+            await self._kodi.play_playlist(_media_id(media_id))
         elif media_type_lower == "file":
             await self._kodi.play_file(media_id)
         elif media_type_lower == "directory":
@@ -696,10 +702,9 @@ class KodiEntity(MediaPlayerEntity):
             MediaType.TRACK,
         ]:
             library_id = _media_id(media_id)
-            async with self._playlist_lock:
-                await self.async_clear_playlist()
-                await self.async_add_to_playlist(media_type_lower, library_id)
-                await self._kodi.play_playlist(0)
+            await self.async_clear_playlist()
+            await self.async_add_to_playlist(media_type_lower, library_id)
+            await self._kodi.play_playlist(0)
         elif media_type_lower in [MediaType.MOVIE, MediaType.EPISODE]:
             await self._kodi.play_item(
                 {MAP_KODI_MEDIA_TYPES[media_type_lower]: _media_id(media_id)}
@@ -723,9 +728,15 @@ class KodiEntity(MediaPlayerEntity):
             tv_show_id = int(tv_show_text)
             season = int(season_text)
         else:
-            details = await self._kodi.get_season_details(
-                _media_id(media_id), ["tvshowid", "season"]
-            )
+            season_id = _media_id(media_id)
+            try:
+                details = await self._kodi.get_season_details(
+                    season_id, ["tvshowid", "season"]
+                )
+            except ProtocolError as err:
+                if not err.args or err.args[0] not in KODI_UNKNOWN_ID_ERRORS:
+                    raise
+                raise _validation_error("invalid_season_id", media_id=media_id) from err
             tv_show_id = details["seasondetails"]["tvshowid"]
             season = details["seasondetails"]["season"]
 
@@ -752,13 +763,12 @@ class KodiEntity(MediaPlayerEntity):
                 "no_episodes", name=self.device_name, media_id=media_id
             )
 
-        async with self._playlist_lock:
-            await self._kodi.clear_playlist(VIDEO_PLAYLIST)
-            await self._kodi.add_to_playlist(
-                VIDEO_PLAYLIST,
-                [{"episodeid": episode["episodeid"]} for episode in episodes],
-            )
-            await self._kodi.play_playlist(VIDEO_PLAYLIST)
+        await self._kodi.clear_playlist(VIDEO_PLAYLIST)
+        await self._kodi.add_to_playlist(
+            VIDEO_PLAYLIST,
+            [{"episodeid": episode["episodeid"]} for episode in episodes],
+        )
+        await self._kodi.play_playlist(VIDEO_PLAYLIST)
 
     @cmd
     @override

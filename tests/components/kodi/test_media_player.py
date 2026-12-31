@@ -2865,6 +2865,57 @@ async def test_play_media_rejects_an_invalid_season_id(
 
 @pytest.mark.usefixtures("mock_connection")
 @pytest.mark.parametrize(
+    ("error", "translation_key", "placeholders"),
+    [
+        pytest.param(
+            ProtocolError(-32602, "Invalid params."),
+            "invalid_season_id",
+            {"media_id": "25"},
+            id="unknown_season_kodi_21",
+        ),
+        pytest.param(
+            ProtocolError(-32098, "Not found."),
+            "invalid_season_id",
+            {"media_id": "25"},
+            id="unknown_season_kodi_22",
+        ),
+        pytest.param(
+            ProtocolError(-32603, "Internal error."),
+            "kodi_error",
+            {"name": "name"},
+            id="other_error",
+        ),
+    ],
+)
+async def test_play_media_failed_season_request(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    error: ProtocolError,
+    translation_key: str,
+    placeholders: dict[str, str],
+) -> None:
+    """Test play_media tells an unknown season from another error of Kodi."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.get_season_details.side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await media_player_action(
+            hass,
+            "play_media",
+            {"media_content_type": "season", "media_content_id": "25"},
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == placeholders
+    assert exc_info.value.__cause__ is error
+    mock_kodi.clear_playlist.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
     ("media", "started"),
     [
         pytest.param(
@@ -2877,6 +2928,11 @@ async def test_play_media_rejects_an_invalid_season_id(
             [("tvshow", "5"), ("playlist", "1")],
             [[{"episodeid": 50}], [{"episodeid": 50}]],
             id="tv_show_and_video_playlist",
+        ),
+        pytest.param(
+            [("tvshow", "5"), ("movie", "7")],
+            [[{"episodeid": 50}], [{"movieid": 7}]],
+            id="tv_show_and_movie",
         ),
     ],
 )
@@ -2911,11 +2967,17 @@ async def test_play_media_at_the_same_time_keeps_each_playlist(
         started_with.append(list(playlist))
         await let_the_other_action_run()
 
+    async def play_item(item: dict[str, int]) -> None:
+        # Kodi replaces the playlist with the item
+        playlist[:] = [item]
+        await play_playlist(1)
+
     await setup_integration(hass, mock_config_entry)
     mock_kodi.clear_playlist.side_effect = clear_playlist
     mock_kodi.add_to_playlist.side_effect = add_to_playlist
     mock_kodi.add_album_to_playlist.side_effect = add_album_to_playlist
     mock_kodi.play_playlist.side_effect = play_playlist
+    mock_kodi.play_item.side_effect = play_item
     mock_kodi.call_method.side_effect = lambda method, *, tvshowid, **params: (
         kodi_episodes((tvshowid * 10, 1))
     )
