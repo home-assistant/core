@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from functools import partial
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from aioengiebelgium import (
     EngieBeAuthenticationError,
@@ -226,13 +226,23 @@ async def test_solar_surplus_disabled_and_enabled_again(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
+@pytest.mark.parametrize(
+    "service_points_error",
+    [
+        pytest.param(None, id="meters_known"),
+        pytest.param(EngieBeCommunicationError("boom"), id="meter_list_failed"),
+    ],
+)
 async def test_solar_surplus_stale_sensors_removed_at_setup(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
+    service_points_error: Exception | None,
 ) -> None:
     """Test sensors left from a previous run are removed when disabled."""
+    service_points = mock_engie_client.return_value.async_get_service_points
+    service_points.side_effect = service_points_error or service_points.side_effect
     mock_config_entry.add_to_hass(hass)
     for unique_id in UNIQUE_IDS:
         entity_registry.async_get_or_create(
@@ -349,6 +359,32 @@ async def test_solar_surplus_meter_removed_and_returned(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
+@patch(
+    "homeassistant.components.engie_be.coordinator.SOLAR_SURPLUS_SCAN_INTERVAL",
+    timedelta(days=1),
+)
+async def test_solar_surplus_new_meter(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solar_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a meter added after setup gets its sensors without a solar poll."""
+    solar_client.async_get_service_points.side_effect = None
+    solar_client.async_get_service_points.return_value = build_service_points(
+        BAN, OFFTAKE_ONLY_EAN
+    )
+    await setup_entry(hass, mock_config_entry)
+    assert _registered(entity_registry) == 0
+
+    solar_client.async_get_service_points.return_value = build_service_points(BAN)
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    assert _registered(entity_registry) == len(KEYS)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
 async def test_solar_surplus_one_meter_fails(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -405,3 +441,25 @@ async def test_solar_surplus_day_change(
 
     states = _states(hass, entity_registry)
     assert [states[0], *states[3:]] == ["high_surplus", "5.0", "3.0"]
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_meter_without_division(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solar_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the price data identifies an electricity meter without a division."""
+    solar_client.async_get_service_points.side_effect = partial(
+        build_service_points,
+        divisions=dict.fromkeys(
+            (bare_ean(OFFTAKE_ONLY_EAN), bare_ean(OFFTAKE_INJECTION_EAN))
+        ),
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert _registered(entity_registry) == len(KEYS)
+    solar_client.async_get_solar_surplus_forecasts.assert_called_once_with(
+        BAN, OFFTAKE_INJECTION_EAN
+    )

@@ -156,7 +156,12 @@ class EngieBeHouseholdCoordinators:
             sorted(
                 ean
                 for bare, forms in fetched.canonical_eans.items()
-                if fetched.divisions.get(bare) == "ELECTRICITY"
+                if (
+                    fetched.divisions.get(bare)
+                    or self.prices.ean_energy_types.get(bare)
+                    or ""
+                ).upper()
+                == "ELECTRICITY"
                 for ean in forms
             )
         )

@@ -90,23 +90,6 @@ def _raise_update_errors() -> Iterator[None]:
         raise _cannot_connect() from err
 
 
-@callback
-def _async_remove_owned_entities(
-    hass: HomeAssistant, entry_id: str, platform: Platform, unique_ids: Iterable[str]
-) -> None:
-    """Remove the entities with the given unique IDs that the config entry owns."""
-    entity_registry = er.async_get(hass)
-    for unique_id in unique_ids:
-        entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
-        if entity_id is None:
-            continue
-        entity_entry = entity_registry.async_get(entity_id)
-        if TYPE_CHECKING:
-            assert entity_entry is not None
-        if entity_entry.config_entry_id == entry_id:
-            entity_registry.async_remove(entity_id)
-
-
 def _brussels_day(slot: EpexSlot) -> date:
     """Return the Brussels calendar day an EPEX slot starts on."""
     return slot.start.astimezone(BRUSSELS_TIME_ZONE).date()
@@ -595,12 +578,18 @@ class EngieBeHappyHoursCoordinator(_EngieBeBoundaryCoordinator[EngieBeHappyHours
     @callback
     def async_remove_entities(self, platform: Platform, keys: tuple[str, ...]) -> None:
         """Remove the Happy Hours entities of this household that this entry owns."""
-        _async_remove_owned_entities(
-            self.hass,
-            self.config_entry.entry_id,
-            platform,
-            (self.unique_id(key) for key in keys),
-        )
+        entity_registry = er.async_get(self.hass)
+        for key in keys:
+            entity_id = entity_registry.async_get_entity_id(
+                platform, DOMAIN, self.unique_id(key)
+            )
+            if entity_id is None:
+                continue
+            entity_entry = entity_registry.async_get(entity_id)
+            if TYPE_CHECKING:
+                assert entity_entry is not None
+            if entity_entry.config_entry_id == self.config_entry.entry_id:
+                entity_registry.async_remove(entity_id)
 
     @override
     async def _async_update_data(self) -> EngieBeHappyHoursData:
@@ -672,12 +661,17 @@ class EngieBeSolarSurplusCoordinator(
     @callback
     def async_remove_entities(self, platform: Platform, keys: tuple[str, ...]) -> None:
         """Remove the solar surplus entities of this household that this entry owns."""
-        _async_remove_owned_entities(
-            self.hass,
-            self.config_entry.entry_id,
-            platform,
-            (self.unique_id(ean, key) for ean in self.eans for key in keys),
-        )
+        entity_registry = er.async_get(self.hass)
+        suffixes = tuple(f"_{key}" for key in keys)
+        for entity_entry in er.async_entries_for_config_entry(
+            entity_registry, self.config_entry.entry_id
+        ):
+            if (
+                entity_entry.domain == platform
+                and entity_entry.unique_id.startswith(f"{self.ban}_")
+                and entity_entry.unique_id.endswith(suffixes)
+            ):
+                entity_registry.async_remove(entity_entry.entity_id)
 
     @override
     async def _async_update_data(self) -> EngieBeSolarSurplusData:
