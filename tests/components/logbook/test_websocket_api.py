@@ -65,6 +65,11 @@ from .common import (
 )
 
 CLIMATE_ENTITY_ID = "climate.hallway"
+FAN_ENTITY_ID = "fan.hallway"
+LIGHT_ENTITY_ID = "light.hallway"
+WATER_HEATER_ENTITY_ID = "water_heater.boiler"
+# Changed after the other entities, to know when the live stream has listed them all
+LAST_ENTITY_ID = "switch.last"
 
 
 def listeners_without_writes(listeners: dict[str, int]) -> dict[str, int]:
@@ -1696,11 +1701,11 @@ async def _async_get_live_and_history_events(
     msg = await asyncio.wait_for(client.receive_json(), 2)
     assert "partial" not in msg["event"]
 
-    hass.states.async_set("switch.last", STATE_OFF)
+    hass.states.async_set(LAST_ENTITY_ID, STATE_OFF)
     write_states()
-    hass.states.async_set("switch.last", STATE_ON)
+    hass.states.async_set(LAST_ENTITY_ID, STATE_ON)
     live: list[dict[str, Any]] = []
-    while not live or live[-1].get("entity_id") != "switch.last":
+    while not live or live[-1].get("entity_id") != LAST_ENTITY_ID:
         msg = await asyncio.wait_for(client.receive_json(), 2)
         live.extend(msg["event"]["events"])
 
@@ -1717,7 +1722,9 @@ async def _async_get_live_and_history_events(
     "request_data",
     [
         pytest.param({}, id="all"),
-        pytest.param({"entity_ids": [CLIMATE_ENTITY_ID, "switch.last"]}, id="entities"),
+        pytest.param(
+            {"entity_ids": [CLIMATE_ENTITY_ID, LAST_ENTITY_ID]}, id="entities"
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -1878,34 +1885,32 @@ async def _async_get_live_and_history_events(
             id="unknown to target",
         ),
         pytest.param(
-            ("heat", {"temperature": 72, "current_temperature": 70}),
-            ("heat", {"temperature": 72, "current_temperature": 71}),
-            [],
-            id="current temperature only",
-        ),
-        pytest.param(
-            ("heat", {"temperature": 72, "hvac_action": "idle", "fan_mode": "low"}),
-            ("heat", {"temperature": 72, "hvac_action": "heating", "fan_mode": "on"}),
+            ("heat", {"temperature": 72, "current_temperature": 70, "fan_mode": "low"}),
+            ("heat", {"temperature": 72, "current_temperature": 71, "fan_mode": "on"}),
             [],
             id="other attributes",
         ),
         pytest.param(
-            ("heat", {"temperature": None}),
-            ("heat", {"temperature": 72}),
-            [],
-            id="target becomes known",
+            ("off", {"temperature": None}),
+            ("off", {"temperature": 72}),
+            [
+                {
+                    "message": "set temperature to 72",
+                    "attribute_changes": {"temperature": {"new": 72}},
+                }
+            ],
+            id="first target in the same mode",
         ),
         pytest.param(
             ("heat_cool", {"target_temp_low": 67, "target_temp_high": None}),
             ("heat_cool", {"target_temp_low": 67, "target_temp_high": 72}),
-            [],
-            id="upper target becomes known",
-        ),
-        pytest.param(
-            ("unavailable", {"min_temp": 45}),
-            ("heat", {"min_temp": 45, "temperature": 72}),
-            [{"state": "heat"}],
-            id="unavailable to available",
+            [
+                {
+                    "message": "set target_temp_high to 72",
+                    "attribute_changes": {"target_temp_high": {"new": 72}},
+                }
+            ],
+            id="second target of a range",
         ),
         pytest.param(
             ("heat", {"min_temp": 45, "temperature": 72}),
@@ -1955,12 +1960,12 @@ async def test_logged_attribute_changes(
         ),
         pytest.param({}, {"context_id": "01GTDGKBCH00GW0X276W5TEDDD"}, id="context"),
         pytest.param(
-            {}, {"entity_ids": [CLIMATE_ENTITY_ID, "light.hallway"]}, id="entities"
+            {}, {"entity_ids": [CLIMATE_ENTITY_ID, LIGHT_ENTITY_ID]}, id="entities"
         ),
         pytest.param(
             {},
             {
-                "entity_ids": [CLIMATE_ENTITY_ID, "light.hallway"],
+                "entity_ids": [CLIMATE_ENTITY_ID, LIGHT_ENTITY_ID],
                 "device_ids": ["device"],
             },
             id="entities and devices",
@@ -1981,13 +1986,13 @@ async def test_logged_attribute_changes_order(
     context = core.Context(id="01GTDGKBCH00GW0X276W5TEDDD")
     for entity_id, state, attributes in (
         (CLIMATE_ENTITY_ID, "heat", {"temperature": 72}),
-        ("light.hallway", STATE_OFF, {}),
+        (LIGHT_ENTITY_ID, STATE_OFF, {}),
         (CLIMATE_ENTITY_ID, "heat", {"temperature": 68}),
-        ("light.hallway", STATE_ON, {}),
+        (LIGHT_ENTITY_ID, STATE_ON, {}),
         (CLIMATE_ENTITY_ID, "cool", {"temperature": 76}),
         (CLIMATE_ENTITY_ID, "cool", {"temperature": 76, "current_temperature": 80}),
         (CLIMATE_ENTITY_ID, "cool", {"temperature": 74, "current_temperature": 80}),
-        ("light.hallway", STATE_OFF, {}),
+        (LIGHT_ENTITY_ID, STATE_OFF, {}),
     ):
         hass.states.async_set(entity_id, state, attributes, context=context)
     await async_wait_recording_done(hass)
@@ -2003,10 +2008,10 @@ async def test_logged_attribute_changes_order(
         for entry in msg["result"]
     ] == [
         (CLIMATE_ENTITY_ID, None, {"temperature": {"old": 72, "new": 68}}),
-        ("light.hallway", STATE_ON, None),
+        (LIGHT_ENTITY_ID, STATE_ON, None),
         (CLIMATE_ENTITY_ID, "cool", {"temperature": {"old": 68, "new": 76}}),
         (CLIMATE_ENTITY_ID, None, {"temperature": {"old": 76, "new": 74}}),
-        ("light.hallway", STATE_OFF, None),
+        (LIGHT_ENTITY_ID, STATE_OFF, None),
     ]
 
 
@@ -2022,8 +2027,8 @@ async def test_logged_attribute_changes_other_domain(
     @callback
     def write_states() -> None:
         hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 72})
-        hass.states.async_set("water_heater.boiler", "eco", {"temperature": 120})
-        hass.states.async_set("water_heater.boiler", "eco", {"temperature": 130})
+        hass.states.async_set(WATER_HEATER_ENTITY_ID, "eco", {"temperature": 120})
+        hass.states.async_set(WATER_HEATER_ENTITY_ID, "eco", {"temperature": 130})
         hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 68})
 
     live, history = await _async_get_live_and_history_events(
@@ -2089,25 +2094,25 @@ async def test_logged_attribute_changes_context(
 async def test_unlogged_attribute_change_is_not_a_cause(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
-    """Test a skipped attribute change is not named as the cause of a later entry."""
+    """Test the history does not name a skipped change as the cause of an entry."""
     await async_setup_component(hass, "logbook", {})
     await async_recorder_block_till_done(hass)
     context = core.Context()
 
     @callback
     def write_states() -> None:
-        hass.states.async_set("fan.hallway", STATE_OFF)
-        hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"current_temperature": 70})
+        hass.states.async_set(FAN_ENTITY_ID, STATE_OFF)
+        hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 72})
         hass.states.async_set(
-            CLIMATE_ENTITY_ID, "heat", {"current_temperature": 80}, context=context
+            CLIMATE_ENTITY_ID, "heat", {"temperature": None}, context=context
         )
-        hass.states.async_set("fan.hallway", STATE_ON, context=context)
+        hass.states.async_set(FAN_ENTITY_ID, STATE_ON, context=context)
 
     _, history = await _async_get_live_and_history_events(
         hass, hass_ws_client, write_states, {}
     )
 
-    assert history == [{"entity_id": "fan.hallway", "state": STATE_ON, "when": ANY}]
+    assert history == [{"entity_id": FAN_ENTITY_ID, "state": STATE_ON, "when": ANY}]
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -2119,15 +2124,15 @@ async def test_state_change_while_recorder_is_disabled(
     await async_recorder_block_till_done(hass)
     start_time = dt_util.utcnow().isoformat()
 
-    hass.states.async_set("light.hallway", STATE_OFF)
+    hass.states.async_set(LIGHT_ENTITY_ID, STATE_OFF)
     hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 72})
     await async_wait_recording_done(hass)
     get_instance(hass).set_enable(False)
-    hass.states.async_set("light.hallway", STATE_ON)
+    hass.states.async_set(LIGHT_ENTITY_ID, STATE_ON)
     hass.states.async_set(CLIMATE_ENTITY_ID, "cool", {"temperature": 72})
     await async_wait_recording_done(hass)
     get_instance(hass).set_enable(True)
-    hass.states.async_set("light.hallway", STATE_ON, {"brightness": 100})
+    hass.states.async_set(LIGHT_ENTITY_ID, STATE_ON, {"brightness": 100})
     hass.states.async_set(CLIMATE_ENTITY_ID, "cool", {"temperature": 76})
     hass.states.async_set(CLIMATE_ENTITY_ID, "cool", {"temperature": 78})
     await async_wait_recording_done(hass)

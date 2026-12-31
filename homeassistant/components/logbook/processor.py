@@ -22,7 +22,10 @@ from homeassistant.components.recorder.models import (
     extract_metadata_ids,
     process_timestamp_to_utc_isoformat,
 )
-from homeassistant.components.recorder.util import execute_stmt_lambda_element
+from homeassistant.components.recorder.util import (
+    execute_select,
+    execute_stmt_lambda_element,
+)
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
     EVENT_CALL_SERVICE,
@@ -206,9 +209,12 @@ class EventProcessor:
                     and split_entity_id(entity_id)[0] in LOGGED_ATTRIBUTE_CHANGES
                 ]
             elif not self.device_ids and not self.action_calls:
-                logged_attributes_metadata_ids = list(
-                    session.scalars(select_logged_attributes_metadata_ids())
-                )
+                logged_attributes_metadata_ids = [
+                    metadata_id
+                    for (metadata_id,) in execute_select(
+                        session, select_logged_attributes_metadata_ids(), {}
+                    )
+                ]
             event_type_ids = tuple(
                 extract_event_type_ids(
                     instance.event_type_manager.get_many(self.event_types, session)
@@ -306,10 +312,10 @@ class EventProcessor:
 
 def _row_attributes(
     row: Row | EventAsRow, position: int, attr_cache: dict[str, dict[str, Any]]
-) -> Mapping[str, Any] | None:
+) -> Mapping[str, Any]:
     """Return the attributes at a position of a state change row."""
     if type(row) is EventAsRow:
-        return cast(Mapping[str, Any] | None, row[position])
+        return cast(Mapping[str, Any] | None, row[position]) or {}
     return decode_attributes_from_source(row[position], attr_cache)
 
 
@@ -322,9 +328,8 @@ def _row_attribute_changes(
     return get_attribute_changes(
         split_entity_id(row[ENTITY_ID_POS])[0],
         row[OLD_STATE_POS],
-        _row_attributes(row, OLD_ATTRIBUTES_POS, attr_cache) or {},
-        row[STATE_POS],
-        _row_attributes(row, ATTRIBUTES_POS, attr_cache) or {},
+        _row_attributes(row, OLD_ATTRIBUTES_POS, attr_cache),
+        _row_attributes(row, ATTRIBUTES_POS, attr_cache),
     )
 
 
@@ -332,8 +337,7 @@ def _exposed_state_attributes(
     row: Row | EventAsRow, attr_cache: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
     """Return the allowlisted state attributes for a state change row."""
-    if not (attributes := _row_attributes(row, ATTRIBUTES_POS, attr_cache)):
-        return {}
+    attributes = _row_attributes(row, ATTRIBUTES_POS, attr_cache)
     return {
         name: attributes[name]
         for name in EXPOSED_STATE_ATTRIBUTES

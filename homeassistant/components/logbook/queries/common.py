@@ -85,7 +85,7 @@ STATE_COLUMNS = (
     SHARED_ATTR_OR_LEGACY_ATTRIBUTES,
 )
 
-# A NULL old state means the query already checked that the state changed
+# NULL if the query already checked that the state changed, or lists no state
 NO_OLD_STATE_COLUMNS = (
     literal(value=None, type_=sqlalchemy.String).label("old_state"),
     literal(value=None, type_=sqlalchemy.String).label("old_attributes"),
@@ -100,8 +100,7 @@ STATE_CONTEXT_ONLY_COLUMNS = (
     StatesMeta.entity_id.label("entity_id"),
     literal(value=None, type_=sqlalchemy.String).label("icon"),
     literal(value=None, type_=sqlalchemy.String).label("attributes"),
-    literal(value=None, type_=sqlalchemy.String).label("old_state"),
-    literal(value=None, type_=sqlalchemy.String).label("old_attributes"),
+    *NO_OLD_STATE_COLUMNS,
 )
 
 EVENT_COLUMNS_FOR_STATE_SELECT = (
@@ -125,8 +124,7 @@ EMPTY_STATE_COLUMNS = (
     literal(value=None, type_=sqlalchemy.String).label("entity_id"),
     literal(value=None, type_=sqlalchemy.String).label("icon"),
     literal(value=None, type_=sqlalchemy.String).label("attributes"),
-    literal(value=None, type_=sqlalchemy.String).label("old_state"),
-    literal(value=None, type_=sqlalchemy.String).label("old_attributes"),
+    *NO_OLD_STATE_COLUMNS,
 )
 
 
@@ -270,7 +268,6 @@ def select_states_with_logged_attributes(
             (States.last_updated_ts > start_day) & (States.last_updated_ts < end_day)
         )
         .where(States.metadata_id.in_(metadata_ids))
-        .where(States.state.is_not(None))
         .join(OLD_STATE, (States.old_state_id == OLD_STATE.state_id))
         .where(
             ((States.state != OLD_STATE.state) & _state_change_matcher())
