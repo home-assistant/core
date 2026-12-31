@@ -199,8 +199,8 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         """Update a device and return False if a command holds it."""
         lock = self.device_lock(device)
         now = time.monotonic()
-        overdue = now - self._polled_at.get(device_id(device), now) >= MAX_COMMAND_HOLD
-        if lock.locked() and not overdue:
+        polled_at = self._polled_at.setdefault(device_id(device), now)
+        if lock.locked() and now - polled_at < MAX_COMMAND_HOLD:
             # Waiting for a slow command would delay the other devices
             return False
         async with lock:

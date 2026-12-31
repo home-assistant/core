@@ -158,10 +158,12 @@ async def test_poll_skips_device_during_command(
     assert "is updating again" not in caplog.text
 
 
+@pytest.mark.parametrize("polled_before", [True, False], ids=["polled", "never_polled"])
 async def test_overdue_poll_waits_for_command(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     freezer: FrozenDateTimeFactory,
+    polled_before: bool,
 ) -> None:
     """Test a running command does not make a device miss an overdue poll."""
     command_started = asyncio.Event()
@@ -178,8 +180,14 @@ async def test_overdue_poll_waits_for_command(
         await finish_command.wait()
         return True
 
-    await coordinator._async_update_data()
-    device.update.reset_mock()
+    if polled_before:
+        await coordinator._async_update_data()
+        device.update.reset_mock()
+    else:
+        # A refresh that skips the device starts the deadline
+        async with coordinator.device_lock(device):
+            await coordinator._async_update_data()
+        device.update.assert_not_called()
     freezer.tick(timedelta(seconds=MAX_COMMAND_HOLD))
 
     send = hass.async_create_task(entity._async_send_command(command()))
