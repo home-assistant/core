@@ -130,7 +130,7 @@ class LGDevice(LGSoundbarEntity, MediaPlayerEntity):
         await super().async_added_to_hass()
         # The initial state responses arrive while connecting, before the
         # entities are registered, so ask the device to report again.
-        self.async_schedule_update_ha_state(force_refresh=True)
+        await self.hass.async_add_executor_job(self.update)
 
     @override
     def handle_event(self, response: dict[str, Any]) -> None:
