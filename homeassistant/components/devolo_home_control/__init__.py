@@ -8,6 +8,7 @@ from typing import Any
 from devolo_home_control_api.exceptions.gateway import GatewayOfflineError
 from devolo_home_control_api.homecontrol import HomeControl
 from devolo_home_control_api.mydevolo import Mydevolo
+from requests.exceptions import RequestException
 
 from homeassistant.components import zeroconf
 from homeassistant.config_entries import ConfigEntry
@@ -29,9 +30,15 @@ async def async_setup_entry(
     """Set up the devolo account from a config entry."""
     mydevolo = configure_mydevolo(entry.data)
 
-    gateway_ids = await hass.async_add_executor_job(
-        check_mydevolo_and_get_gateway_ids, mydevolo
-    )
+    try:
+        gateway_ids = await hass.async_add_executor_job(
+            check_mydevolo_and_get_gateway_ids, mydevolo
+        )
+    except RequestException as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="mydevolo_connection_failed",
+        ) from err
 
     def shutdown(event: Event) -> None:
         for gateway in entry.runtime_data:

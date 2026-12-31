@@ -3,7 +3,9 @@
 from unittest.mock import MagicMock, patch
 
 from devolo_home_control_api.exceptions.gateway import GatewayOfflineError
+import pytest
 from pytest_homeassistant.typing import WebSocketGenerator
+from requests.exceptions import ConnectionError as RequestsConnectionError, ReadTimeout
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.devolo_home_control.const import DOMAIN
@@ -43,6 +45,24 @@ async def test_setup_entry_maintenance(
     entry = configure_integration(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(RequestsConnectionError, id="connection_error"),
+        pytest.param(ReadTimeout, id="read_timeout"),
+    ],
+)
+async def test_setup_entry_mydevolo_unreachable(
+    hass: HomeAssistant, mydevolo: MagicMock, side_effect: type[Exception]
+) -> None:
+    """Test setup entry is retried if mydevolo cannot be reached."""
+    mydevolo.credentials_valid.side_effect = side_effect
+    entry = configure_integration(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "mydevolo_connection_failed"
 
 
 async def test_setup_gateway_offline(hass: HomeAssistant) -> None:
