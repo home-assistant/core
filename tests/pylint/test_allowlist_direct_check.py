@@ -345,6 +345,17 @@ def download(hass, url):
             """
 import requests
 
+def check(policy, url):
+    if policy.is_allowed_external_url(url):
+        requests.get(url)
+""",
+            _MODULE,
+            id="check_of_other_object",
+        ),
+        pytest.param(
+            """
+import requests
+
 def download(hass, url):
     if hass.config.is_allowed_external_url(url):
         requests.get(url)

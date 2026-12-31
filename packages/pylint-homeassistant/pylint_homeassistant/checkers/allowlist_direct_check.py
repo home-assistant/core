@@ -153,7 +153,10 @@ class AllowlistDirectCheckChecker(BaseChecker):
         if not self._in_integration:
             return
         match node.func:
-            case nodes.Attribute(attrname="is_allowed_external_url"):
+            case nodes.Attribute(
+                attrname="is_allowed_external_url",
+                expr=nodes.Attribute(attrname="config"),
+            ):
                 pass
             case _:
                 return
