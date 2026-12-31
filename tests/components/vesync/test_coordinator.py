@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+import inspect
 import time
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -119,12 +120,12 @@ async def test_running_poll_does_not_overwrite_command(
     device.update.assert_called_once()
 
 
-async def test_poll_waiting_for_command_is_skipped(
+async def test_poll_skips_device_during_command(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a poll waiting for a command neither runs nor counts as a recovery."""
+    """Test a running command neither delays a poll nor counts as a recovery."""
     command_started = asyncio.Event()
     finish_command = asyncio.Event()
     device = MagicMock(cid="device", sub_device_no=None, update=AsyncMock())
@@ -146,13 +147,42 @@ async def test_poll_waiting_for_command_is_skipped(
 
     send = hass.async_create_task(entity._async_send_command(command()))
     await command_started.wait()
-    poll = hass.async_create_task(coordinator._async_update_data())
-    await asyncio.sleep(0)
+    other.update.reset_mock()
+    async with asyncio.timeout(1):
+        await coordinator._async_update_data()
+    other.update.assert_called_once()
     finish_command.set()
-    await asyncio.gather(send, poll)
+    await send
 
     device.update.assert_not_called()
     assert "is updating again" not in caplog.text
+
+
+async def test_cancelled_command_is_closed(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+) -> None:
+    """Test a command cancelled while waiting for a poll is closed unsent."""
+    device = MagicMock(cid="device", sub_device_no=None)
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+    entity = VeSyncBaseEntity(device, coordinator)
+    sent = Mock()
+
+    async def send_command() -> bool:
+        sent()
+        return True
+
+    command = send_command()
+    async with coordinator.device_lock(device):
+        send = hass.async_create_task(entity._async_send_command(command))
+        await asyncio.sleep(0)
+        send.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await send
+
+    sent.assert_not_called()
+    assert inspect.getcoroutinestate(command) == inspect.CORO_CLOSED
 
 
 async def test_repeated_commands_do_not_stop_polling(

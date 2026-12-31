@@ -196,8 +196,12 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         return True
 
     async def _async_poll_device(self, device: VeSyncBaseDevice) -> bool:
-        """Update a device and return False if a recent command holds it."""
-        async with self.device_lock(device):
+        """Update a device and return False if a command holds it."""
+        lock = self.device_lock(device)
+        if lock.locked():
+            # Waiting for a slow command would delay the other devices
+            return False
+        async with lock:
             if self._is_held(device):
                 return False
             self._polled_at[device_id(device)] = time.monotonic()
