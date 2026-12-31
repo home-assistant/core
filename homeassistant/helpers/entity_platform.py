@@ -1014,36 +1014,18 @@ class EntityPlatform:
                 entity.internal_integration_suggested_object_id = None  # type: ignore[unreachable]
             else:
                 if not valid_entity_id(entity.entity_id):
-                    if entity.unique_id is not None:
-                        report_usage(
-                            f"sets an invalid entity ID: '{entity.entity_id}'. "
-                            "In most cases, entities should not set entity_id,"
-                            " but if they do, it should be a valid entity ID",
-                            integration_domain=self.platform_name,
-                            breaks_in_ha_version="2027.2.0",
-                        )
-                    else:
-                        raise HomeAssistantError(
-                            f"Invalid entity ID: {entity.entity_id}"
-                        )
-                try:
-                    domain, entity.internal_integration_suggested_object_id = (
-                        split_entity_id(entity.entity_id)
+                    raise HomeAssistantError(f"Invalid entity ID: {entity.entity_id}")
+                domain, entity.internal_integration_suggested_object_id = (
+                    split_entity_id(entity.entity_id)
+                )
+                if domain != self.domain:
+                    report_usage(
+                        "sets an entity ID with wrong domain:"
+                        f" '{entity.entity_id}'."
+                        f" Expected domain is '{self.domain}'",
+                        integration_domain=self.platform_name,
+                        breaks_in_ha_version="2027.5.0",
                     )
-                    if domain != self.domain:
-                        report_usage(
-                            "sets an entity ID with wrong domain:"
-                            f" '{entity.entity_id}'."
-                            f" Expected domain is '{self.domain}'",
-                            integration_domain=self.platform_name,
-                            breaks_in_ha_version="2027.5.0",
-                        )
-                except ValueError:
-                    # This error handling should be removed once we remove
-                    # the invalid entity ID deprecation above.
-                    raise HomeAssistantError(
-                        f"Invalid entity ID: {entity.entity_id}"
-                    ) from None
 
         # Get entity_id from unique ID registration
         if entity.unique_id is not None:

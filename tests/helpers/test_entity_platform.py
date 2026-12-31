@@ -2339,50 +2339,37 @@ async def test_register_entity_service_non_entity_service_schema(
 
 
 @pytest.mark.parametrize("update_before_add", [True, False])
+@pytest.mark.parametrize(
+    ("entity_id", "unique_id"),
+    [
+        pytest.param("invalid_entity_id", None, id="no_unique_id"),
+        pytest.param("invalid_entity_id", "unique", id="unique_id_no_domain"),
+        pytest.param(
+            "test_domain.INVALID-ENTITY-ID", "unique", id="unique_id_invalid_object_id"
+        ),
+    ],
+)
 async def test_invalid_entity_id(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, update_before_add: bool
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    update_before_add: bool,
+    entity_id: str,
+    unique_id: str | None,
 ) -> None:
     """Test specifying an invalid entity id."""
     platform = MockEntityPlatform(hass)
-    entity = MockEntity(entity_id="invalid_entity_id")
+    entity = MockEntity(entity_id=entity_id, unique_id=unique_id)
     entity2 = MockEntity(entity_id="test_domain.valid_entity_id")
     await platform.async_add_entities(
         [entity, entity2], update_before_add=update_before_add
     )
     assert entity.hass is None
     assert entity.platform is None
-    assert "Invalid entity ID: invalid_entity_id" in caplog.text
+    assert f"Invalid entity ID: {entity_id}" in caplog.text
 
     # Ensure the valid entity was still added
     assert entity2.hass is not None
     assert entity2.platform is not None
-
-
-async def test_invalid_entity_id_report_usage(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Test that setting an invalid entity_id reports usage."""
-    platform = MockEntityPlatform(hass)
-    entity = MockEntity(entity_id="test_domain.INVALID-ENTITY-ID", unique_id="unique")
-
-    mock_integration = Mock(is_built_in=True, domain="test_platform")
-    with (
-        caplog.at_level(logging.WARNING),
-        patch(
-            "homeassistant.helpers.frame.async_get_issue_integration",
-            return_value=mock_integration,
-        ),
-    ):
-        await platform.async_add_entities([entity])
-
-    assert (
-        "Detected that integration 'test_platform' "
-        "sets an invalid entity ID: 'test_domain.INVALID-ENTITY-ID'"
-    ) in caplog.text
-
-    # Ensure the entity was still added
-    assert entity.hass is not None
-    assert entity.platform is not None
 
 
 @pytest.mark.parametrize("update_before_add", [False, True])
