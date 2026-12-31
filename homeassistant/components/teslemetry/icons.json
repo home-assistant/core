@@ -644,9 +644,6 @@
           "warning": "mdi:alert"
         }
       },
-      "last_supercharger_cost": {
-        "default": "mdi:cash"
-      },
       "last_supercharger_energy": {
         "default": "mdi:ev-station"
       },
@@ -766,9 +763,6 @@
       },
       "speed_limit_warning": {
         "default": "mdi:car-cruise-control"
-      },
-      "supercharger_cost": {
-        "default": "mdi:cash"
       },
       "supercharger_energy": {
         "default": "mdi:ev-station"
