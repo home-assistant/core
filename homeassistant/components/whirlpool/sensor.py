@@ -29,7 +29,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.util.dt import utcnow
+from homeassistant.util.dt import utc_from_timestamp, utcnow
 
 from . import WhirlpoolConfigEntry
 from .entity import WhirlpoolEntity, WhirlpoolOvenEntity
@@ -551,6 +551,41 @@ class MicrowaveTimeSensor(WhirlpoolTimeSensorBase):
     @override
     def _get_seconds_remaining(self) -> int | None:
         return self._appliance.get_cook_time_remaining()
+
+    def _get_completion_timestamp(self) -> datetime | None:
+        """Return the cook completion time from the appliance or remaining seconds."""
+        if (complete := self._appliance.get_cook_timer_time_complete()) is not None:
+            if complete > 0:
+                return utc_from_timestamp(complete)
+        if (seconds_remaining := self._get_seconds_remaining()) is None:
+            return None
+        return utcnow() + timedelta(seconds=seconds_remaining)
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Calculate the microwave completion timestamp."""
+        now = utcnow()
+
+        if self._is_finished() and self._running:
+            self._running = False
+            self._value = now
+
+        if self._is_running():
+            started = not self._running
+            self._running = True
+            if (new_timestamp := self._get_completion_timestamp()) is None:
+                return self._value
+            # Microwaves often run for less than a minute, so refresh on a new
+            # cook and on small remaining-time changes. Washers and dryers keep
+            # the inherited 60-second threshold.
+            if (
+                started
+                or self._value is None
+                or abs(new_timestamp - self._value) > timedelta(seconds=2)
+            ):
+                self._value = new_timestamp
+        return self._value
 
 
 class WhirlpoolOvenCavitySensor(WhirlpoolOvenEntity, SensorEntity):

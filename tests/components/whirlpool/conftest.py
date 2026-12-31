@@ -300,6 +300,7 @@ def mock_microwave_api():
         microwave.MicrowaveCookTimerState.Idle
     )
     mock_microwave.get_cook_time_remaining.return_value = 0
+    mock_microwave.get_cook_timer_time_complete.return_value = None
     mock_microwave.set_cavity_light.return_value = CommandResult(CommandStatus.OK)
     mock_microwave.stop_cook.return_value = CommandResult(CommandStatus.OK)
     mock_microwave.get_raw_data.return_value = {
