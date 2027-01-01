@@ -22,6 +22,7 @@ from homeassistant.helpers.config_editor import (
 )
 from homeassistant.util import yaml as yaml_util
 from homeassistant.util.file import WriteError
+from homeassistant.util.yaml.loader import JSON_TYPE
 
 
 @pytest.fixture
@@ -172,7 +173,13 @@ async def test_cancelled_save(
     """Test a cancelled save keeps the lock until the file is written."""
     started = threading.Event()
     release = threading.Event()
+    read = config_editor._read
     write = config_editor._write
+    reads: list[str] = []
+
+    def _read(path: str) -> JSON_TYPE | None:
+        reads.append(path)
+        return read(path)
 
     def _slow_write(path: str, data: dict[str, Config]) -> None:
         started.set()
@@ -180,16 +187,25 @@ async def test_cancelled_save(
         write(path, data)
 
     # A mock would run in the event loop and not in the executor
-    with patch("homeassistant.helpers.config_editor._write", _slow_write):
+    with (
+        patch("homeassistant.helpers.config_editor._read", _read),
+        patch("homeassistant.helpers.config_editor._write", _slow_write),
+    ):
         task = hass.async_create_task(editor.async_save("sun", {}))
-        await hass.async_add_executor_job(started.wait)
-        for _ in range(cancellations):
-            task.cancel()
+        try:
+            assert await hass.async_add_executor_job(started.wait, 5)
+            for _ in range(cancellations):
+                task.cancel()
+                await asyncio.sleep(0)
+            done_before_write = task.done()
+            next_save = hass.async_create_task(editor.async_save("moon", {}))
             await asyncio.sleep(0)
-        done_before_write = task.done()
-        next_save = hass.async_create_task(editor.async_save("moon", {}))
-        release.set()
+            reads_before_write = len(reads)
+        finally:
+            release.set()
         assert not done_before_write
+        # The next save waits for the lock before it reads the file
+        assert reads_before_write == 1
 
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -218,9 +234,11 @@ async def test_cancelled_save_write_failure(
     # A mock would run in the event loop and not in the executor
     with patch("homeassistant.helpers.config_editor._write", _failing_write):
         task = hass.async_create_task(editor.async_save("sun", {}))
-        await hass.async_add_executor_job(started.wait)
-        task.cancel()
-        release.set()
+        try:
+            assert await hass.async_add_executor_job(started.wait, 5)
+            task.cancel()
+        finally:
+            release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
 
