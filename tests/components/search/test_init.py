@@ -1168,14 +1168,18 @@ async def test_search_helper_group_members(
     )
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
-    searcher = Searcher(hass, get_entity_sources(hass))
+    entity_sources = get_entity_sources(hass)
 
-    assert searcher.async_search(ItemType.ENTITY, group_entity_id) == {
+    assert Searcher(hass, entity_sources).async_search(
+        ItemType.ENTITY, group_entity_id
+    ) == {
         ItemType.AUTOMATION: {"automation.group"},
         ItemType.ENTITY: members,
         ItemType.INTEGRATION: {"group"},
     }
-    assert searcher.async_search(ItemType.AUTOMATION, "automation.group") == {
+    assert Searcher(hass, entity_sources).async_search(
+        ItemType.AUTOMATION, "automation.group"
+    ) == {
         ItemType.ENTITY: {group_entity_id, *members},
         ItemType.INTEGRATION: {"automation", "group"},
     }
