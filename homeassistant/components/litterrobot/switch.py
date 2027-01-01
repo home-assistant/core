@@ -5,7 +5,14 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Generic, override
 
-from pylitterbot import FeederRobot, LitterRobot, LitterRobot3, LitterRobot5, Robot
+from pylitterbot import (
+    FeederRobot,
+    LitterRobot,
+    LitterRobot3,
+    LitterRobot4,
+    LitterRobot5,
+    Robot,
+)
 from pylitterbot.sleep_schedule import DayOfWeek
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
@@ -44,7 +51,7 @@ class RobotSwitchEntityDescription(SwitchEntityDescription, Generic[_WhiskerEnti
 
     entity_category: EntityCategory = EntityCategory.CONFIG
     set_fn: Callable[[_WhiskerEntityT, bool], Coroutine[Any, Any, bool]]
-    value_fn: Callable[[_WhiskerEntityT], bool]
+    value_fn: Callable[[_WhiskerEntityT], bool | None]
 
 
 NIGHT_LIGHT_MODE_ENTITY_DESCRIPTION = RobotSwitchEntityDescription[
@@ -67,6 +74,17 @@ SWITCH_MAP: dict[type[Robot], tuple[RobotSwitchEntityDescription, ...]] = {
         NIGHT_LIGHT_MODE_ENTITY_DESCRIPTION,
     ),
     LitterRobot3: (NIGHT_LIGHT_MODE_ENTITY_DESCRIPTION,),
+    LitterRobot4: (
+        RobotSwitchEntityDescription[LitterRobot4](
+            key="hopper_enabled",
+            translation_key="hopper",
+            entity_registry_enabled_default=False,
+            set_fn=lambda robot, value: robot.toggle_hopper(is_removed=not value),
+            value_fn=lambda robot: (
+                None if robot.hopper_status is None else not robot.is_hopper_removed
+            ),
+        ),
+    ),
     LitterRobot5: tuple(
         RobotSwitchEntityDescription[LitterRobot5](
             key=f"sleep_mode_{day.name.lower()}",

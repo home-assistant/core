@@ -215,6 +215,9 @@
       "gravity_mode": {
         "name": "Gravity mode"
       },
+      "hopper": {
+        "name": "Hopper"
+      },
       "night_light_mode": {
         "name": "Night light mode"
       },

@@ -1,6 +1,6 @@
 """Test the Litter-Robot switch entity."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from pylitterbot import FeederRobot, Robot
 import pytest
@@ -8,7 +8,14 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory, Platform, TargetKey
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNKNOWN,
+    EntityCategory,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -194,3 +201,37 @@ async def test_litter_robot_5_sleep_mode_switch_failed(
             {TargetKey.ENTITY_ID: "switch.test_friday_sleep_mode"},
             blocking=True,
         )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_litterhopper_switch(
+    hass: HomeAssistant, mock_account_with_litterhopper: MagicMock
+) -> None:
+    """Test enabling and disabling the hopper."""
+    await setup_integration(hass, mock_account_with_litterhopper, SWITCH_DOMAIN)
+    robot = mock_account_with_litterhopper.robots[0]
+    robot.toggle_hopper = AsyncMock(return_value=True)
+    entity_id = "switch.test_hopper"
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_ON
+
+    for service, is_removed in (
+        (SwitchService.TURN_OFF, True),
+        (SwitchService.TURN_ON, False),
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+        )
+        robot.toggle_hopper.assert_awaited_with(is_removed=is_removed)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_hopper_switch_without_hopper(
+    hass: HomeAssistant, mock_account_with_litterrobot_4: MagicMock
+) -> None:
+    """Test the hopper switch state is unknown when no hopper is attached."""
+    await setup_integration(hass, mock_account_with_litterrobot_4, SWITCH_DOMAIN)
+
+    assert (state := hass.states.get("switch.test_hopper"))
+    assert state.state == STATE_UNKNOWN

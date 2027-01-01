@@ -103,6 +103,12 @@
       }
     },
     "switch": {
+      "hopper": {
+        "default": "mdi:filter-remove",
+        "state": {
+          "on": "mdi:filter-check"
+        }
+      },
       "night_light_mode": {
         "default": "mdi:lightbulb-off",
         "state": {
