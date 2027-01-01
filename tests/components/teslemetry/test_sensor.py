@@ -103,7 +103,6 @@ POWERWALL_3_KEYS = (
     "ac_voltage_an",
     "ac_voltage_bn",
     "ac_frequency",
-    "pch_state",
     "pch_firmware",
     "pws_firmware",
 )
@@ -2169,32 +2168,6 @@ async def test_local_powerwall_3_sensors(
         assert hass.states.get(entity.entity_id) == snapshot(
             name=f"{entity.entity_id}-state"
         )
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_local_powerwall_3_pch_state_changes(
-    hass: HomeAssistant,
-    mock_powerwall_components: AsyncMock,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test the PCH state shows states without a translation and handles a missing one."""
-    await setup_paired_platform(hass, [Platform.SENSOR])
-    assert (state := hass.states.get("sensor.powerwall_pch_state"))
-    assert state.state == "active"
-
-    components = deepcopy(POWERWALL_COMPONENTS)
-    signal = components["components"]["pch"][0]["signals"][0]
-    assert signal["name"] == "PCH_State"
-    mock_powerwall_components.side_effect = None
-    mock_powerwall_components.return_value = components
-    for text, expected in (("Pch_Other", "other"), (None, STATE_UNKNOWN)):
-        signal["textValue"] = text
-        freezer.tick(LOCAL_COMPONENTS_INTERVAL)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-        assert (state := hass.states.get("sensor.powerwall_pch_state"))
-        assert state.state == expected
 
 
 async def test_local_powerwall_3_sensors_enabled_by_default(

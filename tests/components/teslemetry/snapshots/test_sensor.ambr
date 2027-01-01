@@ -553,56 +553,6 @@
     'state': '4f924de839f0c4',
   })
 # ---
-# name: test_local_powerwall_3_sensors[sensor.powerwall_pch_state-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': <ConfigSubentry subentry_type='energy_site' title='Energy Site'>,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('teslemetry', '123456-1707000-30-L--TG10000000000A')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.powerwall_pch_state',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'PCH state',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'PCH state',
-    'platform': 'teslemetry',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'pch_state',
-    'unique_id': '123456-1707000-30-L--TG10000000000A-pch_state',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_local_powerwall_3_sensors[sensor.powerwall_pch_state-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Powerwall PCH state',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.powerwall_pch_state',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'active',
-  })
-# ---
 # name: test_local_powerwall_3_sensors[sensor.powerwall_pws_firmware-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([

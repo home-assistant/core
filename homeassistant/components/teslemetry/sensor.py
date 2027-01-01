@@ -1836,13 +1836,6 @@ class TeslemetryLocalUnitSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[BatteryUnitReadings], StateType]
 
 
-def _pch_state(readings: BatteryUnitReadings) -> StateType:
-    """Return the PCH state as a translation key, such as active for Pch_Active."""
-    if readings.pch_state is None:
-        return None
-    return readings.pch_state.removeprefix("Pch_").lower()
-
-
 ENERGY_LOCAL_UNIT_DESCRIPTIONS: tuple[
     TeslemetryLocalUnitSensorEntityDescription, ...
 ] = (
@@ -1914,13 +1907,6 @@ ENERGY_LOCAL_UNIT_DESCRIPTIONS: tuple[
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfFrequency.HERTZ,
         suggested_display_precision=2,
-        entity_registry_enabled_default=False,
-    ),
-    TeslemetryLocalUnitSensorEntityDescription(
-        key="pch_state",
-        # Not an enum because the gateway's full list of states is unknown.
-        value_fn=_pch_state,
-        entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
     ),
     TeslemetryLocalUnitSensorEntityDescription(
