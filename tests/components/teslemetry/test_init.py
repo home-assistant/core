@@ -40,6 +40,7 @@ from tesla_fleet_api.exceptions import (
     LoginRequired,
     PrivateKeyError,
     RateLimited,
+    ServiceUnavailable,
     SubscriptionRequired,
     TeslaFleetError,
 )
@@ -310,6 +311,27 @@ async def test_energy_site_failing(
         device.id
         for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
     } == {device.id for device in devices}
+
+
+@pytest.mark.usefixtures("mock_energy_only")
+async def test_only_energy_site_failing_honors_retry_after(
+    hass: HomeAssistant, mock_site_info: AsyncMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test setup waits as long as asked when the failing site is all there is."""
+    mock_site_info.side_effect = ServiceUnavailable(data={"after": 600})
+    entry = await setup_platform(hass)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    mock_site_info.reset_mock()
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    mock_site_info.assert_not_called()
+
+    freezer.tick(600)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    mock_site_info.assert_called_once()
 
 
 @pytest.mark.parametrize("side_effect", [InsufficientCredits, RateLimited])

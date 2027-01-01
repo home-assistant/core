@@ -1599,9 +1599,12 @@ def _loaded_energy_sites(
     loaded = [site for site in energysites if site.info_coordinator.last_update_success]
     # With nothing else to load, setup is retried as a whole.
     if energysites and not loaded and not vehicles:
+        err = energysites[0].info_coordinator.last_exception
         raise ConfigEntryNotReady(
-            translation_domain=DOMAIN, translation_key="not_ready_api_error"
-        ) from energysites[0].info_coordinator.last_exception
+            translation_domain=DOMAIN,
+            translation_key="not_ready_api_error",
+            retry_after=getattr(err, "retry_after", None),
+        ) from err
     with ir.async_refresh_issues(
         hass,
         DOMAIN,

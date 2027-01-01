@@ -2085,6 +2085,7 @@ async def test_energy_site_not_loaded_fix_flow(
     """Test the fix flow reloads until the energy site can be read."""
     assert await async_setup_component(hass, "repairs", {})
     client = await hass_client()
+    site_info = mock_site_info.side_effect
     mock_site_info.side_effect = BadGateway
     entry = await setup_platform(hass)
     issue_id = f"{ISSUE_ENERGY_SITE_NOT_LOADED}_{entry.entry_id}_{SITE_ID}"
@@ -2099,7 +2100,7 @@ async def test_energy_site_not_loaded_fix_flow(
     assert result["errors"] == {"base": "not_resolved"}
     assert issue_registry.async_get_issue(DOMAIN, issue_id)
 
-    mock_site_info.side_effect = None
+    mock_site_info.side_effect = site_info
     result = await process_repair_fix_flow(client, flow_id, json={})
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
