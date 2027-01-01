@@ -75,12 +75,18 @@ class FytaCoordinator(DataUpdateCoordinator[dict[int, Plant]]):
 
     def _async_add_remove_devices(self) -> None:
         """Add new devices, remove non-existing devices."""
-        if not self._plants_last_update:
-            self._plants_last_update = set(self.fyta.plant_list.keys())
+        # Plants without a sensor are listed, but have no data. They are
+        # added as soon as the first data is available.
+        current_plants = {
+            plant_id
+            for plant_id in self.fyta.plant_list
+            if plant_id in self.data or plant_id in self._plants_last_update
+        }
 
-        if (
-            current_plants := set(self.fyta.plant_list.keys())
-        ) == self._plants_last_update:
+        if not self._plants_last_update:
+            self._plants_last_update = current_plants
+
+        if current_plants == self._plants_last_update:
             return
 
         _LOGGER.debug(

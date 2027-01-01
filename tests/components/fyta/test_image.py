@@ -112,7 +112,7 @@ async def test_add_plant_without_sensor(
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a new plant without a sensor does not affect the other plants."""
+    """Test a new plant is added when its first sensor data is available."""
 
     await setup_platform(hass, mock_config_entry, [Platform.IMAGE])
 
@@ -129,6 +129,21 @@ async def test_add_plant_without_sensor(
 
     assert hass.states.get("image.gummibaum_plant_image").state != STATE_UNAVAILABLE
     assert len(hass.states.async_all("image")) == 4
+
+    mock_fyta_connector.update_all_plants.return_value = {
+        **mock_fyta_connector.update_all_plants.return_value,
+        2: Plant.from_dict(
+            await async_load_json_object_fixture(hass, "plant_status3.json", DOMAIN)
+        ),
+    }
+
+    freezer.tick(delta=timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("image.tomatenpflanze_plant_image") is not None
+    assert hass.states.get("image.tomatenpflanze_user_image") is not None
+    assert len(hass.states.async_all("image")) == 6
 
 
 async def test_update_image(
