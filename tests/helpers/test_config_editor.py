@@ -192,6 +192,41 @@ async def test_post_write_hooks_in_write_order(
     ]
 
 
+async def test_post_write_hooks_per_key(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a write waits only for the hooks of the same key."""
+    editor.hook_per_key = True
+    release = asyncio.Event()
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {action} {key}")
+        if key == "sun":
+            await release.wait()
+        events.append(f"end {action} {key}")
+
+    post_write_hook.side_effect = _hook
+
+    await editor.async_save("sun", {})
+    await editor.async_save("moon", {})
+    await editor.async_delete("sun")
+    await asyncio.sleep(0)
+    assert events == [
+        "start create_update sun",
+        "start create_update moon",
+        "end create_update moon",
+    ]
+
+    release.set()
+    await hass.async_block_till_done()
+    assert events[3:] == [
+        "end create_update sun",
+        "start delete sun",
+        "end delete sun",
+    ]
+
+
 async def test_expected_hash(
     hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
 ) -> None:

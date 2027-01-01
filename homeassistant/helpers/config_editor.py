@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 import asyncio
+from collections import defaultdict
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -43,8 +44,13 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
     key_schema: Callable[[Any], str]
     async_validate: Callable[[HomeAssistant, str, Config], Coroutine[Any, Any, Any]]
     post_write_hook: Callable[[str, str], Coroutine[Any, Any, None]]
+    # Set when the hook applies only the item of its key in write order
+    # by itself, so it does not wait for the hooks of other keys.
+    hook_per_key: bool = field(default=False, kw_only=True)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
-    _hook_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    _hook_locks: defaultdict[str | None, asyncio.Lock] = field(
+        default_factory=lambda: defaultdict(asyncio.Lock), init=False
+    )
 
     @abstractmethod
     def _empty_config(self) -> _DataT:
@@ -77,7 +83,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         The hook of an older write could otherwise finish last and apply
         the contents it read before a newer write.
         """
-        async with self._hook_lock:
+        async with self._hook_locks[key if self.hook_per_key else None]:
             await self.post_write_hook(action, key)
 
     async def async_get(self, key: str) -> Config | None:
