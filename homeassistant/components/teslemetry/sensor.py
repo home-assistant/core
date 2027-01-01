@@ -621,7 +621,7 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
     ),
     TeslemetryVehicleSensorEntityDescription(
         key="ac_charging_power",
-        streaming_listener=lambda vehicle, callback: vehicle.listen_ACChargingPower(
+        streaming_listener=lambda vehicle, callback: vehicle.listen_ACChargerPower(
             callback
         ),
         state_class=SensorStateClass.MEASUREMENT,

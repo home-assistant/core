@@ -648,6 +648,39 @@ async def test_sensors_streaming_ac_charging_power(
     assert hass.states.get(CHARGER_POWER_ENTITY).state == "148.2"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors_streaming_ac_charging_power_ended(
+    hass: HomeAssistant,
+    mock_add_listener: AsyncMock,
+) -> None:
+    """Test AC charging power drops to zero on a charge state alone."""
+    await setup_platform(hass, [Platform.SENSOR])
+    vin = VEHICLE_DATA_ALT["response"]["vin"]
+
+    mock_add_listener.send(
+        {
+            "vin": vin,
+            "data": {
+                Signal.DETAILED_CHARGE_STATE: "DetailedChargeStateCharging",
+                Signal.AC_CHARGING_POWER: 7.2,
+            },
+            "createdAt": "2024-10-04T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(AC_CHARGING_POWER_ENTITY).state == "7.2"
+
+    mock_add_listener.send(
+        {
+            "vin": vin,
+            "data": {Signal.DETAILED_CHARGE_STATE: "DetailedChargeStateComplete"},
+            "createdAt": "2024-10-04T10:45:18.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(AC_CHARGING_POWER_ENTITY).state == "0"
+
+
 async def test_sensors_streaming_dc_charging_ended(
     hass: HomeAssistant,
     mock_add_listener: AsyncMock,
