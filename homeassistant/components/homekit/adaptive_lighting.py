@@ -13,9 +13,6 @@ from typing import TYPE_CHECKING, Any, override
 
 from pyhap.adaptive_lighting import (
     ADAPTIVE_LIGHTING_CHARS,
-    CHAR_ACTIVE_TRANSITION_COUNT,
-    CHAR_SUPPORTED_TRANSITION_CONFIGURATION,
-    CHAR_TRANSITION_CONTROL,
     STATE_KEY,
     AdaptiveLightingController as _PyhapAdaptiveLightingController,
 )
@@ -26,16 +23,12 @@ from homeassistant.core import Event, EventStateChangedData, callback
 from homeassistant.helpers.event import async_track_state_change_event
 
 if TYPE_CHECKING:
-    from pyhap.adaptive_lighting import ActiveTransition
     from pyhap.service import Service
 
     from .type_lights import Light
 
 __all__ = [
     "ADAPTIVE_LIGHTING_CHARS",
-    "CHAR_ACTIVE_TRANSITION_COUNT",
-    "CHAR_SUPPORTED_TRANSITION_CONFIGURATION",
-    "CHAR_TRANSITION_CONTROL",
     "STATE_KEY",
     "AdaptiveLightingController",
 ]
@@ -84,11 +77,6 @@ class AdaptiveLightingController:
             on_disable=accessory.async_forget_curve,
         )
         self._cancel_state: Callable[[], None] | None = None
-
-    @property
-    def transition(self) -> ActiveTransition | None:
-        """The schedule currently driving the light, if any."""
-        return self._lib.transition
 
     @property
     def applying(self) -> bool:
@@ -181,11 +169,6 @@ class AdaptiveLightingController:
     def discard_applied(self) -> None:
         """Forget the last colour sent, so the next cycle writes it again."""
         self._lib.discard_applied()
-
-    @callback
-    def update_now(self) -> None:
-        """Re-evaluate the curve and apply the current point immediately."""
-        self._lib.update_now()
 
     @callback
     def disable(self, reason: str) -> None:

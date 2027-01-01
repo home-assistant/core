@@ -301,6 +301,11 @@ class LightCommandSlot:
         self.pending_turn_off.restart()
 
     @property
+    def has_abandoned_calls(self) -> bool:
+        """Whether timed-out calls can still affect the light."""
+        return bool(self._abandoned)
+
+    @property
     def busy(self) -> bool:
         """Whether a command is in flight or waits for its turn."""
         return self._active is not None or self._waiting is not None
@@ -337,7 +342,9 @@ class LightCommandSlot:
         self._active_contexts.discard(context.id)
         self._recent_contexts.append(context.id)
 
-    def observe_change(self, context: Context, *, turned_off: bool) -> None:
+    def observe_change(
+        self, context: Context, *, turned_off: bool, colour_changed: bool
+    ) -> None:
         """An external action supersedes any pending corrective replay."""
         if (
             turned_off
@@ -350,6 +357,8 @@ class LightCommandSlot:
             for key in (context.id, context.parent_id)
         ):
             return
+        if colour_changed:
+            self.stop_curves()
         self._sent_since_abandon = None
         if self._waiting and self._waiting.repeat:
             self._waiting = None
@@ -504,6 +513,12 @@ class LightCommandSlot:
             call for call in (*self._active_calls, *self._outside) if not call.done()
         }
         member = replace(command, turn_on_token=None, turn_off_token=None)
+        if (
+            not command.repeat
+            and not command.curve
+            and command.char_values.keys() & COLOR_ONLY_CHARS
+        ):
+            self.stop_curves()
         self.drop_curve()
         if command.service == LightService.TURN_OFF:
             self._waiting = None
@@ -511,13 +526,14 @@ class LightCommandSlot:
                 confirmable=entity_on or self.turn_on_unconfirmed
             )
         else:
-            if self._waiting and (
-                self._waiting.repeat
-                or self._waiting.service == LightService.TURN_OFF
-                or self._waiting.char_values.keys() <= command.char_values.keys()
-            ):
-                self._waiting = None
             member.turn_on_token = self.request_turn_on(entity_on=entity_on)
+            if self._waiting:
+                merged = self._merge(self._waiting, member)
+                self._waiting = (
+                    None
+                    if self._waiting.repeat or merged.char_values == member.char_values
+                    else merged
+                )
         self.record(member)
         self.group_calls.add(task)
         task.add_done_callback(self.group_calls.discard)

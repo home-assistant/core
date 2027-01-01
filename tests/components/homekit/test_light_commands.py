@@ -987,3 +987,18 @@ async def test_stuck_calls_are_bounded(
     await light.finish(0)
     assert light.sent[-1] == _turn_off()
     await light.finish_all()
+
+
+async def test_group_overrides_only_overlapping_member_fields(
+    hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """A queued hue survives a group dim without restoring stale brightness."""
+    slot.submit(_brightness(10))
+    slot.submit(_person(**{CHAR_BRIGHTNESS: 40, CHAR_HUE: 120}))
+    group = _SlowLight()
+    command = _brightness(60)
+    task = hass.async_create_task(group.run(command), eager_start=True)
+    slot.reserve_group_call(command, task, entity_on=True)
+    await group.finish_all()
+    await light.finish_all()
+    assert light.sent[-1].char_values == {CHAR_BRIGHTNESS: 60, CHAR_HUE: 120}

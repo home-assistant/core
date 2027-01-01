@@ -370,6 +370,7 @@ class Light(HomeAccessory):
                 self._light_commands.pending_turn_off.clear()
                 self._light_commands.awaiting_off = False
             else:
+                self._deferred_colour.clear()
                 self._light_commands.forget_turn_on()
         if (
             new_state
@@ -383,7 +384,22 @@ class Light(HomeAccessory):
             )
         ):
             self._light_commands.observe_change(
-                new_state.context, turned_off=new_state.state == STATE_OFF
+                new_state.context,
+                turned_off=new_state.state == STATE_OFF,
+                colour_changed=old_state.state == new_state.state == STATE_ON
+                and any(
+                    new_state.attributes.get(key) is not None
+                    and old_state.attributes.get(key) != new_state.attributes[key]
+                    for key in (
+                        LightEntityStateAttribute.COLOR_MODE,
+                        LightEntityStateAttribute.COLOR_TEMP_KELVIN,
+                        LightEntityStateAttribute.HS_COLOR,
+                        LightEntityStateAttribute.XY_COLOR,
+                        LightEntityStateAttribute.RGB_COLOR,
+                        LightEntityStateAttribute.RGBW_COLOR,
+                        LightEntityStateAttribute.RGBWW_COLOR,
+                    )
+                ),
             )
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             # The base class does not compare across an unavailable spell. A light
@@ -484,11 +500,6 @@ class Light(HomeAccessory):
     def turn_off_pending(self) -> bool:
         """Whether the curve still has to wait after a requested turn-off."""
         return self._light_commands.turn_off_blocks_curve
-
-    @property
-    def turn_on_pending(self) -> bool:
-        """Whether a requested turn-on still waits for the entity to confirm."""
-        return self._light_commands.turn_on_unconfirmed
 
     @callback
     def async_set_adaptive_color_temperature(self, mireds: int) -> None:
@@ -647,7 +658,11 @@ class Light(HomeAccessory):
     def _async_dispatch(self, command: LightCommand) -> None:
         """Send the command through the queue of an adaptive light, or at once."""
         # A plain accessory only queues behind what an adaptive one left.
-        if self._adaptive_lighting_enabled or self._light_commands.busy:
+        if (
+            self._adaptive_lighting_enabled
+            or self._light_commands.busy
+            or self._light_commands.has_abandoned_calls
+        ):
             self._light_commands.submit(command)
             return
         self._light_commands.record(command)

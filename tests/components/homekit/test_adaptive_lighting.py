@@ -13,6 +13,9 @@ from uuid import uuid4
 from freezegun.api import FrozenDateTimeFactory
 from pyhap.adaptive_lighting import (
     ADAPTIVE_LIGHTING_CHARS,
+    CHAR_ACTIVE_TRANSITION_COUNT,
+    CHAR_SUPPORTED_TRANSITION_CONFIGURATION,
+    CHAR_TRANSITION_CONTROL,
     STATE_KEY,
     TAG_CFG_CURVE,
     TAG_CFG_IID,
@@ -48,11 +51,6 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED
 from homeassistant.components.homekit.accessories import HomeDriver
-from homeassistant.components.homekit.adaptive_lighting import (
-    CHAR_ACTIVE_TRANSITION_COUNT,
-    CHAR_SUPPORTED_TRANSITION_CONFIGURATION,
-    CHAR_TRANSITION_CONTROL,
-)
 from homeassistant.components.homekit.const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
@@ -71,6 +69,7 @@ from homeassistant.components.homekit.light_commands import (
     DATA_LIGHT_COMMANDS,
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
+    MAX_ABANDONED_CALLS,
     POWER_CONFIRM_TIMEOUT,
 )
 from homeassistant.components.homekit.services import HomeKitService
@@ -472,7 +471,6 @@ async def test_a_schedule_applies_a_colour_temperature(
 
     assert acc.adaptive_lighting is not None
     assert _active_transitions(acc) == 1
-    assert acc.adaptive_lighting.transition is not None
     assert len(call_turn_on) == 1
     assert LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
     # The schedule is stored in the driver state so it survives a restart.
@@ -500,11 +498,10 @@ async def test_a_manual_colour_change_stops_adaptive_lighting(
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting.transition is not None
+    assert _active_transitions(acc) == 1
 
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
-    assert acc.adaptive_lighting.transition is None
     assert _active_transitions(acc) == 0
     assert await _read_control(acc) == ""
 
@@ -520,7 +517,7 @@ async def test_clearing_the_control_stops_adaptive_lighting(
     await _write_control(hass, acc, "")
 
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting.transition is None
+    assert _active_transitions(acc) == 0
 
 
 async def test_a_write_without_a_configuration_stops_adaptive_lighting(
@@ -541,7 +538,7 @@ async def test_a_write_without_a_configuration_stops_adaptive_lighting(
     await _write_control(hass, acc, disable_write)
 
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting.transition is None
+    assert _active_transitions(acc) == 0
 
 
 async def test_a_read_request_answers_without_disarming(
@@ -551,7 +548,7 @@ async def test_a_read_request_answers_without_disarming(
     acc = await _setup_light(hass, hk_driver)
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
-    assert acc.adaptive_lighting.transition is not None
+    assert _active_transitions(acc) == 1
 
     iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
     read_write = base64.b64encode(
@@ -561,11 +558,9 @@ async def test_a_read_request_answers_without_disarming(
         )
     ).decode()
 
-    controller = acc.adaptive_lighting
     response = await _write_control(hass, acc, read_write)
 
     # The schedule keeps running and the stored copy is untouched.
-    assert controller.transition is not None
     assert _active_transitions(acc) == 1
     assert STATE_KEY in hk_driver.accessory_state(1)
 
@@ -599,10 +594,9 @@ async def test_a_read_request_for_an_unknown_iid_is_ignored(
         )
     ).decode()
 
-    controller = acc.adaptive_lighting
     response = await _write_control(hass, acc, read_write)
 
-    assert controller.transition is not None
+    assert _active_transitions(acc) == 1
     assert response is None
 
 
@@ -665,7 +659,7 @@ async def test_an_unparsable_write_is_rejected(
     response = await _write_control(hass, acc, base64.b64encode(truncated).decode())
 
     assert response is None
-    assert acc.adaptive_lighting.transition is None
+    assert _active_transitions(acc) == 0
 
 
 async def test_the_light_is_not_switched_on_while_off(
@@ -731,7 +725,7 @@ async def test_the_same_value_is_not_sent_twice(
 
     # A second update at the same moment computes the same value again.
     assert acc.adaptive_lighting is not None
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await hass.async_block_till_done()
     await _wait_for_light_coalesce(hass)
 
@@ -747,16 +741,13 @@ async def test_the_end_of_the_curve_stops_adaptive_lighting(
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     await _wait_for_light_coalesce(hass)
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting.transition is not None
+    assert _active_transitions(acc) == 1
 
-    # The library timer is a real loop.call_later; drive the evaluation
-    # directly instead of waiting for it. The frozen clock makes the
-    # curve look 25 hours old.
     freezer.tick(timedelta(hours=25))
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await hass.async_block_till_done()
 
-    assert acc.adaptive_lighting.transition is None
+    assert _active_transitions(acc) == 0
 
 
 async def test_a_schedule_is_restored_after_a_restart(
@@ -778,7 +769,6 @@ async def test_a_schedule_is_restored_after_a_restart(
     await hass.async_block_till_done()
 
     assert restarted.adaptive_lighting is not None
-    assert restarted.adaptive_lighting.transition is not None
     assert _active_transitions(restarted) == 1
 
 
@@ -808,7 +798,7 @@ async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
     await hass.async_block_till_done()
 
     assert re_enabled.adaptive_lighting is not None
-    assert re_enabled.adaptive_lighting.transition is None
+    assert _active_transitions(re_enabled) == 0
 
 
 async def test_missing_capability_at_boot_keeps_the_stored_schedule(
@@ -1547,7 +1537,7 @@ async def test_stopping_the_accessory_cancels_the_updates(
     acc.async_stop()
     assert acc.adaptive_lighting is not None
     # A stopped controller ignores evaluations, like the cancelled timer.
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await hass.async_block_till_done()
     await _wait_for_light_coalesce(hass)
 
@@ -1568,7 +1558,7 @@ async def test_an_expired_schedule_is_dropped_on_restart(
     acc = await _setup_light(hass, hk_driver, schedule=expired)
 
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting.transition is None
+    assert _active_transitions(acc) == 0
     # The library drops the expired schedule from the driver state.
     assert STATE_KEY not in hk_driver.accessory_state(1)
 
@@ -1582,7 +1572,7 @@ async def test_an_unreadable_stored_schedule_is_dropped(
     )
 
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting.transition is None
+    assert _active_transitions(acc) == 0
     assert "transition is unreadable" in caplog.text
     assert STATE_KEY not in hk_driver.accessory_state(1)
 
@@ -1654,11 +1644,15 @@ async def test_a_new_schedule_replaces_the_running_one(
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     assert acc.adaptive_lighting is not None
-    first = acc.adaptive_lighting.transition
+    first = parse_transition_control(TRANSITION_CONTROL_WRITE)
+    assert first is not None
+    replacement_id = uuid4().bytes
+    renewed = base64.b64decode(TRANSITION_CONTROL_WRITE).replace(
+        first.transition_id, replacement_id
+    )
+    await _write_control(hass, acc, base64.b64encode(renewed).decode())
 
-    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
-
-    assert acc.adaptive_lighting.transition is not first
+    assert replacement_id in base64.b64decode(await _read_control(acc))
     assert _active_transitions(acc) == 1
 
 
@@ -1671,10 +1665,9 @@ async def test_the_controller_does_nothing_while_disarmed(
     assert controller is not None
 
     assert await _read_control(acc) == ""
-    controller.update_now()
+    _let_time_pass(hass, 60)
     controller.notify_manual_change()
 
-    assert controller.transition is None
     assert _active_transitions(acc) == 0
 
 
@@ -1725,7 +1718,6 @@ async def test_on_with_zero_brightness_does_not_arm_the_turn_on_guard(
 
     assert len(call_turn_off) == 1
     assert not call_turn_on
-    assert acc.turn_on_pending is False
 
     # A colour-only write while the light is off must not turn it on.
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
@@ -1749,7 +1741,6 @@ async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
     await _write_chars(hass, hk_driver, acc, {"on": 1})
 
     assert len(calls) == 1
-    assert acc.turn_on_pending is False
 
     # The failed On=1 must not let a colour-only write turn the light on.
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
@@ -1776,7 +1767,7 @@ async def test_a_pending_turn_off_is_not_undone_by_adaptive_lighting(
 
     assert acc.adaptive_lighting is not None
     acc.adaptive_lighting.discard_applied()
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await _wait_for_light_coalesce(hass)
 
     assert len(call_turn_on) == 1
@@ -1800,7 +1791,7 @@ async def test_a_turn_on_after_a_turn_off_unblocks_adaptive_lighting(
 
     assert acc.adaptive_lighting is not None
     acc.adaptive_lighting.discard_applied()
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await _wait_for_light_coalesce(hass)
 
     assert len(call_turn_on) == turn_ons_before + 1
@@ -1840,7 +1831,7 @@ async def test_an_older_failing_turn_off_does_not_clear_a_newer_one(
 
     assert acc.adaptive_lighting is not None
     acc.adaptive_lighting.discard_applied()
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await _wait_for_light_coalesce(hass)
 
     assert len(call_turn_on) == 1
@@ -1939,7 +1930,7 @@ async def test_unpairing_disarms_adaptive_lighting(
         async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
         await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
         await _wait_for_light_coalesce(hass)
-        assert acc.adaptive_lighting.transition is not None
+        assert _active_transitions(acc) == 1
         assert STATE_KEY in homekit.driver.accessory_state(aid)
 
         state = homekit.driver.state
@@ -1961,7 +1952,7 @@ async def test_unpairing_disarms_adaptive_lighting(
         await hass.async_block_till_done()
 
         assert state.paired_clients == {}
-        assert acc.adaptive_lighting.transition is None
+        assert _active_transitions(acc) == 0
         assert STATE_KEY not in homekit.driver.accessory_state(aid)
         homekit.status = STATUS_STOPPED
 
@@ -1975,7 +1966,7 @@ async def test_driver_unpair_disarms_adaptive_lighting(
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     await _wait_for_light_coalesce(hass)
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting.transition is not None
+    assert _active_transitions(acc) == 1
     assert STATE_KEY in hk_driver.accessory_state(1)
 
     client_uuid = uuid4()
@@ -1985,7 +1976,7 @@ async def test_driver_unpair_disarms_adaptive_lighting(
         hk_driver.unpair(client_uuid)
 
     assert hk_driver.state.paired_clients == {}
-    assert acc.adaptive_lighting.transition is None
+    assert _active_transitions(acc) == 0
     assert STATE_KEY not in hk_driver.accessory_state(1)
 
 
@@ -2055,7 +2046,7 @@ async def test_a_point_the_light_rejected_is_sent_again_by_the_next_update(
     assert len(rejected) == 1
 
     landed = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await _wait_for_light_coalesce(hass)
 
     assert len(landed) == 1
@@ -2255,7 +2246,7 @@ async def test_a_curve_point_dropped_for_an_off_that_fails_is_sent_again(
     hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
     hass.services.async_register(LIGHT_DOMAIN, "turn_off", failing_turn_off)
     acc.adaptive_lighting.discard_applied()
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
@@ -2281,7 +2272,7 @@ async def test_a_curve_point_dropped_for_an_off_that_fails_is_sent_again(
     await hass.async_block_till_done()
     assert len(landed) == 1
 
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
     await _wait_for_light_coalesce(hass)
 
     assert len(landed) == 2
@@ -2798,7 +2789,6 @@ async def test_an_on_that_supersedes_a_pending_off_keeps_the_colour_write_that_f
     await _write_chars(hass, hk_driver, acc, {"on": 0})
     await _write_chars(hass, hk_driver, acc, {"on": 1})
     assert len(call_turn_on) == 1
-    assert acc.turn_on_pending
 
     # The off arrives late, after both requests were sent.
     hass.states.async_set(
@@ -2860,7 +2850,6 @@ async def test_a_colour_write_after_a_reload_keeps_the_turn_on_of_the_old_access
     assert len(call_turn_on) == 1
 
     new = await _reload_light(hass, hk_driver, old)
-    assert new.turn_on_pending
     await _write_chars(hass, hk_driver, new, {"color_temp": 300})
 
     assert len(call_turn_on) == 2
@@ -2983,11 +2972,22 @@ async def test_what_the_replacement_cannot_show_is_left_out_of_the_queued_write(
     assert [call.data for call in landed[1:]] == sent_after_the_reload
 
 
+async def _report_dimming(hass: HomeAssistant, acc: Light) -> None:
+    """Trigger a new point without advancing the command timers."""
+    state = hass.states.get(acc.entity_id)
+    hass.states.async_set(
+        acc.entity_id,
+        STATE_ON,
+        {**state.attributes, LightEntityStateAttribute.BRIGHTNESS: 50},
+    )
+    await asyncio.sleep(0)
+
+
 async def _curve_tick(hass: HomeAssistant, acc: Light) -> None:
     """Let the running schedule write its next point, as its timer would."""
     assert acc.adaptive_lighting is not None
     acc.adaptive_lighting.discard_applied()
-    acc.adaptive_lighting.update_now()
+    _let_time_pass(hass, 60)
 
 
 async def test_a_point_of_the_curve_is_not_reported_as_a_command(
@@ -3027,7 +3027,7 @@ async def test_a_write_of_the_person_is_reported_as_a_command(
     call_turn_on.clear()
 
     await _send_chars(hk_driver, acc, {"brightness": 30})
-    ticks = [_curve_tick] * tick_after_the_write
+    ticks = [_report_dimming] * tick_after_the_write
     for tick in ticks:
         await tick(hass, acc)
     await _wait_for_light_coalesce(hass)
@@ -3142,7 +3142,7 @@ async def test_the_brightness_of_the_person_still_goes_out_when_the_transition_e
     await _send_chars(hk_driver, acc, {"brightness": 30})
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
-    await _curve_tick(hass, acc)
+    await _report_dimming(hass, acc)
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
@@ -3171,7 +3171,6 @@ async def test_a_reload_keeps_the_turn_on_the_entity_has_not_confirmed_yet(
     assert len(call_turn_on) == 1
 
     new = await _reload_light(hass, hk_driver, old)
-    assert new.turn_on_pending
 
     # The off arrives late, after the reload.
     hass.states.async_set(
@@ -3196,7 +3195,7 @@ async def test_the_state_the_entity_reports_confirms_the_pending_requests(
 ) -> None:
     """A state change after the request is what clears the pending flags."""
     acc = await _setup_light(hass, hk_driver, state=STATE_ON)
-    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
     attributes: dict[str, Any] = {
         LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
@@ -3211,10 +3210,12 @@ async def test_the_state_the_entity_reports_confirms_the_pending_requests(
     assert not acc.turn_off_pending
 
     await _write_chars(hass, hk_driver, acc, {"on": 1})
-    assert acc.turn_on_pending
     hass.states.async_set("light.demo", STATE_ON, attributes)
     await hass.async_block_till_done()
-    assert not acc.turn_on_pending
+    calls.clear()
+    await _switch_the_light_off_elsewhere(hass)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+    assert not calls
 
 
 async def _setup_plain_light(hass: HomeAssistant, hk_driver: HomeDriver) -> Light:
@@ -3474,7 +3475,6 @@ async def test_a_brightness_update_of_a_light_already_on_does_not_confirm_a_turn
         {**attributes, LightEntityStateAttribute.BRIGHTNESS: 128},
     )
     await hass.async_block_till_done()
-    assert acc.turn_on_pending
 
     # The off arrives late, and the colour write that follows is still wanted.
     hass.states.async_set("light.demo", STATE_OFF, attributes)
@@ -3489,7 +3489,7 @@ async def test_a_light_coming_on_confirms_the_turn_on_even_from_an_unavailable_s
 ) -> None:
     """A state that was not on, whatever it was, is the light answering the On."""
     acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
-    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     attributes: dict[str, Any] = {
         LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
         LightEntityStateAttribute.BRIGHTNESS: 255,
@@ -3497,13 +3497,15 @@ async def test_a_light_coming_on_confirms_the_turn_on_even_from_an_unavailable_s
     }
 
     await _write_chars(hass, hk_driver, acc, {"on": 1})
-    assert acc.turn_on_pending
     hass.states.async_set("light.demo", STATE_UNAVAILABLE, attributes)
     await hass.async_block_till_done()
     hass.states.async_set("light.demo", STATE_ON, attributes)
     await hass.async_block_till_done()
 
-    assert not acc.turn_on_pending
+    calls.clear()
+    await _switch_the_light_off_elsewhere(hass)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+    assert not calls
 
 
 async def _switch_the_light_off_elsewhere(hass: HomeAssistant) -> None:
@@ -4269,7 +4271,10 @@ async def test_an_on_waiting_behind_a_late_call_is_not_held_back_by_an_old_off(
     await hass.async_block_till_done()
 
     assert not acc.turn_off_pending
-    assert acc.turn_on_pending
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _switch_the_light_off_elsewhere(hass)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+    assert len(calls) == 1
 
 
 async def _start_a_held_turn_on(
@@ -4294,14 +4299,17 @@ async def test_repeating_on_keeps_a_turn_on_that_is_not_confirmed(
 ) -> None:
     """A second tap does not forget that the light is on its way back on."""
     acc = await _setup_light(hass, hk_driver, state=STATE_ON)
-    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
     await _write_chars(hass, hk_driver, acc, {"on": 0})
     await _write_chars(hass, hk_driver, acc, {"on": 1})
 
     await _write_chars(hass, hk_driver, acc, {"on": 1})
 
-    assert acc.turn_on_pending
+    calls.clear()
+    await _switch_the_light_off_elsewhere(hass)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+    assert len(calls) == 1
 
 
 async def test_an_on_that_replaces_an_unsent_off_leaves_nothing_pending(
@@ -4319,9 +4327,12 @@ async def test_an_on_that_replaces_an_unsent_off_leaves_nothing_pending(
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
-    assert not acc.turn_on_pending
     held.set()
     await hass.async_block_till_done()
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _switch_the_light_off_elsewhere(hass)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+    assert not calls
 
 
 @pytest.mark.parametrize("reported", [STATE_OFF, STATE_UNKNOWN])
@@ -4803,3 +4814,92 @@ async def test_newer_group_brightness_supersedes_member_replay(
     release.set()
     await hass.async_block_till_done()
     assert _brightnesses(landed) == [40, 60, 10, 60]
+
+
+async def test_external_colour_stops_schedule_but_bridge_report_does_not(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only a new manual selection should cancel the schedule."""
+    acc = await _setup_light(hass, hk_driver)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    attrs = dict(hass.states.get("light.demo").attributes)
+    attrs[LightEntityStateAttribute.COLOR_TEMP_KELVIN] = 3100
+    hass.states.async_set("light.demo", STATE_ON, attrs, context=calls[0].context)
+    await hass.async_block_till_done()
+    assert _active_transitions(acc) == 1
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {**attrs, LightEntityStateAttribute.COLOR_TEMP_KELVIN: 3200},
+    )
+    await hass.async_block_till_done()
+    assert _active_transitions(acc) == 0
+
+
+@pytest.mark.parametrize(
+    ("writes", "active"),
+    [
+        pytest.param({"color_temp": 350}, 0, id="manual-colour"),
+        pytest.param({"brightness": 60}, 1, id="brightness"),
+    ],
+)
+async def test_member_schedule_after_group_write(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    writes: dict[str, int],
+    active: int,
+) -> None:
+    """Group colour writes have the same effect as direct writes."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    hass.states.async_set(
+        "light.group",
+        STATE_ON,
+        {**hass.states.get("light.demo").attributes, ATTR_ENTITY_ID: ["light.demo"]},
+    )
+    group = Light(hass, run_driver, "Group", "light.group", 1, {})
+    run_driver.add_accessory(group)
+    await _write_chars(hass, run_driver, group, writes)
+    assert _active_transitions(acc) == active
+
+
+async def test_external_on_discards_deferred_colour(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A later brightness adjustment must not restore a previous scene."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 400})
+    _report_the_light(hass, STATE_ON)
+    await hass.async_block_till_done()
+    await _write_chars(hass, hk_driver, acc, {"brightness": 50})
+    assert len(calls) == 1
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in calls[0].data
+
+
+async def test_plain_bridge_respects_abandoned_call_limit(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """A second bridge cannot bypass the shared limit."""
+    acc = await _setup_light(hass, hk_driver)
+    other = await _add_to_a_bridge(hass, run_driver, {})
+    started, release = await _hang_every_turn_on(hass, acc)
+    for level in range(MAX_ABANDONED_CALLS - 1):
+        await _write_after_the_queue_gave_up(
+            hass, hk_driver, acc, {"brightness": 40 + level}
+        )
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+    await _send_chars(run_driver, other, {"brightness": 80})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    outstanding = len(started)
+    release.set()
+    await hass.async_block_till_done()
+    assert outstanding == MAX_ABANDONED_CALLS
+    assert started[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 80
