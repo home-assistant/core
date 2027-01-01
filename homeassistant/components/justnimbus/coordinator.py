@@ -2,7 +2,8 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from datetime import timedelta
+import dataclasses
+from datetime import datetime, timedelta
 import logging
 from typing import override
 
@@ -19,11 +20,17 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_ZIP_CODE, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+# The controller publishes water pressure at ~2 Hz with ±0.01 bar ADC jitter.
+WATER_PRESSURE_DEADBAND = 0.05
+WATER_PRESSURE_MIN_INTERVAL = timedelta(seconds=60)
 
 type JustNimbusModelData = justnimbus.JustNimbusModel | justnimbus.JustNimbusLocalModel
 type JustNimbusDataCoordinator = JustNimbusCoordinator | JustNimbusLocalCoordinator
@@ -101,6 +108,8 @@ class JustNimbusLocalCoordinator(
         )
         self._unsubs: list[Callable[[], None]] = []
         self._unsub_stop: Callable[[], None] | None = None
+        self._last_pressure: tuple[float, datetime] | None = None
+        self._unsub_pressure_timer: Callable[[], None] | None = None
         super().__init__(
             hass,
             _LOGGER,
@@ -133,7 +142,7 @@ class JustNimbusLocalCoordinator(
         )
         self._unsubs.extend(
             (
-                self._client.add_listener(self.async_set_updated_data),
+                self._client.add_listener(self._handle_state_update),
                 self._client.add_connection_listener(self._handle_connection_change),
             )
         )
@@ -154,11 +163,12 @@ class JustNimbusLocalCoordinator(
         """Return the latest pushed state snapshot."""
         if not self._client.connected:
             raise UpdateFailed("Not connected to JustNimbus broker")
-        return self._client.state
+        return self._apply_pressure_filter(self._client.state, force=True)
 
     @override
     async def async_shutdown(self) -> None:
         """Disconnect from the local MQTT broker and clean up listeners."""
+        self._cancel_pressure_timer()
         if self._unsub_stop is not None:
             self._unsub_stop()
             self._unsub_stop = None
@@ -170,6 +180,62 @@ class JustNimbusLocalCoordinator(
             await super().async_shutdown()
 
     @callback
+    def _cancel_pressure_timer(self) -> None:
+        """Cancel any pending water pressure flush timer."""
+        if self._unsub_pressure_timer is not None:
+            self._unsub_pressure_timer()
+            self._unsub_pressure_timer = None
+
+    @callback
+    def _flush_pending_pressure(self, _now: datetime) -> None:
+        """Flush a suppressed water pressure change after the throttle interval."""
+        self._unsub_pressure_timer = None
+        self._handle_state_update(self._client.state)
+
+    @callback
+    def _apply_pressure_filter(
+        self, data: justnimbus.JustNimbusLocalModel, *, force: bool = False
+    ) -> justnimbus.JustNimbusLocalModel:
+        """Suppress small high-frequency water pressure jitter between refreshes."""
+        pressure = data.water_pressure
+        if pressure is None:
+            self._cancel_pressure_timer()
+            self._last_pressure = None
+            return data
+
+        now = dt_util.utcnow()
+        if self._last_pressure is not None:
+            last_value, last_time = self._last_pressure
+            if pressure == last_value:
+                self._cancel_pressure_timer()
+                return data
+            elapsed = max(timedelta(0), now - last_time)
+            if (
+                not force
+                and round(abs(pressure - last_value), 6) < WATER_PRESSURE_DEADBAND
+                and elapsed < WATER_PRESSURE_MIN_INTERVAL
+            ):
+                if self._unsub_pressure_timer is None:
+                    self._unsub_pressure_timer = async_call_later(
+                        self.hass,
+                        WATER_PRESSURE_MIN_INTERVAL - elapsed,
+                        self._flush_pending_pressure,
+                    )
+                return dataclasses.replace(data, water_pressure=last_value)
+
+        self._cancel_pressure_timer()
+        self._last_pressure = (pressure, now)
+        return data
+
+    @callback
+    def _handle_state_update(self, data: justnimbus.JustNimbusLocalModel) -> None:
+        """Push filtered state updates to entities when effective state changes."""
+        filtered = self._apply_pressure_filter(data)
+        if filtered == self.data:
+            return
+        self.async_set_updated_data(filtered)
+
+    @callback
     def _handle_connection_change(self, connected: bool) -> None:
         """Handle broker connection state transitions."""
         if connected:
@@ -179,9 +245,12 @@ class JustNimbusLocalCoordinator(
                     self._client.host,
                     self._client.port,
                 )
-            self.async_set_updated_data(self._client.state)
+            self.async_set_updated_data(
+                self._apply_pressure_filter(self._client.state, force=True)
+            )
             return
 
+        self._cancel_pressure_timer()
         self.async_set_update_error(
             justnimbus.JustNimbusConnectionError(
                 f"Disconnected from JustNimbus broker at "

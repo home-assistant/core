@@ -1,10 +1,16 @@
 """Tests for JustNimbus sensor platform."""
 
+from datetime import timedelta
 import logging
 
+from freezegun.api import FrozenDateTimeFactory
 from justnimbus import JustNimbusLocalModel
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homeassistant.const import (
@@ -184,3 +190,103 @@ async def test_local_sensor_manual_update_entity_offline(
     )
     assert (volume := hass.states.get(ENTITY_WATER_VOLUME)) is not None
     assert volume.state == STATE_UNAVAILABLE
+
+
+async def test_local_water_pressure_deadband_and_periodic_refresh(
+    hass: HomeAssistant,
+    mock_local_config_entry: MockConfigEntry,
+    mock_local_client: FakeLocalClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test small water pressure jitter is suppressed until deadband or interval."""
+    await setup_integration(hass, mock_local_config_entry)
+
+    # First reading is published immediately.
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4305, water_pressure=2.23)
+    )
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.23"
+
+    # Small ±0.01 bar jitter within 60s is suppressed.
+    freezer.tick(timedelta(seconds=5))
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4305, water_pressure=2.24)
+    )
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.23"
+
+    # Unrelated sensor updates still pass through while pressure remains stabilized.
+    freezer.tick(timedelta(seconds=5))
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4306, water_pressure=2.24)
+    )
+    await hass.async_block_till_done()
+    assert (volume := hass.states.get(ENTITY_WATER_VOLUME)) is not None
+    assert volume.state == "4306"
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.23"
+
+    # Returning to the emitted value cancels the pending flush timer cleanly.
+    freezer.tick(timedelta(seconds=5))
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4306, water_pressure=2.23)
+    )
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.23"
+
+    # Persistent small drift (< 0.05 bar) is flushed after the 60s interval.
+    freezer.tick(timedelta(seconds=5))
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4306, water_pressure=2.25)
+    )
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.23"
+
+    freezer.tick(timedelta(seconds=45))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.25"
+
+    # A change >= 0.05 bar emits immediately and cancels any pending flush timer.
+    freezer.tick(timedelta(seconds=2))
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4306, water_pressure=2.26)
+    )
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.25"
+
+    freezer.tick(timedelta(seconds=2))
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4306, water_pressure=2.30)
+    )
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.3"
+
+    # Disconnect cancels a pending flush timer so it cannot fire while offline.
+    freezer.tick(timedelta(seconds=5))
+    mock_local_client.push_state(
+        JustNimbusLocalModel(water_volume=4306, water_pressure=2.31)
+    )
+    await hass.async_block_till_done()
+    mock_local_client.push_connection(False)
+    await hass.async_block_till_done()
+
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == STATE_UNAVAILABLE
+
+    # Reconnect immediately exposes the latest pressure reading.
+    mock_local_client.push_connection(True)
+    await hass.async_block_till_done()
+    assert (pressure := hass.states.get(ENTITY_WATER_PRESSURE)) is not None
+    assert pressure.state == "2.31"
