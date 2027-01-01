@@ -33,6 +33,9 @@ LIGHT_COMMAND_WAIT_TIMEOUT = 10
 # How long before the next command goes. The call is not cancelled.
 LIGHT_CALL_ABANDON_TIMEOUT = 30
 
+# A call given up on that has not returned by then is forgotten.
+ABANDONED_CALL_LIFETIME = 300
+
 # A polled light can confirm a power request late or never.
 POWER_CONFIRM_TIMEOUT = 15
 
@@ -184,6 +187,7 @@ class LightCommandSlot:
         # along with how many requests each one had seen when it was sent.
         self._requests = 0
         self._abandoned: dict[asyncio.Task[bool], int] = {}
+        self._forget_timers: dict[asyncio.Task[bool], CALLBACK_TYPE] = {}
         self._sent_since_abandon: LightCommand | None = None
 
     @property
@@ -487,6 +491,15 @@ class LightCommandSlot:
         task.add_done_callback(self._async_done)
 
     @callback
+    def _async_forget_call(self, call: asyncio.Task[bool], _now: datetime) -> None:
+        """Stop expecting a call that may never return."""
+        del self._forget_timers[call]
+        del self._abandoned[call]
+        if not self._abandoned:
+            self.forget_repeat()
+            self._discard_curve()
+
+    @callback
     def forget_repeat(self) -> None:
         """Drop what would be sent again once a late call lands."""
         self._sent_since_abandon = None
@@ -494,6 +507,7 @@ class LightCommandSlot:
     @callback
     def _async_done(self, task: asyncio.Task[bool]) -> None:
         if task in self._abandoned:
+            self._forget_timers.pop(task)()
             # Whatever came after it owns the slot now.
             request = self._abandoned.pop(task)
             self._send_again(overwrote_newer=request < self._requests)
@@ -516,6 +530,13 @@ class LightCommandSlot:
                     continue
                 # Each may land, and need correcting, long before the others.
                 self._abandoned[call] = sent.request
+                self._forget_timers[call] = async_call_later(
+                    self._hass,
+                    ABANDONED_CALL_LIFETIME,
+                    HassJob(
+                        partial(self._async_forget_call, call), cancel_on_shutdown=True
+                    ),
+                )
                 if call is not self._active:
                     call.add_done_callback(self._async_done)
         self._release()

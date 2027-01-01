@@ -15,6 +15,7 @@ from homeassistant.components.homekit.const import (
     CHAR_HUE,
 )
 from homeassistant.components.homekit.light_commands import (
+    ABANDONED_CALL_LIFETIME,
     CURVE_HOLD_AFTER_OFF,
     DATA_LIGHT_COMMANDS,
     LIGHT_CALL_ABANDON_TIMEOUT,
@@ -255,6 +256,24 @@ async def _abandon_calls(
     for brightness in brightnesses:
         slot.submit(_brightness(brightness))
         await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+
+async def test_a_call_that_never_returns_is_forgotten(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """The curve comes back, and a very late end repeats nothing."""
+    await _abandon_calls(hass, freezer, slot, (10, 20))
+    await light.finish(1)
+    await _pass_time(hass, freezer, ABANDONED_CALL_LIFETIME)
+
+    slot.submit(_curve_point(300))
+    await light.finish(2)
+    await light.finish(0)
+
+    assert light.sent == [_brightness(10), _brightness(20), _curve_point(300)]
 
 
 async def test_a_superseded_request_is_not_sent_again(
