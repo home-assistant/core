@@ -3,6 +3,7 @@
 import logging
 from unittest.mock import MagicMock
 
+from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 from pyControl4.error_handling import (
     BadCredentials,
@@ -74,6 +75,60 @@ async def test_bad_credentials_on_token_refresh(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.parametrize(
+    "exception", [ClientError(), TimeoutError(), C4Exception("Bad gateway")]
+)
+@pytest.mark.parametrize(
+    "method",
+    [
+        "get_account_bearer_token",
+        "get_director_bearer_token",
+        "get_account_controllers",
+        "get_controller_os_version",
+    ],
+)
+async def test_setup_retries_when_account_api_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_account: MagicMock,
+    method: str,
+    exception: Exception,
+) -> None:
+    """Test setup is retried when the Control4 account API cannot be reached."""
+    getattr(mock_c4_account, method).side_effect = exception
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert (
+        mock_config_entry.error_reason_translation_key == "account_communication_error"
+    )
+
+
+@pytest.mark.usefixtures("mock_c4_account")
+@pytest.mark.parametrize(
+    "exception", [ClientError(), TimeoutError(), C4Exception("Bad response")]
+)
+@pytest.mark.parametrize("method", ["get_all_item_info", "get_ui_configuration"])
+async def test_setup_retries_when_director_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+    method: str,
+    exception: Exception,
+) -> None:
+    """Test setup is retried when the director's configuration cannot be read."""
+    getattr(mock_c4_director, method).side_effect = exception
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert (
+        mock_config_entry.error_reason_translation_key
+        == "controller_communication_error"
+    )
 
 
 @pytest.mark.usefixtures("mock_c4_account")
