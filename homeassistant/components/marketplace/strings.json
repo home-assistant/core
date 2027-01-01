@@ -316,6 +316,9 @@
     "version_already_installed": {
       "message": "Version {version} of {repository} is already installed."
     },
+    "version_not_in_repository": {
+      "message": "{version} is not a branch, tag or commit of {repository}."
+    },
     "version_repository_manifest_invalid": {
       "message": "The hacs.json file of version {version} of {repository} is not a valid JSON object."
     },
