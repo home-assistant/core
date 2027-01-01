@@ -21,7 +21,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from .common import (
     EVSE_V2X_ATTRIBUTES,
@@ -36,7 +40,7 @@ BATTERY_ALERT_UNIQUE_ID = (
     "00000000000004D2-000000000000000B-MatterNodeDevice-1-"
     "SmokeCoAlarmBatteryAlertSensor-92-3"
 )
-BATTERY_ALERT_ISSUE_ID = f"deprecated_battery_alert_{BATTERY_ALERT_UNIQUE_ID}"
+BATTERY_ALERT_ISSUE_ID = f"deprecated_entity_{BATTERY_ALERT_UNIQUE_ID}"
 
 
 @pytest.fixture(autouse=True)
@@ -1006,6 +1010,109 @@ async def test_deprecated_battery_alert_kept_for_existing_devices(
 
     assert hass.states.get(BATTERY_ALERT_ENTITY_ID) is None
     assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("existing_battery_alert", "matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_deprecated_battery_alert_issue_follows_rename(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue shows the current entity ID after a rename."""
+    new_entity_id = "binary_sensor.renamed_battery_alert"
+    entity_registry.async_update_entity(
+        BATTERY_ALERT_ENTITY_ID, new_entity_id=new_entity_id
+    )
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID)
+    assert issue
+    assert issue.translation_placeholders == {"entity_id": new_entity_id}
+
+
+@pytest.mark.usefixtures("existing_battery_alert", "matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_deprecated_battery_alert_issue_stays_ignored_on_reload(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ignored issue stays ignored when the integration reloads."""
+    ir.async_ignore_issue(hass, DOMAIN, BATTERY_ALERT_ISSUE_ID, True)
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(BATTERY_ALERT_ENTITY_ID)
+    issue = issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID)
+    assert issue
+    assert issue.dismissed_version is not None
+
+
+@pytest.mark.usefixtures("existing_battery_alert", "matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_deprecated_battery_alert_issue_deleted_with_config_entry(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is deleted when the config entry is removed."""
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID)
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("existing_battery_alert", "matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_deprecated_battery_alert_disabled_while_unloaded(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is deleted on setup if the entity was disabled meanwhile."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID)
+    entity_registry.async_update_entity(
+        BATTERY_ALERT_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("existing_battery_alert", "matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_deprecated_battery_alert_device_disabled_while_unloaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is deleted on setup if the device was disabled meanwhile."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID)
+    entity_entry = entity_registry.async_get(BATTERY_ALERT_ENTITY_ID)
+    assert entity_entry
+    assert entity_entry.device_id
+    device_registry.async_update_device(
+        entity_entry.device_id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
+    assert entity_registry.async_get(BATTERY_ALERT_ENTITY_ID)
 
 
 @pytest.mark.usefixtures("existing_battery_alert", "matter_node")

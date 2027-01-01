@@ -11,6 +11,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.issue_registry import async_delete_issue
 from homeassistant.helpers.typing import Undefined
 
 from .const import DOMAIN, ID_TYPE_DEVICE_ID, ID_TYPE_SERIAL, LOGGER
@@ -21,6 +22,7 @@ from .helpers import (
     get_child_device_identifier,
     get_child_device_names,
     get_child_device_owner,
+    get_deprecated_entity_issue_id,
     get_device_endpoint,
     get_device_id,
     get_device_id_from_identifiers,
@@ -848,18 +850,20 @@ class MatterAdapter:
     ) -> bool:
         """Return if a deprecated entity is still in use, remove it if disabled."""
         entity_registry = er.async_get(self.hass)
+        unique_id = get_entity_unique_id(device_id, endpoint, entity_info)
         entity_id = entity_registry.async_get_entity_id(
-            entity_info.platform,
-            DOMAIN,
-            get_entity_unique_id(device_id, endpoint, entity_info),
+            entity_info.platform, DOMAIN, unique_id
         )
-        if entity_id is None:
+        entity_entry = entity_registry.async_get(entity_id) if entity_id else None
+        if entity_entry is None or entity_entry.disabled:
+            # The entity can be disabled or removed while it is not loaded
+            async_delete_issue(
+                self.hass, DOMAIN, get_deprecated_entity_issue_id(unique_id)
+            )
+        if entity_entry is None:
             return False
-        if (
-            entity_registry.entities[entity_id].disabled_by
-            is er.RegistryEntryDisabler.USER
-        ):
-            entity_registry.async_remove(entity_id)
+        if entity_entry.disabled_by is er.RegistryEntryDisabler.USER:
+            entity_registry.async_remove(entity_entry.entity_id)
             return False
         return True
 

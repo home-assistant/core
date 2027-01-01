@@ -24,7 +24,7 @@ from homeassistant.helpers.issue_registry import (
 
 from .const import DOMAIN
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry
+from .helpers import MatterConfigEntry, get_deprecated_entity_issue_id
 from .models import MatterDiscoverySchema
 
 
@@ -92,23 +92,43 @@ class MatterDeprecatedBatteryAlertSensor(MatterBinarySensor):
     async def async_added_to_hass(self) -> None:
         """Create the deprecation issue."""
         await super().async_added_to_hass()
+        self._async_create_issue()
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Update the entity ID in the deprecation issue."""
+        super().async_entity_id_changed(old_entity_id)
+        self._async_create_issue()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Delete the deprecation issue if the entity is disabled or removed."""
+        await super().async_will_remove_from_hass()
+        # Deleting the issue on unload would undo the user ignoring it
+        if self.registry_entry is None or self.registry_entry.disabled:
+            async_delete_issue(self.hass, DOMAIN, self._issue_id)
+
+    @property
+    def _issue_id(self) -> str:
+        """Return the id of the deprecation issue."""
+        return get_deprecated_entity_issue_id(cast(str, self.unique_id))
+
+    @callback
+    def _async_create_issue(self) -> None:
+        """Create or update the deprecation issue."""
         async_create_issue(
             self.hass,
             DOMAIN,
-            f"deprecated_battery_alert_{self.unique_id}",
+            self._issue_id,
             breaks_in_ha_version="2027.8.0",
+            config_entry_id=cast(
+                MatterConfigEntry, self.platform.config_entry
+            ).entry_id,
             is_fixable=False,
             severity=IssueSeverity.WARNING,
             translation_key="deprecated_battery_alert",
             translation_placeholders={"entity_id": self.entity_id},
-        )
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Delete the deprecation issue."""
-        await super().async_will_remove_from_hass()
-        async_delete_issue(
-            self.hass, DOMAIN, f"deprecated_battery_alert_{self.unique_id}"
         )
 
 
