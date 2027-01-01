@@ -325,12 +325,12 @@ async def test_only_energy_site_failing_honors_retry_after(
     mock_site_info.reset_mock()
     freezer.tick(60)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     mock_site_info.assert_not_called()
 
     freezer.tick(600)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     mock_site_info.assert_called_once()
 
 
