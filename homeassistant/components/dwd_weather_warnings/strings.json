@@ -29,6 +29,13 @@
     "sensor": {
       "advance_warning_level": {
         "name": "Advance warning level",
+        "state": {
+          "0": "No warning",
+          "1": "Weather warning",
+          "2": "Significant weather warning",
+          "3": "Severe weather warning",
+          "4": "Extreme weather warning"
+        },
         "state_attributes": {
           "last_update": {
             "name": "[%key:component::dwd_weather_warnings::entity::sensor::current_warning_level::state_attributes::last_update::name%]"
@@ -46,6 +53,13 @@
       },
       "current_warning_level": {
         "name": "Current warning level",
+        "state": {
+          "0": "No warning",
+          "1": "Weather warning",
+          "2": "Significant weather warning",
+          "3": "Severe weather warning",
+          "4": "Extreme weather warning"
+        },
         "state_attributes": {
           "last_update": {
             "name": "Last update"

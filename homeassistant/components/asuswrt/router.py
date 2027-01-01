@@ -28,11 +28,9 @@ from homeassistant.util import dt as dt_util
 from .bridge import AsusWrtBridge, WrtDevice
 from .const import (
     CONF_DNSMASQ,
-    CONF_INTERFACE,
     CONF_REQUIRE_IP,
     CONF_TRACK_UNKNOWN,
     DEFAULT_DNSMASQ,
-    DEFAULT_INTERFACE,
     DEFAULT_TRACK_UNKNOWN,
     DOMAIN,
     KEY_COORDINATOR,
@@ -44,7 +42,7 @@ from .const import (
 if TYPE_CHECKING:
     from . import AsusWrtConfigEntry
 
-CONF_REQ_RELOAD = [CONF_DNSMASQ, CONF_INTERFACE, CONF_REQUIRE_IP]
+CONF_REQ_RELOAD = [CONF_DNSMASQ, CONF_REQUIRE_IP]
 
 SCAN_INTERVAL = timedelta(seconds=30)
 
@@ -192,7 +190,6 @@ class AsusWrtRouter:
 
         self._options: dict[str, str | bool | int] = {
             CONF_DNSMASQ: DEFAULT_DNSMASQ,
-            CONF_INTERFACE: DEFAULT_INTERFACE,
             CONF_REQUIRE_IP: True,
         }
         self._options.update(entry.options)

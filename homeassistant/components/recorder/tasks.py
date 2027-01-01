@@ -41,8 +41,8 @@ class ChangeStatisticsUnitTask(RecorderTask):
     """Object to store statistics_id and unit to convert unit of statistics."""
 
     statistic_id: str
-    new_unit_of_measurement: str
-    old_unit_of_measurement: str
+    new_unit_of_measurement: str | None
+    old_unit_of_measurement: str | None
 
     @override
     def run(self, instance: Recorder) -> None:

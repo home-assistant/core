@@ -46,6 +46,8 @@ from .const import (
     TEST_FETCH_RESPONSE_MULTIPART_EMPTY_PLAIN,
     TEST_FETCH_RESPONSE_MULTIPART_WITH_ATTACHMENT,
     TEST_FETCH_RESPONSE_NO_SUBJECT_TO_FROM,
+    TEST_FETCH_RESPONSE_NOT_FOUND,
+    TEST_FETCH_RESPONSE_OTHER_MESSAGE,
     TEST_FETCH_RESPONSE_TEXT_BARE,
     TEST_FETCH_RESPONSE_TEXT_OTHER,
     TEST_FETCH_RESPONSE_TEXT_PLAIN,
@@ -593,7 +595,7 @@ async def test_late_folder_error(
     # Mock that the search fails, this will trigger
     # that the connection will be restarted
     # Then fail selecting the folder
-    mock_imap_protocol.search.return_value = Response(*BAD_RESPONSE)
+    mock_imap_protocol.uid_search.return_value = Response(*BAD_RESPONSE)
     mock_imap_protocol.select.side_effect = Response(*BAD_RESPONSE)
 
     # Make sure we have had at least one update (when polling)
@@ -754,7 +756,7 @@ async def test_fetch_number_of_messages(
 ) -> None:
     """Test _async_fetch_number_of_messages fails with push coordinator."""
     # Mock an error in waiting for a pushed update
-    mock_imap_protocol.search.return_value = Response(*BAD_RESPONSE)
+    mock_imap_protocol.uid_search.return_value = Response(*BAD_RESPONSE)
     config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -838,7 +840,7 @@ async def test_reset_last_message(
     )
 
     # Simulate an update where no messages are found (needed for pushed coordinator)
-    mock_imap_protocol.search.return_value = Response(*empty_search_reponse)
+    mock_imap_protocol.uid_search.return_value = Response(*empty_search_reponse)
 
     # Make sure we have an update
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
@@ -856,7 +858,7 @@ async def test_reset_last_message(
     assert len(event_called) == 1
 
     # Simulate an update where with the original message
-    mock_imap_protocol.search.return_value = Response(*TEST_SEARCH_RESPONSE)
+    mock_imap_protocol.uid_search.return_value = Response(*TEST_SEARCH_RESPONSE)
     # Make sure we have an update again with the same UID
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
 
@@ -874,6 +876,172 @@ async def test_reset_last_message(
 
     # One new event
     assert len(event_called) == 2
+
+
+# The positions stay 1 and 2, only the UIDs change
+@pytest.mark.parametrize("imap_search", [("OK", [b"1 2", b"Search completed"])])
+@pytest.mark.parametrize("imap_fetch", [TEST_FETCH_RESPONSE_TEXT_PLAIN])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+async def test_event_uses_uid(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock
+) -> None:
+    """Test a new message on a reused position in the folder is not missed."""
+    pushed = asyncio.Event()
+
+    async def _wait_server_push() -> None:
+        """Wait for a pushed update (needed for pushed coordinator)."""
+        await pushed.wait()
+        pushed.clear()
+
+    idle_future = hass.loop.create_future()
+    idle_future.set_result(None)
+    mock_imap_protocol.idle_start = AsyncMock(return_value=idle_future)
+    mock_imap_protocol.wait_server_push.side_effect = _wait_server_push
+    mock_imap_protocol.uid_search.return_value = Response(
+        "OK", [b"7 9", b"Search completed"]
+    )
+
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "2"
+
+    # The oldest message is removed and a new message is received
+    mock_imap_protocol.uid_search.return_value = Response(
+        "OK", [b"9 12", b"Search completed"]
+    )
+    mock_imap_protocol.fetch.return_value = Response(*TEST_FETCH_RESPONSE_OTHER_MESSAGE)
+    pushed.set()
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+    await hass.async_block_till_done()
+    # The push loop is a background task and needs an extra cycle
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "2"
+    assert [(event.data["uid"], event.data["initial"]) for event in events] == [
+        ("9", True),
+        ("12", True),
+    ]
+    assert mock_imap_protocol.uid.call_args_list == [
+        call("FETCH", "9", "BODY.PEEK[]"),
+        call("FETCH", "12", "BODY.PEEK[]"),
+    ]
+
+
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_fetch", [TEST_FETCH_RESPONSE_TEXT_PLAIN])
+@pytest.mark.parametrize("imap_has_capability", [False], ids=["poll"])
+async def test_uid_validity_changed_after_reconnect(
+    hass: HomeAssistant,
+    mock_imap_protocol: MagicMock,
+    imap_select_lines: list[bytes],
+) -> None:
+    """Test a new message with a UID that was used before is not missed."""
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(events) == 1
+
+    imap_select_lines[:] = [b"OK [UIDVALIDITY 2] UIDs valid"]
+    mock_imap_protocol.fetch.return_value = Response(*TEST_FETCH_RESPONSE_OTHER_MESSAGE)
+    mock_imap_protocol.uid_search.side_effect = AioImapException("Connection lost")
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+    await hass.async_block_till_done()
+    mock_imap_protocol.uid_search.side_effect = None
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+    await hass.async_block_till_done()
+
+    assert [(event.data["uid"], event.data["initial"]) for event in events] == [
+        ("1", True),
+        ("1", True),
+    ]
+
+
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_fetch", [TEST_FETCH_RESPONSE_NOT_FOUND])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+@pytest.mark.usefixtures("mock_imap_protocol")
+async def test_message_removed_before_fetch(hass: HomeAssistant) -> None:
+    """Test no event is fired if the message is gone when it is fetched."""
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "1"
+    assert not events
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "response"),
+    [
+        pytest.param("seen", {}, False, id="seen"),
+        pytest.param("move", {"target_folder": "Trash"}, False, id="move"),
+        pytest.param("delete", {}, False, id="delete"),
+        pytest.param("fetch", {}, True, id="fetch"),
+        pytest.param("fetch_part", {"part": "0"}, True, id="fetch_part"),
+    ],
+)
+async def test_services_uid_validity_changed(
+    hass: HomeAssistant,
+    mock_imap_protocol: MagicMock,
+    imap_select_lines: list[bytes],
+    service: str,
+    data: dict[str, str],
+    response: bool,
+) -> None:
+    """Test no message is touched if the UIDs are no longer valid."""
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    imap_select_lines[:] = [b"OK [UIDVALIDITY 2] UIDs valid"]
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {"entry": config_entry.entry_id, "uid": "1", **data},
+            blocking=True,
+            return_response=response,
+        )
+    assert exc.value.translation_key == "uid_validity_changed"
+    mock_imap_protocol.uid.assert_not_called()
+    mock_imap_protocol.protocol.transport.close.assert_called_once()
+
+
+@pytest.mark.parametrize("imap_fetch", [TEST_FETCH_RESPONSE_NOT_FOUND])
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param("fetch", {}, id="fetch"),
+        pytest.param("fetch_part", {"part": "0"}, id="fetch_part"),
+    ],
+)
+@pytest.mark.usefixtures("mock_imap_protocol")
+async def test_service_fetch_message_not_found(
+    hass: HomeAssistant, service: str, data: dict[str, str]
+) -> None:
+    """Test fetching a message that no longer exists."""
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {"entry": config_entry.entry_id, "uid": "7", **data},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == "message_not_found"
+    assert exc.value.translation_placeholders == {"uid": "7"}
 
 
 @pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
@@ -1141,8 +1309,8 @@ async def test_services(
     # Test seen service
     data = {"entry": config_entry.entry_id, "uid": "1"}
     await hass.services.async_call(DOMAIN, "seen", data, blocking=True)
-    mock_imap_protocol.store.assert_called_with("1", "+FLAGS (\\Seen)")
-    mock_imap_protocol.store.reset_mock()
+    mock_imap_protocol.uid.assert_called_with("STORE", "1", "+FLAGS (\\Seen)")
+    mock_imap_protocol.uid.reset_mock()
 
     # Test move service
     data = {
@@ -1152,20 +1320,19 @@ async def test_services(
         "target_folder": "Trash",
     }
     await hass.services.async_call(DOMAIN, "move", data, blocking=True)
-    mock_imap_protocol.store.assert_has_calls(
-        [call("1", "+FLAGS (\\Seen)"), call("1", "+FLAGS (\\Deleted)")]
-    )
-    mock_imap_protocol.copy.assert_called_with("1", "Trash")
-    mock_imap_protocol.protocol.expunge.assert_called_once()
-    mock_imap_protocol.store.reset_mock()
-    mock_imap_protocol.copy.reset_mock()
+    assert mock_imap_protocol.uid.call_args_list == [
+        call("STORE", "1", "+FLAGS (\\Seen)"),
+        call("COPY", "1", "Trash"),
+        call("STORE", "1", "+FLAGS (\\Deleted)"),
+    ]
+    mock_imap_protocol.protocol.expunge.assert_called_once_with("1", by_uid=True)
     mock_imap_protocol.protocol.expunge.reset_mock()
 
     # Test delete service
     data = {"entry": config_entry.entry_id, "uid": "1"}
     await hass.services.async_call(DOMAIN, "delete", data, blocking=True)
-    mock_imap_protocol.store.assert_called_with("1", "+FLAGS (\\Deleted)")
-    mock_imap_protocol.protocol.expunge.assert_called_once()
+    mock_imap_protocol.uid.assert_called_with("STORE", "1", "+FLAGS (\\Deleted)")
+    mock_imap_protocol.protocol.expunge.assert_called_once_with("1", by_uid=True)
 
     # Test fetch service with text response
     mock_imap_protocol.reset_mock()
@@ -1173,7 +1340,7 @@ async def test_services(
     response = await hass.services.async_call(
         DOMAIN, "fetch", data, blocking=True, return_response=True
     )
-    mock_imap_protocol.fetch.assert_called_with("1", "BODY.PEEK[]")
+    mock_imap_protocol.uid.assert_called_with("FETCH", "1", "BODY.PEEK[]")
     assert response["text"] == "*Multi* part Test body\n"
     assert response["sender"] == "john.doe@example.com"
     assert response["subject"] == "Test subject"
@@ -1187,7 +1354,7 @@ async def test_services(
     response = await hass.services.async_call(
         DOMAIN, "fetch_part", data, blocking=True, return_response=True
     )
-    mock_imap_protocol.fetch.assert_called_with("1", "BODY.PEEK[]")
+    mock_imap_protocol.uid.assert_called_with("FETCH", "1", "BODY.PEEK[]")
     assert response["part_data"] == "VGV4dCBhdHRhY2htZW50IGNvbnRlbnQ=\n"
     assert response["content_type"] == "text/plain"
     assert response["content_transfer_encoding"] == "base64"
@@ -1362,7 +1529,7 @@ async def test_service_fetch_missing_date(
     response = await hass.services.async_call(
         DOMAIN, "fetch", data, blocking=True, return_response=True
     )
-    mock_imap_protocol.fetch.assert_called_with("1", "BODY.PEEK[]")
+    mock_imap_protocol.uid.assert_called_with("FETCH", "1", "BODY.PEEK[]")
     assert response["text"] == "Test body\r\n"
     assert response["sender"] == "john.doe@example.com"
     assert response["subject"] == "Test subject"

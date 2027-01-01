@@ -716,7 +716,7 @@ async def test_change_statistics_unit(
             {"unit_of_measurement": "W"}, "Can't convert kWh to W", id="other_class"
         ),
         pytest.param(
-            {"unit_of_measurement": ""}, "Cannot convert kWh to None", id="no_unit"
+            {"unit_of_measurement": ""}, "Can't convert kWh to None", id="no_unit"
         ),
     ],
 )
@@ -738,6 +738,37 @@ async def test_change_statistics_unit_invalid(
 
     assert await _sums(hass, ENERGY_ID) == pytest.approx([2, 3, 5])
     assert (await _metadata(hass, ENERGY_ID))["unit_of_measurement"] == "kWh"
+
+
+@pytest.mark.usefixtures("mock_statistics")
+async def test_change_statistics_unit_from_no_unit(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Test statistics without a unit are converted to a percentage."""
+    await _call_tool(
+        llm_api,
+        CHANGE_UNIT_TOOL,
+        statistic_id=ENERGY_ID,
+        unit_of_measurement="",
+        convert=False,
+    )
+
+    result = await _call_tool(
+        llm_api,
+        CHANGE_UNIT_TOOL,
+        statistic_id=ENERGY_ID,
+        unit_of_measurement="%",
+        convert=True,
+    )
+
+    assert result == {
+        "statistic_id": ENERGY_ID,
+        "old_unit_of_measurement": None,
+        "unit_of_measurement": "%",
+        "converted": True,
+    }
+    assert await _sums(hass, ENERGY_ID) == pytest.approx([200, 300, 500])
+    assert (await _metadata(hass, ENERGY_ID))["unit_of_measurement"] == "%"
 
 
 @pytest.mark.usefixtures("mock_statistics")

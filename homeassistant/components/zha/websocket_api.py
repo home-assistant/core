@@ -518,7 +518,7 @@ async def websocket_reconfigure_node(
         connection.send_message(websocket_api.event_message(msg["id"], data))
 
     remove_dispatcher_function = async_dispatcher_connect(
-        hass, SIGNAL_DEVICE_RECONFIGURE_EVENT, forward_messages
+        hass, f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{ieee}", forward_messages
     )
 
     @callback

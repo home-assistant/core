@@ -3,7 +3,12 @@
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
-from aioproxmox.exceptions import ProxmoxAPIError
+from aioproxmox.exceptions import (
+    ProxmoxAPIError,
+    ProxmoxAuthError,
+    ProxmoxConnectionError,
+    ProxmoxError,
+)
 from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
     NodeRRDData,
@@ -23,7 +28,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -288,6 +293,42 @@ async def test_node_network_rate_fetch_failure(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert "Fetching the network rate of node pve1 works again" in caplog.text
     assert hass.states.get("sensor.pve1_network_input_rate").state == "6.1569766"
+
+
+@pytest.mark.parametrize(
+    ("exception", "flow_sources"),
+    [
+        pytest.param(
+            ProxmoxAuthError("Invalid credentials"), [SOURCE_REAUTH], id="auth"
+        ),
+        pytest.param(ProxmoxConnectionError("Host is down"), [], id="connection"),
+    ],
+)
+async def test_node_network_rate_connection_lost(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    exception: ProxmoxError,
+    flow_sources: list[str],
+) -> None:
+    """Test losing the login or connection in the rrddata read fails the refresh."""
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await _setup_with_network_rate(hass, mock_config_entry)
+    assert hass.states.get("sensor.ct_nginx_memory_usage").state != STATE_UNAVAILABLE
+
+    mock_proxmox_client._node_mock.rrddata.side_effect = exception
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("sensor.ct_nginx_memory_usage").state == STATE_UNAVAILABLE
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == flow_sources
 
 
 async def test_sensors_for_offline_node(
