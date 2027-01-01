@@ -1,5 +1,6 @@
 """Repairs platform for the Workday integration."""
 
+from functools import partial
 from typing import Any, cast
 
 from holidays import list_supported_countries
@@ -26,6 +27,16 @@ from .const import (
     SECTION_COUNTRY_SETTINGS,
     SECTION_CUSTOM_HOLIDAYS,
 )
+
+
+async def _async_supported_countries(hass: HomeAssistant) -> dict[str, list[str]]:
+    """Return the supported countries with their provinces."""
+    # import executor job is used here because multiple integrations use
+    # the holidays library and it is not thread safe to import it in parallel
+    # https://github.com/python/cpython/issues/83065
+    return await hass.async_add_import_executor_job(
+        partial(list_supported_countries, include_aliases=False)
+    )
 
 
 class CountryFixFlow(RepairsFlow):
@@ -61,8 +72,8 @@ class CountryFixFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Handle the country step of a fix flow."""
+        all_countries = await _async_supported_countries(self.hass)
         if user_input is not None:
-            all_countries = list_supported_countries(include_aliases=False)
             if not all_countries[user_input[CONF_COUNTRY]]:
                 self.hass.config_entries.async_update_entry(
                     self.entry,
@@ -79,9 +90,7 @@ class CountryFixFlow(RepairsFlow):
                 {
                     probatio.Required(CONF_COUNTRY): SelectSelector(
                         SelectSelectorConfig(
-                            options=sorted(
-                                list_supported_countries(include_aliases=False)
-                            ),
+                            options=sorted(all_countries),
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     )
@@ -105,9 +114,7 @@ class CountryFixFlow(RepairsFlow):
             return self.async_create_entry(data={})
 
         assert self.country
-        country_provinces = list_supported_countries(include_aliases=False)[
-            self.country
-        ]
+        country_provinces = (await _async_supported_countries(self.hass))[self.country]
         return self.async_show_form(
             step_id="province",
             data_schema=probatio.Schema(

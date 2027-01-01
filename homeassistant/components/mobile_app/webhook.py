@@ -37,10 +37,6 @@ from homeassistant.components.sensor import (
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_DOMAIN,
-    ATTR_SERVICE,
-    ATTR_SERVICE_DATA,
     CONF_NAME,
     CONF_UNIQUE_ID,
     CONF_WEBHOOK_ID,
@@ -63,7 +59,9 @@ from .const import (
     ATTR_APP_DATA,
     ATTR_APP_VERSION,
     ATTR_CAMERA_ENTITY_ID,
+    ATTR_DEVICE_ID,
     ATTR_DEVICE_NAME,
+    ATTR_DOMAIN,
     ATTR_EVENT_DATA,
     ATTR_EVENT_TYPE,
     ATTR_MANUFACTURER,
@@ -82,6 +80,8 @@ from .const import (
     ATTR_SENSOR_TYPE_SENSOR,
     ATTR_SENSOR_UNIQUE_ID,
     ATTR_SENSOR_UOM,
+    ATTR_SERVICE,
+    ATTR_SERVICE_DATA,
     ATTR_SUPPORTS_ENCRYPTION,
     ATTR_TEMPLATE,
     ATTR_TEMPLATE_VARIABLES,

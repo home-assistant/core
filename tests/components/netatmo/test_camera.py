@@ -1969,3 +1969,37 @@ async def test_camera_monitoring_lock(
         await asyncio.gather(task_off, task_on)
         await hass.async_block_till_done()
         assert hass.states.get(camera_entity).attributes.get("monitoring") is True
+
+
+async def test_reload_after_first_event_fetch_failed(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    netatmo_auth: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test cameras can be removed when the event publisher they share is gone."""
+    fail_fetch = asyncio.Event()
+
+    async def fail_first_fetch(*args: Any, **kwargs: Any) -> None:
+        await fail_fetch.wait()
+        raise KeyError("body")
+
+    with selected_platforms([Platform.CAMERA]):
+        with patch(
+            "pyatmo.AsyncAccount.async_update_events", side_effect=fail_first_fetch
+        ):
+            assert await hass.config_entries.async_setup(config_entry.entry_id)
+            # The camera that started the fetch fails to be added, while the
+            # others already joined its publisher
+            fail_fetch.set()
+            await hass.async_block_till_done()
+
+        assert len(hass.states.async_entity_ids(camera.DOMAIN)) == 2
+
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert [state.state for state in hass.states.async_all(camera.DOMAIN)] == [
+        CameraState.IDLE
+    ] * 3
+    assert "Error while removing entity" not in caplog.text

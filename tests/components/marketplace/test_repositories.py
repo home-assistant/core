@@ -14,6 +14,7 @@ import zipfile
 from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
 from aiogithubapi.models.release import GitHubReleaseModel
+from aiohttp import ClientError
 from awesomeversion import AwesomeVersion
 import pytest
 from pytest_homeassistant.common import (
@@ -51,6 +52,7 @@ from homeassistant.components.marketplace.exceptions import (
     MarketplaceError,
     NotModifiedError,
     RepositoryArchivedError,
+    RepositoryManifestUnreadableError,
 )
 from homeassistant.components.marketplace.repositories import REPOSITORY_CLASSES
 from homeassistant.components.marketplace.repositories.base import (
@@ -67,7 +69,7 @@ from homeassistant.components.marketplace.repositories.theme import ThemeReposit
 from homeassistant.components.marketplace.utils.url import github_raw_file
 from homeassistant.components.marketplace.utils.validate import Validate
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir, translation
+from homeassistant.helpers import system_state, translation
 from homeassistant.loader import IntegrationNotLoaded
 
 from . import (
@@ -82,6 +84,9 @@ from .const import REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN
 
 RATE_LIMITED = {"message": "API rate limit exceeded for 127.0.0.1."}
 BIG_FILE = github_raw_file(repository="owner/repository", ref="main", path="big")
+MANIFEST_URL = (
+    f"https://raw.githubusercontent.com/{REPOSITORY_INTEGRATION}/1.0.0/hacs.json"
+)
 
 
 @pytest.fixture
@@ -477,6 +482,19 @@ async def test_should_try_releases(
     assert repository.should_try_releases is expected
 
 
+async def test_should_try_releases_with_content_in_root(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a card with content_in_root never takes its files from a release."""
+    repository = PluginRepository(marketplace, "test/test")
+    repository.ref = "dummy"
+    repository.data.default_branch = "main"
+    repository.data.releases = True
+    repository.repository_manifest.content_in_root = True
+
+    assert repository.should_try_releases is False
+
+
 def test_gather_files_to_download(mock_repository: Repository) -> None:
     """Test gathering the files of a plain repository."""
     mock_repository.content.path.remote = ""
@@ -576,6 +594,32 @@ def test_gather_plugin_files_from_release(
     files = [file.name for file in mock_repository_plugin.gather_files_to_download()]
 
     assert files == ["test.js", "test.png"]
+
+
+def test_gather_plugin_files_from_root_with_content_in_root_and_release(
+    mock_repository_plugin: Repository,
+) -> None:
+    """Test a card with content_in_root takes the root files, not the release."""
+    mock_repository_plugin.repository_manifest.content_in_root = True
+    mock_repository_plugin.data.releases = True
+    mock_repository_plugin.tree = _tree(
+        ("test.js", False),
+        ("dep.js", False),
+        ("dist/test.js", False),
+    )
+    mock_repository_plugin.update_filenames()
+    mock_repository_plugin.releases.objects = [
+        GitHubReleaseModel(
+            {
+                "tag_name": "3",
+                "assets": [{"name": "test.js"}, {"name": "test.png"}],
+            }
+        )
+    ]
+
+    files = [file.path for file in mock_repository_plugin.gather_files_to_download()]
+
+    assert files == ["test.js", "dep.js"]
 
 
 def test_gather_zip_release(mock_repository_plugin: Repository) -> None:
@@ -791,25 +835,75 @@ async def test_get_repository_manifest(
     assert (manifest.name if manifest else None) == expected
 
 
-async def test_get_repository_manifest_swallows_exceptions(
+@pytest.mark.parametrize(
+    ("response", "translation_key", "placeholders"),
+    [
+        pytest.param(
+            mocked_response(MANIFEST_URL, status=HTTPStatus.SERVICE_UNAVAILABLE),
+            "version_repository_manifest_status",
+            {"url": MANIFEST_URL, "status": "503"},
+            id="status",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(MANIFEST_URL), exc=TimeoutError),
+            "version_repository_manifest_timeout",
+            {"url": MANIFEST_URL},
+            id="timeout",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(MANIFEST_URL), exc=ClientError),
+            "version_repository_manifest_unreachable",
+            {"url": MANIFEST_URL},
+            id="unreachable",
+        ),
+        pytest.param(
+            mocked_response(
+                MANIFEST_URL,
+                content=b"",
+                headers={"Content-Length": str(MAX_DOWNLOAD_SIZE + 1)},
+            ),
+            "version_repository_manifest_too_large",
+            {"url": MANIFEST_URL, "limit": str(MAX_DOWNLOAD_SIZE)},
+            id="too-large",
+        ),
+        pytest.param(
+            mocked_response(MANIFEST_URL, content=b"<html>"),
+            "version_repository_manifest_invalid",
+            {},
+            id="not-json",
+        ),
+        pytest.param(
+            mocked_response(MANIFEST_URL, content=b"[]"),
+            "version_repository_manifest_invalid",
+            {},
+            id="not-an-object",
+        ),
+    ],
+)
+async def test_get_repository_manifest_that_can_not_be_read(
     marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    response: AiohttpClientMockResponse,
+    translation_key: str,
+    placeholders: dict[str, str],
 ) -> None:
-    """Test that a broken hacs.json never propagates out."""
+    """Test a hacs.json that could not be read is not taken for a missing one."""
     repository = Repository(marketplace)
     repository.data.full_name = REPOSITORY_INTEGRATION
+    response_mocker.add(MANIFEST_URL, response, keep=True)
 
-    with patch.object(
-        repository,
-        "get_repository_manifest_raw",
-        side_effect=Exception("Test exception"),
+    with (
+        patch("homeassistant.components.marketplace.base.asyncio.sleep"),
+        pytest.raises(RepositoryManifestUnreadableError) as exc_info,
     ):
-        assert await repository.get_repository_manifest(version="1.0.0") is None
+        await repository.get_repository_manifest(version="1.0.0")
 
-    with patch(
-        "homeassistant.components.marketplace.repositories.base.RepositoryManifest.from_dict",
-        side_effect=ValueError("Invalid manifest"),
-    ):
-        assert await repository.get_repository_manifest(version="1.0.0") is None
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {
+        "repository": REPOSITORY_INTEGRATION,
+        "version": "1.0.0",
+        **placeholders,
+    }
 
 
 @pytest.mark.parametrize(
@@ -827,25 +921,6 @@ async def test_get_repository_manifest_raw(
     repository.data.full_name = REPOSITORY_INTEGRATION
 
     assert await repository.get_repository_manifest_raw(version=version) == expected
-
-
-async def test_get_repository_manifest_raw_swallows_exceptions(
-    marketplace: MarketplaceManager,
-) -> None:
-    """Test that an unreadable hacs.json never propagates out."""
-    repository = Repository(marketplace)
-    repository.data.full_name = REPOSITORY_INTEGRATION
-
-    with patch.object(
-        marketplace, "async_download_file", side_effect=Exception("boom")
-    ):
-        assert await repository.get_repository_manifest_raw(version="1.0.0") is None
-
-    with patch(
-        "homeassistant.components.marketplace.repositories.base.json_loads_object",
-        side_effect=ValueError("Invalid JSON"),
-    ):
-        assert await repository.get_repository_manifest_raw(version="1.0.0") is None
 
 
 @pytest.mark.parametrize(
@@ -2601,10 +2676,9 @@ async def test_remove_refuses_plugin_name_outside_community(
         pytest.param(True, False, set(), True, id="not_found_by_the_loader"),
     ],
 )
-async def test_integration_restart_required_issue(
+async def test_integration_restart_required(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     hass_ws_client: WebSocketGenerator,
     config_flow: bool,
     loaded: bool,
@@ -2641,39 +2715,46 @@ async def test_integration_restart_required_issue(
         assert (await client.receive_json())["success"]
 
     assert repository.pending_restart is restart
-    issue = issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
-    assert (issue is not None) is restart
+    assert system_state.async_get(hass).home_assistant_restart_required is restart
 
 
-async def test_integration_update_asks_for_a_restart_to_update(
-    marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
+async def test_restart_requested_by_the_updated_integration(
+    hass: HomeAssistant, marketplace: MarketplaceManager
 ) -> None:
-    """Test the restart repair of an update says it finishes the update."""
+    """Test the restart is asked for in the name of the integration."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    with patch(
-        "homeassistant.components.marketplace.repositories.integration"
-        ".async_get_loaded_integration"
+    with patch.object(repository, "reload_custom_components", return_value={"example"}):
+        await repository.async_install_repository(ref="1.0.0")
+        # The first install must not be what asks for the restart
+        assert not system_state.async_get(hass).home_assistant_restart_required
+
+        with patch(
+            "homeassistant.components.marketplace.repositories.integration"
+            ".async_get_loaded_integration"
+        ):
+            await repository.async_install_repository(ref="2.0.0")
+
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
+
+
+async def test_failed_scan_asks_for_a_restart(
+    hass: HomeAssistant, marketplace: MarketplaceManager
+) -> None:
+    """Test the restart status and notice agree when the new code is not found."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    with (
+        patch.object(repository, "reload_custom_components", side_effect=OSError),
+        pytest.raises(MarketplaceError),
     ):
         await repository.async_install_repository()
-        issue_id = f"restart_required_{repository.data.id}_{repository.ref}"
-        issue = issue_registry.async_get_issue("marketplace", issue_id)
-        assert issue is not None
-        assert issue.translation_key == "restart_required"
 
-        await repository.async_install_repository()
-
-    issue = issue_registry.async_get_issue("marketplace", issue_id)
-    assert issue is not None
-    assert issue.translation_key == "restart_required_update"
+    assert repository.pending_restart
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
 
 
 async def test_first_integration_is_found_without_a_restart(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     hass_ws_client: WebSocketGenerator,
     config_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2696,9 +2777,7 @@ async def test_first_integration_is_found_without_a_restart(
         assert (await client.receive_json())["success"]
 
     assert not repository.pending_restart
-    assert not issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
+    assert not system_state.async_get(hass).home_assistant_restart_required
 
 
 async def test_integration_manifest_missing_key(
@@ -3058,17 +3137,17 @@ async def test_dashboard_url_with_invalid_file_name(
 
 
 @pytest.mark.parametrize(
-    ("created_www_directory", "expect_issue"),
+    ("created_www_directory", "sources"),
     [
-        pytest.param(True, True, id="www-created-this-session"),
-        pytest.param(False, False, id="www-already-served"),
+        pytest.param(True, {DOMAIN}, id="www-created-this-session"),
+        pytest.param(False, set(), id="www-already-served"),
     ],
 )
-async def test_dashboard_resource_restart_issue(
+async def test_dashboard_resource_restart(
+    hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     created_www_directory: bool,
-    expect_issue: bool,
+    sources: set[str],
 ) -> None:
     """Test that a resource in a www directory we created asks for a restart."""
     marketplace.status.created_www_directory = created_www_directory
@@ -3076,10 +3155,7 @@ async def test_dashboard_resource_restart_issue(
 
     await repository._async_install_via_github_api()
 
-    issue = issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
-    assert (issue is not None) is expect_issue
+    assert system_state.async_get(hass).home_assistant_restart_sources == sources
 
 
 async def test_resource_handler(installed_plugin: PluginRepository) -> None:
@@ -3503,6 +3579,13 @@ def _archive_without_content(repository: str) -> bytes:
             {"status": HTTPStatus.NOT_FOUND},
             ["custom_components/example/manifest.json"],
             id="no-hacs-json",
+        ),
+        pytest.param(
+            REPOSITORY_INTEGRATION,
+            MANIFEST_URL,
+            {"status": HTTPStatus.SERVICE_UNAVAILABLE},
+            ["custom_components/example/manifest.json"],
+            id="unreadable-hacs-json",
         ),
         pytest.param(
             REPOSITORY_INTEGRATION,

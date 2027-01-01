@@ -1,0 +1,137 @@
+# serializer version: 1
+# name: test_get_status
+  dict({
+    'active_subscription': True,
+    'alexa': dict({
+      'enabled': True,
+      'registered': False,
+      'report_state': True,
+    }),
+    'cloudhooks': 0,
+    'connection': 'connected',
+    'google_assistant': dict({
+      'enabled': True,
+      'local_connected': False,
+      'registered': False,
+      'report_state': True,
+      'secure_devices_pin_set': False,
+    }),
+    'last_disconnect_reason': None,
+    'logged_in': True,
+    'remote': dict({
+      'allow_remote_enable': True,
+      'certificate_expire_date': None,
+      'certificate_status': None,
+      'connected': False,
+      'enabled': False,
+      'url': None,
+    }),
+    'subscription_expiration': '2027-01-01T00:00:00+00:00',
+  })
+# ---
+# name: test_get_status_remote_access
+  dict({
+    'active_subscription': True,
+    'alexa': dict({
+      'enabled': True,
+      'registered': False,
+      'report_state': True,
+    }),
+    'cloudhooks': 1,
+    'connection': 'disconnected',
+    'google_assistant': dict({
+      'enabled': True,
+      'local_connected': False,
+      'registered': False,
+      'report_state': True,
+      'secure_devices_pin_set': True,
+    }),
+    'last_disconnect_reason': 'Connection lost',
+    'logged_in': True,
+    'remote': dict({
+      'allow_remote_enable': True,
+      'certificate_expire_date': '2027-03-01T00:00:00+00:00',
+      'certificate_status': <CertificateStatus.READY: 'ready'>,
+      'connected': True,
+      'enabled': True,
+      'url': 'https://home.ui.example.com',
+    }),
+    'subscription_expiration': '2027-01-01T00:00:00+00:00',
+  })
+# ---
+# name: test_tool_exposure
+  dict({
+    'cloud__get_status': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+    }),
+    'cloud__update_preferences': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'alexa_enabled': dict({
+            'description': 'Turn Alexa on or off.',
+            'type': 'boolean',
+          }),
+          'alexa_report_state': dict({
+            'description': 'Send state changes to Alexa.',
+            'type': 'boolean',
+          }),
+          'cloud_ice_servers_enabled': dict({
+            'description': 'Use the servers of Home Assistant Link to connect to cameras from outside the home network.',
+            'type': 'boolean',
+          }),
+          'google_enabled': dict({
+            'description': 'Turn Google Assistant on or off.',
+            'type': 'boolean',
+          }),
+          'google_report_state': dict({
+            'description': 'Send state changes to Google Assistant.',
+            'type': 'boolean',
+          }),
+          'remote_allow_remote_enable': dict({
+            'description': 'Allow turning remote access on from the Home Assistant Link account.',
+            'type': 'boolean',
+          }),
+          'tts_language': dict({
+            'description': "The language of the default text-to-speech voice, like 'en-US'. Needs tts_voice.",
+            'type': 'string',
+          }),
+          'tts_voice': dict({
+            'description': "The default text-to-speech voice, like 'JennyNeural'. Needs tts_language.",
+            'type': 'string',
+          }),
+        }),
+        'type': 'object',
+      }),
+    }),
+  })
+# ---
+# name: test_update_preferences
+  dict({
+    'alexa_enabled': False,
+    'alexa_report_state': True,
+    'cloud_ice_servers_enabled': False,
+    'google_enabled': True,
+    'google_report_state': False,
+    'remote_allow_remote_enable': False,
+    'tts_language': 'nl-NL',
+    'tts_voice': 'ColetteNeural',
+  })
+# ---

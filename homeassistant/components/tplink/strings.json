@@ -206,7 +206,13 @@
         "name": "Alarm sound"
       },
       "alarm_volume": {
-        "name": "Alarm volume"
+        "name": "Alarm volume",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "mute": "Mute",
+          "normal": "[%key:common::state::normal%]"
+        }
       },
       "light_preset": {
         "name": "Light preset"
@@ -445,8 +451,8 @@
           "name": "Saturation range"
         },
         "segments": {
-          "description": "List of segments (0 for all).",
-          "name": "Segments"
+          "description": "[%key:component::tplink::services::sequence_effect::fields::segments::description%]",
+          "name": "[%key:component::tplink::services::sequence_effect::fields::segments::name%]"
         },
         "transition": {
           "description": "[%key:component::tplink::services::sequence_effect::fields::transition::description%]",

@@ -122,6 +122,8 @@ class StateStatus(MieleEnum, missing_to_none=True):
     superfreezing = 13
     supercooling = 14
     superheating = 15
+    default = 144
+    locked = 145
     supercooling_superfreezing = 146
     autocleaning = 147
     not_connected = 255
@@ -377,9 +379,12 @@ class ProgramPhaseSteamOvenCombi(MieleEnum, missing_to_none=True):
 
     steam_reduction = 3863, 7959
     waiting_for_start = 7939
-    heating_up_phase = 7940
-    drying = 7961
-    rinse = 7962
+    heating_up_phase = 7940, 7941
+    drying = 7961, 7967
+    rinse = 7962, 7966
+    preparation = 7963
+    soak = 7964
+    cleaning = 7965
 
 
 class ProgramPhaseSteamOvenMicro(MieleEnum, missing_to_none=True):
@@ -1366,3 +1371,6 @@ class PlatePowerStep(MieleEnum, missing_to_none=True):
     plate_step_18 = 18
     plate_step_boost = 117, 118, 218
     plate_step_boost_2 = 217
+    plate_step_residual_heat_1 = 202
+    plate_step_residual_heat_2 = 204
+    plate_step_residual_heat_3 = 206

@@ -44,6 +44,8 @@ class GetDateTimeTool(Tool):
 
         return ToolResult(
             data={
+                # Without the offset, models send the local time back as UTC.
+                "datetime": now.isoformat(timespec="seconds"),
                 "date": now.strftime("%Y-%m-%d"),
                 "time": now.strftime("%H:%M:%S"),
                 "timezone": now.strftime("%Z"),

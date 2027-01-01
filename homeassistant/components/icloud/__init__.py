@@ -4,7 +4,7 @@ from typing import Any
 
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -50,7 +50,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     if entry.unique_id is None:
         hass.config_entries.async_update_entry(entry, unique_id=username)
 
-    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY)
+    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
 
     account = IcloudAccount(
         hass,
@@ -64,6 +64,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     )
 
     entry.runtime_data = account
+    entry.async_on_unload(
+        lambda: ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
+    )
+
+    async def _async_close_account() -> None:
+        await hass.async_add_executor_job(account.close)
+
+    # Failed setups run unload callbacks, not async_unload_entry.
+    entry.async_on_unload(_async_close_account)
 
     await hass.async_add_executor_job(account.setup)
 
@@ -101,9 +110,11 @@ async def _async_first_refresh(account: IcloudAccount) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
     """Unload a config entry."""
-    account = entry.runtime_data
+    account = getattr(entry, "runtime_data", None)
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    if account is None:
+        # The entry never finished setup, so there is nothing to stop.
+        return
     for unsub in account.listeners:
         unsub()
     account.listeners.clear()
-    await hass.async_add_executor_job(account.cancel_fetch)

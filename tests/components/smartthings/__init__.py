@@ -87,6 +87,7 @@ DEVICE_FIXTURES = [
     "da_ks_hood_01001",
     "hue_color_temperature_bulb",
     "hue_rgbw_color_bulb",
+    "zwave_rgbw_controller",
     "c2c_shade",
     "sonos_player",
     "aeotec_home_energy_meter_gen5",
