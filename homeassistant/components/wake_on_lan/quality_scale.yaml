@@ -23,7 +23,7 @@ rules:
     status: exempt
     comment: Entities do not subscribe to events.
   entity-unique-id: done
-  has-entity-name: todo
+  has-entity-name: done
   runtime-data:
     status: exempt
     comment: There is no runtime data to store.
