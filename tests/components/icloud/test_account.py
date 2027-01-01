@@ -12,6 +12,7 @@ from pyicloud.const import AppleAuthError
 from pyicloud.exceptions import (
     PyiCloud2FARequiredException,
     PyiCloudAcceptTermsException,
+    PyiCloudAccountLockedException,
     PyiCloudAPIResponseException,
     PyiCloudAuthRequiredException,
     PyiCloudConnectionException,
@@ -193,8 +194,8 @@ async def test_setup_success_with_devices(
     assert account.owner_fullname == "user name"
     assert "johntravolta" in account.family_members_fullname
     assert account.family_members_fullname["johntravolta"] == "John TRAVOLTA"
-    # The account polls devices itself, so pyicloud's own Find My monitor is disabled.
-    assert mock_icloud_service.call_args.kwargs["refresh_interval"] is None
+    # Find My drops an idle session after minutes, so pyicloud's monitor keeps it alive.
+    assert mock_icloud_service.call_args.kwargs["refresh_interval"] == 300
     # The FindMyiPhoneServiceManager constructor just located every device, so
     # the first update must read that fresh data without a second active locate.
     assert mock_icloud_service.return_value.devices.refresh_calls == []
@@ -234,6 +235,11 @@ class LiveDevicesContainer:
         """Keep the payloads the container reports."""
         self.user_info = user_info
         self._payloads = payloads
+
+    @property
+    def devices(self) -> dict[str, FakeAppleDevice]:
+        """Return the cached devices like pyicloud's manager."""
+        return {payload["id"]: FakeAppleDevice(payload) for payload in self._payloads}
 
     def refresh(self, locate: bool = False) -> None:
         """Match the FindMyiPhone service interface."""
@@ -569,11 +575,18 @@ async def test_a_failed_locate_does_not_cost_the_poll(
     with patch.object(account, "_schedule_next_fetch"):
         await hass.async_add_executor_job(account.setup)
 
-        # A later poll asks for a locate, and iCloud refuses it.
-        service.devices.refresh = Mock(side_effect=Exception("locate failed"))
+        # A later poll asks for a locate, and iCloud refuses it. With a
+        # keep-alive configured, pyicloud invalidates its cache on a failed
+        # refresh, so reading the manager itself would send another locate.
+        def _fail_refresh(locate: bool = True) -> None:
+            service.devices.is_alive = False
+            raise PyiCloudConnectionException("locate failed")
+
+        service.devices.refresh = Mock(side_effect=_fail_refresh)
         await hass.async_add_executor_job(account.update_devices)
 
     service.devices.refresh.assert_called_once_with(locate=True)
+    assert not service.devices.is_alive
     # An error ending the poll early would have left the two minute retry
     # interval in place; reading the devices recomputes it.
     assert account.fetch_interval != 2
@@ -777,6 +790,104 @@ async def test_polling_survives_authentication_error(
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.iphone_battery").state == "50"
+
+
+async def test_explicit_lock_at_login(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """An account lock cannot be recovered with a second login."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ) as login:
+        entry = await _set_up_entry(hass)
+        await _poll(hass, freezer)
+
+    login.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert len(_reauth_flows(hass)) == 1
+
+
+@pytest.fixture
+def locked_on_read() -> MagicMock:
+    """Simulate a lock that leaves the service's 2FA flag set."""
+    api = MagicMock(requires_2fa=False)
+
+    def reject() -> None:
+        api.requires_2fa = True
+        raise PyiCloudAccountLockedException(-20209, Mock(spec=Response))
+
+    type(api).devices = PropertyMock(side_effect=reject)
+    return api
+
+
+async def test_explicit_lock_reading_devices(
+    hass: HomeAssistant, locked_on_read: MagicMock
+) -> None:
+    """Do not replace a session when the first devices read reports a lock."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        return_value=locked_on_read,
+    ) as login:
+        entry = await _set_up_entry(hass)
+
+    login.assert_called_once()
+    locked_on_read.authenticate.assert_not_called()
+    assert entry.runtime_data.api is None
+    assert not entry.runtime_data.requires_verification_code
+    assert [flow["step_id"] for flow in _reauth_flows(hass)] == ["reauth_confirm"]
+
+
+async def test_explicit_lock_on_replacement(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    locked_on_read: MagicMock,
+) -> None:
+    """Discard a replacement session if its first refresh reports a lock."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.authenticate.side_effect = PyiCloudFailedLoginException("expired")
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        return_value=locked_on_read,
+    ) as login:
+        await _poll(hass, freezer)
+        await _poll(hass, freezer)
+
+    login.assert_called_once()
+    locked_on_read.authenticate.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert not entry.runtime_data.requires_verification_code
+    assert [flow["step_id"] for flow in _reauth_flows(hass)] == ["reauth_confirm"]
+
+
+@pytest.mark.parametrize("requires_2fa", [False, True])
+async def test_explicit_lock_during_poll(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    requires_2fa: bool,
+) -> None:
+    """Stop silent recovery when Apple locks an active account."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2fa = requires_2fa
+    service.authenticate.side_effect = PyiCloudAccountLockedException(
+        -20209, Mock(spec=Response)
+    )
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ) as login:
+        await _poll(hass, freezer)
+        await _poll(hass, freezer)
+
+    login.assert_not_called()
+    service.authenticate.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert not entry.runtime_data.requires_verification_code
+    assert [flow["step_id"] for flow in _reauth_flows(hass)] == ["reauth_confirm"]
 
 
 async def test_failed_login_is_not_retried_under_the_user(
@@ -1023,6 +1134,7 @@ async def test_2fa_challenge_keeps_session_for_reauth(
 
     assert config_entry.runtime_data.api is challenged
     assert config_entry.runtime_data.requires_verification_code
+    service.stop_monitoring.assert_called()
 
 
 async def test_2fa_exception_while_polling_asks_for_a_code(
@@ -1655,6 +1767,9 @@ class UnavailableService:
 
     requires_2fa = False
 
+    def stop_monitoring(self) -> None:
+        """Stop the Find My keep-alive."""
+
     @property
     def devices(self) -> Any:
         """Fail the way a service Apple will not answer for does."""
@@ -1856,7 +1971,11 @@ async def test_setup_recovers_a_rejection_at_service_construction(
 async def test_setup_recovers_a_rejection_at_device_read(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """A session turned down while reading device info is replaced in setup."""
+    """A session turned down while reading device info is replaced in setup.
+
+    The rejected service's Find My keep-alive thread is stopped, so it does not
+    keep polling with the dead session next to the replacement's.
+    """
     device = MockAppleDeviceWithFeatures(dict(DEVICE))
     fresh_api = _setup_service(device)
     first_api = _RejectFirstDeviceRead(_setup_service(device), device)
@@ -1882,6 +2001,9 @@ async def test_setup_recovers_a_rejection_at_device_read(
             "homeassistant.components.icloud.account.track_point_in_utc_time",
             wraps=track_point_in_utc_time,
         ) as schedule,
+        patch(
+            "homeassistant.components.icloud.account.stop_find_my_monitor"
+        ) as stop_keep_alive,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -1889,6 +2011,7 @@ async def test_setup_recovers_a_rejection_at_device_read(
 
     assert attempts == 2
     assert first_api.reads == 1
+    stop_keep_alive.assert_called_once_with(first_api)
     await _assert_setup_recovered(hass, freezer, config_entry, device)
 
 
@@ -2202,6 +2325,7 @@ async def test_a_rejected_session_is_replaced_by_a_fresh_login(
     assert login.call_count == 1
     assert not _reauth_flows(hass)
     assert account.api is fresh
+    service.stop_monitoring.assert_called()
     assert hass.states.get("sensor.iphone_battery").state == "50"
     assert device.device is fresh_apple_device
     assert account.calendar_coordinator is not None
@@ -2379,6 +2503,7 @@ async def test_a_challenge_during_recovery_keeps_the_new_session(
     assert _reauth_flows(hass)
     assert config_entry.runtime_data.api is challenged
     assert config_entry.runtime_data.requires_verification_code
+    service.stop_monitoring.assert_called()
 
 
 async def test_a_session_held_by_the_reauth_flow_is_not_replaced(
@@ -2447,6 +2572,7 @@ async def test_a_login_that_fails_for_another_reason_keeps_the_session(
     assert login.call_count == 1
     assert not _reauth_flows(hass)
     assert config_entry.runtime_data.api is service
+    service.stop_monitoring.assert_not_called()
 
 
 async def test_polls_that_overlap_log_in_once(
@@ -2524,6 +2650,7 @@ async def test_a_poll_that_waited_for_a_refused_login_stands_down(
 
     assert login.call_count == 1
     assert account.api is None
+    service.stop_monitoring.assert_called()
     assert "Error updating iCloud devices" not in caplog.text
 
 

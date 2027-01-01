@@ -5,7 +5,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_STATION_ID, LOGGER
-from .coordinator import ZamgConfigEntry, ZamgDataUpdateCoordinator
+from .coordinator import (
+    ZamgConfigEntry,
+    ZamgDataUpdateCoordinator,
+    ZamgForecastUpdateCoordinator,
+    ZamgRuntimeData,
+)
 
 PLATFORMS = (Platform.SENSOR, Platform.WEATHER)
 
@@ -19,7 +24,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZamgConfigEntry) -> None
     coordinator.zamg.set_default_station(station_id)
     await coordinator.async_config_entry_first_refresh()
 
-    entry.runtime_data = coordinator
+    latitude, longitude = coordinator.zamg.get_station_location
+    forecast_coordinator = ZamgForecastUpdateCoordinator(
+        hass, entry=entry, latitude=latitude, longitude=longitude
+    )
+    # The station data does not depend on the forecast, so a forecast that
+    # cannot be fetched now does not fail the setup. It is fetched again later.
+    await forecast_coordinator.async_refresh()
+
+    entry.runtime_data = ZamgRuntimeData(
+        coordinator=coordinator, forecast_coordinator=forecast_coordinator
+    )
 
     # Set up all platforms for this device/entry.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

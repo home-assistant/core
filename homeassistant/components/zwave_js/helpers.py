@@ -8,6 +8,7 @@ import logging
 from typing import Any, cast, overload
 
 import aiohttp
+from awesomeversion import AwesomeVersion
 import probatio
 from zwave_js_server.const import (
     LOG_LEVEL_MAP,
@@ -62,6 +63,7 @@ from .const import (
 from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry
 
 DRIVER_READY_EVENT_TIMEOUT = 60
+MIN_CONTROLLER_FIRMWARE_SDK_VERSION = AwesomeVersion("6.50.0")
 SERVER_VERSION_TIMEOUT = 10
 
 
@@ -134,6 +136,18 @@ def get_value_of_zwave_value(value: ZwaveValue | None) -> Any | None:
 def _get_notification_type(value: ZwaveValue) -> int | None:
     """Return the notification type for a value, if available."""
     return value.metadata.cc_specific.get(CC_SPECIFIC_NOTIFICATION_TYPE)
+
+
+def is_firmware_update_supported(driver: Driver, node: ZwaveNode) -> bool:
+    """Return if the node supports firmware updates.
+
+    The firmware update entity and the beta firmware switch exist for the same nodes.
+    """
+    if node.is_controller_node:
+        return (
+            sdk_version := driver.controller.sdk_version
+        ) is not None and sdk_version >= MIN_CONTROLLER_FIRMWARE_SDK_VERSION
+    return any(cc.id == CommandClass.FIRMWARE_UPDATE_MD for cc in node.command_classes)
 
 
 def is_opening_state_notification_value(value: ZwaveValue) -> bool:

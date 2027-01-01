@@ -5,6 +5,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, override
 
 from boschshcpy import (
+    AlarmService,
     BypassService,
     CameraAmbientLightService,
     CameraFrontLightService,
@@ -854,11 +855,11 @@ class SHCIntrusionAlarmSwitch(SHCEntity, SwitchEntity):
         return self._device.intrusion_alarm
 
     @override
-    async def async_turn_on(self, **kwargs: Any) -> None:
+    def turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
-        await self._device.async_set_intrusion_alarm(True)
+        self._device.alarmstate = AlarmService.State.INTRUSION_ALARM_ON_REQUESTED.name
 
     @override
-    async def async_turn_off(self, **kwargs: Any) -> None:
+    def turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
-        await self._device.async_set_intrusion_alarm(False)
+        self._device.alarmstate = AlarmService.State.INTRUSION_ALARM_OFF_REQUESTED.name
