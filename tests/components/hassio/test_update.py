@@ -1,5 +1,6 @@
 """The tests for the hassio update entities."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 import os
@@ -12,6 +13,7 @@ from aiohasupervisor import (
     SupervisorConnectionError,
     SupervisorError,
     SupervisorNotFoundError,
+    SystemNotReadyError,
 )
 from aiohasupervisor.models import (
     AddonState,
@@ -20,7 +22,9 @@ from aiohasupervisor.models import (
     Job,
     JobsInfo,
     OSUpdate,
+    RootInfo,
     StoreAddonUpdate,
+    SupervisorState,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -1731,25 +1735,32 @@ async def _install_core_update(hass: HomeAssistant) -> None:
     )
 
 
+async def _send_supervisor_event(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    event: dict[str, Any],
+) -> None:
+    """Send an event from Supervisor."""
+    client = await hass_supervisor_ws_client()
+    await client.send_json({"id": 1, "type": "supervisor/event", "data": event})
+    msg = await client.receive_json()
+    assert msg["success"]
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
 async def _supervisor_started(
     hass: HomeAssistant, hass_supervisor_ws_client: WebSocketGenerator
 ) -> None:
     """Report that Supervisor finished its startup."""
-    client = await hass_supervisor_ws_client()
-    await client.send_json(
+    await _send_supervisor_event(
+        hass,
+        hass_supervisor_ws_client,
         {
-            "id": 1,
-            "type": "supervisor/event",
-            "data": {
-                "event": "supervisor_update",
-                "update_key": "supervisor",
-                "data": {"startup": "complete"},
-            },
-        }
+            "event": "supervisor_update",
+            "update_key": "supervisor",
+            "data": {"startup": "complete"},
+        },
     )
-    msg = await client.receive_json()
-    assert msg["success"]
-    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 async def test_update_core_queued_during_supervisor_update(
@@ -1871,12 +1882,175 @@ async def test_update_core_queued_when_supervisor_unreachable(
     assert hass.states.get(entity_id).attributes["in_progress"] is False
 
 
+@pytest.mark.parametrize(
+    "root_info",
+    [
+        pytest.param(Mock(spec=RootInfo, state=SupervisorState.STARTUP), id="starting"),
+        pytest.param(
+            SupervisorBadRequestError("System is not ready with state: stopping"),
+            id="stopping",
+        ),
+    ],
+)
+async def test_update_core_queued_while_supervisor_restarts(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    supervisor_client: AsyncMock,
+    supervisor_root_info: AsyncMock,
+    jobs_info: AsyncMock,
+    root_info: RootInfo | SupervisorError,
+) -> None:
+    """Test a core update is queued when a restarting Supervisor still responds."""
+    supervisor_client.homeassistant.update.return_value = None
+    await _setup_hassio(hass)
+
+    supervisor_root_info.side_effect = [root_info]
+    # The state is enough to queue the update, also when the jobs are unknown
+    jobs_info.side_effect = SupervisorError
+    await _install_core_update(hass)
+    supervisor_client.homeassistant.update.assert_not_called()
+
+    supervisor_root_info.side_effect = None
+    jobs_info.side_effect = None
+    await _supervisor_started(hass, hass_supervisor_ws_client)
+    supervisor_client.homeassistant.update.assert_called_once_with(
+        HomeAssistantUpdateOptions(version=None, backup=False)
+    )
+
+
+async def test_update_core_not_queued_while_supervisor_frozen(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    supervisor_root_info: AsyncMock,
+) -> None:
+    """Test a core update fails while Supervisor is frozen for a backup.
+
+    Supervisor does not restart after it, so nothing would start a queued update.
+    """
+    await _setup_hassio(hass)
+
+    supervisor_root_info.side_effect = [
+        Mock(spec=RootInfo, state=SupervisorState.FREEZE)
+    ]
+    supervisor_client.homeassistant.update.side_effect = SystemNotReadyError
+    with pytest.raises(HomeAssistantError, match="Error updating Home Assistant Core"):
+        await _install_core_update(hass)
+    state = hass.states.get("update.home_assistant_core_update")
+    assert state.attributes["in_progress"] is False
+
+
+async def test_update_core_queued_stays_in_progress_during_backup(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    supervisor_client: AsyncMock,
+    jobs_info: AsyncMock,
+) -> None:
+    """Test a queued core update is in progress while it makes its backup."""
+    supervisor_client.homeassistant.update.return_value = None
+    await _setup_hassio(hass)
+    await setup_backup_integration(hass)
+
+    jobs_info.side_effect = SupervisorConnectionError
+    entity_id = "update.home_assistant_core_update"
+    await hass.services.async_call(
+        "update",
+        "install",
+        {"entity_id": entity_id, "backup": True},
+        blocking=True,
+    )
+
+    second_install: list[BaseException | None] = []
+
+    async def install_again(**kwargs: Any) -> None:
+        second_install.extend(
+            await asyncio.gather(_install_core_update(hass), return_exceptions=True)
+        )
+
+    jobs_info.side_effect = None
+    with patch(
+        "homeassistant.components.backup.manager.BackupManager.async_create_backup",
+        side_effect=install_again,
+    ) as mock_create_backup:
+        await _supervisor_started(hass, hass_supervisor_ws_client)
+
+    mock_create_backup.assert_called_once()
+    assert isinstance(second_install[0], HomeAssistantError)
+    assert second_install[0].translation_key == "update_in_progress"
+    supervisor_client.homeassistant.update.assert_called_once_with(
+        HomeAssistantUpdateOptions(version=None, backup=False)
+    )
+    assert hass.states.get(entity_id).attributes["in_progress"] is False
+
+
+async def test_update_core_dropped_when_supervisor_update_fails(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    supervisor_client: AsyncMock,
+    jobs_info: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a queued core update is dropped when Supervisor fails to update."""
+    job = Job(
+        name="supervisor_update",
+        reference=None,
+        uuid=uuid4(),
+        progress=5,
+        stage=None,
+        done=False,
+        errors=[],
+        created=dt_util.utcnow(),
+        extra=None,
+        child_jobs=[],
+    )
+    jobs_info.return_value = JobsInfo(ignore_conditions=[], jobs=[job])
+    await _setup_hassio(hass)
+
+    await _install_core_update(hass)
+    entity_id = "update.home_assistant_core_update"
+    assert hass.states.get(entity_id).attributes["in_progress"] is True
+
+    jobs_info.return_value = JobsInfo(ignore_conditions=[], jobs=[])
+    await _send_supervisor_event(
+        hass,
+        hass_supervisor_ws_client,
+        {
+            "event": "job",
+            "data": {
+                "uuid": job.uuid.hex,
+                "created": job.created.isoformat(),
+                "name": job.name,
+                "reference": None,
+                "progress": 5,
+                "done": True,
+                "stage": None,
+                "extra": None,
+                "errors": [
+                    {
+                        "type": "SupervisorUpdateError",
+                        "message": "Update of Supervisor failed",
+                        "stage": None,
+                    }
+                ],
+            },
+        },
+    )
+    assert hass.states.get(entity_id).attributes["in_progress"] is False
+    assert (
+        "The queued Home Assistant Core update is dropped: "
+        "the update of Supervisor failed" in caplog.text
+    )
+
+    await _supervisor_started(hass, hass_supervisor_ws_client)
+    supervisor_client.homeassistant.update.assert_not_called()
+
+
 async def test_update_core_queue_expires(
     hass: HomeAssistant,
     hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
     jobs_info: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a queued core update does not start when Supervisor starts too late."""
     await _setup_hassio(hass)
@@ -1891,6 +2065,10 @@ async def test_update_core_queue_expires(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).attributes["in_progress"] is False
+    assert (
+        "The queued Home Assistant Core update is dropped: "
+        "Supervisor did not start in time" in caplog.text
+    )
 
     jobs_info.side_effect = None
     await _supervisor_started(hass, hass_supervisor_ws_client)

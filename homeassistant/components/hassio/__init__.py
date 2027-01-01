@@ -91,6 +91,7 @@ from .coordinator import (
     HassioStatsDataUpdateCoordinator,
     IssueSubscription,
     IssueSubscriptionEvent,
+    JobSubscription,
     SupervisorIssuesCoordinator,
     SupervisorJobsCoordinator,
     get_addons_info,
@@ -116,6 +117,7 @@ from .handler import (
 from .http import HassIOView
 from .ingress import async_setup_ingress_view
 from .services import async_setup_services
+from .update_helper import async_supervisor_update_job_changed
 from .websocket_api import async_load_websocket_api
 
 # Expose the future safe name now so integrations can use it
@@ -533,6 +535,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             IssueSubscription(
                 event_callback=_mirror_host_reboot_required,
                 key=ISSUE_KEY_SYSTEM_REBOOT_REQUIRED,
+            )
+        )
+    )
+
+    entry.async_on_unload(
+        jobs_coordinator.subscribe(
+            JobSubscription(
+                partial(async_supervisor_update_job_changed, hass),
+                name="supervisor_update",
             )
         )
     )
