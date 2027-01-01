@@ -79,6 +79,15 @@ async def test_sensor_values_and_update(
     assert state is not None
     assert state.state == "0.12"
 
+    mock_api.get_data.side_effect = None
+    mock_api.return_value.data = None
+    mock_api.return_value.average = 99.999
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    await async_update_entity(hass, "sensor.existing_uuid_average")
+    state = hass.states.get("sensor.existing_uuid_average")
+    assert state is not None
+    assert state.state == "12.35"
+
     async def get_data_with_connection_error() -> None:
         mock_api.return_value.data = None
         raise VolkszaehlerApiConnectionError
@@ -86,7 +95,7 @@ async def test_sensor_values_and_update(
     mock_api.get_data.side_effect = get_data_with_connection_error
     freezer.tick(timedelta(minutes=1, seconds=1))
     await async_update_entity(hass, "sensor.existing_uuid_average")
-    assert mock_api.get_data.await_count == 6
+    assert mock_api.get_data.await_count == 7
     state = hass.states.get("sensor.existing_uuid_average")
     assert state is not None
     assert state.state == "unavailable"
