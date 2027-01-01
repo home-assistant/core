@@ -4,9 +4,10 @@
   "categories": ["water"],
   "codeowners": ["@kvanzuijlen"],
   "config_flow": true,
-  "connectivity": ["cloud"],
+  "connectivity": ["cloud", "network"],
   "documentation": "https://www.home-assistant.io/integrations/justnimbus",
   "integration_type": "device",
-  "iot_class": "cloud_polling",
+  "iot_class": "local_push",
+  "loggers": ["justnimbus"],
   "requirements": ["justnimbus==0.8.0"]
 }
