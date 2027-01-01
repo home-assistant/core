@@ -2,22 +2,22 @@
 
 from collections.abc import Mapping
 from datetime import timedelta
-from typing import Any, NamedTuple, override
+from typing import Any, override
 
-from vallox_websocket_api import ValloxApiException, ValloxInvalidInputException
+from vallox_websocket_api import (
+    Profile,
+    ValloxApiException,
+    ValloxInvalidInputException,
+)
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import StateType
 
 from .const import (
     DOMAIN,
-    METRIC_KEY_PROFILE_FAN_SPEED_AWAY,
-    METRIC_KEY_PROFILE_FAN_SPEED_BOOST,
-    METRIC_KEY_PROFILE_FAN_SPEED_HOME,
     PRESET_MODE_TO_VALLOX_PROFILE,
     PROFILE_DURATION_INDEFINITE,
     VALLOX_PROFILE_TO_PRESET_MODE,
@@ -25,33 +25,12 @@ from .const import (
 from .coordinator import ValloxConfigEntry, ValloxDataUpdateCoordinator
 from .entity import ValloxEntity
 
-
-class ExtraStateAttributeDetails(NamedTuple):
-    """Extra state attribute details."""
-
-    description: str
-    metric_key: str
-
-
 # Deprecated, remove in 2027.7: the fan speed number entities replace these.
 EXTRA_STATE_ATTRIBUTES = (
-    ExtraStateAttributeDetails(
-        description="fan_speed_home", metric_key=METRIC_KEY_PROFILE_FAN_SPEED_HOME
-    ),
-    ExtraStateAttributeDetails(
-        description="fan_speed_away", metric_key=METRIC_KEY_PROFILE_FAN_SPEED_AWAY
-    ),
-    ExtraStateAttributeDetails(
-        description="fan_speed_boost", metric_key=METRIC_KEY_PROFILE_FAN_SPEED_BOOST
-    ),
+    ("fan_speed_home", Profile.HOME),
+    ("fan_speed_away", Profile.AWAY),
+    ("fan_speed_boost", Profile.BOOST),
 )
-
-
-def _convert_to_int(value: StateType) -> int | None:
-    if isinstance(value, (int, float)):
-        return int(value)
-
-    return None
 
 
 async def async_setup_entry(
@@ -109,7 +88,7 @@ class ValloxFanEntity(ValloxEntity, FanEntity):
         """Return the current speed as a percentage."""
 
         vallox_profile = self.coordinator.data.profile
-        return _convert_to_int(self.coordinator.data.get_fan_speed(vallox_profile))
+        return self.coordinator.data.get_fan_speed(vallox_profile)
 
     @property
     @override
@@ -118,8 +97,8 @@ class ValloxFanEntity(ValloxEntity, FanEntity):
         data = self.coordinator.data
 
         return {
-            attr.description: _convert_to_int(data.get(attr.metric_key))
-            for attr in EXTRA_STATE_ATTRIBUTES
+            attr: data.get_fan_speed(profile)
+            for attr, profile in EXTRA_STATE_ATTRIBUTES
         }
 
     @override
