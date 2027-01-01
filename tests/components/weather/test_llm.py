@@ -1,5 +1,6 @@
 """Tests for the weather LLM tools platform."""
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -208,10 +209,20 @@ async def test_get_forecast(hass: HomeAssistant) -> None:
         ),
         pytest.param("2027-07-14T00:00:00", "2027-07-14T00:00:00", id="no_offset"),
         pytest.param("2027-07-14", "2027-07-14", id="date"),
+        pytest.param(
+            datetime(2027, 7, 13, 22, tzinfo=UTC),
+            "2027-07-14T00:00:00+02:00",
+            id="datetime_object",
+        ),
+        pytest.param(
+            datetime(2027, 7, 14),
+            "2027-07-14T00:00:00",
+            id="datetime_object_no_offset",
+        ),
     ],
 )
 async def test_get_forecast_local_time(
-    hass: HomeAssistant, forecast_time: str, expected: str
+    hass: HomeAssistant, forecast_time: str | datetime, expected: str
 ) -> None:
     """Test the tool returns the forecast in local time."""
     await hass.config.async_set_time_zone("Europe/Amsterdam")

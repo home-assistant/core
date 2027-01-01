@@ -1,5 +1,6 @@
 """LLM tools for the weather integration."""
 
+from datetime import datetime
 from operator import attrgetter
 from typing import cast, override
 
@@ -46,15 +47,16 @@ def _forecast_types(state: State) -> list[str]:
     ]
 
 
-def _local_time(value: str) -> str:
+def _local_time(value: str | datetime) -> str:
     """Return the time of a forecast entry in local time.
 
     Many weather services use UTC, and models read such a time as local time.
+    Some integrations return a datetime instead of a string.
     """
-    parsed = dt_util.parse_datetime(value)
-    if parsed is None or parsed.tzinfo is None:
-        return value
-    return dt_util.as_local(parsed).isoformat()
+    time = value if isinstance(value, datetime) else dt_util.parse_datetime(value)
+    if time is not None and time.tzinfo is not None:
+        return dt_util.as_local(time).isoformat()
+    return value.isoformat() if isinstance(value, datetime) else value
 
 
 class WeatherGetForecastTool(Tool):
