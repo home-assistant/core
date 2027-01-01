@@ -7,7 +7,7 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
+      "no_devices_found": "No IronOS devices found via Bluetooth. Make sure your device is powered on and within range, and that Bluetooth is turned on in its settings.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "error": {

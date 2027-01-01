@@ -12,7 +12,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_unordered import unordered
 
-from homeassistant.components.camera import CameraEntityFeature
+from homeassistant.components.camera import CameraEntityFeature, StreamType
 from homeassistant.components.climate import ClimateEntityCapabilityAttribute, HVACMode
 
 # pylint: disable-next=home-assistant-component-root-import
@@ -52,7 +52,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.setup import async_setup_component
 
-from . import BASIC_CONFIG, MockConfig
+from . import BASIC_CONFIG, MockConfig, mock_camera_entity
 
 REQ_ID = "ff36a3cc-ec34-11e6-b1a0-64510650abcf"
 
@@ -1334,16 +1334,11 @@ async def test_trait_execute_adding_query_data(hass: HomeAssistant) -> None:
         "idle",
         {"supported_features": CameraEntityFeature.STREAM},
     )
+    mock_camera_entity(hass, {StreamType.HLS})
 
-    with (
-        patch(
-            "homeassistant.components.camera.async_request_stream",
-            return_value="/api/streams/bla",
-        ),
-        patch(
-            "homeassistant.components.google_assistant.trait.CameraStreamTrait.supported_by_entity",
-            return_value=True,
-        ),
+    with patch(
+        "homeassistant.components.camera.async_request_stream",
+        return_value="/api/streams/bla",
     ):
         result = await sh.async_handle_message(
             hass,
@@ -1392,6 +1387,7 @@ async def test_trait_execute_adding_query_data(hass: HomeAssistant) -> None:
                     "status": "SUCCESS",
                     "states": {
                         "online": True,
+                        "cameraStreamProtocol": "hls",
                         "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
                         "cameraStreamReceiverAppId": "B45F4572",
                     },

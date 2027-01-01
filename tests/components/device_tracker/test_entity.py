@@ -39,7 +39,6 @@ from homeassistant.config_entries import (
     ConfigSubentryData,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
@@ -623,7 +622,7 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             STATE_UNKNOWN,
             {
-                ATTR_BATTERY_LEVEL: 100,
+                "battery_level": 100,
                 DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
                 DeviceTrackerEntityStateAttribute.IN_ZONES: [],
             },

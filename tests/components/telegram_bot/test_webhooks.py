@@ -3,9 +3,11 @@
 from ipaddress import IPv4Network
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
-from telegram.error import TimedOut
+from telegram.error import InvalidToken, TelegramError, TimedOut
+from telegram.ext import Application
 
 from homeassistant.components.telegram_bot.bot import ALLOWED_UPDATES
 from homeassistant.components.telegram_bot.const import DOMAIN
@@ -66,6 +68,33 @@ async def test_set_webhooks_failed(
         assert mock_start.call_count == 0
 
 
+async def test_webhooks_stopped_when_setup_fails(
+    hass: HomeAssistant,
+    mock_webhooks_config_entry: MockConfigEntry,
+    mock_external_calls: None,
+    mock_register_webhook: None,
+    mock_generate_secret_token: str,
+) -> None:
+    """Test the webhook is removed when setup fails after it was registered."""
+    mock_webhooks_config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.webhooks.Bot.delete_webhook",
+            AsyncMock(),
+        ) as mock_delete_webhook,
+        patch(
+            "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
+            side_effect=RuntimeError("mock forward error"),
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_webhooks_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_webhooks_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_delete_webhook.assert_awaited_once()
+
+
 async def test_set_webhooks(
     hass: HomeAssistant,
     mock_webhooks_config_entry: MockConfigEntry,
@@ -77,7 +106,9 @@ async def test_set_webhooks(
     mock_webhooks_config_entry.add_to_hass(hass)
 
     with patch(
-        "homeassistant.components.telegram_bot.webhooks.Application.start", AsyncMock()
+        "homeassistant.components.telegram_bot.webhooks.Application.start",
+        autospec=True,
+        side_effect=Application.start,
     ) as mock_start:
         await hass.config_entries.async_setup(mock_webhooks_config_entry.entry_id)
 
@@ -101,16 +132,10 @@ async def test_set_webhooks_allowed_updates(
     """
     mock_webhooks_config_entry.add_to_hass(hass)
 
-    with (
-        patch(
-            "homeassistant.components.telegram_bot.webhooks.Application.start",
-            AsyncMock(),
-        ),
-        patch(
-            "homeassistant.components.telegram_bot.webhooks.Bot.set_webhook",
-            return_value=True,
-        ) as mock_set_webhook,
-    ):
+    with patch(
+        "homeassistant.components.telegram_bot.webhooks.Bot.set_webhook",
+        return_value=True,
+    ) as mock_set_webhook:
         await hass.config_entries.async_setup(mock_webhooks_config_entry.entry_id)
         await hass.async_block_till_done()
 
@@ -161,9 +186,17 @@ async def test_webhooks_unauthorized_network(
         mock_remote.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(TimedOut("mock timeout"), id="timed_out"),
+        pytest.param(InvalidToken("Unauthorized"), id="invalid_token"),
+    ],
+)
 async def test_webhooks_deregister_failed(
     hass: HomeAssistant,
     webhook_bot,
+    error: TelegramError,
 ) -> None:
     """Test deregister webhooks."""
 
@@ -173,7 +206,7 @@ async def test_webhooks_deregister_failed(
     with patch(
         "homeassistant.components.telegram_bot.webhooks.Bot.delete_webhook",
     ) as mock_delete_webhook:
-        mock_delete_webhook.side_effect = TimedOut("mock timeout")
+        mock_delete_webhook.side_effect = error
         await hass.config_entries.async_unload(config_entry.entry_id)
 
     mock_delete_webhook.assert_called_once()

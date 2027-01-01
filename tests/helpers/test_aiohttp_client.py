@@ -17,6 +17,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
+from yarl import URL
 
 from homeassistant.components.mjpeg import (
     CONF_MJPEG_URL,
@@ -70,7 +71,7 @@ async def test_get_clientsession_with_ssl(hass: HomeAssistant) -> None:
     family = 0
 
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, family, ssl_cipher)
+        (verify_ssl, family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][(verify_ssl, family, ssl_cipher)]
@@ -85,7 +86,7 @@ async def test_get_clientsession_without_ssl(hass: HomeAssistant) -> None:
     family = 0
 
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, family, ssl_cipher)
+        (verify_ssl, family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][(verify_ssl, family, ssl_cipher)]
@@ -132,7 +133,7 @@ async def test_get_clientsession(
         hass, verify_ssl=verify_ssl, family=expected_family, ssl_cipher=ssl_cipher
     )
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, expected_family, ssl_cipher)
+        (verify_ssl, expected_family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][
@@ -212,7 +213,7 @@ async def test_get_clientsession_cleanup(
     )
 
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, expected_family, ssl_cipher)
+        (verify_ssl, expected_family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][
@@ -227,6 +228,32 @@ async def test_get_clientsession_cleanup(
     assert connector.closed
 
 
+async def test_get_clientsession_cookie_policy_cache_and_cleanup(
+    hass: HomeAssistant,
+) -> None:
+    """Cache separate sessions per cookie policy and close both on shutdown."""
+    ordinary_session = client.async_get_clientsession(hass)
+    cookie_free_session = client.async_get_clientsession(hass, use_cookies=False)
+
+    assert cookie_free_session is not ordinary_session
+    assert (
+        client.async_get_clientsession(hass, use_cookies=False) is cookie_free_session
+    )
+    assert client.async_get_clientsession(hass) is ordinary_session
+    assert isinstance(cookie_free_session.cookie_jar, aiohttp.DummyCookieJar)
+    assert not isinstance(ordinary_session.cookie_jar, aiohttp.DummyCookieJar)
+    connector = ordinary_session.connector
+    assert connector is not None
+    assert cookie_free_session.connector is connector
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_CLOSE)
+    await hass.async_block_till_done()
+
+    assert ordinary_session.closed
+    assert cookie_free_session.closed
+    assert connector.closed
+
+
 async def test_get_clientsession_patched_close(hass: HomeAssistant) -> None:
     """Test closing clientsession does not work."""
 
@@ -238,7 +265,9 @@ async def test_get_clientsession_patched_close(hass: HomeAssistant) -> None:
         session = client.async_get_clientsession(hass)
 
         assert isinstance(
-            hass.data[client.DATA_CLIENTSESSION][(verify_ssl, family, ssl_cipher)],
+            hass.data[client.DATA_CLIENTSESSION][
+                (verify_ssl, family, ssl_cipher, True)
+            ],
             aiohttp.ClientSession,
         )
         assert isinstance(
@@ -660,6 +689,10 @@ async def test_redirect_to_custom_scheme_not_blocked(
         # Benign hostnames resolving to blocked IPs — blocked after DNS (ws/wss)
         ("ws://evil.example.com:{port}/steal", "127.0.0.1"),
         ("wss://evil.example.com:{port}/steal", "127.0.0.1"),
+        # Scheme-relative locations take the scheme of the request
+        ("//localhost/evil", None),
+        ("//127.0.0.1/evil", None),
+        ("//evil.example.com:{port}/steal", "127.0.0.1"),
         # Upper-case schemes — yarl normalizes to lowercase per RFC 3986
         ("HTTP://localhost/evil", None),
         ("HTTPS://localhost/evil", None),
@@ -702,6 +735,29 @@ async def test_redirect_to_blocked_address(
         pytest.raises(client.SSRFRedirectError),
     ):
         await session.get(redirect_url)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_redirect_malformed_location_not_followed(
+    hass: HomeAssistant, redirect_server: TestServer
+) -> None:
+    """Test that a Location that isn't a URL is returned to the caller."""
+    session = client.async_create_clientsession(hass)
+    server_port = redirect_server.port
+    redirect_url = URL(
+        f"http://external.example.com:{server_port}/redirect"
+    ).with_query(to="http://[invalid")
+
+    async def mock_async_resolve_host(host: str) -> list[dict[str, object]]:
+        """Return a public IP for the origin."""
+        return _resolve_result(host, "93.184.216.34")
+
+    with patch.object(session.connector, "async_resolve_host", mock_async_resolve_host):
+        resp = await session.get(redirect_url, allow_redirects=False)
+
+    assert resp.status == 307
+    assert resp.headers["Location"] == "http://[invalid"
+    resp.close()
 
 
 @pytest.mark.usefixtures("socket_enabled")

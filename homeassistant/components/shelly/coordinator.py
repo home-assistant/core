@@ -123,11 +123,12 @@ type ShellyConfigEntry = ConfigEntry[ShellyEntryData]
 # key reloads the entry, None means all keys only affect entity state.
 RPC_CONFIG_STATE_KEYS: dict[str, frozenset[str] | None] = {
     "plugs_ui": None,
+    "plugpm_ui": None,
     "powerstrip_ui": None,
     "ui": None,
     "switch": frozenset({"in_locked"}),
     "cover": frozenset({"in_locked"}),
-    "thermostat": frozenset({"enable", "target_C"}),
+    "thermostat": frozenset({"enable", "target_C", "target_F"}),
 }
 
 

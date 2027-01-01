@@ -84,7 +84,7 @@ class InputButtonStorageCollection(collection.DictStorageCollection):
     async def _update_data(self, item: dict, update_data: dict) -> dict:
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
-        return {CONF_ID: item[CONF_ID]} | update_data
+        return {CONF_ID: item[CONF_ID]} | update_data  # type: ignore[no-any-return]
 
 
 @dataclass(slots=True)
@@ -109,7 +109,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
 
     storage_collection = InputButtonStorageCollection(
-        Store(hass, STORAGE_VERSION, STORAGE_KEY),
+        Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
     )
     collection.sync_entity_lifecycle(
@@ -124,6 +124,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     collection.DictStorageCollectionWebsocket(
         storage_collection, DOMAIN, DOMAIN, STORAGE_FIELDS, STORAGE_FIELDS
     ).async_setup(hass)
+    collection.async_register_helper_collection(
+        hass, DOMAIN, storage_collection, STORAGE_FIELDS
+    )
 
     hass.data[DATA_INPUT_BUTTON] = InputButtonData(component, yaml_collection)
 

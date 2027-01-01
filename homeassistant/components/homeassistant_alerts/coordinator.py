@@ -66,18 +66,19 @@ class AlertUpdateCoordinator(DataUpdateCoordinator[dict[str, IntegrationAlert]])
             if "integrations" not in alert:
                 continue
 
-            core_versions = alert.get("homeassistant", {})
-            if "affected_from_version" in core_versions:
-                affected_from_version = AwesomeVersion(
-                    core_versions["affected_from_version"]
-                )
-                if self.ha_version < affected_from_version:
-                    continue
-            core_fix_version = core_versions.get("resolved_in_version")
-            if core_fix_version is not None and self.ha_version >= AwesomeVersion(
-                core_fix_version
-            ):
-                continue
+            if "homeassistant" in alert:
+                if "affected_from_version" in alert["homeassistant"]:
+                    affected_from_version = AwesomeVersion(
+                        alert["homeassistant"]["affected_from_version"],
+                    )
+                    if self.ha_version < affected_from_version:
+                        continue
+                if "resolved_in_version" in alert["homeassistant"]:
+                    resolved_in_version = AwesomeVersion(
+                        alert["homeassistant"]["resolved_in_version"],
+                    )
+                    if self.ha_version >= resolved_in_version:
+                        continue
 
             if self.supervisor and "supervisor" in alert:
                 try:
@@ -110,7 +111,9 @@ class AlertUpdateCoordinator(DataUpdateCoordinator[dict[str, IntegrationAlert]])
                     integration=integration["package"],
                     filename=alert["filename"],
                     date_updated=alert.get("updated"),
-                    resolved_in_version=core_fix_version,
+                    resolved_in_version=alert.get("homeassistant", {}).get(
+                        "resolved_in_version"
+                    ),
                 )
 
                 result[integration_alert.issue_id] = integration_alert

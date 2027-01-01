@@ -46,13 +46,17 @@ from homeassistant.components.smartthings.const import (
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
     OAuth2TokenRequestTransientError,
 )
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -169,6 +173,75 @@ async def test_button_event(
 
     assert len(events) == 1
     assert events[0] == snapshot
+
+
+@pytest.mark.parametrize("device_fixture", ["button"])
+async def test_button_event_deprecation_issue(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the deprecated button event raises an issue only while it is used."""
+    await setup_integration(hass, mock_config_entry)
+    issue_id = f"deprecated_button_event_{mock_config_entry.entry_id}"
+
+    remove_listener = hass.bus.async_listen(EVENT_BUTTON, lambda _: None)
+    await trigger_update(
+        hass,
+        devices,
+        "c4bdd19f-85d1-4d58-8f9c-e75ac3cf113b",
+        Capability.BUTTON,
+        Attribute.BUTTON,
+        "pushed",
+    )
+
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.translation_key == "deprecated_button_event"
+
+    remove_listener()
+    await trigger_update(
+        hass,
+        devices,
+        "c4bdd19f-85d1-4d58-8f9c-e75ac3cf113b",
+        Capability.BUTTON,
+        Attribute.BUTTON,
+        "pushed",
+    )
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    ("device_fixture", "issue_raised"),
+    [
+        pytest.param("button", True, id="button"),
+        pytest.param("da_ac_rac_000001", False, id="no_button"),
+    ],
+)
+async def test_button_event_deprecation_issue_at_start(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    issue_raised: bool,
+) -> None:
+    """Test the deprecated button event raises an issue at start without a press."""
+    hass.set_state(CoreState.not_running)
+    hass.bus.async_listen(EVENT_BUTTON, lambda _: None)
+    await setup_integration(hass, mock_config_entry)
+    issue_id = f"deprecated_button_event_{mock_config_entry.entry_id}"
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    assert (
+        issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    ) is issue_raised
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])

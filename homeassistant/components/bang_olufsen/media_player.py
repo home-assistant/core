@@ -10,6 +10,7 @@ from uuid import UUID
 
 from aiohttp import ClientConnectorError
 from mozart_api import __version__ as MOZART_API_VERSION
+from mozart_api.const import WebSocketEventTypes
 from mozart_api.exceptions import ApiException, BadRequestException, NotFoundException
 from mozart_api.models import (
     Action,
@@ -75,7 +76,7 @@ from .const import (
     BeoAttribute,
     BeoMediaType,
     BeoSource,
-    WebsocketNotification,
+    WebsocketSubNotification,
 )
 from .entity import BeoEntity
 from .util import get_serial_number_from_jid
@@ -170,21 +171,21 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
 
         signal_handlers: dict[str, Callable] = {
             CONNECTION_STATUS: self._async_update_connection_state,
-            WebsocketNotification.ACTIVE_LISTENING_MODE: self._async_update_sound_modes,
-            WebsocketNotification.BEOLINK: self._async_update_beolink,
-            WebsocketNotification.CONFIGURATION: self._async_update_name_and_beolink,
-            WebsocketNotification.PLAYBACK_ERROR: self._async_update_playback_error,
-            WebsocketNotification.PLAYBACK_METADATA: (
+            WebSocketEventTypes.ACTIVE_LISTENING_MODE: self._async_update_sound_modes,
+            WebsocketSubNotification.BEOLINK: self._async_update_beolink,
+            WebsocketSubNotification.CONFIGURATION: self._async_update_name_and_beolink,
+            WebSocketEventTypes.PLAYBACK_ERROR: self._async_update_playback_error,
+            WebSocketEventTypes.PLAYBACK_METADATA: (
                 self._async_update_playback_metadata_and_beolink
             ),
-            WebsocketNotification.PLAYBACK_PROGRESS: (
+            WebSocketEventTypes.PLAYBACK_PROGRESS: (
                 self._async_update_playback_progress
             ),
-            WebsocketNotification.PLAYBACK_SOURCE: self._async_update_sources,
-            WebsocketNotification.PLAYBACK_STATE: self._async_update_playback_state,
-            WebsocketNotification.REMOTE_MENU_CHANGED: self._async_update_sources,
-            WebsocketNotification.SOURCE_CHANGE: self._async_update_source_change,
-            WebsocketNotification.VOLUME: self._async_update_volume,
+            WebSocketEventTypes.PLAYBACK_SOURCE: self._async_update_sources,
+            WebSocketEventTypes.PLAYBACK_STATE: self._async_update_playback_state,
+            WebsocketSubNotification.REMOTE_MENU_CHANGED: self._async_update_sources,
+            WebSocketEventTypes.SOURCE_CHANGE: self._async_update_source_change,
+            WebSocketEventTypes.VOLUME: self._async_update_volume,
         }
 
         for signal, signal_handler in signal_handlers.items():
