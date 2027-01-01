@@ -93,7 +93,7 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
             remove_state_listener()
             remove_listener()
             unregister()
-            self._async_cancel_wake_check()
+            self.async_cancel_wake_check()
             if self.config_entry.state is ConfigEntryState.LOADED:
                 entry_id = self.config_entry.entry_id
                 ir.async_delete_issue(self.hass, DOMAIN, f"missing_mac_{entry_id}")
@@ -131,7 +131,7 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
             )
 
     @callback
-    def _async_cancel_wake_check(self) -> None:
+    def async_cancel_wake_check(self) -> None:
         """Cancel a pending wake check."""
         if self._cancel_wake_check:
             self._cancel_wake_check()
@@ -168,7 +168,7 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
             self._async_create_wake_issue("missing_mac")
 
         if self.turn_on or (connected and self.client.tv_state.is_on):
-            self._async_cancel_wake_check()
+            self.async_cancel_wake_check()
             ir.async_delete_issue(self.hass, DOMAIN, f"wake_timeout_{entry_id}")
 
     async def _async_check_wake(self, _now: datetime) -> None:
