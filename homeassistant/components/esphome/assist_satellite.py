@@ -713,6 +713,11 @@ class EsphomeAssistSatellite(
             else 1.0
         )
 
+        # Only a device that reports the feature leaves USE_VAD out on purpose
+        is_vad_enabled = bool(flags & VoiceAssistantCommandFlag.USE_VAD) or not (
+            feature_flags & VoiceAssistantFeature.USE_VAD_FLAG
+        )
+
         async def run_pipeline() -> None:
             task = asyncio.current_task()
             try:
@@ -729,9 +734,7 @@ class EsphomeAssistSatellite(
                             noise_suppression_level=audio_settings.noise_suppression_level,
                             auto_gain_dbfs=audio_settings.auto_gain,
                             volume_multiplier=volume_multiplier,
-                            is_vad_enabled=bool(
-                                flags & VoiceAssistantCommandFlag.USE_VAD
-                            ),
+                            is_vad_enabled=is_vad_enabled,
                         ),
                     )
                     # A legacy speaker receives the reply on the microphone's UDP socket.

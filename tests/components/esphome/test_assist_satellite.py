@@ -1356,7 +1356,7 @@ async def test_pipeline_audio_settings(
     ) as mock_pipeline_from_audio_stream:
         await satellite.handle_pipeline_start(
             conversation_id="",
-            flags=VoiceAssistantCommandFlag.USE_VAD,
+            flags=0,
             audio_settings=device_audio_settings,
             wake_word_phrase=None,
         )
@@ -1370,24 +1370,48 @@ async def test_pipeline_audio_settings(
 
 
 @pytest.mark.parametrize(
-    ("flags", "is_vad_enabled"),
+    ("extra_features", "flags", "is_vad_enabled"),
     [
-        pytest.param(VoiceAssistantCommandFlag.USE_VAD, True, id="use_vad"),
-        pytest.param(VoiceAssistantCommandFlag(0), False, id="no_vad"),
+        pytest.param(
+            VoiceAssistantFeature.USE_VAD_FLAG,
+            VoiceAssistantCommandFlag(0),
+            False,
+            id="feature_without_use_vad",
+        ),
+        pytest.param(
+            VoiceAssistantFeature.USE_VAD_FLAG,
+            VoiceAssistantCommandFlag.USE_VAD,
+            True,
+            id="feature_with_use_vad",
+        ),
+        pytest.param(
+            VoiceAssistantFeature(0),
+            VoiceAssistantCommandFlag(0),
+            True,
+            id="no_feature_without_use_vad",
+        ),
+        pytest.param(
+            VoiceAssistantFeature(0),
+            VoiceAssistantCommandFlag.USE_VAD,
+            True,
+            id="no_feature_with_use_vad",
+        ),
     ],
 )
 async def test_pipeline_use_vad_flag(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    extra_features: VoiceAssistantFeature,
     flags: VoiceAssistantCommandFlag,
     is_vad_enabled: bool,
 ) -> None:
-    """Test the device's USE_VAD flag decides whether HA ends on silence."""
+    """Test silence detection is off only when the device can ask for that and does."""
     mock_device = await mock_esphome_device(
         mock_client=mock_client,
         device_info={
             "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | extra_features
         },
     )
     await hass.async_block_till_done()
