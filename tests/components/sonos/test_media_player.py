@@ -1821,7 +1821,10 @@ async def test_play_announcement(
     ("error", "match"),
     [
         (TimeoutError(), "may still be playing"),
-        (SonosWebsocketError("disconnected"), "disconnected"),
+        (
+            SonosWebsocketError("disconnected"),
+            "An error occurred while communicating with the Sonos speaker",
+        ),
     ],
 )
 async def test_play_announcement_failure(

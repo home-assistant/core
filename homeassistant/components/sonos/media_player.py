@@ -505,9 +505,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             ) from err
         except SonosWebsocketError as err:
             raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="announcement_connection_error",
-                translation_placeholders={"error": str(err)},
+                translation_domain=DOMAIN, translation_key="websocket_error"
             ) from err
 
     @override
