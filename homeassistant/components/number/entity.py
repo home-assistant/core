@@ -278,8 +278,8 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     def _state_precision(self) -> int:
         """Return the decimals that converted values need for the step.
 
-        One step from a shown value must reach the next native step, so 20 Wh
-        shows as 0.020 kWh with a step of 0.001 kWh and not as 0 kWh.
+        One step from a shown value must land nearest to the next native step,
+        so 20 Wh shows as 0.020 kWh with a step of 0.001 kWh and not as 0 kWh.
         """
         if not (native_step := self.native_step) or not (
             exact_step := self._convert_exact_step(native_step)
@@ -287,10 +287,9 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return 0
         step = _round_step(native_step, exact_step)
         precision = _decimals(step)
-        # A shown value is off by up to half its last decimal. Show one more
-        # decimal when that and the rounded step can fall short of half a
-        # native step, which snaps back to the same value
-        if step - 10**-precision / 2 < abs(exact_step) / 2:
+        # A shown value is off by up to half its last decimal. Add decimals
+        # until that and the rounding of the step stay within half a native step
+        while abs(step - exact_step) + 10**-precision / 2 > abs(exact_step) / 2:
             precision += 1
         return precision
 
@@ -492,25 +491,10 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 assert native_unit_of_measurement
                 assert unit_of_measurement
 
-            native_value = UNIT_CONVERTERS[device_class].converter_factory(
+            return UNIT_CONVERTERS[device_class].converter_factory(
                 unit_of_measurement,
                 native_unit_of_measurement,
             )(value)
-            if not (native_step := self.native_step):
-                return native_value
-            # The converted step is rounded, so snap the value back to the
-            # native step grid that the device accepts
-            native_min_value = self.native_min_value
-            steps = round((native_value - native_min_value) / native_step)
-            snapped_value = round(
-                native_min_value + steps * native_step,
-                max(_decimals(native_step), _decimals(native_min_value)),
-            )
-            # The native maximum can be off the grid, but is a valid value too
-            native_max_value = self.native_max_value
-            if abs(native_value - native_max_value) < abs(native_value - snapped_value):
-                return native_max_value
-            return snapped_value
 
         return value
 
