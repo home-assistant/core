@@ -207,23 +207,33 @@ class DropboxBackupAgent(BackupAgent):
         backup_path = f"/{backup_filename}"
         metadata_path = f"/{metadata_filename}"
 
-        total_uploaded = 0
-
-        def _progress_callback(bytes_uploaded: int) -> None:
-            nonlocal total_uploaded
-            total_uploaded = bytes_uploaded
-            on_progress(bytes_uploaded=bytes_uploaded)
-
         file_stream = await open_stream()
+        # Only known once the whole stream has been read
+        stream_size: int | None = None
+
+        async def _measured_stream() -> AsyncIterator[bytes]:
+            nonlocal stream_size
+            size = 0
+            async for chunk in file_stream:
+                size += len(chunk)
+                yield chunk
+            stream_size = size
+
         try:
             await self._api.upload_file(
-                backup_path, file_stream, progress_callback=_progress_callback
+                backup_path,
+                _measured_stream(),
+                progress_callback=lambda bytes_uploaded: on_progress(
+                    bytes_uploaded=bytes_uploaded
+                ),
             )
         except DropboxUnknownException as err:
             # Without a response we don't know if Dropbox stored the file
-            if not isinstance(
-                err.__cause__, (TimeoutError, ClientConnectionError)
-            ) or not await self._async_is_stored(backup_path, total_uploaded):
+            if (
+                stream_size is None
+                or not isinstance(err.__cause__, (TimeoutError, ClientConnectionError))
+                or not await self._async_is_stored(backup_path, stream_size)
+            ):
                 raise
             _LOGGER.debug("No response to the upload, but Dropbox stored the backup")
 
