@@ -539,6 +539,8 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
         key_schema=cv.string,
         async_validate=async_validate_config_item,
         post_write_hook=hook,
+        # The reload action reloads one automation and runs reloads in order
+        hook_per_key=True,
         key_order=(
             "alias",
             "description",
