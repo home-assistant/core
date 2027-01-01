@@ -30,7 +30,7 @@ from .const import (
     PREF_REMOTE_ALLOW_REMOTE_ENABLE,
     PREF_TTS_DEFAULT_VOICE,
 )
-from .http_api import validate_language_voice
+from .http_api import async_update_prefs, validate_language_voice
 
 _ALEXA_TOKEN_TIMEOUT = 10
 
@@ -234,8 +234,8 @@ class UpdatePreferencesTool(Tool):
                 ) from err
             await alexa_config.set_authorized(True)
 
+        await async_update_prefs(cloud, changes)
         prefs = cloud.client.prefs
-        await prefs.async_update(**changes)
         language, voice = prefs.tts_default_voice
         return ToolResult(
             data={

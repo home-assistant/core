@@ -9,6 +9,7 @@ from hass_nabucasa.remote import CertificateStatus
 import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.alexa import errors as alexa_errors
@@ -141,14 +142,16 @@ async def test_get_status_remote_access(
     assert "hello@home-assistant.io" not in str(tool_result.data)
 
 
-@pytest.mark.usefixtures("setup_cloud")
 async def test_update_preferences(
     hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    setup_cloud: None,
     hass_admin_user: MockUser,
     cloud: MagicMock,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test only the given preferences change."""
+    aioclient_mock.post("http://example.com/alexa_endpoint")
     await cloud.login("test-user", "test-pass")
     llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
 
@@ -283,3 +286,32 @@ async def test_update_preferences_refused(
         await llm_api.async_call_tool(llm.ToolInput(UPDATE_PREFERENCES_TOOL, tool_args))
 
     assert prefs.as_dict() == before
+
+
+@pytest.mark.parametrize(
+    ("preference", "domain"),
+    [("google_enabled", "google_assistant"), ("alexa_enabled", "alexa")],
+)
+async def test_update_preferences_enables_assistant(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    setup_cloud: None,
+    hass_admin_user: MockUser,
+    cloud: MagicMock,
+    preference: str,
+    domain: str,
+) -> None:
+    """Test an assistant that was off at start is set up when it is enabled."""
+    aioclient_mock.post("http://example.com/alexa_endpoint")
+    await cloud.login("test-user", "test-pass")
+    await cloud.client.prefs.async_update(**{preference: False})
+    assert domain not in hass.config.components
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+
+    tool_result = await llm_api.async_call_tool(
+        llm.ToolInput(UPDATE_PREFERENCES_TOOL, {preference: True})
+    )
+    await hass.async_block_till_done()
+
+    assert tool_result.error is False
+    assert domain in hass.config.components

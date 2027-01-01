@@ -79,6 +79,9 @@ _LOGGER = logging.getLogger(__name__)
 
 _NO_PENDING_AUTO_LOGIN = "no_pending_auto_login"
 
+_ALEXA_PREFS = {PREF_ENABLE_ALEXA, PREF_ALEXA_REPORT_STATE}
+_GOOGLE_PREFS = {PREF_ENABLE_GOOGLE, PREF_GOOGLE_REPORT_STATE}
+
 
 _CLOUD_ERRORS: dict[
     type[Exception], tuple[HTTPStatus, Callable[[Exception], str] | str]
@@ -962,6 +965,18 @@ def validate_language_voice(value: tuple[str, str]) -> tuple[str, str]:
     return value
 
 
+async def async_update_prefs(
+    cloud: Cloud[CloudClient], changes: dict[str, Any]
+) -> None:
+    """Save preferences and let the voice assistants apply them."""
+    # An assistant config only applies a change after it is loaded
+    if _ALEXA_PREFS & changes.keys():
+        await cloud.client.get_alexa_config()
+    if _GOOGLE_PREFS & changes.keys():
+        await cloud.client.get_google_config()
+    await cloud.client.prefs.async_update(**changes)
+
+
 @websocket_api.require_admin
 @_require_cloud_login
 @websocket_api.websocket_command(
@@ -1017,7 +1032,7 @@ async def websocket_update_prefs(
 
         await alexa_config.set_authorized(True)
 
-    await cloud.client.prefs.async_update(**changes)
+    await async_update_prefs(cloud, changes)
 
     connection.send_message(websocket_api.result_message(msg["id"]))
 
