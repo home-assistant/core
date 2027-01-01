@@ -1,8 +1,9 @@
 """Base entity class for Schlage."""
 
+from collections.abc import Awaitable, Callable
 from typing import override
 
-from pyschlage.lock import Lock
+from pyschlage.aio import Lock
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -28,6 +29,7 @@ class SchlageEntity(CoordinatorEntity[SchlageDataUpdateCoordinator]):
             name=self._lock.name,
             manufacturer=MANUFACTURER,
             model=self._lock.model_name,
+            serial_number=self._lock.serial_number,
             sw_version=self._lock.firmware_version,
         )
 
@@ -50,3 +52,9 @@ class SchlageEntity(CoordinatorEntity[SchlageDataUpdateCoordinator]):
             and self.device_id in self.coordinator.data
             and self._lock.connected
         )
+
+    async def _async_send_command(
+        self, command: Callable[[Lock], Awaitable[Lock]]
+    ) -> None:
+        """Send a command to the lock."""
+        await self.coordinator.async_send_command(self.device_id, command)

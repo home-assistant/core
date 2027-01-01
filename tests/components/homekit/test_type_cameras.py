@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Generator
 from datetime import timedelta
 import logging
+import shlex
 import struct
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
@@ -16,7 +17,13 @@ from pyhap.camera import (
     SETUP_TYPES,
     STREAMING_STATUS,
 )
-from pyhap.const import STANDALONE_AID
+from pyhap.const import (
+    HAP_REPR_AID,
+    HAP_REPR_CHARS,
+    HAP_REPR_IID,
+    HAP_REPR_VALUE,
+    STANDALONE_AID,
+)
 from pyhap.hds_recording import RecordingPacket
 from pyhap.hksv_recording import (
     AudioCodecConfiguration,
@@ -44,6 +51,7 @@ from homeassistant.components.homekit.const import (
     CHAR_MOTION_DETECTED,
     CHAR_PROGRAMMABLE_SWITCH_EVENT,
     CONF_AUDIO_CODEC,
+    CONF_AUDIO_PACKET_SIZE,
     CONF_CAMERA_MODE,
     CONF_LINKED_DOORBELL_SENSOR,
     CONF_LINKED_MOTION_SENSOR,
@@ -69,11 +77,11 @@ from homeassistant.components.homekit.type_cameras import (
 )
 from homeassistant.components.homekit.type_switches import Switch
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -87,6 +95,13 @@ MOCK_START_STREAM_TLV = (
     "ARUCAQEBEDMD1QMXzEaatnKSQ2pxovYCNAEBAAIJAQECAgECAwEAAwsBAg"
     "AFAgLQAgMBHgQXAQFjAgQ768/RAwIrAQQEAAAAPwUCYgUDLAEBAwIMAQEBAg"
     "EAAwECBAEUAxYBAW4CBCzq28sDAhgABAQAAKBABgENBAEA"
+)
+# Same as MOCK_START_STREAM_TLV, but requesting 16 kHz audio in 60 ms packets
+# as a home hub does for remote viewing
+MOCK_START_STREAM_60MS_AUDIO_TLV = (
+    "ARUCAQEBEDMD1QMXzEaatnKSQ2pxovYCNAEBAAIJAQECAgECAwEAAwsBAg"
+    "AFAgLQAgMBHgQXAQFjAgQ768/RAwIrAQQEAAAAPwUCYgUDLAEBAwIMAQEBAg"
+    "EAAwEBBAE8AxYBAW4CBCzq28sDAhgABAQAAKBABgENBAEA"
 )
 MOCK_END_POINTS_TLV = (
     "ARAzA9UDF8xGmrZykkNqcaL2AgEAAxoBAQACDTE5Mi4xNjguMjA4LjUDAi7"
@@ -120,9 +135,11 @@ def mock_audio_proxy():
         yield mock_proxy
 
 
-async def _async_start_streaming(hass: HomeAssistant, acc: Camera) -> None:
+async def _async_start_streaming(
+    hass: HomeAssistant, acc: Camera, stream_tlv: str = MOCK_START_STREAM_TLV
+) -> None:
     """Start streaming a camera."""
-    acc.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+    acc.set_selected_stream_configuration(stream_tlv)
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -262,9 +279,12 @@ async def test_camera_stream_source_configured(hass: HomeAssistant, run_driver) 
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v libx264 -profile:v high "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 -b:v 299k "
-        "-bufsize 1196k -maxrate 299k -payload_type 99 "
+        "-map 0:v:0 -an -c:v libx264 -profile:v high -level:v 4.0 "
+        "-preset veryfast -tune zerolatency -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
+        "-payload_type 99 "
         "-ssrc {v_ssrc} -f rtp -srtp_out_suite "
         "AES_CM_128_HMAC_SHA1_80 -srtp_out_params "
         "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
@@ -476,9 +496,12 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v libx264 -profile:v high "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 -b:v 299k "
-        "-bufsize 1196k -maxrate 299k -payload_type 99 "
+        "-map 0:v:0 -an -c:v libx264 -profile:v high -level:v 4.0 "
+        "-preset veryfast -tune zerolatency -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
+        "-payload_type 99 "
         "-ssrc {v_ssrc} -f rtp -srtp_out_suite "
         "AES_CM_128_HMAC_SHA1_80 -srtp_out_params "
         "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
@@ -650,9 +673,7 @@ async def test_camera_stream_source_configured_and_copy_codec(
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v copy -tune zerolatency "
-        "-pix_fmt yuv420p -r 30 -b:v 299k -bufsize 1196k "
-        "-maxrate 299k -payload_type 99 -ssrc {v_ssrc} -f "
+        "-map 0:v:0 -an -c:v copy -payload_type 99 -ssrc {v_ssrc} -f "
         "rtp -srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
         "-srtp_out_params "
         "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
@@ -662,6 +683,86 @@ async def test_camera_stream_source_configured_and_copy_codec(
         "-b:a 24k -bufsize 96k "
         f"-payload_type 110 -ssrc {{a_ssrc}} -f rtp "
         f"rtp://127.0.0.1:{MOCK_AUDIO_PROXY_PORT}?pkt_size=188"
+    )
+
+    working_ffmpeg.open.assert_called_with(
+        cmd=[],
+        input_source="-i /dev/null",
+        output=expected_output.format(**session_info),
+        stdout_pipe=False,
+        extra_cmd="-hide_banner -nostats",
+        stderr_pipe=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_audio_packet_size"),
+    [
+        pytest.param({}, 372, id="default"),
+        pytest.param({CONF_AUDIO_PACKET_SIZE: 500}, 500, id="configured_larger"),
+    ],
+)
+async def test_camera_stream_opus_packet_size_follows_packet_time(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    config: dict[str, Any],
+    expected_audio_packet_size: int,
+) -> None:
+    """Test the Opus RTP packet size fits the negotiated packet time."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    await async_setup_component(
+        hass, camera.DOMAIN, {camera.DOMAIN: {"platform": "demo"}}
+    )
+    await hass.async_block_till_done()
+
+    entity_id = "camera.demo_camera"
+
+    hass.states.async_set(entity_id, None)
+    await hass.async_block_till_done()
+    acc = Camera(
+        hass,
+        run_driver,
+        "Camera",
+        entity_id,
+        2,
+        {
+            CONF_STREAM_SOURCE: "/dev/null",
+            CONF_SUPPORT_AUDIO: True,
+            CONF_VIDEO_CODEC: VIDEO_CODEC_COPY,
+            **config,
+        },
+    )
+    bridge = HomeBridge("hass", run_driver, "Test Bridge")
+    bridge.add_accessory(acc)
+
+    acc.run()
+
+    await _async_setup_endpoints(hass, acc)
+    session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
+
+    working_ffmpeg = _get_working_mock_ffmpeg()
+
+    with patch(
+        "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+        return_value=working_ffmpeg,
+    ):
+        await _async_start_streaming(hass, acc, MOCK_START_STREAM_60MS_AUDIO_TLV)
+        await _async_stop_all_streams(hass, acc)
+
+    # 24 kbit/s * 60 ms is 180 bytes per Opus packet on average
+    expected_output = (
+        "-map 0:v:0 -an -c:v copy -payload_type 99 -ssrc {v_ssrc} -f "
+        "rtp -srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
+        "-srtp_out_params "
+        "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
+        "srtp://192.168.208.5:51246"
+        "?rtcpport=51246&localrtpport=51246&pkt_size=1316 "
+        "-map 0:a:0 -vn -c:a libopus -application lowdelay "
+        "-ac 1 -ar 16k -b:a 24k -bufsize 96k "
+        "-frame_duration 60 -payload_type 110 "
+        "-ssrc {a_ssrc} -f rtp "
+        f"rtp://127.0.0.1:{MOCK_AUDIO_PROXY_PORT}"
+        f"?pkt_size={expected_audio_packet_size}"
     )
 
     working_ffmpeg.open.assert_called_with(
@@ -730,9 +831,10 @@ async def test_camera_stream_source_configured_and_override_profile_names(
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v h264_v4l2m2m -profile:v 4 "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 "
-        "-b:v 299k -bufsize 1196k -maxrate 299k "
+        "-map 0:v:0 -an -c:v h264_v4l2m2m -profile:v 4 -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
         "-payload_type 99 -ssrc {v_ssrc} -f rtp "
         "-srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
         "-srtp_out_params "
@@ -812,9 +914,10 @@ async def test_camera_streaming_fails_after_starting_ffmpeg(
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
-        "-map 0:v:0 -an -c:v h264_omx -profile:v high "
-        "-tune zerolatency -pix_fmt yuv420p -r 30 "
-        "-b:v 299k -bufsize 1196k -maxrate 299k "
+        "-map 0:v:0 -an -c:v h264_omx -profile:v high -pix_fmt yuv420p "
+        "-vf 'scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2' "
+        "-r 30 -b:v 299k -bufsize 598k -maxrate 299k -bf 0 -g 60 "
         "-payload_type 99 -ssrc {v_ssrc} -f rtp "
         "-srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
         "-srtp_out_params "
@@ -837,6 +940,97 @@ async def test_camera_streaming_fails_after_starting_ffmpeg(
     )
 
 
+async def test_camera_stream_source_filters_before_scaling(
+    hass: HomeAssistant, run_driver: HomeDriver
+) -> None:
+    """Test configured source filters run before live stream scaling."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    entity_id = "camera.front"
+    hass.states.async_set(entity_id, "idle")
+    acc = Camera(
+        hass,
+        run_driver,
+        "Camera",
+        entity_id,
+        2,
+        {
+            CONF_STREAM_SOURCE: "-i rtsp://cam -vf \"drawtext=text='Front'\" -filter:v hflip"
+        },
+    )
+    acc.run()
+    await _async_setup_endpoints(hass, acc)
+    working_ffmpeg = _get_working_mock_ffmpeg()
+    with patch(
+        "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+        return_value=working_ffmpeg,
+    ):
+        await _async_start_streaming(hass, acc)
+        await _async_stop_all_streams(hass, acc)
+
+    open_kwargs = working_ffmpeg.open.await_args.kwargs
+    assert open_kwargs["input_source"] == "-i rtsp://cam"
+    args = shlex.split(open_kwargs["output"])
+    assert args[args.index("-vf") + 1] == (
+        "hflip,drawtext=text='Front',"
+        "scale=min(1280\\,iw):min(720\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        pytest.param(
+            {CONF_STREAM_SOURCE: "rtsp://user:pa'ss@cam"},
+            "Cannot build the stream: No closing quotation",
+            id="unbalanced_quote",
+        ),
+        pytest.param(
+            {CONF_STREAM_SOURCE: "-i rtsp://cam -vf"},
+            "Cannot build the stream: -vf without a filter",
+            id="filter_flag_without_filter",
+        ),
+        pytest.param(
+            {CONF_VIDEO_PROFILE_NAMES: ["baseline"]},
+            "Cannot build the stream: list index out of range",
+            id="unknown_profile",
+        ),
+    ],
+)
+async def test_camera_start_stream_cannot_build(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    mock_audio_proxy: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    config: dict[str, Any],
+    message: str,
+) -> None:
+    """Test start_stream fails cleanly without starting ffmpeg or audio proxy."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    entity_id = "camera.front"
+    hass.states.async_set(entity_id, "idle")
+    acc = Camera(
+        hass,
+        run_driver,
+        "Camera",
+        entity_id,
+        2,
+        {CONF_STREAM_SOURCE: "rtsp://cam", CONF_SUPPORT_AUDIO: True, **config},
+    )
+    acc.run()
+    await _async_setup_endpoints(hass, acc)
+    working_ffmpeg = _get_working_mock_ffmpeg()
+    with patch(
+        "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+        return_value=working_ffmpeg,
+    ):
+        await _async_start_streaming(hass, acc)
+
+    assert message in caplog.text
+    working_ffmpeg.open.assert_not_called()
+    mock_audio_proxy.async_start.assert_not_awaited()
+
+
 async def test_camera_with_linked_motion_sensor(
     hass: HomeAssistant, run_driver
 ) -> None:
@@ -849,7 +1043,9 @@ async def test_camera_with_linked_motion_sensor(
     motion_entity_id = "binary_sensor.motion"
 
     hass.states.async_set(
-        motion_entity_id, STATE_ON, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_ON,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -888,7 +1084,9 @@ async def test_camera_with_linked_motion_sensor(
     char.broker = broker
 
     hass.states.async_set(
-        motion_entity_id, STATE_OFF, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 2
@@ -897,7 +1095,9 @@ async def test_camera_with_linked_motion_sensor(
 
     char.set_value(True)
     hass.states.async_set(
-        motion_entity_id, STATE_ON, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_ON,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 2
@@ -907,7 +1107,7 @@ async def test_camera_with_linked_motion_sensor(
     hass.states.async_set(
         motion_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -917,7 +1117,10 @@ async def test_camera_with_linked_motion_sensor(
     hass.states.async_set(
         motion_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION, "other": "attr"},
+        {
+            EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION,
+            "other": "attr",
+        },
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 0
@@ -943,7 +1146,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -982,7 +1185,9 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     char.broker = broker
 
     hass.states.async_set(
-        motion_entity_id, STATE_UNKNOWN, {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION}
+        motion_entity_id,
+        STATE_UNKNOWN,
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 0
@@ -991,7 +1196,9 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
 
     fire_time = dt_util.utcnow().isoformat()
     hass.states.async_set(
-        motion_entity_id, fire_time, {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION}
+        motion_entity_id,
+        fire_time,
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 2
@@ -1010,7 +1217,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         fire_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1020,7 +1227,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         fire_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert len(broker.mock_calls) == 0
@@ -1037,7 +1244,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1047,7 +1254,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert broker.mock_calls
@@ -1061,7 +1268,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         STATE_UNAVAILABLE,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1070,7 +1277,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1080,7 +1287,7 @@ async def test_camera_with_linked_motion_event(hass: HomeAssistant, run_driver) 
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert broker.mock_calls
@@ -1095,7 +1302,7 @@ async def test_camera_linked_motion_event_resets_after_last_event(
     hass.states.async_set(
         motion_entity_id,
         "2025-01-01T00:00:00+00:00",
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     entity_id = "camera.demo_camera"
     hass.states.async_set(entity_id, None)
@@ -1116,7 +1323,7 @@ async def test_camera_linked_motion_event_resets_after_last_event(
         hass.states.async_set(
             motion_entity_id,
             dt_util.utcnow().isoformat(),
-            {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+            {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
         )
         await hass.async_block_till_done()
         freezer.tick(hold / 2)
@@ -1133,7 +1340,7 @@ async def test_camera_linked_motion_event_resets_after_last_event(
     hass.states.async_set(
         motion_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     acc.async_stop()
@@ -1190,7 +1397,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -1237,7 +1444,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_OFF,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1251,7 +1458,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1262,7 +1469,7 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1274,7 +1481,10 @@ async def test_camera_with_linked_doorbell_sensor(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY, "other": "attr"},
+        {
+            EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY,
+            "other": "attr",
+        },
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1306,7 +1516,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     entity_id = "camera.demo_camera"
@@ -1353,7 +1563,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_UNKNOWN,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1368,7 +1578,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1379,7 +1589,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1391,7 +1601,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         original_time,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL, "other": "attr"},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL, "other": "attr"},
     )
     await hass.async_block_till_done()
     assert char.value is None
@@ -1412,7 +1622,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         STATE_UNAVAILABLE,
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     # Ensure re-adding does not fire an event
@@ -1423,7 +1633,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert not broker.mock_calls
@@ -1432,7 +1642,7 @@ async def test_camera_with_linked_doorbell_event(
     hass.states.async_set(
         doorbell_entity_id,
         dt_util.utcnow().isoformat(),
-        {ATTR_DEVICE_CLASS: EventDeviceClass.DOORBELL},
+        {EntityStateAttribute.DEVICE_CLASS: EventDeviceClass.DOORBELL},
     )
     await hass.async_block_till_done()
     assert broker.mock_calls
@@ -1615,7 +1825,9 @@ async def _secure_video_camera(
     await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
     hass.states.async_set(CAMERA_ENTITY, "idle")
     hass.states.async_set(
-        MOTION_SENSOR, STATE_ON, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        MOTION_SENSOR,
+        STATE_ON,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     return Camera(
         hass, driver, "Camera", CAMERA_ENTITY, aid, {**SECURE_VIDEO_CONFIG, **config}
@@ -1697,7 +1909,9 @@ async def test_camera_secure_video(
     start.assert_awaited_once_with()
 
     hass.states.async_set(
-        MOTION_SENSOR, STATE_OFF, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        MOTION_SENSOR,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert char.value is False
@@ -2072,24 +2286,23 @@ async def test_camera_secure_video_recording_problem_logged_once(
         )
 
     recording_ffmpeg.open.return_value = False
-    with caplog.at_level(logging.DEBUG):
-        await _collect(acc)
-        await _collect(acc)
-        assert warnings("Failed to start recording ffmpeg") == 1
+    await _collect(acc)
+    await _collect(acc)
+    assert warnings("Failed to start recording ffmpeg") == 1
 
-        acc.config[CONF_STREAM_SOURCE] = None
-        with patch(
-            "homeassistant.components.camera.async_get_stream_source",
-            return_value=None,
-        ):
-            await _collect(acc)
-        assert warnings("Camera has no stream source") == 1
+    acc.config[CONF_STREAM_SOURCE] = None
+    with patch(
+        "homeassistant.components.camera.async_get_stream_source",
+        return_value=None,
+    ):
+        await _collect(acc)
+    assert warnings("Camera has no stream source") == 1
 
-        acc.config[CONF_STREAM_SOURCE] = "rtsp://cam"
-        recording_ffmpeg.open.return_value = True
-        await _collect(acc)
-        recording_ffmpeg.open.return_value = False
-        await _collect(acc)
+    acc.config[CONF_STREAM_SOURCE] = "rtsp://cam"
+    recording_ffmpeg.open.return_value = True
+    await _collect(acc)
+    recording_ffmpeg.open.return_value = False
+    await _collect(acc)
     assert warnings("Failed to start recording ffmpeg") == 2
 
 
@@ -2149,18 +2362,42 @@ async def _live_camera(hass: HomeAssistant, driver: HomeDriver) -> Camera:
     return acc
 
 
-def _streaming_status(acc: Camera) -> str:
-    return (
-        acc.get_service("CameraRTPStreamManagement")
-        .get_characteristic("StreamingStatus")
-        .get_value()
+async def _streaming_status(acc: Camera) -> str:
+    # StreamingStatus is delegate-backed: its value is computed on read.
+    char = acc.get_service("CameraRTPStreamManagement").get_characteristic(
+        "StreamingStatus"
+    )
+    response = await acc.driver.async_get_characteristics(
+        [f"{acc.aid}.{char.to_HAP()[HAP_REPR_IID]}"], "mock_addr"
+    )
+    return next(
+        char_rep[HAP_REPR_VALUE]
+        for char_rep in response[HAP_REPR_CHARS]
+        if HAP_REPR_VALUE in char_rep
     )
 
 
-def _set_camera_active(acc: Camera, active: int) -> None:
-    acc.get_service("CameraOperatingMode").get_characteristic(
+async def _set_camera_active(run_driver: HomeDriver, acc: Camera, active: int) -> None:
+    # HomeKitCameraActive is delegate-backed: the write must go through the
+    # driver's write path for its handler to run, and that path needs the
+    # accessory registered on the driver.
+    if run_driver.accessory is not acc:
+        run_driver.add_accessory(acc)
+    char = acc.get_service("CameraOperatingMode").get_characteristic(
         "HomeKitCameraActive"
-    ).client_update_value(active)
+    )
+    await run_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: active,
+                }
+            ]
+        },
+        "mock_addr",
+    )
 
 
 @pytest.mark.usefixtures("no_state_file", "recording_transport")
@@ -2173,14 +2410,14 @@ async def test_camera_secure_video_turned_off(
     """Test turning the camera off in the Home app ends live streams."""
     acc = await _live_camera(hass, run_driver)
     await _async_start_streaming(hass, acc)
-    _set_camera_active(acc, 1)
+    await _set_camera_active(run_driver, acc, 1)
     await hass.async_block_till_done()
     live_ffmpeg.close.assert_not_awaited()
 
-    _set_camera_active(acc, 0)
+    await _set_camera_active(run_driver, acc, 0)
     await hass.async_block_till_done()
     live_ffmpeg.close.assert_awaited_once_with()
-    assert _streaming_status(acc) == STREAM_AVAILABLE
+    assert await _streaming_status(acc) == STREAM_AVAILABLE
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
     assert not await acc.reconfigure_stream(session_info, {})
 
@@ -2204,7 +2441,7 @@ async def test_camera_secure_video_turned_off_while_starting(
     acc = await _live_camera(hass, run_driver)
 
     async def open_and_turn_off(**kwargs: Any) -> bool:
-        _set_camera_active(acc, 0)
+        await _set_camera_active(run_driver, acc, 0)
         return True
 
     live_ffmpeg.open.side_effect = open_and_turn_off
@@ -2223,7 +2460,7 @@ async def test_camera_secure_video_turned_off_during_snapshot(
     acc = await _secure_video_camera(hass, run_driver)
 
     async def image_and_turn_off(*args: Any, **kwargs: Any) -> camera.Image:
-        _set_camera_active(acc, 0)
+        await _set_camera_active(run_driver, acc, 0)
         return camera.Image("image/jpeg", b"jpeg")
 
     with (
@@ -2303,10 +2540,10 @@ async def test_camera_secure_video_turned_off_new_session_keeps_slot(
 
     live_ffmpeg.close.side_effect = close_while_new_session_starts
     await _async_start_streaming(hass, acc)
-    _set_camera_active(acc, 0)
+    await _set_camera_active(run_driver, acc, 0)
     await hass.async_block_till_done()
 
-    assert _streaming_status(acc) == STREAM_STREAMING
+    assert await _streaming_status(acc) == STREAM_STREAMING
 
 
 @pytest.mark.parametrize(
@@ -2339,14 +2576,13 @@ async def test_camera_secure_video_recording_long_stderr_line(
     _ffmpeg_output(recording_ffmpeg, _closed_pipe(INIT_SEGMENT + FRAGMENT), stderr)
     acc = await _recording_camera(hass, run_driver)
 
-    with caplog.at_level(logging.DEBUG):
-        recording = acc.handle_recording_stream(1)
-        assert (await anext(recording)).data == INIT_SEGMENT
-        stderr.feed_data(rest)
-        stderr.feed_eof()
-        # Let the stderr reader catch up before the recording ends.
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        assert [packet.data async for packet in recording] == [FRAGMENT, b""]
+    recording = acc.handle_recording_stream(1)
+    assert (await anext(recording)).data == INIT_SEGMENT
+    stderr.feed_data(rest)
+    stderr.feed_eof()
+    # Let the stderr reader catch up before the recording ends.
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert [packet.data async for packet in recording] == [FRAGMENT, b""]
     assert "Recording ffmpeg: more output" in caplog.text
     assert "token" not in caplog.text

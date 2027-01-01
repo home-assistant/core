@@ -73,3 +73,6 @@ async def test_validator_allow_empty(aiohttp_client: ClientSessionGenerator) -> 
 
     resp = await client.post("/")
     assert resp.status == HTTPStatus.OK
+
+    resp = await client.post("/", data="not json")
+    assert resp.status == HTTPStatus.BAD_REQUEST

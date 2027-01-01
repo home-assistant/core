@@ -15,6 +15,7 @@ from systembridgeconnector.models.fixtures.modules.media import FIXTURE_MEDIA
 from systembridgeconnector.models.fixtures.modules.memory import FIXTURE_MEMORY
 from systembridgeconnector.models.fixtures.modules.networks import FIXTURE_NETWORKS
 from systembridgeconnector.models.fixtures.modules.processes import FIXTURE_PROCESSES
+from systembridgeconnector.models.fixtures.modules.services import FIXTURE_SERVICES
 from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.modules import Module, ModulesData
 from systembridgeconnector.models.settings import SettingsCommandDefinition
@@ -38,6 +39,7 @@ FIXTURE_NEW_KEY = (
 # The shared token System Bridge used before each client had its own key
 FIXTURE_OLD_TOKEN = "abc-123-def-456-ghi"
 FIXTURE_PAIRING_CODE = "MZXW6YTBOI4DQNZXGQ2DGMBQGE3TSNBR"
+FIXTURE_PAIRING_CODE_GROUPED = "mzxw-6ytb-oi4d-qnzx gq2d-gmbq-ge3t-snbr"
 
 FIXTURE_AUTH_INPUT = {
     CONF_TOKEN: FIXTURE_KEY,
@@ -131,4 +133,5 @@ async def mock_data_listener(
         await callback(Module.MEMORY, FIXTURE_MEMORY)
         await callback(Module.NETWORKS, FIXTURE_NETWORKS)
         await callback(Module.PROCESSES, FIXTURE_PROCESSES)
+        await callback(Module.SERVICES, FIXTURE_SERVICES)
         await callback(Module.SYSTEM, FIXTURE_SYSTEM)

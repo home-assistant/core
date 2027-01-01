@@ -89,12 +89,26 @@
     },
     "unhandled_trigger_type": {
       "message": "Unhandled trigger type: {trigger_type}"
+    },
+    "wake_failed": {
+      "message": "Failed to send the wake-up request to the TV."
+    }
+  },
+  "issues": {
+    "missing_mac": {
+      "description": "Home Assistant has no MAC address for {device}, so it cannot turn on the TV with Wake-on-LAN.\n\n1. Create an automation with **TV turn on requested** as the trigger and select {device}.\n2. Add an action that turns on the TV, such as sending a power-on command with an infrared remote.\n3. Save and enable the automation.\n\nHome Assistant will run the automation when you turn on the TV. If your TV supports Wake-on-LAN, you can instead enter its MAC address in the integration's **Advanced Wake-on-LAN options**.",
+      "title": "Set up a way to turn on {device}"
+    },
+    "wake_timeout": {
+      "description": "Home Assistant sent a Wake-on-LAN request to {device} but did not detect the TV turning on within 30 seconds.\n\n1. On models from 2025 or later, go to **Settings** > **Support** > **IP control settings** > **Wake on LAN** and enable it. On older models, enable **Mobile TV On** or **Turn on via Wi-Fi**.\n2. Check any MAC address and broadcast address you entered in **Advanced Wake-on-LAN options**.\n3. Turn the TV off and try turning it on from Home Assistant again.\n\nThis issue clears when Home Assistant detects that the TV is on.",
+      "title": "Check Wake-on-LAN on {device}"
     }
   },
   "options": {
     "error": {
       "cannot_connect": "[%key:component::webostv::config::error::cannot_connect%]",
-      "error_pairing": "[%key:component::webostv::config::error::error_pairing%]"
+      "invalid_broadcast_address": "Invalid IPv4 address.",
+      "invalid_mac": "Invalid MAC address."
     },
     "step": {
       "init": {
@@ -105,6 +119,19 @@
           "sources": "List of sources to enable"
         },
         "description": "Select enabled sources",
+        "sections": {
+          "wake_on_lan": {
+            "data": {
+              "broadcast_address": "[%key:component::wake_on_lan::config::step::user::data::broadcast_address%]",
+              "mac": "[%key:component::wake_on_lan::config::step::user::data::mac%]"
+            },
+            "data_description": {
+              "broadcast_address": "[%key:component::wake_on_lan::config::step::user::data_description::broadcast_address%]",
+              "mac": "[%key:component::wake_on_lan::config::step::user::data_description::mac%]"
+            },
+            "name": "Advanced Wake-on-LAN options"
+          }
+        },
         "title": "Options for LG webOS TV"
       }
     }

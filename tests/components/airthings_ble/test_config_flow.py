@@ -1,8 +1,14 @@
 """Test the Airthings BLE config flow."""
 
+import struct
 from unittest.mock import patch
 
-from airthings_ble import AirthingsDevice, AirthingsDeviceType, UnsupportedDeviceError
+from airthings_ble import (
+    AirthingsDevice,
+    AirthingsDeviceType,
+    DisconnectedError,
+    UnsupportedDeviceError,
+)
 from bleak import BleakError
 from home_assistant_bluetooth import BluetoothServiceInfoBleak
 import pytest
@@ -120,7 +126,9 @@ async def test_bluetooth_discovery_no_BLEDevice(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     ("exc", "reason"),
     [
-        (Exception(), "unknown"),
+        (ValueError("bad data"), "unknown"),
+        (TimeoutError(), "cannot_connect"),
+        (DisconnectedError(), "cannot_connect"),
         (BleakError(), "cannot_connect"),
         (UnsupportedDeviceError(), "unsupported_device"),
     ],
@@ -141,6 +149,72 @@ async def test_bluetooth_discovery_airthings_ble_update_failed(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("source", "data"),
+    [
+        pytest.param(SOURCE_BLUETOOTH, WAVE_SERVICE_INFO, id="discovery"),
+        pytest.param(SOURCE_USER, None, id="manual"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("exc", "error_name"),
+    [
+        (ValueError("private payload"), "ValueError"),
+        (struct.error("private payload"), "struct.error"),
+    ],
+)
+async def test_invalid_device_data_logging(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    source: str,
+    data: BluetoothServiceInfoBleak | None,
+    exc: Exception,
+    error_name: str,
+) -> None:
+    """Log the decoding error once without exposing the device payload."""
+    with (
+        patch(
+            "homeassistant.components.airthings_ble.config_flow.async_discovered_service_info",
+            return_value=[WAVE_SERVICE_INFO],
+        ),
+        patch_async_ble_device_from_address(WAVE_SERVICE_INFO),
+        patch_airthings_ble(side_effect=exc),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=data
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unknown"
+    assert caplog.messages.count(f"Invalid Airthings data ({error_name})") == 1
+    assert "private payload" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("source", "data"),
+    [
+        pytest.param(SOURCE_BLUETOOTH, WAVE_SERVICE_INFO, id="discovery"),
+        pytest.param(SOURCE_USER, None, id="manual"),
+    ],
+)
+async def test_unexpected_device_error(
+    hass: HomeAssistant, source: str, data: BluetoothServiceInfoBleak | None
+) -> None:
+    """Unexpected errors must propagate instead of aborting the flow."""
+    with (
+        patch(
+            "homeassistant.components.airthings_ble.config_flow.async_discovered_service_info",
+            return_value=[WAVE_SERVICE_INFO],
+        ),
+        patch_async_ble_device_from_address(WAVE_SERVICE_INFO),
+        patch_airthings_ble(side_effect=RuntimeError("unexpected device error")),
+        pytest.raises(RuntimeError, match="unexpected device error"),
+    ):
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=data
+        )
 
 
 async def test_bluetooth_discovery_already_setup(hass: HomeAssistant) -> None:
@@ -293,7 +367,7 @@ async def test_user_setup_existing_and_unknown_device(hass: HomeAssistant) -> No
 @pytest.mark.parametrize(
     ("exc", "reason", "service_info"),
     [
-        (Exception(), "unknown", WAVE_SERVICE_INFO),
+        (struct.error("bad data"), "unknown", WAVE_SERVICE_INFO),
         (UnsupportedDeviceError(), "no_devices_found", UNKNOWN_AIRTHINGS_SERVICE_INFO),
     ],
 )
@@ -320,7 +394,12 @@ async def test_user_setup_unknown_error(
     assert result["reason"] == reason
 
 
-async def test_user_setup_unable_to_connect(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    "exc", [BleakError("An error"), TimeoutError(), DisconnectedError()]
+)
+async def test_user_setup_unable_to_connect(
+    hass: HomeAssistant, exc: Exception
+) -> None:
     """Test the user initiated form with a device that's failing connection."""
     with (
         patch(
@@ -328,7 +407,7 @@ async def test_user_setup_unable_to_connect(hass: HomeAssistant) -> None:
             return_value=[WAVE_SERVICE_INFO],
         ),
         patch_async_ble_device_from_address(WAVE_SERVICE_INFO),
-        patch_airthings_ble(side_effect=BleakError("An error")),
+        patch_airthings_ble(side_effect=exc),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_USER}

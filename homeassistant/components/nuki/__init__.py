@@ -127,7 +127,7 @@ async def _create_webhook(
             raise NukiWebhookException(
                 f"Invalid credentials for Bridge: {err}"
             ) from err
-        except RequestException as err:
+        except (RequestException, TimeoutError) as err:
             webhook.async_unregister(hass, entry.entry_id)
             raise NukiWebhookException(
                 f"Error communicating with Bridge: {err}"

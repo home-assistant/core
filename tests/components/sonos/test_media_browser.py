@@ -11,20 +11,13 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 from soco.data_structures import SearchResult
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    BrowseMedia,
-    MediaClass,
-    MediaType,
-)
+from homeassistant.components.media_player import BrowseMedia, MediaClass, MediaType
 from homeassistant.components.sonos.const import MEDIA_TYPE_DIRECTORY, SONOS_TRACKS
 from homeassistant.components.sonos.media_browser import (
     build_item_response,
     get_media,
     get_thumbnail_url_full,
 )
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 
 from .conftest import MockMusicServiceItem, SoCoMockFactory
@@ -171,6 +164,41 @@ async def test_build_item_response(
         browse_item.children[1].media_content_id
         == "x-file-cifs://192.168.42.10/music/The%20Beatles/Abbey%20Road/03%20Something.mp3"
     )
+
+
+@pytest.mark.parametrize(
+    ("parent_id", "media_type"),
+    [
+        pytest.param("A:ALBUMARTIST/Marillion", MediaType.ALBUM, id="artist_album"),
+        pytest.param("S://192.168.42.10/music", MEDIA_TYPE_DIRECTORY, id="share"),
+    ],
+)
+def test_get_media_finds_item_past_first_page(parent_id: str, media_type: str) -> None:
+    """Test an item after the first 100 children can be found."""
+    items = [
+        MockMusicServiceItem(
+            f"Album {number}",
+            f"{parent_id}/Album%20{number}",
+            parent_id,
+            "object.container.album.musicAlbum",
+        )
+        for number in range(150)
+    ]
+
+    def browse_by_idstring(
+        search_type: str,
+        idstring: str,
+        start: int = 0,
+        max_items: int = 100,
+        full_album_art_uri: bool = False,
+    ) -> list[MockMusicServiceItem]:
+        # Like SoCo and the speaker, zero requests every item
+        return items[: max_items or None]
+
+    music_library = MagicMock()
+    music_library.browse_by_idstring.side_effect = browse_by_idstring
+
+    assert get_media(music_library, items[-1].item_id, media_type) is items[-1]
 
 
 def test_get_media_multisegment_album_id_uses_album_segment() -> None:
@@ -534,9 +562,9 @@ async def test_browse_media_library_folders(
         {
             "id": 1,
             "type": "media_player/browse_media",
-            ATTR_ENTITY_ID: "media_player.zone_a",
-            ATTR_MEDIA_CONTENT_ID: media_content_id,
-            ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_DIRECTORY,
+            "entity_id": "media_player.zone_a",
+            "media_content_id": media_content_id,
+            "media_content_type": MEDIA_TYPE_DIRECTORY,
         }
     )
     response = await client.receive_json()
@@ -598,6 +626,112 @@ async def test_search_media(
         "full_album_art_uri": True,
         "complete_result": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("media_content_id", "search_type"),
+    [
+        ("A:ARTIST", "artists"),
+        ("A:ALBUMARTIST", "album_artists"),
+        ("A:ALBUM", "albums"),
+        ("A:GENRE", "genres"),
+        ("A:COMPOSER", "composers"),
+        ("A:TRACKS", "tracks"),
+        ("A:PLAYLISTS", "playlists"),
+    ],
+)
+async def test_search_media_from_library_category(
+    hass: HomeAssistant,
+    soco_factory: SoCoMockFactory,
+    async_autosetup_sonos,
+    soco,
+    discover,
+    hass_ws_client: WebSocketGenerator,
+    media_content_id: str,
+    search_type: str,
+) -> None:
+    """Test a search from a Music Library category searches that category."""
+    soco_mock = soco_factory.mock_list.get("192.168.42.2")
+    client = await hass_ws_client()
+
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+            "media_content_id": "",
+            "media_content_type": "library",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    category = next(
+        child
+        for child in response["result"]["children"]
+        if child["media_content_id"] == media_content_id
+    )
+
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+            "media_content_id": category["media_content_id"],
+            "media_content_type": category["media_content_type"],
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    page = response["result"]
+    assert page["can_search"] is True
+
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/search_media",
+            "entity_id": "media_player.zone_a",
+            "media_content_id": page["media_content_id"],
+            "media_content_type": page["media_content_type"],
+            "search_query": "Abbey",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    soco_mock.music_library.get_music_library_information.assert_called_with(
+        search_type,
+        search_term="Abbey",
+        full_album_art_uri=True,
+        complete_result=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("media_content_id", "media_content_type"),
+    [
+        pytest.param("A:ALBUMARTIST/Beatles", MediaType.ARTIST, id="artist"),
+        pytest.param("S:", MEDIA_TYPE_DIRECTORY, id="folders"),
+        pytest.param("S://192.168.1.1/music", MEDIA_TYPE_DIRECTORY, id="share"),
+    ],
+)
+async def test_browse_media_not_searchable(
+    hass: HomeAssistant,
+    async_autosetup_sonos,
+    soco,
+    discover,
+    hass_ws_client: WebSocketGenerator,
+    media_content_id: str,
+    media_content_type: str,
+) -> None:
+    """Test library pages below the categories and folders are not searchable."""
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.zone_a",
+            "media_content_id": media_content_id,
+            "media_content_type": media_content_type,
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"]["can_search"] is False
 
 
 async def test_search_media_invalid_media_content_type(

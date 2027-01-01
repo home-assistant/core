@@ -3,11 +3,13 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "no_plants": "No plants have been found on this account"
+      "no_plants": "No plants have been found on this account",
+      "rate_limited": "[%key:component::growatt_server::config::error::rate_limited%]"
     },
     "error": {
       "cannot_connect": "Cannot connect to Growatt servers. Please check your internet connection and try again.",
-      "invalid_auth": "Authentication failed. Please check your credentials and try again."
+      "invalid_auth": "Authentication failed. Please check your credentials and try again.",
+      "rate_limited": "The Growatt rate limit was exceeded, which can last up to 24 hours. Please wait and try again later."
     },
     "step": {
       "password_auth": {
@@ -73,14 +75,14 @@
           "region": "[%key:component::growatt_server::config::step::password_auth::data_description::region%]",
           "token": "The API token for your Growatt account. You can generate one via the Growatt web portal or ShinePhone app."
         },
-        "description": "Token authentication is only supported for MIN/SPH devices. For other device types, please use username/password authentication.",
+        "description": "Token authentication is only supported for MIN/SPH/MAX devices, including MOD inverters reported as MAX devices. For other device types, please use username/password authentication.",
         "title": "Enter your API token"
       },
       "user": {
-        "description": "Note: Token authentication is currently only supported for MIN/SPH devices. For other device types, please use username/password authentication.",
+        "description": "Note: Token authentication is currently only supported for MIN/SPH/MAX devices, including MOD inverters reported as MAX devices. For other device types, please use username/password authentication.",
         "menu_options": {
           "password_auth": "Username/password",
-          "token_auth": "API token (MIN/SPH only)"
+          "token_auth": "API token (MIN/SPH/MAX only)"
         },
         "title": "Choose authentication method"
       }
@@ -662,6 +664,9 @@
     "no_devices_configured": {
       "message": "No {device_type} devices with token authentication are configured. Actions require {device_type} devices with V1 API access."
     },
+    "rate_limit_exceeded": {
+      "message": "The Growatt rate limit was exceeded, will retry later"
+    },
     "rate_limited": {
       "message": "Growatt API rate limited, will retry: {error}"
     },
@@ -670,6 +675,9 @@
     },
     "unknown_auth_type": {
       "message": "Unknown authentication type in config entry"
+    },
+    "write_connection_error": {
+      "message": "Could not reach the Growatt server to change the setting. Try again later."
     }
   },
   "selector": {

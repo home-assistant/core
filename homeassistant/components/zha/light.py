@@ -11,16 +11,11 @@ from zha.application.platforms.light.const import (
 )
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
     LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, Platform
@@ -176,16 +171,16 @@ class Light(LightEntity, ZHASupportedFeaturesEntity):
         """Turn the entity on."""
         color_temp = (
             color_util.color_temperature_kelvin_to_mired(color_temp_k)
-            if (color_temp_k := kwargs.get(ATTR_COLOR_TEMP_KELVIN))
+            if (color_temp_k := kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN))
             else None
         )
         await self.entity_data.entity.async_turn_on(
-            transition=kwargs.get(ATTR_TRANSITION),
-            brightness=kwargs.get(ATTR_BRIGHTNESS),
-            effect=kwargs.get(ATTR_EFFECT),
-            flash=kwargs.get(ATTR_FLASH),
+            transition=kwargs.get(LightServiceArgument.TRANSITION),
+            brightness=kwargs.get(LightServiceArgument.BRIGHTNESS),
+            effect=kwargs.get(LightServiceArgument.EFFECT),
+            flash=kwargs.get(LightServiceArgument.FLASH),
             color_temp=color_temp,
-            xy_color=kwargs.get(ATTR_XY_COLOR),
+            xy_color=kwargs.get(LightServiceArgument.XY_COLOR),
         )
         self.async_write_ha_state()
 
@@ -194,7 +189,7 @@ class Light(LightEntity, ZHASupportedFeaturesEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         await self.entity_data.entity.async_turn_off(
-            transition=kwargs.get(ATTR_TRANSITION)
+            transition=kwargs.get(LightServiceArgument.TRANSITION)
         )
         self.async_write_ha_state()
 

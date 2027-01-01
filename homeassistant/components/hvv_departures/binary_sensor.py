@@ -149,7 +149,6 @@ class HvvDepartureBinarySensor(
     ) -> None:
         """Initialize."""
         super().__init__(coordinator)
-        self.coordinator = coordinator
         self.idx = idx
 
         self._attr_name = coordinator.data[idx]["name"]

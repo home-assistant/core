@@ -6,16 +6,15 @@ from pyinsteon.config import CELSIUS
 from pyinsteon.constants import ThermostatMode
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -191,29 +190,39 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temp = kwargs.get(ATTR_TEMPERATURE)
-        target_temp_low = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        target_temp_high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        target_temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+        target_temp_low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        target_temp_high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
         if target_temp is not None:
             if self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.HEAT:
-                await self._insteon_device.async_set_heat_set_point(target_temp)
+                self._check_command_result(
+                    await self._insteon_device.async_set_heat_set_point(target_temp)
+                )
             elif self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.COOL:
-                await self._insteon_device.async_set_cool_set_point(target_temp)
+                self._check_command_result(
+                    await self._insteon_device.async_set_cool_set_point(target_temp)
+                )
         else:
-            await self._insteon_device.async_set_heat_set_point(target_temp_low)
-            await self._insteon_device.async_set_cool_set_point(target_temp_high)
+            heat_result = await self._insteon_device.async_set_heat_set_point(
+                target_temp_low
+            )
+            cool_result = await self._insteon_device.async_set_cool_set_point(
+                target_temp_high
+            )
+            self._check_command_result(heat_result)
+            self._check_command_result(cool_result)
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
         mode = list(FAN_MODES)[list(FAN_MODES.values()).index(fan_mode)]
-        await self._insteon_device.async_set_mode(mode)
+        self._check_command_result(await self._insteon_device.async_set_mode(mode))
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         mode = list(HVAC_MODES)[list(HVAC_MODES.values()).index(hvac_mode)]
-        await self._insteon_device.async_set_mode(mode)
+        self._check_command_result(await self._insteon_device.async_set_mode(mode))
 
     @override
     async def async_set_humidity(self, humidity: int) -> None:
@@ -221,8 +230,10 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
         change = humidity - (self.target_humidity or 0)
         high = self._insteon_device.groups[HUMIDITY_HIGH].value + change
         low = self._insteon_device.groups[HUMIDITY_LOW].value + change
-        await self._insteon_device.async_set_humidity_low_set_point(low)
-        await self._insteon_device.async_set_humidity_high_set_point(high)
+        low_result = await self._insteon_device.async_set_humidity_low_set_point(low)
+        high_result = await self._insteon_device.async_set_humidity_high_set_point(high)
+        self._check_command_result(low_result)
+        self._check_command_result(high_result)
 
     @override
     async def async_added_to_hass(self) -> None:

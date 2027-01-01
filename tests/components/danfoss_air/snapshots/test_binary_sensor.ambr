@@ -1,0 +1,28 @@
+# serializer version: 1
+# name: test_binary_sensor_states[away-mode]
+  list([
+    StateSnapshot({
+      'attributes': ReadOnlyDict({
+        <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Danfoss Air Away Mode Active',
+      }),
+      'context': <ANY>,
+      'entity_id': 'binary_sensor.danfoss_air_away_mode_active',
+      'last_changed': <ANY>,
+      'last_reported': <ANY>,
+      'last_updated': <ANY>,
+      'state': 'on',
+    }),
+    StateSnapshot({
+      'attributes': ReadOnlyDict({
+        <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'opening',
+        <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Danfoss Air Bypass Active',
+      }),
+      'context': <ANY>,
+      'entity_id': 'binary_sensor.danfoss_air_bypass_active',
+      'last_changed': <ANY>,
+      'last_reported': <ANY>,
+      'last_updated': <ANY>,
+      'state': 'off',
+    }),
+  ])
+# ---

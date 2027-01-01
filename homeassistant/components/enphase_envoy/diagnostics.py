@@ -41,6 +41,8 @@ TO_REDACT = {
     CONF_TOKEN,
 }
 
+ISSUE_KEYS_TO_REDACT = {CONF_NAME}
+
 
 async def _get_fixture_collection(
     envoy: Envoy, mask: bool, strict: bool
@@ -114,6 +116,10 @@ async def async_get_config_entry_diagnostics(
         "battery_aggregate": envoy_data.battery_aggregate,
         "collar": envoy_data.collar,
         "c6cc": envoy_data.c6cc,
+        "generator": envoy_data.generator,
+        "generator_config": envoy_data.generator_config,
+        "generator_schedule": envoy_data.generator_schedule,
+        "generator_mode": envoy_data.generator_mode,
         "system_consumption": envoy_data.system_consumption,
         "system_production": envoy_data.system_production,
         "system_consumption_phases": envoy_data.system_consumption_phases,
@@ -170,6 +176,7 @@ async def async_get_config_entry_diagnostics(
         "envoy_model_data": envoy_model,
         "envoy_entities_by_device": json_loads(device_entities_cleaned),
         "fixtures": fixture_data,
+        "pyenphase_diagnostics": envoy.diagnostics,
     }
 
     return diagnostic_data

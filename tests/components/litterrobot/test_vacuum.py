@@ -13,8 +13,6 @@ from homeassistant.components.litterrobot.coordinator import UPDATE_INTERVAL
 from homeassistant.components.litterrobot.services import LitterRobotService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_START,
-    SERVICE_STOP,
     VacuumActivity,
     VacuumService,
 )
@@ -87,6 +85,11 @@ async def test_vacuum_with_error(
             {"robotCycleState": "CYCLE_STATE_CAT_DETECT"},
             VacuumActivity.PAUSED,
         ),
+        pytest.param(
+            {"robotCycleState": "CYCLE_STATE_PAUSE"},
+            VacuumActivity.PAUSED,
+            id="cycle_paused",
+        ),
     ],
 )
 async def test_activities(
@@ -108,8 +111,8 @@ async def test_activities(
 @pytest.mark.parametrize(
     ("service_domain", "service", "command", "extra"),
     [
-        (VACUUM_DOMAIN, SERVICE_START, "start_cleaning", None),
-        (VACUUM_DOMAIN, SERVICE_STOP, "set_power_status", None),
+        (VACUUM_DOMAIN, VacuumService.START, "start_cleaning", None),
+        (VACUUM_DOMAIN, VacuumService.STOP, "set_power_status", None),
         (
             DOMAIN,
             LitterRobotService.SET_SLEEP_MODE,

@@ -265,6 +265,7 @@ class IdleTimer:
         """Clear and disable the timer if it has not already fired."""
         if self._unsub is not None:
             self._unsub()
+            self._unsub = None
 
     @callback
     def fire(self, _now: dt.datetime) -> None:
@@ -293,6 +294,7 @@ class StreamOutput:
         self._event = asyncio.Event()
         self._part_event = asyncio.Event()
         self._segments: deque[Segment] = deque(maxlen=deque_maxlen)
+        self._cleaned_up = False
 
     @property
     def name(self) -> str | None:
@@ -362,6 +364,8 @@ class StreamOutput:
     @callback
     def _async_put(self, segment: Segment) -> None:
         """Store output from event loop."""
+        if self._cleaned_up:
+            return
         # Start idle timeout when we start receiving data
         self.idle_timer.start()
         self._segments.append(segment)
@@ -370,6 +374,7 @@ class StreamOutput:
 
     def cleanup(self) -> None:
         """Handle cleanup."""
+        self._cleaned_up = True
         self._event.set()
         self.idle_timer.clear()
 

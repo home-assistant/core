@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass, fields
 import logging
+import os
 from pathlib import Path
 from typing import Any, Self, cast, override
 
@@ -169,14 +170,16 @@ ABORT_SAFE_STEPS = {
     "installation_type",
     "network_type",
     "on_supervisor",
+    "usb_supervisor_required",
     "zeroconf_confirm",
 }
 
 NETWORK_TYPE_NEW = "new"
 NETWORK_TYPE_EXISTING = "existing"
+ADD_INTEGRATION_URL = f"/config/integrations/dashboard/add?domain={DOMAIN}"
 ZWAVE_JS_SERVER_INSTRUCTIONS = (
     "https://www.home-assistant.io/integrations/zwave_js/"
-    "#advanced-installation-instructions"
+    "#setting-up-a-z-wave-server-without-using-the-z-wave-js-app"
 )
 ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS = (
     "https://www.home-assistant.io/integrations/zwave_js/"
@@ -385,6 +388,15 @@ class AddonFlowManager:
         return discovery_info_config
 
 
+def _is_stored_adapter(device: str, usb_paths: list[str]) -> bool:
+    """Return whether one of the stored serial ports is the given device.
+
+    An adapter can have several by-id links, so the resolved paths are compared.
+    """
+    device = os.path.realpath(device)
+    return any(os.path.realpath(usb_path) == device for usb_path in usb_paths)
+
+
 class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Z-Wave JS."""
 
@@ -411,6 +423,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self._migrating = False
         self._reconfigure_config_entry: ZwaveJSConfigEntry | None = None
         self._adapter_discovered = False
+        self._usb_supervisor_required_shown = False
         self._recommended_install = False
         self._rf_region: str | None = None
         self._entry_unloaded_by_flow = False
@@ -631,7 +644,10 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle USB Discovery."""
         if discovery_info.device.startswith(ESPHOME_SERIAL_PROXY_SCHEME):
             return self.async_abort(reason="serial_proxy_not_supported")
-        if not is_hassio(self.hass):
+        on_supervisor = is_hassio(self.hass)
+        if not on_supervisor and self._async_current_entries(include_ignore=False):
+            # A config entry means that a server is set up, and the
+            # integration can't tell which adapter the server uses.
             return self.async_abort(reason="discovery_requires_supervisor")
         if any(
             flow
@@ -657,12 +673,24 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 None,
             )
             if not self._reconfigure_config_entry:
+                # The adapter of a server not managed by the app
+                if await self.hass.async_add_executor_job(
+                    _is_stored_adapter,
+                    discovery_info.device,
+                    [
+                        usb_path
+                        for entry in current_config_entries
+                        if (usb_path := entry.data.get(CONF_USB_PATH))
+                    ],
+                ):
+                    return self.async_abort(reason="already_configured")
                 return self.async_abort(
                     reason="addon_required",
                     description_placeholders={
                         "zwave_js_ui_migration": ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS,
                     },
                 )
+            self.context["entry_id"] = self._reconfigure_config_entry.entry_id
 
         vid = discovery_info.vid
         pid = discovery_info.pid
@@ -673,20 +701,25 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         if vid == "10C4" and pid == "EA60" and description and "2652" in description:
             return self.async_abort(reason="not_zwave_device")
 
-        discovery_info.device = await self.hass.async_add_executor_job(
+        # Don't change the discovery info. USB discovery compares it to
+        # abort the flow when the adapter is removed.
+        dev_path = await self.hass.async_add_executor_job(
             usb.get_serial_by_id, discovery_info.device
         )
 
-        addon_info = await self._addon_setup.async_get_addon_info()
-        if (
-            addon_info.state not in (AddonState.NOT_INSTALLED, AddonState.INSTALLING)
-            and (addon_device := addon_info.options.get(CONF_ADDON_DEVICE)) is not None
-            and await self.hass.async_add_executor_job(
-                usb.get_serial_by_id, addon_device
-            )
-            == discovery_info.device
-        ):
-            return self.async_abort(reason="already_configured")
+        if on_supervisor:
+            addon_info = await self._addon_setup.async_get_addon_info()
+            if (
+                addon_info.state
+                not in (AddonState.NOT_INSTALLED, AddonState.INSTALLING)
+                and (addon_device := addon_info.options.get(CONF_ADDON_DEVICE))
+                is not None
+                and await self.hass.async_add_executor_job(
+                    usb.get_serial_by_id, addon_device
+                )
+                == dev_path
+            ):
+                return self.async_abort(reason="already_configured")
 
         await self.async_set_unique_id(
             f"{vid}:{pid}_{serial_number}_{manufacturer}_{description}"
@@ -698,7 +731,6 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             for entry in self._async_current_entries(include_ignore=True)
         ):
             return self.async_abort(reason="already_configured")
-        dev_path = discovery_info.device
         self.usb_path = dev_path
         if manufacturer == "Nabu Casa" and description == "ZWA-2 - Nabu Casa ZWA-2":
             title = "Home Assistant Connect ZWA-2"
@@ -713,6 +745,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             title = human_name.split(" - ")[0].strip()
         self.context["title_placeholders"] = {"name": title}
+
+        if not on_supervisor:
+            return await self.async_step_usb_supervisor_required()
 
         self._adapter_discovered = True
         if current_config_entries:
@@ -731,6 +766,30 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "usb_title": self.context["title_placeholders"][CONF_NAME],
             },
+        )
+
+    async def async_step_usb_supervisor_required(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a USB discovery on an installation without Supervisor.
+
+        The first call shows the step, so that the discovery is shown.
+        The form is never rendered: opening the discovered flow calls the
+        step again, which tells the user how to set up the adapter instead.
+        """
+        description_placeholders = {
+            "add_integration_url": ADD_INTEGRATION_URL,
+            "server_instructions": ZWAVE_JS_SERVER_INSTRUCTIONS,
+        }
+        if not self._usb_supervisor_required_shown:
+            self._usb_supervisor_required_shown = True
+            return self.async_show_form(
+                step_id="usb_supervisor_required",
+                description_placeholders=description_placeholders,
+            )
+        return self.async_abort(
+            reason="usb_supervisor_required",
+            description_placeholders=description_placeholders,
         )
 
     async def async_step_manual(
@@ -923,7 +982,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
 
             return await self.async_step_finish_addon_setup_user()
 
-        if addon_info.state is AddonState.NOT_RUNNING:
+        if addon_info.state in (AddonState.NOT_RUNNING, AddonState.STARTING):
             return await self.async_step_configure_addon_user()
 
         return await self.async_step_install_addon()
@@ -1158,10 +1217,25 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     @callback
-    def _async_update_entry(self, updates: dict[str, Any]) -> None:
-        """Update the config entry with new data."""
+    def _async_entry_removed(self) -> bool:
+        """Return if the config entry was removed while the flow was in progress."""
         config_entry = self._reconfigure_config_entry
         assert config_entry is not None
+        return self.hass.config_entries.async_get_entry(config_entry.entry_id) is None
+
+    @callback
+    def _async_get_existing_entry(self) -> ZwaveJSConfigEntry:
+        """Return the config entry to update, or abort if it was removed."""
+        config_entry = self._reconfigure_config_entry
+        assert config_entry is not None
+        if self._async_entry_removed():
+            raise AbortFlow("config_entry_not_loaded")
+        return config_entry
+
+    @callback
+    def _async_update_entry(self, updates: dict[str, Any]) -> None:
+        """Update the config entry with new data."""
+        config_entry = self._async_get_existing_entry()
         self.hass.config_entries.async_update_entry(
             config_entry, data=config_entry.data | updates
         )
@@ -1173,17 +1247,20 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         The entry is reloaded when the flow is removed,
         unless a flow step schedules a reload itself.
         """
-        config_entry = self._reconfigure_config_entry
-        assert config_entry is not None
+        # Set before the removed entry check, so that aborting the flow
+        # still restores the add-on config.
         self._entry_unloaded_by_flow = True
+        config_entry = self._async_get_existing_entry()
         await self.hass.config_entries.async_unload(config_entry.entry_id)
 
     @callback
     def _async_schedule_entry_reload(self) -> None:
-        """Schedule a reload of the config entry being reconfigured."""
+        """Schedule a reload of the config entry, unless it was removed."""
         config_entry = self._reconfigure_config_entry
         assert config_entry is not None
         self._entry_unloaded_by_flow = False
+        if self._async_entry_removed():
+            return
         self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
 
     @override
@@ -1209,14 +1286,12 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._async_restore_addon_config_and_reload(original_config)
             )
             return
-        self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+        self._async_schedule_entry_reload()
 
     async def _async_restore_addon_config_and_reload(
         self, original_config: dict[str, Any]
     ) -> None:
         """Restore the add-on config and reload the config entry."""
-        config_entry = self._reconfigure_config_entry
-        assert config_entry is not None
         addon_manager = self._addon_setup.addon_manager
         # Migrate the legacy network key, like async_set_addon_config does,
         # so restoring doesn't drop the S0 key on older add-on configurations.
@@ -1237,7 +1312,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             except AddonError as err:
                 _LOGGER.error("Failed to restart add-on: %s", err)
                 return
-        self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+        self._async_schedule_entry_reload()
 
     async def async_step_intent_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -1634,8 +1709,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         """Prepare info needed to complete the config entry update."""
         ws_address = self.ws_address
         assert ws_address is not None
-        config_entry = self._reconfigure_config_entry
-        assert config_entry is not None
+        config_entry = self._async_get_existing_entry()
 
         self.hass.config_entries.async_update_entry(
             config_entry,
@@ -1820,6 +1894,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             None,
         ):
             self._reconfigure_config_entry = addon_entry
+            self.context["entry_id"] = addon_entry.entry_id
             return await self.async_step_confirm_usb_migration()
 
         return await self.async_step_installation_type()
@@ -1941,7 +2016,8 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 with suppress(asyncio.CancelledError, BaseZwaveJSServerError):
                     await listen_task
 
-        await self.hass.config_entries.async_reload(config_entry.entry_id)
+        if not self._async_entry_removed():
+            await self.hass.config_entries.async_reload(config_entry.entry_id)
 
     def _get_driver(self) -> Driver:
         """Get the driver from the config entry."""

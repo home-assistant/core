@@ -17,6 +17,10 @@
           "region_device_tracker": "Device tracker entity",
           "region_identifier": "Warncell ID or name"
         },
+        "data_description": {
+          "region_device_tracker": "A device tracker with Latitude and Longitude attributes.",
+          "region_identifier": "The ID or name of the region to monitor."
+        },
         "description": "To identify the desired region, either the warncell ID / name or device tracker is required. The provided device tracker has to contain the attributes 'Latitude' and 'Longitude'."
       }
     }
@@ -25,6 +29,13 @@
     "sensor": {
       "advance_warning_level": {
         "name": "Advance warning level",
+        "state": {
+          "0": "No warning",
+          "1": "Weather warning",
+          "2": "Significant weather warning",
+          "3": "Severe weather warning",
+          "4": "Extreme weather warning"
+        },
         "state_attributes": {
           "last_update": {
             "name": "[%key:component::dwd_weather_warnings::entity::sensor::current_warning_level::state_attributes::last_update::name%]"
@@ -42,6 +53,13 @@
       },
       "current_warning_level": {
         "name": "Current warning level",
+        "state": {
+          "0": "No warning",
+          "1": "Weather warning",
+          "2": "Significant weather warning",
+          "3": "Severe weather warning",
+          "4": "Extreme weather warning"
+        },
         "state_attributes": {
           "last_update": {
             "name": "Last update"
@@ -60,6 +78,18 @@
     }
   },
   "exceptions": {
+    "cannot_connect": {
+      "message": "An error occurred while fetching data from DWD servers. Check whether the DWD servers are up and whether your region identifier or device tracker is valid."
+    },
+    "invalid_config": {
+      "message": "The configuration is invalid. Either a region identifier or a device tracker is required."
+    },
+    "migration_connection_error": {
+      "message": "An error occurred while fetching data from DWD servers during migration."
+    },
+    "migration_duplicate": {
+      "message": "During migration of {entry_title}, a duplicate entry was found. Please remove the duplicate entry and restart Home Assistant."
+    },
     "position_error": {
       "message": "An error occurred while fetching the position of {entity_id}"
     }

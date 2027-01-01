@@ -24,6 +24,9 @@
   "powerSave": {
     "powerSaveEnabled": false
   },
+  "runState": {
+    "currentState": "NORMAL"
+  },
   "sleepTimer": {
     "relativeStopTimer": "UNSET"
   },

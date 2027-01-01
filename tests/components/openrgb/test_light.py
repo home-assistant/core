@@ -15,15 +15,12 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     ColorMode,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -37,10 +34,10 @@ from homeassistant.components.openrgb.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -119,8 +116,8 @@ async def test_light_with_black_leds(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_RGB_COLOR) is None
-    assert state.attributes.get(ATTR_BRIGHTNESS) is None
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) is None
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
 
 
 @pytest.mark.usefixtures("mock_openrgb_client")
@@ -144,10 +141,12 @@ async def test_light_with_one_non_black_led(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGB
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.RGB]
-    assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == ColorMode.RGB
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.RGB]
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (255, 0, 0)
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 255
 
 
 @pytest.mark.usefixtures("mock_openrgb_client")
@@ -170,12 +169,17 @@ async def test_light_with_non_color_mode(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == LightEntityFeature.EFFECT
-    assert state.attributes.get(ATTR_EFFECT) == "rainbow"
-    assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.ONOFF
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.ONOFF]
-    assert state.attributes.get(ATTR_RGB_COLOR) is None
-    assert state.attributes.get(ATTR_BRIGHTNESS) is None
+    assert (
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
+        == LightEntityFeature.EFFECT
+    )
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == "rainbow"
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == ColorMode.ONOFF
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.ONOFF]
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) is None
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
 
 
 @pytest.mark.usefixtures("mock_openrgb_client")
@@ -202,8 +206,8 @@ async def test_light_with_no_effects(
     state = hass.states.get("light.ene_dram")
     assert state
 
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 0
-    assert state.attributes.get(ATTR_EFFECT) is None
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 0
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) is None
 
     # Verify the light is still functional (can be turned on/off)
     assert state.state == STATE_ON
@@ -267,8 +271,12 @@ async def test_turn_on_light_with_color(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)  # Red
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 128
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (  # Red
+        255,
+        0,
+        0,
+    )
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 128
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -304,8 +312,12 @@ async def test_turn_on_light_with_brightness(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)  # Red
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (  # Red
+        255,
+        0,
+        0,
+    )
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 255
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -428,9 +440,16 @@ async def test_previous_values_updated_on_refresh(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)  # Red
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 255
-    assert state.attributes.get(ATTR_EFFECT) == EFFECT_OFF  # Direct mode
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (  # Red
+        255,
+        0,
+        0,
+    )
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 255
+    assert (
+        state.attributes.get(LightEntityStateAttribute.EFFECT)
+        == EFFECT_OFF  # Direct mode
+    )
 
     # Simulate external change to green at 50% brightness in Breathing mode
     # (e.g., via the OpenRGB application)
@@ -445,9 +464,16 @@ async def test_previous_values_updated_on_refresh(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_RGB_COLOR) == (0, 255, 0)  # Green
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 128  # 50% brightness
-    assert state.attributes.get(ATTR_EFFECT) == "breathing"
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (  # Green
+        0,
+        255,
+        0,
+    )
+    assert (
+        state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        == 128  # 50% brightness
+    )
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == "breathing"
 
     # Simulate external change to Off mode
     mock_openrgb_device.active_mode = 1
@@ -495,7 +521,7 @@ async def test_turn_on_restores_rainbow_after_off(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_EFFECT) == "rainbow"
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == "rainbow"
 
     # Turn off the light by switching to Off mode
     mock_openrgb_device.active_mode = 1
@@ -544,7 +570,7 @@ async def test_turn_on_restores_rainbow_after_off_by_color(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_EFFECT) == "rainbow"
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == "rainbow"
 
     # Turn off the light by setting all LEDs to black in Direct mode
     mock_openrgb_device.active_mode = 0  # Direct mode

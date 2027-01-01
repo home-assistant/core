@@ -8,8 +8,8 @@ from sn2 import ConnectionStatus, StateChange
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -164,7 +164,7 @@ async def test_light_brightness_property(
     state = hass.states.get("light.in_wall_dimmer_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 128
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 128
 
     # Test with state = 1.0 (100% in device scale, should be 255 in HA scale)
     await update_callback(StateChange(state=1.0))
@@ -173,7 +173,7 @@ async def test_light_brightness_property(
     state = hass.states.get("light.in_wall_dimmer_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 255
 
     # Test with state = 0.0 (0% - light should be off)
     await update_callback(StateChange(state=0.0))
@@ -190,7 +190,7 @@ async def test_light_brightness_property(
     state = hass.states.get("light.in_wall_dimmer_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 26
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 26
 
 
 @pytest.mark.parametrize("dimmable", [True], indirect=True)
@@ -260,7 +260,10 @@ async def test_coordinator_connection_status(
     state = hass.states.get("light.in_wall_dimmer_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 191  # 0.75 * 255 ≈ 191
+    assert (
+        state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        == 191  # 0.75 * 255 ≈ 191
+    )
 
 
 @pytest.mark.parametrize("dimmable", [True], indirect=True)
@@ -292,7 +295,10 @@ async def test_coordinator_state_change(
     state = hass.states.get("light.in_wall_dimmer_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 64  # 0.25 * 255 ≈ 64
+    assert (
+        state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        == 64  # 0.25 * 255 ≈ 64
+    )
 
     # Change state to full brightness (1.0)
     await update_callback(StateChange(state=1.0))
@@ -301,4 +307,4 @@ async def test_coordinator_state_change(
     state = hass.states.get("light.in_wall_dimmer_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 255

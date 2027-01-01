@@ -68,6 +68,7 @@ SUBSCRIBE_DELAY = timedelta(seconds=5)
 UNSUBSCRIBE_DELAY = timedelta(seconds=1)
 WEBHOOK_REGISTER_DELAY = 1
 MAX_WEBHOOK_RETRY_INTERVAL = 1800
+MAX_INVALID_URL_RETRIES = 3
 CONF_CLOUDHOOK_URL = "cloudhook_url"
 type WithingsConfigEntry = ConfigEntry[WithingsData]
 
@@ -236,6 +237,7 @@ class WithingsWebhookManager:
         self._ha_webhook_registered: bool = False
         self._cancel_retry: CALLBACK_TYPE | None = None
         self._register_lock = asyncio.Lock()
+        entry.async_on_unload(self._cancel_pending_retry)
 
     @property
     def withings_data(self) -> WithingsData:
@@ -359,12 +361,6 @@ class WithingsWebhookManager:
                 )
                 self.entry.async_start_reauth(self.hass)
                 return
-            except WithingsInvalidParamsError as err:
-                LOGGER.error(
-                    "Webhook URL rejected by Withings: %s",
-                    err,
-                )
-                return
             except WithingsTooManyRequestsError as err:
                 delay = min(
                     300 * (self._subscribe_attempt + 1), MAX_WEBHOOK_RETRY_INTERVAL
@@ -377,6 +373,12 @@ class WithingsWebhookManager:
                     delay,
                 )
             except WithingsError as err:
+                if (
+                    isinstance(err, WithingsInvalidParamsError)
+                    and self._subscribe_attempt >= MAX_INVALID_URL_RETRIES
+                ):
+                    LOGGER.error("Webhook URL rejected by Withings: %s", err)
+                    return
                 base_delay = 30
                 delay = min(
                     base_delay * (2**self._subscribe_attempt),

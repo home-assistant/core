@@ -1,7 +1,7 @@
 """Helper to help store data."""
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import suppress
 from copy import deepcopy
 import inspect
@@ -9,7 +9,7 @@ from json import JSONDecodeError, JSONEncoder
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from propcache.api import cached_property
 
@@ -33,6 +33,9 @@ from homeassistant.util.file import WriteError, write_utf8_file, write_utf8_file
 from homeassistant.util.hass_dict import HassKey
 
 from . import json as json_helper
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
 
 # mypy: allow-untyped-calls, allow-untyped-defs, no-warn-return-any
 # mypy: no-check-untyped-defs
@@ -303,6 +306,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         encoder: type[JSONEncoder] | None = None,
         max_readable_version: int | None = None,
         minor_version: int = 1,
+        owner: str | ConfigEntry | None = None,
         read_only: bool = False,
         serialize_in_event_loop: bool = True,
     ) -> None:
@@ -326,11 +330,23 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             Users should support serializing in a separate thread for stores which
             are expected to store large amounts of data to avoid blocking the event
             loop during serialization.
+
+            owner: The integration domain or config entry that owns the stored
+            data. It is written to the file on every save. When the config entry
+            unloads, data that async_delay_save has not written yet is written.
         """
         self.version = version
         self.minor_version = minor_version
         self.key = key
         self.hass = hass
+        self._owner: dict[str, str] | None = None
+        self._owner_entry: ConfigEntry | None = None
+        self._flush_on_unload = False
+        if isinstance(owner, str):
+            self._owner = {"domain": owner}
+        elif owner is not None:
+            self._owner = {"domain": owner.domain, "entry_id": owner.entry_id}
+            self._owner_entry = owner
         self._io = _FileStoreIO(hass, key, self.path, private, atomic_writes)
         self._data: dict[str, Any] | None = None
         self._delay_handle: asyncio.TimerHandle | None = None
@@ -515,8 +531,12 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         return stored
 
     async def async_save(self, data: _T) -> None:
-        """Save data."""
-        self._data = {
+        """Save data.
+
+        Raises SerializationError if the data cannot be serialized and
+        WriteError if the data cannot be written.
+        """
+        self._data = save_data = {
             "version": self.version,
             "minor_version": self.minor_version,
             "key": self.key,
@@ -527,7 +547,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             self._async_ensure_final_write_listener()
             return
 
-        await self._async_handle_write_data()
+        await self._async_handle_write_data(save_data)
 
     @callback
     def async_delay_save(
@@ -548,6 +568,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             "key": self.key,
             "data_func": data_func,
         }
+        self._async_ensure_flush_on_unload()
 
         next_when = self.hass.loop.time() + delay
         if self._delay_handle and self._delay_handle.when() < next_when:
@@ -584,6 +605,22 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         )
 
     @callback
+    def _async_ensure_flush_on_unload(self) -> None:
+        """Ensure that we write if the config entry unloads before delay has passed."""
+        if self._owner_entry is not None and not self._flush_on_unload:
+            self._flush_on_unload = True
+            self._owner_entry.async_on_unload(self._async_flush_on_unload)
+
+    @callback
+    def _async_flush_on_unload(self) -> Coroutine[Any, Any, None] | None:
+        """Finish a pending or running write before the config entry is unloaded."""
+        # A config entry calls each unload callback once, so register again next time
+        self._flush_on_unload = False
+        if self._data is None and not self._write_lock.locked():
+            return None
+        return self._async_callback_delayed_write()
+
+    @callback
     def _async_ensure_final_write_listener(self) -> None:
         """Ensure that we write if we quit before delay has passed."""
         if self._unsub_final_write_listener is None:
@@ -605,6 +642,8 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         if self._delay_handle is not None:
             self._delay_handle.cancel()
             self._delay_handle = None
+        # The write time belongs to the timer that was just cleaned up.
+        self._next_write_time = 0.0
 
     async def _async_callback_delayed_write(self) -> None:
         """Handle a delayed write callback."""
@@ -612,34 +651,47 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         if self.hass.state is CoreState.stopping:
             self._async_ensure_final_write_listener()
             return
-        await self._async_handle_write_data()
+        await self._async_handle_write_data_log_errors()
 
     async def _async_callback_final_write(self, _event: Event) -> None:
         """Handle a write because Home Assistant is in final write state."""
         self._unsub_final_write_listener = None
-        await self._async_handle_write_data()
+        await self._async_handle_write_data_log_errors()
 
-    async def _async_handle_write_data(self, *_args):
-        """Handle writing the config."""
+    async def _async_handle_write_data_log_errors(self) -> None:
+        """Write the data and log a write error, because no caller waits for it."""
+        try:
+            await self._async_handle_write_data()
+        except WriteError as err:
+            _LOGGER.error("Error writing config for %s: %s", self.key, err)
+
+    async def _async_handle_write_data(
+        self, save_data: dict[str, Any] | None = None
+    ) -> None:
+        """Handle writing the config.
+
+        A direct save passes its own data and writes it, so the caller gets
+        the result of its own write.
+        """
         async with self._write_lock:
             self._io.async_invalidate_cache()
-            self._async_cleanup_delay_listener()
-            self._async_cleanup_final_write_listener()
 
-            if self._data is None:
-                # Another write already consumed the data
+            if save_data is None or self._data is save_data:
+                self._async_cleanup_delay_listener()
+                self._async_cleanup_final_write_listener()
+                if self._data is None:
+                    # Another write already consumed the data
+                    return
+                save_data = self._data
+                self._data = None
+            elif self._data is None:
+                # Another write already took this data or newer data
                 return
-
-            data = self._data
-            self._data = None
 
             if self._read_only:
                 return
 
-            try:
-                await self._async_write_data(data)
-            except (json_util.SerializationError, WriteError) as err:
-                _LOGGER.error("Error writing config for %s: %s", self.key, err)
+            await self._async_write_data(save_data)
 
     async def _async_write_data(self, data: dict) -> None:
         if self._serialize_in_event_loop:
@@ -655,6 +707,8 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         """Serialize data for the I/O implementation."""
         if "data_func" in data:
             data["data"] = data.pop("data_func")()
+        if self._owner is not None:
+            data["owner"] = self._owner
         return json_helper.prepare_save_json(data, encoder=self._encoder)
 
     async def _async_migrate_func(self, old_major_version, old_minor_version, old_data):

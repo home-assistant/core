@@ -1,16 +1,30 @@
 """Tests for the SMLIGHT switch platform."""
 
 from collections.abc import Callable
+from datetime import timedelta
 from unittest.mock import MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 from pysmlight import SettingsEvent
 from pysmlight.const import Settings
+from pysmlight.exceptions import SmlightConnectionError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.smlight.const import SCAN_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -125,3 +139,74 @@ async def test_switches(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
+
+
+async def test_push_update_keeps_poll_schedule(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a pushed setting does not postpone the next poll."""
+    await setup_integration(hass, mock_config_entry)
+    _page, _toggle = Settings.DISABLE_LEDS.value
+    event_function: Callable[[SettingsEvent], None] = next(
+        call_args[0][1]
+        for call_args in mock_smlight_client.sse.register_settings_cb.call_args_list
+        if call_args[0][0] == Settings.DISABLE_LEDS
+    )
+    mock_smlight_client.get_info.reset_mock()
+
+    freezer.tick(SCAN_INTERVAL - timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    event_function(SettingsEvent(page=_page, origin="ha", setting={_toggle: True}))
+    await hass.async_block_till_done()
+
+    state = hass.states.get("switch.mock_title_disable_leds")
+    assert state is not None
+    assert state.state == STATE_ON
+    mock_smlight_client.get_info.assert_not_called()
+
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_smlight_client.get_info.assert_called_once()
+
+
+async def test_push_update_recovers_failed_poll(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a pushed setting polls the device again after a failed poll."""
+    await setup_integration(hass, mock_config_entry)
+    _page, _toggle = Settings.DISABLE_LEDS.value
+    event_function: Callable[[SettingsEvent], None] = next(
+        call_args[0][1]
+        for call_args in mock_smlight_client.sse.register_settings_cb.call_args_list
+        if call_args[0][0] == Settings.DISABLE_LEDS
+    )
+    entity_id = "switch.mock_title_disable_leds"
+
+    get_info = mock_smlight_client.get_info.side_effect
+    mock_smlight_client.get_info.side_effect = SmlightConnectionError
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    mock_smlight_client.get_info.side_effect = get_info
+    mock_smlight_client.get_info.reset_mock()
+    event_function(SettingsEvent(page=_page, origin="ha", setting={_toggle: True}))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+    mock_smlight_client.get_info.assert_called_once()

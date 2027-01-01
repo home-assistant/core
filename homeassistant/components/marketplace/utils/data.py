@@ -9,16 +9,15 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import Event, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
 
-from ..const import DOMAIN, LEGACY_HACS_REPOSITORY_ID, RESTART_ISSUE_PREFIX
+from ..const import LEGACY_HACS_REPOSITORY_ID
 from ..enums import DisabledReason, MarketplaceSignal, RepositoryCategory
 from ..migration import async_forget_retired_repositories
 from ..repositories.base import (
     TOPIC_FILTER,
     Repository,
     RepositoryManifest,
-    valid_integration_categories,
+    valid_string_list,
 )
 from .backup import backed_up_paths
 from .identity import one_stored_entry_per_name
@@ -42,6 +41,7 @@ EXPORTED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     *EXPORTED_BASE_DATA,
     ("authors", []),
     ("category", ""),
+    ("connectivity", []),
     ("description", ""),
     ("domain", None),
     ("downloads", 0),
@@ -49,6 +49,7 @@ EXPORTED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("hide", False),
     ("integration_categories", []),
     ("last_updated", 0),
+    ("manifest_name", None),
     ("stargazers_count", 0),
     ("topics", []),
 )
@@ -64,7 +65,6 @@ EXPORTED_INSTALLED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("installed", False),
     ("last_commit", None),
     ("last_version", None),
-    ("manifest_name", None),
     ("open_issues", 0),
     ("prerelease", None),
     ("published_tags", []),
@@ -82,8 +82,6 @@ class MarketplaceData:
         self.logger = LOGGER
         self.marketplace = marketplace
         self.content: dict[str, Any] = {}
-        # The ids of installs that wait for a restart, known while restoring
-        self._waiting_for_restart: set[str] = set()
         # Written back as they were, dropping them would lose track of installs
         self._unrestorable: dict[str, dict[str, Any]] = {}
 
@@ -139,9 +137,12 @@ class MarketplaceData:
     def async_store_repository_data(self, repository: Repository) -> None:
         """Store the repository data."""
         # Copies, the data is encoded in the executor while the loop moves on
-        data: dict[str, Any] = {
-            "repository_manifest": dict(repository.repository_manifest.manifest)
-        }
+        manifest = dict(repository.repository_manifest.manifest)
+        if not repository.data.installed:
+            manifest.pop("name", None)
+            if (name := repository.repository_manifest.name) is not None:
+                manifest["name"] = name
+        data: dict[str, Any] = {"repository_manifest": manifest}
 
         for key, default in (
             EXPORTED_INSTALLED_REPOSITORY_DATA
@@ -251,14 +252,6 @@ class MarketplaceData:
         )
 
         repositories = one_stored_entry_per_name(repositories)
-
-        # A reload does not load the installed code, only a restart does, and
-        # a restart removes these repairs
-        self._waiting_for_restart = {
-            issue_id.removeprefix(RESTART_ISSUE_PREFIX).split("_", maxsplit=1)[0]
-            for domain, issue_id in ir.async_get(self.marketplace.hass).issues
-            if domain == DOMAIN and issue_id.startswith(RESTART_ISSUE_PREFIX)
-        }
 
         try:
             await self.register_unknown_repositories(repositories)
@@ -410,8 +403,11 @@ class MarketplaceData:
             if topic not in TOPIC_FILTER
         ]
         repository.data.domain = repository_data.get("domain")
-        repository.data.integration_categories = valid_integration_categories(
+        repository.data.integration_categories = valid_string_list(
             repository_data.get("integration_categories", [])
+        )
+        repository.data.connectivity = valid_string_list(
+            repository_data.get("connectivity", [])
         )
         repository.data.stargazers_count = repository_data.get(
             "stargazers_count"
@@ -428,7 +424,6 @@ class MarketplaceData:
         repository.data.installed_commit = repository_data.get("installed_commit")
         repository.data.manifest_name = repository_data.get("manifest_name")
         repository.data.config_flow = repository_data.get("config_flow", False)
-        repository.pending_restart = entry in self._waiting_for_restart
         repository.data.file_name = repository_data.get(
             "file_name", repository.data.file_name
         )
@@ -456,7 +451,8 @@ class MarketplaceData:
             or {}
         )
         repository.repository_manifest = RepositoryManifest.from_dict(
-            manifest if isinstance(manifest, dict) else {}
+            manifest if isinstance(manifest, dict) else {},
+            repository.data.full_name,
         )
 
         # Stored before file names were, a template names its file in hacs.json

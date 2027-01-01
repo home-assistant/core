@@ -5,13 +5,14 @@ from typing import override
 
 from openai import AsyncOpenAI, AuthenticationError, OpenAIError, PermissionDeniedError
 
-# The client imports its chat and audio resources lazily on first use, which
-# would happen inside the event loop. Import them with the integration instead.
+# The client imports its resources lazily on first use, which would happen
+# inside the event loop. Import them with the integration instead.
 from openai.resources.audio import AsyncAudio  # noqa: F401
 from openai.resources.chat import AsyncChat  # noqa: F401
+from openai.resources.decisions import AsyncDecisions  # noqa: F401
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.const import CONF_API_KEY, CONF_HEADERS, CONF_URL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.httpx_client import get_async_client
@@ -46,6 +47,7 @@ class LiteLLMDataUpdateCoordinator(DataUpdateCoordinator[None]):
             base_url=config_entry.data[CONF_URL],
             api_key=config_entry.data.get(CONF_API_KEY) or PLACEHOLDER_API_KEY,
             http_client=get_async_client(hass),
+            default_headers=config_entry.data.get(CONF_HEADERS),
         )
 
     @override

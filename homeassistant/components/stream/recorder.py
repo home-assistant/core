@@ -65,8 +65,6 @@ class RecorderOutput(StreamOutput):
     async def async_record(self) -> None:
         """Handle saving stream."""
 
-        os.makedirs(os.path.dirname(self.video_path), exist_ok=True)
-
         pts_adjuster: dict[str, int | None] = {"video": None, "audio": None}
         last_dts: dict[str, int] = {}
         output: av.container.OutputContainer | None = None
@@ -206,8 +204,9 @@ class RecorderOutput(StreamOutput):
                     out_file.write(chunk)
             os.remove(video_path + ".tmp")
 
-        def write_lookback_segments(segments: deque[Segment]) -> None:
-            """Write the completed lookback segments."""
+        def prepare_recording(segments: deque[Segment]) -> None:
+            """Create the recording directory and write completed lookback segments."""
+            os.makedirs(os.path.dirname(self.video_path), exist_ok=True)
             while len(segments) > 1:  # The last segment is in progress
                 write_segment(segments.popleft())
 
@@ -231,7 +230,7 @@ class RecorderOutput(StreamOutput):
                     self.video_path,
                 )
 
-        await self._hass.async_add_executor_job(write_lookback_segments, self._segments)
+        await self._hass.async_add_executor_job(prepare_recording, self._segments)
         # Make sure the first segment has been added
         if not self._segments:
             await self.recv()

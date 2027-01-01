@@ -5,24 +5,23 @@ import logging
 import ssl
 from unittest.mock import patch
 
+import aiohttp
 import pytest
 from pytest_homeassistant.common import get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant import config as hass_config
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.rest import DOMAIN
 from homeassistant.components.rest.services import RestService
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_DEVICE_CLASS,
     CONF_FORCE_UPDATE,
     CONF_METHOD,
@@ -34,6 +33,8 @@ from homeassistant.const import (
     CONTENT_TYPE_JSON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
+    EntityStateAttribute,
     UnitOfInformation,
     UnitOfTemperature,
 )
@@ -383,16 +384,25 @@ async def test_setup_get(
     assert hass.states.get("sensor.foo").state == "123"
     await hass.services.async_call(
         "homeassistant",
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.foo"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.foo"},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get("sensor.foo")
     assert state.state == "123"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_setup_timestamp(
@@ -424,7 +434,10 @@ async def test_setup_timestamp(
 
     state = hass.states.get("sensor.rest_sensor")
     assert state.state == "2021-11-11T11:39:00+00:00"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TIMESTAMP
+    )
     assert "sensor.rest_sensor rendered invalid timestamp" not in caplog.text
     assert "sensor.rest_sensor rendered timestamp without timezone" not in caplog.text
 
@@ -441,7 +454,10 @@ async def test_setup_timestamp(
     )
     state = hass.states.get("sensor.rest_sensor")
     assert state.state == "unknown"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TIMESTAMP
+    )
     assert "sensor.rest_sensor rendered invalid timestamp" in caplog.text
 
     # Bad response: No timezone
@@ -457,7 +473,10 @@ async def test_setup_timestamp(
     )
     state = hass.states.get("sensor.rest_sensor")
     assert state.state == "unknown"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TIMESTAMP
+    )
     assert "sensor.rest_sensor rendered timestamp without timezone" in caplog.text
 
 
@@ -587,7 +606,10 @@ async def test_setup_get_xml(
 
     state = hass.states.get("sensor.foo")
     assert state.state == "123"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfInformation.MEGABYTES
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfInformation.MEGABYTES
+    )
 
 
 async def test_setup_query_params(
@@ -717,6 +739,60 @@ async def test_update_with_json_attrs_no_data(
     assert state.state == STATE_UNKNOWN
     assert state.attributes == {"unit_of_measurement": "MB", "friendly_name": "foo"}
     assert "Empty reply" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected_error"),
+    [
+        pytest.param(
+            TimeoutError(),
+            "Timeout while fetching data: http://localhost",
+            id="timeout",
+        ),
+        pytest.param(
+            aiohttp.ClientError("offline"),
+            "Error fetching data: http://localhost",
+            id="client_error",
+        ),
+    ],
+)
+async def test_update_with_json_attrs_failed_request(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    aioclient_mock: AiohttpClientMocker,
+    exception: Exception,
+    expected_error: str,
+) -> None:
+    """Test a failed request is not reported as an empty reply."""
+    aioclient_mock.get("http://localhost", json={"key": "value"})
+    assert await async_setup_component(
+        hass,
+        SENSOR_DOMAIN,
+        {
+            SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "json_attributes": ["key"],
+                "name": "foo",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.foo").attributes["key"] == "value"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get("http://localhost", exc=exception)
+    await async_setup_component(hass, "homeassistant", {})
+    await hass.services.async_call(
+        "homeassistant",
+        HomeAssistantService.UPDATE_ENTITY,
+        {ATTR_ENTITY_ID: "sensor.foo"},
+        blocking=True,
+    )
+
+    assert hass.states.get("sensor.foo").state == STATE_UNAVAILABLE
+    assert expected_error in caplog.text
+    assert "Empty reply" not in caplog.text
 
 
 async def test_update_with_json_attrs_not_dict(

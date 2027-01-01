@@ -5,8 +5,7 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Any, override
 
-from tesla_fleet_api.tessie import EnergySite
-from tessie_api import set_charge_limit, set_charging_amps, set_speed_limit
+from tesla_fleet_api.tessie import EnergySite, Vehicle
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -22,7 +21,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.icon import icon_for_battery_level
 
 from . import TessieConfigEntry
 from .entity import TessieEnergyEntity, TessieEntity
@@ -36,8 +34,7 @@ PARALLEL_UPDATES = 0
 class TessieNumberEntityDescription(NumberEntityDescription):
     """Describes Tessie Number entity."""
 
-    func: Callable
-    arg: str
+    func: Callable[[Vehicle, int], Awaitable[dict[str, Any]]]
     native_min_value: float
     native_max_value: float
     min_key: str | None = None
@@ -53,8 +50,7 @@ VEHICLE_DESCRIPTIONS: tuple[TessieNumberEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=NumberDeviceClass.CURRENT,
         max_key="charge_state_charge_current_request_max",
-        func=lambda: set_charging_amps,
-        arg="amps",
+        func=lambda api, value: api.tessie_set_charging_amps(amps=value),
     ),
     TessieNumberEntityDescription(
         key="charge_state_charge_limit_soc",
@@ -65,8 +61,7 @@ VEHICLE_DESCRIPTIONS: tuple[TessieNumberEntityDescription, ...] = (
         device_class=NumberDeviceClass.BATTERY,
         min_key="charge_state_charge_limit_soc_min",
         max_key="charge_state_charge_limit_soc_max",
-        func=lambda: set_charge_limit,
-        arg="percent",
+        func=lambda api, value: api.set_charge_limit(percent=value),
     ),
     TessieNumberEntityDescription(
         key="vehicle_state_speed_limit_mode_current_limit_mph",
@@ -78,8 +73,7 @@ VEHICLE_DESCRIPTIONS: tuple[TessieNumberEntityDescription, ...] = (
         mode=NumberMode.BOX,
         min_key="vehicle_state_speed_limit_mode_min_limit_mph",
         max_key="vehicle_state_speed_limit_mode_max_limit_mph",
-        func=lambda: set_speed_limit,
-        arg="mph",
+        func=lambda api, value: api.set_speed_limit(mph=value),
     ),
 )
 
@@ -173,10 +167,16 @@ class TessieNumberEntity(TessieEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
-        await self.run(
-            self.entity_description.func(), **{self.entity_description.arg: value}
+        is_speed = self.device_class == NumberDeviceClass.SPEED
+        # Preserve whole mph limits when converting back from the displayed unit.
+        value = (
+            round(value)
+            if is_speed and self.unit_of_measurement != self.native_unit_of_measurement
+            else int(value)
         )
-        self.set((self.key, value))
+        await self.run(self.entity_description.func(self.api, value))
+        # Home Assistant uses the native decimal places when converting units.
+        self.set((self.key, float(value) if is_speed else value))
 
 
 class TessieEnergyInfoNumberSensorEntity(TessieEnergyEntity, NumberEntity):
@@ -202,7 +202,6 @@ class TessieEnergyInfoNumberSensorEntity(TessieEnergyEntity, NumberEntity):
     def _async_update_attrs(self) -> None:
         """Update the attributes of the entity."""
         self._attr_native_value = self._value
-        self._attr_icon = icon_for_battery_level(self.native_value)
 
     @override
     async def async_set_native_value(self, value: float) -> None:

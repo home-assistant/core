@@ -17,9 +17,11 @@ from systembridgeconnector.exceptions import (
     ConnectionErrorException,
     DataMissingException,
 )
+from systembridgeconnector.models.fixtures.modules.networks import FIXTURE_NETWORKS
 from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.keys import KeyClient, NewKey
 from systembridgeconnector.models.modules import GetData, Module, ModulesData
+from systembridgeconnector.models.modules.networks import NetworkConnection
 from systembridgeconnector.models.modules.system import DeviceInfo
 from systembridgeconnector.models.system_control import PowerState, PowerStateEvent
 
@@ -190,6 +192,35 @@ async def test_setup_without_audio_data(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_setup_only_listens_for_services(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test setup leaves services to the listener, as a fetch can be slow or old."""
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        system=replace(FIXTURE_SYSTEM, version="5.31.0"),
+    )
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    requested = [
+        module
+        for await_args in mock_websocket_client.get_data.await_args_list
+        for module in await_args.args[0].modules
+    ]
+    assert Module.SYSTEM in requested
+    assert Module.SERVICES not in requested
+    listener = mock_websocket_client.register_data_listener.await_args.args[0]
+    assert Module.SERVICES in listener.modules
+    assert mock_config_entry.runtime_data.data.services is None
 
 
 @pytest.mark.parametrize(
@@ -898,6 +929,28 @@ async def test_power_state_resumed_ignored(
     assert state
     assert state.state != STATE_UNAVAILABLE
     mock_websocket_client.close.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_network_connections_not_stored(
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test fetched and pushed network data is stored without connections."""
+    coordinator = mock_config_entry.runtime_data
+    connections = [NetworkConnection(fd=1)]
+    fetched = replace(FIXTURE_NETWORKS, networks=[], connections=connections)
+    mock_websocket_client.get_data.return_value = ModulesData(networks=fetched)
+
+    await coordinator.async_get_data([Module.NETWORKS])
+
+    assert coordinator.data.networks == replace(fetched, connections=None)
+
+    pushed = replace(FIXTURE_NETWORKS, connections=connections)
+    handle_module = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await handle_module(Module.NETWORKS, pushed)
+
+    assert coordinator.data.networks == replace(pushed, connections=None)
 
 
 @pytest.mark.usefixtures("init_integration")

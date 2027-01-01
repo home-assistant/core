@@ -15,6 +15,12 @@
       "calibrated_ref_cons": {
         "default": "mdi:car-electric"
       },
+      "charge_limit_ac": {
+        "default": "mdi:battery-charging-high"
+      },
+      "charge_limit_dc": {
+        "default": "mdi:battery-charging-high"
+      },
       "charging_state": {
         "default": "mdi:ev-station",
         "state": {
@@ -23,6 +29,15 @@
           "charging_unknown": "mdi:battery-charging",
           "not_charging": "mdi:power-plug-off",
           "plugged_in": "mdi:power-plug"
+        }
+      },
+      "driving_state": {
+        "default": "mdi:car-shift-pattern",
+        "state": {
+          "drive": "mdi:alpha-d-circle",
+          "neutral": "mdi:alpha-n-circle",
+          "park": "mdi:alpha-p-circle",
+          "reverse": "mdi:alpha-r-circle"
         }
       },
       "odometer": {

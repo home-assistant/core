@@ -4,17 +4,17 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from probatio.error import MultipleInvalid
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_BOOST,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -548,6 +548,45 @@ async def test_service_set_temperature_with_time_period(
     assert hass.states.get(climate_entity_livingroom).attributes["temperature"] == 25
 
 
+@pytest.mark.parametrize(
+    ("time_period", "expected_duration"),
+    [
+        pytest.param("02:24:00", timedelta(hours=2, minutes=24), id="under_a_day"),
+        pytest.param({"days": 1, "hours": 2}, timedelta(hours=26), id="over_a_day"),
+    ],
+)
+@pytest.mark.usefixtures("netatmo_auth")
+async def test_service_set_temperature_with_time_period_end_time(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    time_period: str | dict[str, int],
+    expected_duration: timedelta,
+) -> None:
+    """Test the end time sent when setting a temperature with a time period."""
+    with selected_platforms([Platform.CLIMATE]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+        await hass.async_block_till_done()
+
+    freezer.move_to("2026-01-01 12:00:00+00:00")
+    expected_end_time = int((dt_util.utcnow() + expected_duration).timestamp())
+
+    with patch("pyatmo.room.Room.async_therm_manual") as mock_therm_manual:
+        await hass.services.async_call(
+            DOMAIN,
+            NetatmoService.SET_TEMPERATURE_WITH_TIME_PERIOD,
+            {
+                TargetKey.ENTITY_ID: "climate.livingroom_livingroom",
+                NetatmoServiceArgument.TARGET_TEMPERATURE: 25,
+                NetatmoServiceArgument.TIME_PERIOD: time_period,
+            },
+            blocking=True,
+        )
+
+    mock_therm_manual.assert_awaited_once_with(25, expected_end_time)
+
+
 async def test_service_clear_temperature_setting(
     hass: HomeAssistant, config_entry: MockConfigEntry, netatmo_auth: AsyncMock
 ) -> None:
@@ -771,7 +810,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
         NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
         {
             TargetKey.ENTITY_ID: climate_entity_livingroom,
-            ATTR_PRESET_MODE: PRESET_AWAY,
+            NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             NetatmoServiceArgument.END_DATETIME: (
                 dt_util.now() + timedelta(days=10)
             ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -802,7 +841,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_BOOST,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_BOOST,
                 NetatmoServiceArgument.END_DATETIME: (
                     dt_util.now() + timedelta(days=10)
                 ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -818,7 +857,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_AWAY,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             },
             blocking=True,
         )
@@ -1213,7 +1252,71 @@ async def test_thermostat_hvac_action_boiler_and_cooler_status(
 
     state = hass.states.get("climate.corridor_corridor")
     assert state is not None
-    assert state.attributes[ATTR_HVAC_ACTION] == expected
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected
+
+
+@pytest.mark.parametrize(
+    ("setpoint_mode", "setpoint_temperature", "hvac_mode", "preset_mode"),
+    [
+        pytest.param("hg", 7, HVACMode.AUTO, PRESET_FROST_GUARD, id="frost_guard"),
+        pytest.param("home", 23, HVACMode.AUTO, PRESET_SCHEDULE, id="schedule"),
+        pytest.param("manual", 23.5, HVACMode.AUTO, "manual", id="manual"),
+        pytest.param("max", None, HVACMode.HEAT, PRESET_BOOST, id="boost"),
+    ],
+)
+async def test_thermostat_update_with_cooling_setpoint(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    setpoint_mode: str,
+    setpoint_temperature: float | None,
+    hvac_mode: HVACMode,
+    preset_mode: str,
+) -> None:
+    """Test thermostat setup for a home in cooling mode.
+
+    A home whose temperature control mode is cooling gets cooling_setpoint_mode
+    and cooling_setpoint_temperature from the backend, and no therm_setpoint_*
+    fields at all.
+    """
+
+    def set_cooling_setpoint(payload: dict[str, Any]) -> None:
+        """Replace the therm setpoint with a cooling one in the response."""
+        home = payload.get("body", {}).get("home")
+        if home is None:
+            return
+
+        for room in home.get("rooms", []):
+            if room["id"] == "2746182631":
+                room.pop("therm_setpoint_mode", None)
+                room.pop("therm_setpoint_temperature", None)
+                room["cooling_setpoint_mode"] = setpoint_mode
+                room["cooling_setpoint_temperature"] = setpoint_temperature
+
+    async def fake_post(*args: Any, **kwargs: Any):
+        """Return backend data for a home in cooling mode."""
+        kwargs["msg_callback"] = set_cooling_setpoint
+        return await fake_post_request(hass, *args, **kwargs)
+
+    with (
+        selected_platforms([Platform.CLIMATE]),
+        patch(
+            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
+        ) as mock_auth,
+    ):
+        mock_auth.return_value.async_post_request.side_effect = fake_post
+        mock_auth.return_value.async_post_api_request.side_effect = fake_post
+        mock_auth.return_value.async_get_image.side_effect = fake_get_image
+        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
+        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = hass.states.get("climate.livingroom_livingroom")
+    assert state is not None
+    assert state.state == hvac_mode
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset_mode
+    assert state.attributes["temperature"] == setpoint_temperature
 
 
 async def test_webhook_set_point(

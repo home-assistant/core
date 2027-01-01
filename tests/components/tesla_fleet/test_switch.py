@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from tesla_fleet_api.const import AutoSeat
+from tesla_fleet_api.const import Seat
 from tesla_fleet_api.exceptions import VehicleOffline
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
@@ -140,11 +140,44 @@ async def test_switch_services(
         call.assert_called_once()
 
 
-async def test_switch_auto_seat_climate_off_seat_position(
+@pytest.mark.parametrize(
+    ("entity_id", "service", "seat", "auto_climate_on"),
+    [
+        (
+            "switch.test_auto_seat_climate_left",
+            SwitchService.TURN_ON,
+            Seat.FRONT_LEFT,
+            True,
+        ),
+        (
+            "switch.test_auto_seat_climate_left",
+            SwitchService.TURN_OFF,
+            Seat.FRONT_LEFT,
+            False,
+        ),
+        (
+            "switch.test_auto_seat_climate_right",
+            SwitchService.TURN_ON,
+            Seat.FRONT_RIGHT,
+            True,
+        ),
+        (
+            "switch.test_auto_seat_climate_right",
+            SwitchService.TURN_OFF,
+            Seat.FRONT_RIGHT,
+            False,
+        ),
+    ],
+)
+async def test_switch_auto_seat_climate_seat_position(
     hass: HomeAssistant,
     normal_config_entry: MockConfigEntry,
+    entity_id: str,
+    service: SwitchService,
+    seat: Seat,
+    auto_climate_on: bool,
 ) -> None:
-    """Tests that turning off auto seat climate sends the 1-indexed AutoSeat position."""
+    """Tests that auto seat climate sends the Seat position."""
 
     await setup_platform(hass, normal_config_entry, [Platform.SWITCH])
 
@@ -154,11 +187,13 @@ async def test_switch_auto_seat_climate_off_seat_position(
     ) as call:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SwitchService.TURN_OFF,
-            {TargetKey.ENTITY_ID: "switch.test_auto_seat_climate_left"},
+            service,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
-        call.assert_called_once_with(AutoSeat.FRONT_LEFT, False)
+        call.assert_awaited_once_with(seat, auto_climate_on)
+        assert call.call_args.args[0] is seat
+        assert call.call_args.args[1] is auto_climate_on
 
 
 async def test_switch_no_scope(

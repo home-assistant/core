@@ -2,18 +2,18 @@
 
 import logging
 
-from qbittorrentapi import APIConnectionError, Forbidden403Error, LoginFailed
-
-from homeassistant.const import (
-    CONF_PASSWORD,
-    CONF_URL,
-    CONF_USERNAME,
-    CONF_VERIFY_SSL,
-    Platform,
+from qbittorrentapi import (
+    APIConnectionError,
+    Forbidden403Error,
+    LoginFailed,
+    Unauthorized401Error,
 )
+from yarl import URL
+
+from homeassistant.const import CONF_URL, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
@@ -44,25 +44,36 @@ async def async_setup_entry(
     """Set up qBittorrent from a config entry."""
 
     try:
-        client = await hass.async_add_executor_job(
-            setup_client,
-            config_entry.data[CONF_URL],
-            config_entry.data[CONF_USERNAME],
-            config_entry.data[CONF_PASSWORD],
-            config_entry.data[CONF_VERIFY_SSL],
-        )
-    except LoginFailed as err:
+        client = await hass.async_add_executor_job(setup_client, config_entry.data)
+    except (LoginFailed, Unauthorized401Error) as err:
         raise ConfigEntryNotReady("Invalid credentials") from err
     except Forbidden403Error as err:
-        raise ConfigEntryNotReady("Fail to log in, banned user ?") from err
+        raise ConfigEntryNotReady(
+            "Access to qBittorrent denied; check credentials and WebUI settings"
+        ) from err
     except APIConnectionError as exc:
         raise ConfigEntryNotReady("Fail to connect to qBittorrent") from exc
 
     coordinator = QBittorrentDataCoordinator(hass, config_entry, client)
 
     await coordinator.async_config_entry_first_refresh()
-    config_entry.runtime_data = coordinator
 
+    web_ui_url = URL(config_entry.data[CONF_URL])
+    configuration_url = None
+    # shortcut: entries without a scheme have no link until the client exposes its resolved URL.
+    if web_ui_url.scheme in ("http", "https") and web_ui_url.host:
+        configuration_url = (
+            web_ui_url.with_user(None).with_query(None).with_fragment(None)
+        )
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        configuration_url=configuration_url,
+        entry_type=dr.DeviceEntryType.SERVICE,
+        identifiers={(DOMAIN, config_entry.entry_id)},
+        manufacturer="QBittorrent",
+    )
+
+    config_entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
 

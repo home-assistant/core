@@ -63,7 +63,9 @@ class SwitchBotCloudSwitch(SwitchBotCloudEntity, SwitchEntity):
         """Set attributes from coordinator data."""
         if not self.coordinator.data:
             return
-        power_state = self.coordinator.data.get("power")
+        power_state = self.coordinator.data.get("power") or self.coordinator.data.get(
+            "powerState"
+        )
         self._attr_is_on = (
             power_state.lower() == PowerState.ON.value if power_state else None
         )
@@ -152,7 +154,12 @@ def _async_make_entity(
     """Make a SwitchBotCloudSwitch or SwitchBotCloudRemoteSwitch."""
     if isinstance(device, Remote):
         return SwitchBotCloudRemoteSwitch(api, device, coordinator)
-    if device.device_type in ["Relay Switch 1PM", "Relay Switch 1", "Plug Mini (EU)"]:
+    if device.device_type in [
+        "Relay Switch 1PM",
+        "Relay Switch 1",
+        "Plug Mini (EU)",
+        "Plug Mini (IT)",
+    ]:
         return SwitchBotCloudRelaySwitchSwitch(api, device, coordinator)
     if "Plug" in device.device_type:
         return SwitchBotCloudPlugSwitch(api, device, coordinator)

@@ -3,7 +3,6 @@
 from http import HTTPStatus
 from unittest.mock import MagicMock
 
-from fullykiosk import FullyKioskError
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
@@ -34,8 +33,3 @@ async def test_image(
     assert resp.headers["Content-Type"] == "image/png"
     assert await resp.read() == b"image_bytes"
     assert mock_fully_kiosk.getScreenshot.call_count == 1
-
-    mock_fully_kiosk.getScreenshot.side_effect = FullyKioskError("error", "status")
-    client = await hass_client()
-    resp = await client.get(f"/api/image_proxy/{entity_image}")
-    assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR

@@ -1,5 +1,6 @@
 """Test Automation config panel."""
 
+import asyncio
 from http import HTTPStatus
 import json
 from typing import Any
@@ -10,8 +11,11 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import config
 from homeassistant.components.config import DOMAIN, scene
+from homeassistant.components.scene import async_get_config_editor
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.config_editor import ACTION_DELETE
+from homeassistant.helpers.entity import Entity
 from homeassistant.setup import async_setup_component
 
 
@@ -148,6 +152,118 @@ async def test_update_scene_with_error(
 
 
 @pytest.mark.parametrize("scene_config", [{}])
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        pytest.param(
+            {
+                "platform": "homeassistant",
+                "states": [{"name": "Lights off", "entities": {}}],
+            },
+            "Message malformed: key not allowed at 'platform'",
+            id="platform_config",
+        ),
+        pytest.param(
+            {"platform": "homeassistant", "states": []},
+            "Message malformed: key not allowed at 'platform'",
+            id="platform_config_without_scenes",
+        ),
+        pytest.param(
+            {"platform": "hue"},
+            "Message malformed: key not allowed at 'platform'",
+            id="other_platform",
+        ),
+        pytest.param(
+            {"platform": "homeassistant", "name": "Lights off", "entities": {}},
+            "Message malformed: key not allowed at 'platform'",
+            id="scene_with_platform",
+        ),
+        pytest.param(
+            [{"name": "Lights off", "entities": {}}],
+            "Message malformed: expected a mapping",
+            id="list_of_scenes",
+        ),
+        pytest.param(
+            [{"id": "light_off", "name": "Lights off", "entities": {}}],
+            "Message malformed: expected a mapping",
+            id="list_of_scenes_with_id",
+        ),
+        pytest.param([], "Message malformed: expected a mapping", id="empty_list"),
+        pytest.param("Lights off", "Message malformed: expected a mapping", id="str"),
+        pytest.param(5, "Message malformed: expected a mapping", id="int"),
+        pytest.param(None, "Message malformed: expected a mapping", id="null"),
+    ],
+)
+@pytest.mark.usefixtures("setup_scene")
+async def test_update_scene_not_a_single_scene(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+    body: Any,
+    message: str,
+) -> None:
+    """Test a config which is not a single scene is rejected."""
+    with patch.object(config, "SECTIONS", [scene]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+
+    orig_data = [{"id": "light_on"}]
+    hass_config_store["scenes.yaml"] = orig_data
+
+    resp = await client.post(
+        "/api/config/scene/config/light_off", data=json.dumps(body)
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {"message": message}
+    assert hass_config_store["scenes.yaml"] == [{"id": "light_on"}]
+
+
+@pytest.mark.parametrize("scene_config", [{}])
+@pytest.mark.usefixtures("setup_scene")
+async def test_get_and_update_scene_round_trip(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test a stored scene can be fetched and stored again unchanged."""
+    with patch.object(config, "SECTIONS", [scene]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+
+    stored_scene = {
+        "id": "light_off",
+        "name": "Lights off",
+        "entities": {
+            "light.bedroom": {"state": "on", "brightness": 100},
+            "light.kitchen": "off",
+        },
+        "icon": "mdi:lightbulb-off",
+        "metadata": {"light.bedroom": {"entity_only": True}},
+    }
+    hass_config_store["scenes.yaml"] = [{"id": "light_on"}, stored_scene]
+
+    resp = await client.get("/api/config/scene/config/light_off")
+    assert resp.status == HTTPStatus.OK
+    fetched_scene = await resp.json()
+    assert fetched_scene == stored_scene
+
+    resp = await client.post(
+        "/api/config/scene/config/light_off", data=json.dumps(fetched_scene)
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {"result": "ok"}
+    assert hass_config_store["scenes.yaml"] == [{"id": "light_on"}, stored_scene]
+    assert list(hass_config_store["scenes.yaml"][1]) == list(stored_scene)
+    assert sorted(hass.states.async_entity_ids("scene")) == ["scene.lights_off"]
+
+
+@pytest.mark.parametrize("scene_config", [{}])
 @pytest.mark.usefixtures("setup_scene")
 async def test_bad_formatted_scene(
     hass: HomeAssistant,
@@ -254,6 +370,47 @@ async def test_delete_scene(
     ]
 
     assert len(entity_registry.entities) == 1
+
+
+@pytest.mark.parametrize(
+    "scene_config",
+    [
+        [
+            {"id": "light_on", "name": "Light on", "entities": {}},
+            {"id": "light_off", "name": "Light off", "entities": {}},
+        ],
+    ],
+)
+@pytest.mark.usefixtures("setup_scene")
+async def test_delete_waits_for_entity_removal(hass: HomeAssistant) -> None:
+    """Test the delete hook waits until the entity is removed."""
+    release = asyncio.Event()
+
+    async def _will_remove(self: Entity) -> None:
+        await release.wait()
+
+    with patch.object(Entity, "async_internal_will_remove_from_hass", _will_remove):
+        task = hass.async_create_task(
+            async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "light_on")
+        )
+        await asyncio.sleep(0)
+        assert not task.done()
+
+        release.set()
+        await task
+
+    assert hass.states.get("scene.light_on") is None
+
+
+async def test_delete_without_integration(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the delete hook removes the entity when the integration is not set up."""
+    entry = entity_registry.async_get_or_create("scene", "homeassistant", "light_on")
+
+    await async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "light_on")
+
+    assert entity_registry.async_get(entry.entity_id) is None
 
 
 @pytest.mark.parametrize("scene_config", [{}])

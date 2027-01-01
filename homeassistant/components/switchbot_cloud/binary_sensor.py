@@ -59,7 +59,9 @@ MOVE_DETECTED_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
 IS_LIGHT_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
     key="brightness",
     device_class=BinarySensorDeviceClass.LIGHT,
-    on_value="bright",
+    value_fn=lambda data: (
+        None if data.get("brightness") is None else data.get("brightness") == "bright"
+    ),
 )
 
 LEAK_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
@@ -72,6 +74,29 @@ OPEN_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
     key="openState",
     device_class=BinarySensorDeviceClass.OPENING,
     value_fn=lambda data: data.get("openState") in ("open", "timeOutNotClose"),
+)
+
+
+OVERLOAD_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
+    key="overload",
+    name="Overload",
+    translation_key="overload",
+    device_class=BinarySensorDeviceClass.PROBLEM,
+    # Documented as a boolean.
+    value_fn=lambda data: (
+        data.get("overload") is True or data.get("overload") == "Warming"
+    ),
+)
+
+OVERTEMPERATURE_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
+    key="overTemperature",
+    name="Overtemperature",
+    translation_key="over_temperature",
+    device_class=BinarySensorDeviceClass.PROBLEM,
+    # Documented as a boolean.
+    value_fn=lambda data: (
+        data.get("overTemperature") is True or data.get("overTemperature") == "Warming"
+    ),
 )
 
 
@@ -116,13 +141,21 @@ BINARY_SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
         CALIBRATION_DESCRIPTION,
         DOOR_OPEN_DESCRIPTION,
     ),
+    "Smart Lock Nano": (CALIBRATION_DESCRIPTION,),
+    "Smart SwitchBot UWB Lock": (
+        CALIBRATION_DESCRIPTION,
+        DOOR_OPEN_DESCRIPTION,
+    ),
     "Curtain": (CALIBRATION_DESCRIPTION,),
     "Curtain3": (CALIBRATION_DESCRIPTION,),
     "Curtain4": (CALIBRATION_DESCRIPTION,),
     "Roller Shade": (CALIBRATION_DESCRIPTION,),
     "Blind Tilt": (CALIBRATION_DESCRIPTION,),
     "Garage Door Opener": (DOOR_OPEN_DESCRIPTION,),
-    "Motion Sensor": (MOVE_DETECTED_DESCRIPTION,),
+    "Motion Sensor": (
+        MOVE_DETECTED_DESCRIPTION,
+        IS_LIGHT_DESCRIPTION,
+    ),
     "Contact Sensor": (
         MOVE_DETECTED_DESCRIPTION,
         IS_LIGHT_DESCRIPTION,
@@ -136,6 +169,14 @@ BINARY_SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
         MOVE_DETECTED_DESCRIPTION,
     ),
     "Presence Sensor": (MOVE_DETECTED_DESCRIPTION,),
+    "Plug Mini (EU)": (
+        OVERLOAD_DESCRIPTION,
+        OVERTEMPERATURE_DESCRIPTION,
+    ),
+    "Plug Mini (IT)": (
+        OVERLOAD_DESCRIPTION,
+        OVERTEMPERATURE_DESCRIPTION,
+    ),
 }
 
 
@@ -183,6 +224,7 @@ class SwitchBotCloudBinarySensor(SwitchBotCloudEntity, BinarySensorEntity):
     def _set_attributes(self) -> None:
         """Set attributes from coordinator data."""
         if not self.coordinator.data:
+            self._attr_is_on = None
             return
 
         if self.entity_description.value_fn:

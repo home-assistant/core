@@ -1,7 +1,7 @@
 """Tests for HomematicIP Cloud weather."""
 
 from homeassistant.components.weather import WeatherEntityStateAttribute
-from homeassistant.const import ATTR_ATTRIBUTION
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from .helper import HomeFactory, async_manipulate_test_data, get_and_check_entity_basics
@@ -26,7 +26,10 @@ async def test_hmip_weather_sensor(
     assert ha_state.attributes[WeatherEntityStateAttribute.TEMPERATURE] == 4.3
     assert ha_state.attributes[WeatherEntityStateAttribute.HUMIDITY] == 97
     assert ha_state.attributes[WeatherEntityStateAttribute.WIND_SPEED] == 15.0
-    assert ha_state.attributes[ATTR_ATTRIBUTION] == "Powered by Homematic IP"
+    assert (
+        ha_state.attributes[EntityStateAttribute.ATTRIBUTION]
+        == "Powered by Homematic IP"
+    )
 
     await async_manipulate_test_data(hass, hmip_device, "actualTemperature", 12.1)
     ha_state = hass.states.get(entity_id)
@@ -53,7 +56,10 @@ async def test_hmip_weather_sensor_pro(
     assert ha_state.attributes[WeatherEntityStateAttribute.HUMIDITY] == 65
     assert ha_state.attributes[WeatherEntityStateAttribute.WIND_SPEED] == 2.6
     assert ha_state.attributes[WeatherEntityStateAttribute.WIND_BEARING] == 295.0
-    assert ha_state.attributes[ATTR_ATTRIBUTION] == "Powered by Homematic IP"
+    assert (
+        ha_state.attributes[EntityStateAttribute.ATTRIBUTION]
+        == "Powered by Homematic IP"
+    )
 
     await async_manipulate_test_data(hass, hmip_device, "actualTemperature", 12.1)
     ha_state = hass.states.get(entity_id)
@@ -78,7 +84,10 @@ async def test_hmip_home_weather(
     assert ha_state.attributes[WeatherEntityStateAttribute.HUMIDITY] == 54
     assert ha_state.attributes[WeatherEntityStateAttribute.WIND_SPEED] == 8.6
     assert ha_state.attributes[WeatherEntityStateAttribute.WIND_BEARING] == 294
-    assert ha_state.attributes[ATTR_ATTRIBUTION] == "Powered by Homematic IP"
+    assert (
+        ha_state.attributes[EntityStateAttribute.ATTRIBUTION]
+        == "Powered by Homematic IP"
+    )
 
     await async_manipulate_test_data(
         hass, mock_hap.home.weather, "temperature", 28.3, fire_device=mock_hap.home

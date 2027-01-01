@@ -3,6 +3,7 @@
 from typing import cast, override
 
 from aiohttp import ClientSession, encode_basic_auth
+from aiolyric import Lyric
 from aiolyric.client import LyricClient
 
 from homeassistant.components.application_credentials import AuthImplementation
@@ -40,6 +41,30 @@ class ConfigEntryLyricClient(LyricClient):
         await self._oauth_session.async_ensure_token_valid()
 
         return self._oauth_session.token["access_token"]
+
+
+class AccessTokenLyricClient(LyricClient):
+    """Provide Honeywell Lyric authentication with a token that has no config entry yet."""
+
+    def __init__(self, websession: ClientSession, access_token: str) -> None:
+        """Initialize Honeywell Lyric auth."""
+        super().__init__(websession)
+        self._access_token = access_token
+
+    @override
+    async def async_get_access_token(self) -> str:
+        """Return the access token."""
+        return self._access_token
+
+
+def get_account_id(lyric: Lyric) -> str | None:
+    """Return the ID of the signed-in user, if Honeywell marks one as current."""
+    for location in lyric.locations:
+        for user in location.users:
+            # User.is_current_user is True when Honeywell leaves the flag out
+            if user.attributes.get("isCurrentUser") and user.user_id is not None:
+                return str(user.user_id)
+    return None
 
 
 class LyricLocalOAuth2Implementation(

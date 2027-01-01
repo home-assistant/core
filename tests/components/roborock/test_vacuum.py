@@ -14,7 +14,11 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 from roborock import RoborockException
 from roborock.data import WorkStatusMapping
-from roborock.data.b01_q10.b01_q10_code_mappings import B01_Q10_DP, YXFanLevel
+from roborock.data.b01_q10.b01_q10_code_mappings import (
+    B01_Q10_DP,
+    YXDeviceState,
+    YXFanLevel,
+)
 from roborock.data.b01_q10.b01_q10_containers import Q10RoborockPoint
 from roborock.roborock_typing import RoborockCommand
 from syrupy.assertion import SnapshotAssertion
@@ -22,24 +26,18 @@ from vacuum_map_parser_base.map_data import Point
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.roborock import DOMAIN
 from homeassistant.components.roborock.const import A01_UPDATE_INTERVAL
 from homeassistant.components.roborock.services import RoborockService
-from homeassistant.components.vacuum import (
-    DOMAIN as VACUUM_DOMAIN,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SEND_COMMAND,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
-    VacuumService,
+from homeassistant.components.vacuum import DOMAIN as VACUUM_DOMAIN, VacuumService
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CommonServiceArgument,
+    Platform,
+    TargetKey,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -102,20 +100,20 @@ async def test_vacuum_state(
 @pytest.mark.parametrize(
     ("service", "command", "service_params", "called_params"),
     [
-        (SERVICE_START, RoborockCommand.APP_START, None, None),
-        (SERVICE_PAUSE, RoborockCommand.APP_PAUSE, None, None),
-        (SERVICE_STOP, RoborockCommand.APP_STOP, None, None),
-        (SERVICE_RETURN_TO_BASE, RoborockCommand.APP_CHARGE, None, None),
-        (SERVICE_CLEAN_SPOT, RoborockCommand.APP_SPOT, None, None),
-        (SERVICE_LOCATE, RoborockCommand.FIND_ME, None, None),
+        (VacuumService.START, RoborockCommand.APP_START, None, None),
+        (VacuumService.PAUSE, RoborockCommand.APP_PAUSE, None, None),
+        (VacuumService.STOP, RoborockCommand.APP_STOP, None, None),
+        (VacuumService.RETURN_TO_BASE, RoborockCommand.APP_CHARGE, None, None),
+        (VacuumService.CLEAN_SPOT, RoborockCommand.APP_SPOT, None, None),
+        (VacuumService.LOCATE, RoborockCommand.FIND_ME, None, None),
         (
-            SERVICE_SET_FAN_SPEED,
+            VacuumService.SET_FAN_SPEED,
             RoborockCommand.SET_CUSTOM_MODE,
             {"fan_speed": "quiet"},
             [101],
         ),
         (
-            SERVICE_SEND_COMMAND,
+            VacuumService.SEND_COMMAND,
             RoborockCommand.GET_LED_STATUS,
             {"command": "get_led_status"},
             None,
@@ -136,7 +134,7 @@ async def test_commands(
     vacuum = hass.states.get(ENTITY_ID)
     assert vacuum
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID, **(service_params or {})}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID, **(service_params or {})}
     await hass.services.async_call(
         VACUUM_DOMAIN,
         service,
@@ -199,11 +197,11 @@ async def test_resume_cleaning(
 
     fake_vacuum.v1_properties.status.refresh.side_effect = refresh_properties
 
-    await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
     vacuum = hass.states.get(ENTITY_ID)
     assert vacuum
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
     await hass.services.async_call(
         VACUUM_DOMAIN,
         VacuumService.START,
@@ -220,7 +218,7 @@ async def test_failed_user_command(
     vacuum_command: Mock,
 ) -> None:
     """Test that when a user sends an invalid command, we raise HomeAssistantError."""
-    data = {ATTR_ENTITY_ID: ENTITY_ID, "command": "fake_command"}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID, "command": "fake_command"}
     vacuum_command.send.side_effect = RoborockException()
     with (
         pytest.raises(HomeAssistantError, match="Error while calling fake_command"),
@@ -721,10 +719,10 @@ async def test_q7_registry_entries(
 @pytest.mark.parametrize(
     ("service", "api_method", "service_params", "expected_activity"),
     [
-        (SERVICE_START, "start_clean", None, "cleaning"),
-        (SERVICE_PAUSE, "pause_clean", None, "paused"),
-        (SERVICE_STOP, "stop_clean", None, "idle"),
-        (SERVICE_RETURN_TO_BASE, "return_to_dock", None, "returning"),
+        (VacuumService.START, "start_clean", None, "cleaning"),
+        (VacuumService.PAUSE, "pause_clean", None, "paused"),
+        (VacuumService.STOP, "stop_clean", None, "idle"),
+        (VacuumService.RETURN_TO_BASE, "return_to_dock", None, "returning"),
     ],
 )
 async def test_q7_state_changing_commands(
@@ -742,7 +740,7 @@ async def test_q7_state_changing_commands(
     vacuum = hass.states.get(Q7_ENTITY_ID)
     assert vacuum
 
-    data = {ATTR_ENTITY_ID: Q7_ENTITY_ID, **(service_params or {})}
+    data = {TargetKey.ENTITY_ID: Q7_ENTITY_ID, **(service_params or {})}
     await hass.services.async_call(
         VACUUM_DOMAIN,
         service,
@@ -825,13 +823,13 @@ async def test_q7_send_command(
 @pytest.mark.parametrize(
     ("service", "api_method", "service_params"),
     [
-        (SERVICE_START, "start_clean", None),
-        (SERVICE_PAUSE, "pause_clean", None),
-        (SERVICE_STOP, "stop_clean", None),
-        (SERVICE_RETURN_TO_BASE, "return_to_dock", None),
-        (SERVICE_LOCATE, "find_me", None),
-        (SERVICE_SET_FAN_SPEED, "set_fan_speed", {"fan_speed": "quiet"}),
-        (SERVICE_SEND_COMMAND, "send", {"command": "test_command"}),
+        (VacuumService.START, "start_clean", None),
+        (VacuumService.PAUSE, "pause_clean", None),
+        (VacuumService.STOP, "stop_clean", None),
+        (VacuumService.RETURN_TO_BASE, "return_to_dock", None),
+        (VacuumService.LOCATE, "find_me", None),
+        (VacuumService.SET_FAN_SPEED, "set_fan_speed", {"fan_speed": "quiet"}),
+        (VacuumService.SEND_COMMAND, "send", {"command": "test_command"}),
     ],
 )
 @pytest.mark.parametrize("send_message_exception", [RoborockException()])
@@ -849,7 +847,7 @@ async def test_q7_failed_commands(
     # Store the original state to verify it doesn't change on error
     original_state = vacuum.state
 
-    data = {ATTR_ENTITY_ID: Q7_ENTITY_ID, **(service_params or {})}
+    data = {TargetKey.ENTITY_ID: Q7_ENTITY_ID, **(service_params or {})}
     command_name = (
         service_params.get("command", api_method) if service_params else api_method
     )
@@ -1320,6 +1318,7 @@ def fake_q10_vacuum_api_fixture(
     api = fake_q10_vacuum.b01_q10_properties
     if send_message_exception is not None:
         api.vacuum.start_clean.side_effect = send_message_exception
+        api.vacuum.resume_clean.side_effect = send_message_exception
         api.vacuum.pause_clean.side_effect = send_message_exception
         api.vacuum.stop_clean.side_effect = send_message_exception
         api.vacuum.return_to_dock.side_effect = send_message_exception
@@ -1491,10 +1490,10 @@ async def test_q10_registry_entries(
 @pytest.mark.parametrize(
     ("service", "api_attr", "api_method", "service_params"),
     [
-        (SERVICE_START, "vacuum", "start_clean", None),
-        (SERVICE_PAUSE, "vacuum", "pause_clean", None),
-        (SERVICE_STOP, "vacuum", "stop_clean", None),
-        (SERVICE_RETURN_TO_BASE, "vacuum", "return_to_dock", None),
+        (VacuumService.START, "vacuum", "start_clean", None),
+        (VacuumService.PAUSE, "vacuum", "pause_clean", None),
+        (VacuumService.STOP, "vacuum", "stop_clean", None),
+        (VacuumService.RETURN_TO_BASE, "vacuum", "return_to_dock", None),
     ],
 )
 async def test_q10_vacuum_commands(
@@ -1510,7 +1509,7 @@ async def test_q10_vacuum_commands(
     vacuum = hass.states.get(Q10_ENTITY_ID)
     assert vacuum
 
-    data = {ATTR_ENTITY_ID: Q10_ENTITY_ID, **(service_params or {})}
+    data = {TargetKey.ENTITY_ID: Q10_ENTITY_ID, **(service_params or {})}
     await hass.services.async_call(
         VACUUM_DOMAIN,
         service,
@@ -1521,6 +1520,64 @@ async def test_q10_vacuum_commands(
     api_call = getattr(api_sub, api_method)
     assert api_call.call_count == 1
     assert api_call.call_args[0] == ()
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_method", "other_method"),
+    [
+        pytest.param(YXDeviceState.PAUSED, "resume_clean", "start_clean", id="paused"),
+        pytest.param(YXDeviceState.IDLE, "start_clean", "resume_clean", id="idle"),
+        pytest.param(
+            YXDeviceState.CHARGING, "start_clean", "resume_clean", id="charging"
+        ),
+        pytest.param(YXDeviceState.ERROR, "start_clean", "resume_clean", id="error"),
+        pytest.param(
+            YXDeviceState.RETURNING_HOME,
+            "start_clean",
+            "resume_clean",
+            id="returning_home",
+        ),
+        pytest.param(None, "start_clean", "resume_clean", id="no_status"),
+    ],
+)
+async def test_q10_start_or_resume(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    q10_vacuum_api: Mock,
+    status: YXDeviceState | None,
+    expected_method: str,
+    other_method: str,
+) -> None:
+    """Test that start resumes a paused Q10 clean and otherwise starts a new one."""
+    q10_vacuum_api.status.status = status
+
+    await hass.services.async_call(
+        VACUUM_DOMAIN,
+        VacuumService.START,
+        {TargetKey.ENTITY_ID: Q10_ENTITY_ID},
+        blocking=True,
+    )
+
+    getattr(q10_vacuum_api.vacuum, expected_method).assert_called_once_with()
+    getattr(q10_vacuum_api.vacuum, other_method).assert_not_called()
+
+
+@pytest.mark.parametrize("send_message_exception", [RoborockException()])
+async def test_q10_resume_failed(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    q10_vacuum_api: Mock,
+) -> None:
+    """Test that a failed Q10 resume raises HomeAssistantError."""
+    q10_vacuum_api.status.status = YXDeviceState.PAUSED
+
+    with pytest.raises(HomeAssistantError, match="Error while calling resume_clean"):
+        await hass.services.async_call(
+            VACUUM_DOMAIN,
+            VacuumService.START,
+            {TargetKey.ENTITY_ID: Q10_ENTITY_ID},
+            blocking=True,
+        )
 
 
 async def test_q10_locate_command(
@@ -1611,12 +1668,17 @@ async def test_q10_send_command_invalid(
 @pytest.mark.parametrize(
     ("service", "api_attr", "api_method", "service_params"),
     [
-        (SERVICE_START, "vacuum", "start_clean", None),
-        (SERVICE_PAUSE, "vacuum", "pause_clean", None),
-        (SERVICE_STOP, "vacuum", "stop_clean", None),
-        (SERVICE_RETURN_TO_BASE, "vacuum", "return_to_dock", None),
-        (SERVICE_LOCATE, "command", "send", None),
-        (SERVICE_SET_FAN_SPEED, "vacuum", "set_fan_level", {"fan_speed": "quiet"}),
+        (VacuumService.START, "vacuum", "start_clean", None),
+        (VacuumService.PAUSE, "vacuum", "pause_clean", None),
+        (VacuumService.STOP, "vacuum", "stop_clean", None),
+        (VacuumService.RETURN_TO_BASE, "vacuum", "return_to_dock", None),
+        (VacuumService.LOCATE, "command", "send", None),
+        (
+            VacuumService.SET_FAN_SPEED,
+            "vacuum",
+            "set_fan_level",
+            {"fan_speed": "quiet"},
+        ),
     ],
 )
 @pytest.mark.parametrize("send_message_exception", [RoborockException()])
@@ -1633,7 +1695,7 @@ async def test_q10_failed_commands(
     vacuum = hass.states.get(Q10_ENTITY_ID)
     assert vacuum
 
-    data = {ATTR_ENTITY_ID: Q10_ENTITY_ID, **(service_params or {})}
+    data = {TargetKey.ENTITY_ID: Q10_ENTITY_ID, **(service_params or {})}
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
@@ -1713,8 +1775,8 @@ async def test_q10_ha_refresh(
     # Trigger an HA-driven update via update_entity service
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: Q10_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: Q10_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()

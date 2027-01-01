@@ -57,6 +57,7 @@ model_list = [
     ModelInfo(
         id="claude-haiku-5-5",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -105,6 +106,7 @@ model_list = [
     ModelInfo(
         id="claude-sonnet-5-5",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -153,6 +155,7 @@ model_list = [
     ModelInfo(
         id="claude-opus-5-5",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -201,6 +204,7 @@ model_list = [
     ModelInfo(
         id="claude-fable-5-1",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -249,6 +253,7 @@ model_list = [
     ModelInfo(
         id="claude-opus-5",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -297,6 +302,7 @@ model_list = [
     ModelInfo(
         id="claude-sonnet-5",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -345,6 +351,7 @@ model_list = [
     ModelInfo(
         id="claude-fable-5",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -393,6 +400,7 @@ model_list = [
     ModelInfo(
         id="claude-opus-4-8",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=True),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -441,6 +449,7 @@ model_list = [
     ModelInfo(
         id="claude-opus-4-7",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=False),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -489,6 +498,7 @@ model_list = [
     ModelInfo(
         id="claude-sonnet-4-6",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=False),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -537,6 +547,7 @@ model_list = [
     ModelInfo(
         id="claude-opus-4-6",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=False),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -585,6 +596,7 @@ model_list = [
     ModelInfo(
         id="claude-opus-4-5-20251101",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=False),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -633,6 +645,7 @@ model_list = [
     ModelInfo(
         id="claude-haiku-4-5-20251001",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=False),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=False),
@@ -681,6 +694,7 @@ model_list = [
     ModelInfo(
         id="claude-sonnet-4-5-20250929",
         capabilities=ModelCapabilities(
+            async_tools=CapabilitySupport(supported=False),
             batch=CapabilitySupport(supported=True),
             citations=CapabilitySupport(supported=True),
             code_execution=CapabilitySupport(supported=True),
@@ -717,13 +731,13 @@ model_list = [
             ),
         ),
         created_at=dt.datetime(2025, 9, 29, 0, 0, tzinfo=dt.UTC),
-        deprecated_at=None,
+        deprecated_at=dt.datetime(2026, 9, 30, 18, 30, tzinfo=dt.UTC),
         display_name="Claude Sonnet 4.5",
-        lifecycle="active",
+        lifecycle="deprecated",
         line="sonnet",
         max_input_tokens=200000,
         max_tokens=64000,
-        retires_at=None,
+        retires_at=dt.datetime(2026, 11, 30, 17, 0, tzinfo=dt.UTC),
         type="model",
     ),
 ]

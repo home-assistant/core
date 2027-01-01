@@ -15,6 +15,7 @@ from switchbot_api import (
     SwitchBotConnectionError,
     SwitchBotDeviceOfflineError,
 )
+from switchbot_api.vacuum import ROBOT_VACUUM_K11_PRO
 
 from homeassistant.components import cloud, webhook
 from homeassistant.config_entries import ConfigEntry
@@ -33,6 +34,13 @@ from .services import async_setup_services
 CONFIG_SCHEMA = cv.config_entry_only_config_schema("switchbot_cloud")
 
 _LOGGER = getLogger(__name__)
+
+# Devices whose webhook events only contain part of the status.
+PARTIAL_WEBHOOK_DEVICE_TYPES = {
+    "Plug Mini (EU)",
+    "Plug Mini (IT)",
+    ROBOT_VACUUM_K11_PRO,
+}
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
@@ -94,12 +102,18 @@ async def coordinator_for_device(
     device: Device | Remote,
     coordinators_by_id: dict[str, SwitchBotCoordinator],
     manageable_by_webhook: bool = False,
+    poll_with_webhook: bool = False,
 ) -> SwitchBotCoordinator:
     """Instantiate coordinator and adds to list for gathering."""
     coordinator = coordinators_by_id.get(device.device_id)
     if coordinator is None:
         coordinator = SwitchBotCoordinator(
-            hass, entry, api, device, manageable_by_webhook
+            hass,
+            entry,
+            api,
+            device,
+            manageable_by_webhook,
+            poll_with_webhook=poll_with_webhook,
         )
         coordinators_by_id[device.device_id] = coordinator
 
@@ -141,31 +155,6 @@ async def make_device_data(
             hass, entry, api, device, coordinators_by_id
         )
         devices_data.climates.append((device, coordinator))
-
-    if (
-        isinstance(device, Remote | Device)
-        and device.device_type == "Smart Radiator Thermostat"
-    ):
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.climates.append((device, coordinator))
-        devices_data.sensors.append((device, coordinator))
-
-    if (
-        isinstance(device, Device)
-        and device.device_type in ["Relay Switch 1PM", "Relay Switch 1"]
-    ) or isinstance(device, Remote):
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.switches.append((device, coordinator))
-
-    if isinstance(device, Device) and device.device_type == "Relay Switch 1PM":
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.sensors.append((device, coordinator))
     if isinstance(device, Device) and device.device_type in [
         "K10+",
         "K10+ Pro",
@@ -195,14 +184,10 @@ async def make_device_data(
                     devices_data.buttons.append((device, coordinator))
                 case "switchMode":
                     devices_data.switches.append((device, coordinator))
+                case "customizeMode":
+                    devices_data.buttons.append((device, coordinator))
                 case _:
                     pass
-    if isinstance(device, Device) and device.device_type == "Relay Switch 2PM":
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.sensors.append((device, coordinator))
-        devices_data.switches.append((device, coordinator))
 
     if isinstance(device, Device) and device.device_type.startswith("Air Purifier"):
         coordinator = await coordinator_for_device(
@@ -210,18 +195,11 @@ async def make_device_data(
         )
         devices_data.fans.append((device, coordinator))
 
-    if isinstance(device, Device) and device.device_type == "Humidifier2":
+    if isinstance(device, Remote):
         coordinator = await coordinator_for_device(
             hass, entry, api, device, coordinators_by_id
         )
-        devices_data.humidifiers.append((device, coordinator))
-
-    if isinstance(device, Device) and device.device_type == "Humidifier":
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.humidifiers.append((device, coordinator))
-        devices_data.sensors.append((device, coordinator))
+        devices_data.switches.append((device, coordinator))
 
     await make_new_device_data(
         hass, entry, api, device, devices_data, coordinators_by_id
@@ -248,6 +226,7 @@ async def make_new_device_data(
         device,
         coordinators_by_id,
         manageable_by_webhook=default_config.webhook,
+        poll_with_webhook=default_config.poll_with_webhook,
     )
 
     _platform_list_map: dict[Platform, list] = {
@@ -527,6 +506,10 @@ def _create_handle_webhook(
             return
         coordinator = coordinators_by_id[device_mac]
         coordinator.webhook_subscription_listener(True)
-        coordinator.async_set_updated_data(data["context"])
+        context = data["context"]
+        if context["deviceType"] in PARTIAL_WEBHOOK_DEVICE_TYPES:
+            # Keep the last readings that the event leaves out.
+            context = (coordinator.data or {}) | context
+        coordinator.async_set_webhook_data(context)
 
     return _internal_handle_webhook

@@ -26,18 +26,19 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, EVOHOME_DATA, NEXT_SP_FROM, EvoService
-from .coordinator import EvoLocationCoordinator
-from .entity import EvoChild, EvoEntity, is_valid_zone, unique_zone_id
-from .helpers import as_snake_case
+from .const import DOMAIN, NEXT_SP_FROM, EvoService
+from .coordinator import EvoConfigEntry, EvoLocationCoordinator
+from .entity import EvoChild, EvoEntity, is_valid_zone
+from .helpers import as_snake_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 PRESET_CUSTOM = "Custom"
 
@@ -58,59 +59,56 @@ EVO_PRESET_TO_HA = {
 HA_PRESET_TO_EVO = {v: k for k, v in EVO_PRESET_TO_HA.items()}
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    _: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: EvoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the climate platform for Evohome."""
 
-    if discovery_info is None:
-        return
+    entities: list[EvoController | EvoZone] = []
 
-    coordinator = hass.data[EVOHOME_DATA].coordinator
-    tcs = hass.data[EVOHOME_DATA].tcs
+    for coordinator in entry.runtime_data.locations:
+        tcs = coordinator.tcs
 
-    _LOGGER.debug(
-        "Found the Location/Controller (%s), id=%s, name=%s (location_idx=%s)",
-        tcs.model,
-        tcs.id,
-        tcs.location.name,
-        coordinator.loc_idx,
-    )
+        _LOGGER.debug(
+            "Adding: Controller (%s), id=%s, name=%s, location_id=%s",
+            tcs.model,
+            tcs.id,
+            tcs.name,
+            coordinator.loc.id,
+        )
 
-    entities: list[EvoController | EvoZone] = [EvoController(coordinator, tcs)]
+        entities.append(EvoController(coordinator, tcs))
 
-    for zone in tcs.zones:
-        if is_valid_zone(zone):
-            _LOGGER.debug(
-                "Adding: %s (%s), id=%s, name=%s",
-                zone.type,
-                zone.model,
-                zone.id,
-                zone.name,
-            )
+        for zone in tcs.zones:
+            if is_valid_zone(zone):
+                _LOGGER.debug(
+                    "Adding: %s (%s), id=%s, name=%s, location_id=%s",
+                    zone.type,
+                    zone.model,
+                    zone.id,
+                    zone.name,
+                    coordinator.loc.id,
+                )
 
-            new_entity = EvoZone(coordinator, zone)
-            entities.append(new_entity)
+                entities.append(EvoZone(coordinator, zone))
 
-        else:
-            _LOGGER.warning(
-                (
-                    "Ignoring: %s (%s), id=%s, name=%s: unknown/invalid zone type, "
-                    "report as an issue if you feel this zone type should be supported"
-                ),
-                zone.type,
-                zone.model,
-                zone.id,
-                zone.name,
-            )
+            else:
+                _LOGGER.warning(
+                    (
+                        "Ignoring: %s (%s), id=%s, name=%s, location_id=%s: "
+                        "unknown/invalid zone type, report as an issue if you feel "
+                        "this zone type should be supported"
+                    ),
+                    zone.type,
+                    zone.model,
+                    zone.id,
+                    zone.name,
+                    coordinator.loc.id,
+                )
 
     async_add_entities(entities)
-
-    for entity in entities:
-        await entity.update_attrs()
 
 
 class EvoClimateEntity(EvoEntity, ClimateEntity):
@@ -196,12 +194,6 @@ class EvoZone(EvoChild, EvoClimateEntity):
 
     @property
     @override
-    def name(self) -> str:
-        """Return the name of the evohome entity."""
-        return self._evo_device.name  # zones can be renamed
-
-    @property
-    @override
     def hvac_mode(self) -> HVACMode | None:
         """Return the current operating mode of a Zone."""
         if self._evo_tcs.mode in (EvoSystemMode.AWAY, EvoSystemMode.HEATING_OFF):
@@ -253,7 +245,14 @@ class EvoZone(EvoChild, EvoClimateEntity):
         if (until := kwargs.get(SZ_UNTIL)) is None:
             if self._evo_device.mode == EvoZoneMode.TEMPORARY_OVERRIDE:
                 until = self._evo_device.until
-            if self._evo_device.mode == EvoZoneMode.FOLLOW_SCHEDULE:
+                # the client can still have a temporary override after it has ended
+                if until is not None and until <= dt_util.utcnow():
+                    until = None
+
+            if until is None and self._evo_device.mode in (
+                EvoZoneMode.FOLLOW_SCHEDULE,
+                EvoZoneMode.TEMPORARY_OVERRIDE,
+            ):
                 await self.coordinator.async_ensure_schedule(self._evo_device)
                 until = self.setpoints.get(NEXT_SP_FROM)
 
@@ -319,7 +318,7 @@ class EvoController(EvoClimateEntity):
     It is assumed there is only one TCS per location, and they are thus synonymous.
     """
 
-    _attr_icon = "mdi:thermostat-box"
+    _attr_translation_key = "controller"
     _attr_precision = PRECISION_TENTHS
 
     _evo_device: evo.ControlSystem
@@ -334,7 +333,6 @@ class EvoController(EvoClimateEntity):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = evo_device.id
-        self._attr_name = evo_device.location.name
 
         self._attr_preset_modes = [
             TCS_PRESET_TO_HA[mode]
@@ -418,19 +416,13 @@ class EvoController(EvoClimateEntity):
         evo_mode = HA_PRESET_TO_TCS.get(preset_mode, EvoSystemMode.AUTO)
         await self.coordinator.call_client_api(self._evo_device.set_mode(evo_mode))
 
-    @callback
     @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_state_attrs(self) -> None:
+        """Update the entity's extra state attrs."""
 
         self._device_state_attrs = {
             "activeSystemFaults": self._evo_device.active_faults
             + self._evo_device.gateway.active_faults
         }
 
-        super()._handle_coordinator_update()
-
-    @override
-    async def update_attrs(self) -> None:
-        """Update the entity's extra state attrs."""
-        self._handle_coordinator_update()
+        super()._update_state_attrs()

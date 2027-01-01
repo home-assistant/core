@@ -74,6 +74,9 @@
       },
       "usb": {
         "name": "USB"
+      },
+      "wifi": {
+        "name": "Wi-Fi"
       }
     }
   }

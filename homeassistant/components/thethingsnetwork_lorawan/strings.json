@@ -42,7 +42,7 @@
           "api_key": "[%key:common::config_flow::data::api_key%]"
         },
         "data_description": {
-          "api_key": "An API key with permission to read devices and application traffic for every selected application. Sending device commands also requires permission to write downlink traffic."
+          "api_key": "[%key:component::thethingsnetwork_lorawan::config::step::connection::data_description::api_key%]"
         },
         "title": "Update API key"
       },

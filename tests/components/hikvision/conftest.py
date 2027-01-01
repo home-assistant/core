@@ -14,6 +14,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_SSL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
     Platform,
 )
 
@@ -23,6 +24,10 @@ TEST_USERNAME = "admin"
 TEST_PASSWORD = "password123"
 TEST_DEVICE_ID = "DS-2CD2142FWD-I20170101AAAA"
 TEST_DEVICE_NAME = "Front Camera"
+TEST_DEVICE_MODEL = "DS-2CD2142FWD-I"
+TEST_DEVICE_SERIAL_NUMBER = "DS-2CD2142FWD-I0123456789"
+TEST_DEVICE_MAC_ADDRESS = "AA:BB:CC:DD:EE:FF"
+TEST_DEVICE_FIRMWARE_VERSION = "V5.7.12"
 
 
 @pytest.fixture
@@ -61,6 +66,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_USERNAME: TEST_USERNAME,
             CONF_PASSWORD: TEST_PASSWORD,
             CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
         },
         unique_id=TEST_DEVICE_ID,
     )
@@ -111,6 +117,10 @@ def mock_hikcamera(mock_hik_get_channels: MagicMock) -> Generator[MagicMock]:
         camera.get_id = TEST_DEVICE_ID
         camera.get_name = TEST_DEVICE_NAME
         camera.get_type = "Camera"
+        camera.device_model = TEST_DEVICE_MODEL
+        camera.firmware_version = TEST_DEVICE_FIRMWARE_VERSION
+        camera.serial_number = TEST_DEVICE_SERIAL_NUMBER
+        camera.mac_address = TEST_DEVICE_MAC_ADDRESS
         camera.current_event_states = {
             "Motion": [(True, 1)],
             "Line Crossing": [(False, 1)],
@@ -124,6 +134,7 @@ def mock_hikcamera(mock_hik_get_channels: MagicMock) -> Generator[MagicMock]:
         )
         camera.get_event_triggers.return_value = {}
         camera.stream_connected = True
+        camera.auth_failed = False
 
         # pyHik 0.4.0 methods
         camera.get_channels.return_value = [1]

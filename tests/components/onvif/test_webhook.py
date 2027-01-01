@@ -125,6 +125,30 @@ async def test_webhook_notification(
     notification_manager.process.assert_called_once_with(NOTIFICATION)
 
 
+async def test_ignored_topic_not_logged(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    mock_onvif_camera: MagicMock,
+    notification_manager: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a topic ignored by the parser library is skipped silently."""
+    message = MagicMock()
+    message.Topic._value_1 = "tns1:RuleEngine/tnsajax:ObjectDetector/Detection"
+    notification_manager.process.return_value.NotificationMessage = [message]
+    await _async_setup(hass, config_entry)
+
+    client = await hass_client_no_auth()
+    resp = await client.post(_subscribed_url(mock_onvif_camera).path, data=NOTIFICATION)
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.OK
+    notification_manager.process.assert_called_once_with(NOTIFICATION)
+    assert "No registered handler for event" not in caplog.text
+    assert "Unable to parse event" not in caplog.text
+
+
 @pytest.mark.usefixtures("mock_onvif_camera")
 async def test_mac_based_webhook_not_registered(
     hass: HomeAssistant,
