@@ -979,6 +979,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     vehicles: list[TeslemetryVehicleData] = []
     energysites: list[TeslemetryEnergyData] = []
     failed_sites: _FailedSites = {}
+    gateway_not_found_callbacks: dict[int, Callable[[], None] | None] = {}
 
     # Create the stream (created lazily for the first eligible vehicle or
     # energy site, so energy-only accounts still open the account stream)
@@ -1178,12 +1179,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
             )
 
             if isinstance(energy_site_api, EnergySiteRouter):
-                info_coordinator.enable_local_polling(energy_site_api.primary)
                 if live_coordinator is not None:
-                    live_coordinator.enable_local_polling(
-                        energy_site_api.primary,
-                        on_gateway_not_found=on_gateway_not_found,
-                    )
+                    gateway_not_found_callbacks[site_id] = on_gateway_not_found
                 elif on_gateway_not_found is not None:
                     on_gateway_not_found()
 
@@ -1240,6 +1237,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
         hass, entry, vehicles, energysites, failed_sites
     )
     current_devices |= _failed_site_devices(entry, failed_sites, device_registry)
+
+    _start_local_polling(energysites, gateway_not_found_callbacks)
 
     # Setup energy devices with models, versions, and listeners
     for energysite in energysites:
@@ -1609,6 +1608,23 @@ async def _async_first_refresh(
     return loaded
 
 
+def _start_local_polling(
+    energysites: list[TeslemetryEnergyData],
+    gateway_not_found_callbacks: dict[int, Callable[[], None] | None],
+) -> None:
+    """Poll the LAN gateway of each paired site that is being loaded."""
+    for energysite in energysites:
+        if not isinstance(energysite.api, EnergySiteRouter):
+            continue
+        local = energysite.api.primary
+        energysite.info_coordinator.enable_local_polling(local)
+        if energysite.live_coordinator is not None:
+            energysite.live_coordinator.enable_local_polling(
+                local,
+                on_gateway_not_found=gateway_not_found_callbacks[energysite.id],
+            )
+
+
 def _set_aside_energy_site(
     failed_sites: _FailedSites, site: EnergySite, err: ConfigEntryNotReady
 ) -> None:
@@ -1648,6 +1664,12 @@ def _setup_energy_site_retries(
                     site.energy_site_id,
                 )
                 hass.config_entries.async_schedule_reload(entry.entry_id)
+                return
+            # Signing in again reloads the entry, which starts the retries over.
+            if isinstance(
+                coordinator.last_exception,
+                (ConfigEntryAuthFailed, OAuth2TokenRequestReauthError),
+            ):
                 return
             delay = min(delay * 2, ENERGY_SITE_RETRY_MAX)
             _schedule_retry(getattr(coordinator.last_exception, "retry_after", None))

@@ -526,23 +526,36 @@ async def test_energy_site_retry_stops_on_unload(
 
 
 @pytest.mark.parametrize(
-    ("failing_read", "side_effect", "reauth"),
+    ("failing_read", "side_effect", "reauth", "later_reads"),
     [
-        ("mock_site_info", LoginRequired, True),
-        ("mock_live_status", Forbidden, True),
-        ("mock_site_info", Forbidden, False),
+        pytest.param("mock_site_info", LoginRequired(), True, 0, id="sign_in_rejected"),
+        pytest.param(
+            "mock_live_status",
+            OAuth2TokenRequestReauthError(
+                request_info=MagicMock(), status=400, domain=DOMAIN
+            ),
+            True,
+            0,
+            id="token_revoked",
+        ),
+        pytest.param(
+            "mock_live_status", Forbidden(), True, 0, id="live_status_refused"
+        ),
+        pytest.param("mock_site_info", Forbidden(), False, 1, id="site_info_refused"),
     ],
 )
 async def test_energy_site_retry_reauth(
     hass: HomeAssistant,
     request: pytest.FixtureRequest,
+    mock_live_status: AsyncMock,
     mock_site_info: AsyncMock,
     freezer: FrozenDateTimeFactory,
     failing_read: str,
-    side_effect: type[TeslaFleetError],
+    side_effect: Exception,
     reauth: bool,
+    later_reads: int,
 ) -> None:
-    """Test a failed sign-in on a retry starts reauth, but refused settings do not."""
+    """Test a failed sign-in on a retry starts reauth and stops the retries."""
     mock_site_info.side_effect = BadGateway
     entry = await setup_platform(hass)
     assert entry.state is ConfigEntryState.LOADED
@@ -554,6 +567,12 @@ async def test_energy_site_retry_reauth(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert _reauth_started(hass) is reauth
+
+    mock_live_status.reset_mock()
+    freezer.tick(ENERGY_SITE_RETRY_MIN * 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_live_status.call_count == later_reads
 
 
 @pytest.mark.parametrize(
@@ -6038,6 +6057,25 @@ async def test_local_config_poll_does_not_clear_stream_error(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_failing_energy_site_gateway_not_polled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+    mock_powerwall_local_config: AsyncMock,
+) -> None:
+    """Test a paired gateway is not polled while its energy site cannot be read."""
+    mock_site_info.side_effect = BadGateway
+    entry = _entry_with_powerwall()
+    await _setup_energy_site_entry(hass, entry, [Platform.SENSOR])
+    assert entry.state is ConfigEntryState.LOADED
+
+    await _tick(hass, freezer, ENERGY_CONFIG_INTERVAL, wait_background_tasks=True)
+
+    mock_powerwall_live_status.assert_not_called()
+    mock_powerwall_local_config.assert_not_called()
+
+
 async def test_local_poll_timer_cancelled_on_unload(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
