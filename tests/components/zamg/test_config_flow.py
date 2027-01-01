@@ -49,7 +49,7 @@ async def test_error_closest_station(hass: HomeAssistant, mock_zamg: MagicMock) 
 
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_error_update(hass: HomeAssistant, mock_zamg: MagicMock) -> None:
-    """Test with error of reading from Zamg."""
+    """Test the user can recover from an error of reading from Zamg."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_USER},
@@ -63,8 +63,19 @@ async def test_error_update(hass: HomeAssistant, mock_zamg: MagicMock) -> None:
         result["flow_id"],
         user_input={CONF_STATION_ID: TEST_STATION_ID},
     )
-    assert result.get("type") is FlowResultType.ABORT
-    assert result.get("reason") == "cannot_connect"
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "user"
+    assert result.get("errors") == {"base": "cannot_connect"}
+
+    # The user can try again once the service is back
+    mock_zamg.update.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_STATION_ID: TEST_STATION_ID},
+    )
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_STATION_ID: TEST_STATION_ID}
+    assert result["result"].unique_id == TEST_STATION_ID
 
 
 @pytest.mark.usefixtures("mock_zamg", "mock_setup_entry")
