@@ -1,5 +1,6 @@
 """Tests for the Proxmox VE integration initialization."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
@@ -58,6 +59,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import (
     AUDIT_PERMISSIONS,
@@ -1152,6 +1154,38 @@ async def test_guest_macs_kept_when_node_fails_during_read(
     mock_proxmox_client._qemu_mocks[100].config.side_effect = _fail_node
     await _reload(hass, mock_config_entry)
 
+    assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
+
+
+async def test_guest_macs_kept_when_cluster_fails_during_read(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the MACs stay when a status refresh fails while the configs are read."""
+    await _setup(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+    vm_macs = _macs("bc:24:11:00:01:00", "bc:24:11:00:01:01")
+    refreshed = asyncio.Event()
+
+    async def _fail_cluster() -> QemuConfig:
+        """Hold the read until the next status refresh has failed."""
+        unsub = mock_config_entry.runtime_data.status.async_add_listener(refreshed.set)
+        mock_proxmox_client.cluster.resources.side_effect = ProxmoxConnectionError(
+            "cluster is down"
+        )
+        async_fire_time_changed(hass, dt_util.utcnow() + STATUS_UPDATE_INTERVAL)
+        async with asyncio.timeout(5):
+            await refreshed.wait()
+        unsub()
+        raise ProxmoxConnectionError("cluster is down")
+
+    mock_proxmox_client._qemu_mocks[100].config.side_effect = _fail_cluster
+    await _reload(hass, mock_config_entry)
+
+    # The coordinator catches a timeout of the wait, so check it did not time out
+    assert refreshed.is_set()
     assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
 
 

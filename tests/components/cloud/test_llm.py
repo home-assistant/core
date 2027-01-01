@@ -142,6 +142,21 @@ async def test_get_status_remote_access(
     assert "hello@home-assistant.io" not in str(tool_result.data)
 
 
+@pytest.mark.usefixtures("setup_cloud")
+async def test_get_status_remote_backend_not_loaded(
+    hass: HomeAssistant, hass_admin_user: MockUser, cloud: MagicMock
+) -> None:
+    """Test the status has the saved URL while the remote backend is not loaded."""
+    await cloud.login("test-user", "test-pass")
+    prefs: CloudPreferences = cloud.client.prefs
+    await prefs.async_update(remote_domain="home.ui.example.com")
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+
+    tool_result = await llm_api.async_call_tool(llm.ToolInput(GET_STATUS_TOOL, {}))
+
+    assert tool_result.data["remote"]["url"] == "https://home.ui.example.com"
+
+
 async def test_update_preferences(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,

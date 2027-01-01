@@ -43,7 +43,10 @@ class ZeverSolarConfigFlow(ConfigFlow, domain=DOMAIN):
             data = await self.hass.async_add_executor_job(client.get_data)
         except zeversolar.ZeverSolarHTTPNotFound:
             errors["base"] = "invalid_host"
-        except zeversolar.ZeverSolarHTTPError:
+        except (
+            zeversolar.ZeverSolarHTTPError,
+            zeversolar.ZeverSolarConnectionError,
+        ):
             errors["base"] = "cannot_connect"
         except zeversolar.ZeverSolarTimeout:
             errors["base"] = "timeout_connect"

@@ -419,7 +419,7 @@ class ReconfigureDeviceTool(Tool):
                     await configured.wait()
 
         unsubscribe = async_dispatcher_connect(
-            hass, SIGNAL_DEVICE_RECONFIGURE_EVENT, handle_event
+            hass, f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{device.ieee}", handle_event
         )
         # The task is not cancelled at the timeout, so the device is not left
         # half configured. An unload of the config entry cancels it.

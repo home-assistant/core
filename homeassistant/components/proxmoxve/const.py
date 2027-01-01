@@ -30,11 +30,7 @@ TYPE_CONTAINER = 1
 
 
 class ProxmoxPermission(StrEnum):
-    """Proxmox permissions."""
+    """Privileges the sensors and binary sensors check."""
 
-    POWER = "VM.PowerMgmt"
-    SNAPSHOT = "VM.Snapshot"
     SYSAUDIT = "Sys.Audit"
-    SYSMOD = "Sys.Modify"
-    SYSPOWER = "Sys.PowerMgmt"
     VMAUDIT = "VM.Audit"

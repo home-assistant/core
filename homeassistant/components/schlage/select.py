@@ -63,9 +63,11 @@ class SchlageSelect(SchlageEntity, SelectEntity):
     @override
     def current_option(self) -> str:
         """Return the current option."""
-        return str(self._lock_data.lock.auto_lock_time)
+        return str(self._lock.auto_lock_time)
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Set the current option."""
-        await self._async_send_command(self._lock.set_auto_lock_time, int(option))
+        await self._async_send_command(
+            lambda lock: self.coordinator.api.set_auto_lock_time(lock, int(option))
+        )

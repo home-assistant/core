@@ -3,8 +3,11 @@
 from collections.abc import Awaitable, Callable
 from unittest.mock import Mock, patch
 
+import aiohttp
+from botocore.exceptions import BotoCoreError
 from freezegun.api import FrozenDateTimeFactory
 from pyschlage.exceptions import UnknownError
+import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
@@ -47,15 +50,26 @@ async def test_keypad_disabled_binary_sensor(
     mock_lock.keypad_disabled.assert_called_once_with([])
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(UnknownError("Cannot load logs"), id="unknown_error"),
+        pytest.param(aiohttp.ClientError, id="client_error"),
+        pytest.param(TimeoutError, id="timeout"),
+        pytest.param(BotoCoreError, id="botocore_error"),
+    ],
+)
 async def test_keypad_disabled_binary_sensor_logs_failure(
     hass: HomeAssistant,
+    mock_schlage: Mock,
     mock_lock: Mock,
     mock_add_config_entry: Callable[[], Awaitable[MockSchlageConfigEntry]],
+    exception: Exception | type[Exception],
 ) -> None:
     """Test the keypad_disabled binary_sensor when loading logs fails on initial setup."""
     mock_lock.keypad_disabled.reset_mock()
     mock_lock.keypad_disabled.return_value = True
-    mock_lock.logs.side_effect = UnknownError("Cannot load logs")
+    mock_schlage.get_logs.side_effect = exception
     with patch("homeassistant.components.schlage.PLATFORMS", [Platform.BINARY_SENSOR]):
         await mock_add_config_entry()
 
@@ -68,6 +82,7 @@ async def test_keypad_disabled_binary_sensor_logs_failure(
 
 async def test_keypad_disabled_uses_previous_logs_on_refresh_failure(
     hass: HomeAssistant,
+    mock_schlage: Mock,
     mock_lock: Mock,
     mock_add_config_entry: Callable[[], Awaitable[MockSchlageConfigEntry]],
     freezer: FrozenDateTimeFactory,
@@ -82,7 +97,7 @@ async def test_keypad_disabled_uses_previous_logs_on_refresh_failure(
 
     mock_lock.keypad_disabled.reset_mock()
     mock_lock.keypad_disabled.return_value = True
-    mock_lock.logs.side_effect = UnknownError("Cannot load logs")
+    mock_schlage.get_logs.side_effect = UnknownError("Cannot load logs")
 
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)

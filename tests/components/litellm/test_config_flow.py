@@ -912,6 +912,53 @@ async def test_subentry_exceptions(
     assert result["reason"] == reason
 
 
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+@pytest.mark.parametrize(
+    ("subentry_type", "options"),
+    [
+        ("conversation", {CONF_WEB_SEARCH: False}),
+        ("ai_task_evaluate", {}),
+        ("stt", {}),
+        ("tts", {CONF_TTS_VOICE: "alloy", CONF_TTS_PREFERRED_FORMAT: "wav"}),
+    ],
+)
+async def test_reconfigure_keeps_custom_title(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    subentry_type: str,
+    options: dict[str, Any],
+) -> None:
+    """Test changing the model of a renamed subentry keeps its title."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, subentry_type),
+        context={"source": SOURCE_USER},
+    )
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "gpt-4", **options}
+    )
+    subentry = list(mock_config_entry.subentries.values())[-1]
+    assert subentry.title == "gpt-4"
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, title="Kitchen helper"
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "gpt-3.5-turbo", **options}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = mock_config_entry.subentries[subentry.subentry_id]
+    assert subentry.title == "Kitchen helper"
+    assert subentry.data[CONF_MODEL] == "gpt-3.5-turbo"
+
+
 @pytest.mark.usefixtures("mock_models")
 async def test_reconfigure_conversation_agent(
     hass: HomeAssistant,

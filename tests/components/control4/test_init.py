@@ -3,10 +3,17 @@
 import logging
 from unittest.mock import MagicMock
 
-from pyControl4.error_handling import BadCredentials, C4CorruptResponse, C4Exception
+from freezegun.api import FrozenDateTimeFactory
+from pyControl4.error_handling import (
+    BadCredentials,
+    BadToken,
+    C4CorruptResponse,
+    C4Exception,
+)
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -42,6 +49,31 @@ async def test_setup_bad_credentials(
     assert flows[0]["step_id"] == "reauth_confirm"
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+
+
+@pytest.mark.usefixtures("mock_climate_update_variables")
+async def test_bad_credentials_on_token_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_account: MagicMock,
+    mock_c4_director: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a reauth flow starts when the login for a new token is rejected."""
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    mock_c4_director.get_all_item_variable_value.side_effect = BadToken("Expired")
+    mock_c4_account.get_account_bearer_token.side_effect = BadCredentials(
+        "Invalid credentials"
+    )
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
 @pytest.mark.usefixtures("mock_c4_account")

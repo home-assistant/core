@@ -3,8 +3,10 @@
 from abc import ABC, abstractmethod
 import asyncio
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha256
+import logging
 import os
 from typing import Any, cast, override
 import uuid
@@ -18,6 +20,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import dump, load_yaml
 from homeassistant.util.yaml.loader import JSON_TYPE
+
+_LOGGER = logging.getLogger(__name__)
 
 ACTION_CREATE_UPDATE = "create_update"
 ACTION_DELETE = "delete"
@@ -78,6 +82,25 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             return self._empty_config()
         return cast(_DataT, current)
 
+    async def _async_write(self, data: _DataT, action: str, key: str) -> None:
+        """Write the contents under the mutation lock."""
+        write = self.hass.async_add_executor_job(
+            _write, self.hass.config.path(self.path), data
+        )
+        try:
+            # The executor cannot stop the write, and a cancelled wait
+            # does not cancel it
+            await asyncio.wait([write])
+        except asyncio.CancelledError:
+            # Keep the lock until the file is written, and apply it
+            while not write.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait([write])
+            if write.exception() is None:
+                self.hass.async_create_task(self._async_post_write(action, key))
+            raise
+        write.result()
+
     async def _async_post_write(self, action: str, key: str) -> None:
         """Apply a write after the writes before it are applied.
 
@@ -88,7 +111,16 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         if (lock := self._hook_locks.get(lock_key)) is None:
             lock = self._hook_locks[lock_key] = asyncio.Lock()
         async with lock:
-            await self.post_write_hook(action, key)
+            try:
+                await self.post_write_hook(action, key)
+            except HomeAssistantError as err:
+                # Nobody has to wait for the hook, so the error would be lost
+                _LOGGER.error(
+                    "The change of %s in %s is saved but could not be applied: %s",
+                    key,
+                    self.path,
+                    err,
+                )
 
     async def async_get(self, key: str) -> Config | None:
         """Return the stored config, or None if the item does not exist."""
@@ -124,9 +156,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             current = await self._async_read()
             self._check_hash(current, key, expected_hash)
             self._write_value(current, key, value)
-            await self.hass.async_add_executor_job(
-                _write, self.hass.config.path(self.path), current
-            )
+            await self._async_write(current, ACTION_CREATE_UPDATE, key)
 
         return self.hass.async_create_task(
             self._async_post_write(ACTION_CREATE_UPDATE, key)
@@ -144,9 +174,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             self._check_hash(current, key, expected_hash)
             if (value := self._delete_value(current, key)) is None:
                 return None
-            await self.hass.async_add_executor_job(
-                _write, self.hass.config.path(self.path), current
-            )
+            await self._async_write(current, ACTION_DELETE, key)
 
         self.hass.async_create_task(self._async_post_write(ACTION_DELETE, key))
         return value

@@ -43,6 +43,7 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 ## Testing
 
 - Use `uv run --no-sync pytest` to run tests
+- Check that tests cover the lines you changed with `--cov=homeassistant.components.<integration_name> --cov-report=term-missing`. CI requires 100% for changes to `config_flow.py` and the other files listed in `codecov.yml`.
 - After modifying `strings.json` for an integration, regenerate the English translation file before running tests: `python3 -m script.translations develop --integration <integration_name>`. Tests load translations from the generated `translations/en.json`, not directly from `strings.json`.
 - When writing or modifying tests, ensure all test function parameters have type annotations.
 - Prefer concrete types (for example, `HomeAssistant`, `MockConfigEntry`, etc.) over `Any`.

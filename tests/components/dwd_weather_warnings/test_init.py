@@ -29,6 +29,10 @@ from homeassistant.components.dwd_weather_warnings.const import (
 from homeassistant.components.dwd_weather_warnings.coordinator import (
     DwdWeatherWarningsCoordinator,
 )
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_HOME, STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
@@ -263,6 +267,44 @@ async def test_load_unload_entry(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    "sensor",
+    [
+        CURRENT_WARNING_SENSOR,
+        ADVANCE_WARNING_SENSOR,
+    ],
+)
+async def test_warning_level_sensor_enum(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_identifier_entry: MockConfigEntry,
+    mock_dwdwfsapi: MagicMock,
+    sensor: str,
+) -> None:
+    """Test warning level sensors use the enum device class."""
+    mock_dwdwfsapi.data_valid = True
+
+    await init_integration(hass, mock_identifier_entry)
+
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{mock_identifier_entry.unique_id}-{sensor}",
+    )
+    assert entity_id is not None
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+    ]
 
 
 async def test_removing_old_device(
@@ -540,6 +582,14 @@ async def test_failed_device_tracker_update(
     mock_dwdwfsapi.update.assert_called_once()
     assert isinstance(coordinator.last_exception, UpdateFailedUnreachable)
     assert coordinator.last_exception.translation_key == "cannot_connect"
+    for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
 
 async def test_device_tracker_missing_during_update(
@@ -579,6 +629,14 @@ async def test_device_tracker_missing_during_update(
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == "position_error"
+    for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
 
 async def test_device_tracker_moved(
