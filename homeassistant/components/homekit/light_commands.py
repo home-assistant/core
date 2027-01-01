@@ -166,7 +166,6 @@ class LightCommandSlot:
         return bool(
             self.busy
             or self._active_calls
-            or self._late_calls
             or self.turn_on_unconfirmed
             or self.turn_off_blocks_colour
             or self.turn_off_blocks_curve
@@ -271,7 +270,7 @@ class LightCommandSlot:
     def _set_waiting(
         self, command: LightCommand | None, *, new_point: bool = False
     ) -> None:
-        """Only a new schedule point gets a fresh expiry window."""
+        """Keep an expiry timer only while a schedule point waits."""
         self._waiting = command
         if command and command.curve and not new_point:
             return
@@ -285,6 +284,7 @@ class LightCommandSlot:
 
     @callback
     def _async_expire_curve(self, _now: datetime) -> None:
+        """Drop the curve point that waited too long for a call to finish."""
         self.drop_curve()
 
     @callback
@@ -342,7 +342,7 @@ class LightCommandSlot:
         @callback
         def async_forget(_now: datetime) -> None:
             self.close()
-            if self._active_calls or self._late_calls:
+            if self._active_calls:
                 # A bridge that is back by then has to know of these calls.
                 self.forget_later(forget)
             else:
@@ -416,7 +416,7 @@ class LightCommandSlot:
 
     @callback
     def _async_abandon_call(self, _now: datetime) -> None:
-        """Allow manual commands through without cancelling device calls."""
+        """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
         self._late_calls.update(self._active_calls)
         self._active_calls.clear()
@@ -424,6 +424,7 @@ class LightCommandSlot:
 
     @callback
     def _drain(self) -> None:
+        """Send the waiting command once the slot is free and a bridge is loaded."""
         if self._active_calls or not self._senders or not (command := self._waiting):
             return
         self._set_waiting(None)
@@ -449,6 +450,7 @@ class LightCommandSlot:
             self._set_waiting(self._without_curve(waiting))
 
     def _start(self, command: LightCommand) -> None:
+        """Send the command and hold the slot until the call ends or times out."""
         if command.curve and self._late_calls:
             if (manual := self._without_curve(command)) is None:
                 return
