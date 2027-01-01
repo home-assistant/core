@@ -649,9 +649,6 @@
       "liquid_gas_temperature": {
         "name": "Liquid gas temperature"
       },
-      "normal_heating_temperature": {
-        "name": "[%key:component::vicare::entity::number::normal_heating_temperature::name%]"
-      },
       "noise_reduction_level": {
         "name": "Noise reduction level",
         "state": {
@@ -659,6 +656,9 @@
           "not_reduced": "Not reduced",
           "slightly_reduced": "Slightly reduced"
         }
+      },
+      "normal_heating_temperature": {
+        "name": "[%key:component::vicare::entity::number::normal_heating_temperature::name%]"
       },
       "outside_humidity": {
         "name": "Outside humidity"
