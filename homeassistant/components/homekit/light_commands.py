@@ -185,10 +185,9 @@ class LightCommandSlot:
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
-        # Abandoned calls may still land, so what came after them is kept,
-        # along with how many requests each one had seen when it was sent.
+        # Abandoned calls may still land, so what came after them is kept.
         self._requests = 0
-        self._abandoned: dict[asyncio.Task[bool], int] = {}
+        self._abandoned: dict[asyncio.Task[bool], _SentCall] = {}
         self._forget_timers: dict[asyncio.Task[bool], CALLBACK_TYPE] = {}
         self._sent_since_abandon: LightCommand | None = None
 
@@ -227,7 +226,7 @@ class LightCommandSlot:
             and self._waiting.service == LightService.TURN_OFF
             and all(
                 call.service != LightService.TURN_OFF
-                for call in self._active_calls.values()
+                for call in (*self._active_calls.values(), *self._abandoned.values())
             )
         )
 
@@ -516,7 +515,7 @@ class LightCommandSlot:
         if task in self._abandoned:
             self._forget_timers.pop(task)()
             # Whatever came after it owns the slot now.
-            request = self._abandoned.pop(task)
+            request = self._abandoned.pop(task).request
             self._send_again(overwrote_newer=request < self._requests)
             return
         if task is not self._active:
@@ -540,7 +539,7 @@ class LightCommandSlot:
             room = MAX_ABANDONED_CALLS - len(self._abandoned)
             for call, sent in running[:room]:
                 # Each may land, and need correcting, long before the others.
-                self._abandoned[call] = sent.request
+                self._abandoned[call] = sent
                 self._forget_timers[call] = async_call_later(
                     self._hass,
                     ABANDONED_CALL_LIFETIME,

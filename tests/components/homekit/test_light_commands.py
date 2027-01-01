@@ -464,6 +464,22 @@ async def test_each_turn_off_has_its_own_token(slot: LightCommandSlot) -> None:
     slot.forget_turn_off()
 
 
+async def test_a_turn_off_given_up_on_counts_as_sent(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """An Off that may still land is not replaced as if none had gone out."""
+    slot.submit(_turn_off())
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    slot.submit(_brightness(10))
+    slot.submit(_turn_off())
+
+    assert not slot.holds_unsent_turn_off_only
+    await light.finish_all()
+
+
 async def test_a_turn_off_is_unsent_only_while_it_waits(
     light: _SlowLight, slot: LightCommandSlot
 ) -> None:
