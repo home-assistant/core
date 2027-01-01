@@ -1227,6 +1227,8 @@ async def test_hmip_binary_sensor_unique_ids(
         "binary_sensor.elv_smart_home_spannungsversorgung_schaltbar_battery": "3014F7110000000000ELVSPS25_0_battery",
         "binary_sensor.elvshctv_battery": "3014F71100000000000SVCTH_0_battery",
         "binary_sensor.esi_gas_battery": "3014F7110000000000ESIGAS_0_battery",
+        "binary_sensor.esi_i_gas_battery": "3014F7110000000000ESIIGA_0_battery",
+        "binary_sensor.esi_i_water_battery": "3014F7110000000000ESIIWA_0_battery",
         "binary_sensor.esi_iec2_battery": "3014F711000000000ESIIEC2_0_battery",
         "binary_sensor.esi_iec_battery": "3014F7110000000000ESIIEC_0_battery",
         "binary_sensor.esi_led_battery": "3014F7110000000000ESIIE3_0_battery",
