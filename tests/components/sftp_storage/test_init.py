@@ -8,7 +8,10 @@ from asyncssh.sftp import SFTPConnectionLost, SFTPPermissionDenied
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.sftp_storage import SFTPConfigEntryData
+from homeassistant.components.sftp_storage import (
+    SFTPConfigEntryData,
+    client as sftp_client,
+)
 from homeassistant.components.sftp_storage.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
@@ -69,6 +72,21 @@ async def test_setup_closes_connection(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].state is ConfigEntryState.LOADED
     mock_close.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_ssh_connection")
+async def test_setup_with_only_a_password_uses_no_keys(hass: HomeAssistant) -> None:
+    """Test the keys in the home directory are not tried without a private key."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={k: v for k, v in USER_INPUT.items() if k != CONF_PRIVATE_KEY_FILE},
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    options = sftp_client.connect.call_args.kwargs["options"]
+    assert options.password == "password"
+    assert options.client_keys is None
 
 
 async def test_setup_error(

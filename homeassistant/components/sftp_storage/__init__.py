@@ -44,7 +44,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SFTPConfigEntry) -> None
         port=entry.data[CONF_PORT],
         username=entry.data[CONF_USERNAME],
         password=entry.data.get(CONF_PASSWORD),
-        private_key_file=entry.data.get(CONF_PRIVATE_KEY_FILE, []),
+        private_key_file=entry.data.get(CONF_PRIVATE_KEY_FILE),
         backup_location=entry.data[CONF_BACKUP_LOCATION],
     )
     entry.runtime_data = cfg
