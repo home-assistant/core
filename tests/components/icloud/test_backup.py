@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator, Callable
 import io
+import threading
 from typing import Any
 from unittest.mock import patch
 
@@ -502,6 +503,40 @@ async def test_agents_errors(
     assert message in result["agent_errors"][agent_id]
 
     assert message in (await _async_delete_backup(hass, hass_ws_client))[agent_id]
+
+
+async def test_agents_timeout(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+    backup_folder: MockDriveNode,
+    agent_id: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test operations pyicloud has no timeout for do not block forever."""
+    release = threading.Event()
+
+    def _hang(force: bool = False) -> list[MockDriveNode]:
+        release.wait(5)
+        return []
+
+    test_backup = AgentBackup.from_dict(BACKUP_METADATA)
+    with (
+        patch.object(backup_folder, "get_children", _hang),
+        patch("homeassistant.components.icloud.backup.OPERATION_TIMEOUT", 0.01),
+    ):
+        result = await _async_backup_info(hass, hass_ws_client)
+        assert result["agent_errors"] == {agent_id: "Backup operation timed out"}
+        assert await _async_delete_backup(hass, hass_ws_client) == {
+            agent_id: "Backup operation timed out"
+        }
+        resp = await upload_backup_via_http(
+            await hass_client(), agent_id, test_backup, (BACKUP_DATA,)
+        )
+        assert resp.status == 201
+        assert "Backup operation timed out" in caplog.text
+    release.set()
+    assert len(backup_folder.children) == 2
 
 
 async def test_agents_error_without_session(

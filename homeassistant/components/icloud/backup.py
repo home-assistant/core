@@ -1,5 +1,6 @@
 """Backup platform for the iCloud integration."""
 
+import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from dataclasses import dataclass
 import functools
@@ -38,6 +39,9 @@ DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 # Connect and read timeout of every request. The connect timeout also limits
 # each write of an upload.
 REQUEST_TIMEOUT = (30.0, 300.0)
+# Limit for the operations that pyicloud has no timeout for. iCloud can take
+# more than a minute to list a folder after a file in it was added or deleted.
+OPERATION_TIMEOUT = 600
 
 ARCHIVE_SUFFIX = ".tar"
 METADATA_SUFFIX = ".metadata.json"
@@ -131,16 +135,24 @@ class IcloudBackupAgent(BackupAgent):
         self._cache_expiration = 0.0
         self._cache_version += 1
 
-    async def _async_call[**_P, _R](
-        self, func: Callable[_P, _R], *args: _P.args, **kwargs: _P.kwargs
+    async def _async_call[*_Ts, _R](
+        self, timeout: float | None, func: Callable[[*_Ts], _R], *args: *_Ts
     ) -> _R:
-        """Run a blocking iCloud Drive operation and translate its errors."""
+        """Run a blocking iCloud Drive operation and translate its errors.
+
+        pyicloud has no timeout for listing a folder or deleting a file. The
+        timeout here stops waiting for the operation, but cannot stop it.
+        """
         try:
-            return await self._hass.async_add_executor_job(
-                functools.partial(func, *args, **kwargs)
-            )
+            async with asyncio.timeout(timeout):
+                return await self._hass.async_add_executor_job(func, *args)
         except BackupAgentError:
             raise
+        except TimeoutError as err:
+            raise BackupAgentError(
+                translation_domain=BACKUP_DOMAIN,
+                translation_key="agent_operation_timed_out",
+            ) from err
         except (PyiCloudException, RequestException, KeyError, ValueError) as err:
             _LOGGER.debug("iCloud Drive operation failed", exc_info=True)
             raise BackupAgentError(
@@ -215,32 +227,42 @@ class IcloudBackupAgent(BackupAgent):
             raise
         return response
 
+    def _prepare_upload(self, backup: AgentBackup) -> DriveNode:
+        """Return the folder to upload to, without the files of this backup.
+
+        iCloud Drive would keep both files of an upload that is repeated.
+        """
+        folder = self._folder(create=True)
+        assert folder is not None
+        base_name = _base_name(backup)
+        for name in (base_name + METADATA_SUFFIX, base_name + ARCHIVE_SUFFIX):
+            for node in folder.get_children(force=True):
+                if node.type == "file" and node.name == name:
+                    node.delete()
+        return folder
+
     def _upload(
         self,
+        folder: DriveNode,
         backup: AgentBackup,
         reader: AsyncIteratorReader,
         on_progress: Callable[[int], None],
     ) -> None:
         """Upload the archive and then the metadata that makes it a backup."""
-        folder = self._folder(create=True)
-        assert folder is not None
         base_name = _base_name(backup)
-        names = (base_name + METADATA_SUFFIX, base_name + ARCHIVE_SUFFIX)
-        # iCloud Drive would keep both files of an upload that is repeated
-        for name in names:
-            for node in folder.get_children(force=True):
-                if node.type == "file" and node.name == name:
-                    node.delete()
         folder.upload_stream(
             reader,
-            names[1],
+            base_name + ARCHIVE_SUFFIX,
             backup.size,
             on_progress=on_progress,
             timeout=REQUEST_TIMEOUT,
         )
         metadata = json_bytes(backup.as_dict())
         folder.upload_stream(
-            io.BytesIO(metadata), names[0], len(metadata), timeout=REQUEST_TIMEOUT
+            io.BytesIO(metadata),
+            base_name + METADATA_SUFFIX,
+            len(metadata),
+            timeout=REQUEST_TIMEOUT,
         )
 
     def _delete(self, backup_id: str) -> None:
@@ -271,7 +293,7 @@ class IcloudBackupAgent(BackupAgent):
         :param backup_id: The ID of the backup that was returned in async_list_backups.
         :return: An async iterator that yields bytes.
         """
-        response = await self._async_call(self._open, backup_id)
+        response = await self._async_call(OPERATION_TIMEOUT, self._open, backup_id)
         chunks = response.iter_content(DOWNLOAD_CHUNK_SIZE)
         lock = threading.Lock()
         close = functools.partial(
@@ -309,7 +331,13 @@ class IcloudBackupAgent(BackupAgent):
 
         reader = AsyncIteratorReader(self._hass.loop, await open_stream())
         try:
-            await self._async_call(self._upload, backup, reader, report_progress)
+            folder = await self._async_call(
+                OPERATION_TIMEOUT, self._prepare_upload, backup
+            )
+            # Every request of the upload has a timeout of its own
+            await self._async_call(
+                None, self._upload, folder, backup, reader, report_progress
+            )
         finally:
             # Also stops the upload in the executor if this task is cancelled
             await reader.aclose()
@@ -326,7 +354,7 @@ class IcloudBackupAgent(BackupAgent):
         :param backup_id: The ID of the backup that was returned in async_list_backups.
         """
         try:
-            await self._async_call(self._delete, backup_id)
+            await self._async_call(OPERATION_TIMEOUT, self._delete, backup_id)
         finally:
             self._invalidate_cache()
 
@@ -340,7 +368,7 @@ class IcloudBackupAgent(BackupAgent):
         if monotonic() < self._cache_expiration:
             return self._cache
         cache_version = self._cache_version
-        backups = await self._async_call(self._list)
+        backups = await self._async_call(OPERATION_TIMEOUT, self._list)
         # Don't cache a listing older than the last upload or delete
         if cache_version == self._cache_version:
             self._cache = backups
