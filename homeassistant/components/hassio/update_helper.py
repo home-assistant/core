@@ -29,7 +29,7 @@ from .handler import get_supervisor_client
 
 _LOGGER = logging.getLogger(__name__)
 
-_SUPERVISOR_RESTART_TIMEOUT = 180
+_SUPERVISOR_RESTART_TIMEOUT = 300
 QUEUED_CORE_UPDATE_TIMEOUT = timedelta(minutes=5)
 
 
