@@ -725,6 +725,29 @@ async def test_rename_in_config(
         )
 
 
+async def test_rename_entry(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test the network's device gets the new title of the config entry."""
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN, version=2, title="Old", data={CONF_HOST: "1.2.3.4"}
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(entry, title="New")
+    await hass.async_block_till_done()
+    network = device_registry.async_get_device_by_identifier(
+        (dynalite.DOMAIN, "network"), entry.entry_id
+    )
+    assert network
+    assert network.name == "New"
+
+
 async def test_remove_device_entry_not_loaded(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
