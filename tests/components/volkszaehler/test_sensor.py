@@ -74,3 +74,6 @@ async def test_sensor_values_and_update(
 
     mock_api.return_value.data = None
     await async_update_entity(hass, "sensor.existing_uuid_average")
+    state = hass.states.get("sensor.existing_uuid_average")
+    assert state is not None
+    assert state.state == "12.35"
