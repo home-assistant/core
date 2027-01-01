@@ -41,6 +41,10 @@ BATTERY_ALERT_UNIQUE_ID = (
     "SmokeCoAlarmBatteryAlertSensor-92-3"
 )
 BATTERY_ALERT_ISSUE_ID = f"deprecated_entity_{BATTERY_ALERT_UNIQUE_ID}"
+BRIDGED_BATTERY_ALERT_UNIQUE_ID = (
+    "00000000000004D2-000000000000000B-1-1-SmokeCoAlarmBatteryAlertSensor-92-3"
+)
+BRIDGED_BATTERY_ALERT_ISSUE_ID = f"deprecated_entity_{BRIDGED_BATTERY_ALERT_UNIQUE_ID}"
 
 
 @pytest.fixture(autouse=True)
@@ -963,15 +967,22 @@ def battery_alert_disabled_by() -> er.RegistryEntryDisabler | None:
 
 
 @pytest.fixture
+def battery_alert_unique_id() -> str:
+    """Return the unique ID of the existing battery alert sensor."""
+    return BATTERY_ALERT_UNIQUE_ID
+
+
+@pytest.fixture
 def existing_battery_alert(
     entity_registry: er.EntityRegistry,
+    battery_alert_unique_id: str,
     battery_alert_disabled_by: er.RegistryEntryDisabler | None,
 ) -> None:
     """Register the battery alert sensor as an existing installation would have."""
     entity_registry.async_get_or_create(
         Platform.BINARY_SENSOR,
         DOMAIN,
-        BATTERY_ALERT_UNIQUE_ID,
+        battery_alert_unique_id,
         suggested_object_id="smoke_sensor_battery_alert",
         disabled_by=battery_alert_disabled_by,
     )
@@ -1113,6 +1124,43 @@ async def test_deprecated_battery_alert_device_disabled_while_unloaded(
 
     assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
     assert entity_registry.async_get(BATTERY_ALERT_ENTITY_ID)
+
+
+@pytest.mark.usefixtures("existing_battery_alert")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+@pytest.mark.parametrize("battery_alert_unique_id", [BRIDGED_BATTERY_ALERT_UNIQUE_ID])
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {
+            "0/29/0": [{"0": 22, "1": 2}, {"0": 14, "1": 1}],
+            "1/29/0": [{"0": 118, "1": 1}, {"0": 19, "1": 1}],
+            "1/29/1": [3, 29, 47, 57, 92],
+            "1/57/5": "Bridged smoke sensor",
+            "1/57/17": True,
+        }
+    ],
+)
+async def test_deprecated_battery_alert_bridged_device_gone_while_unloaded(
+    hass: HomeAssistant,
+    matter_node: MatterNode,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is deleted on setup if the bridged device is gone."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert entity_registry.async_get(BATTERY_ALERT_ENTITY_ID)
+    assert issue_registry.async_get_issue(DOMAIN, BRIDGED_BATTERY_ALERT_ISSUE_ID)
+    matter_node.endpoints.pop(1)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(BATTERY_ALERT_ENTITY_ID) is None
+    assert (
+        issue_registry.async_get_issue(DOMAIN, BRIDGED_BATTERY_ALERT_ISSUE_ID) is None
+    )
 
 
 @pytest.mark.usefixtures("existing_battery_alert", "matter_node")
