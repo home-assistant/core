@@ -238,11 +238,11 @@ def insufficient_credits_issue_id(entry: TeslemetryConfigEntry) -> str:
     return f"{ISSUE_INSUFFICIENT_CREDITS}_{entry.entry_id}"
 
 
-async def handle_command(
+async def handle_command[_T](
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
-    command: Awaitable[dict[str, Any]],
-) -> dict[str, Any]:
+    command: Awaitable[_T],
+) -> _T:
     """Handle a command."""
     try:
         result = await command

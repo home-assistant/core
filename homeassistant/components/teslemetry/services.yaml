@@ -301,3 +301,20 @@ resume_battery_operation:
         device:
           filter:
             integration: teslemetry
+
+get_charging_history:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: teslemetry
+    start_time:
+      required: false
+      selector:
+        datetime:
+    end_time:
+      required: false
+      selector:
+        datetime:

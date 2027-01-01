@@ -1,0 +1,123 @@
+{
+  "data": [
+    {
+      "sessionId": 100000002,
+      "vin": "LRW3F7EK4NC700000",
+      "siteLocationName": "Coolangatta, QLD",
+      "chargeStartDateTime": "2026-08-02T21:20:05+10:00",
+      "chargeStopDateTime": "2026-08-02T21:48:31+10:00",
+      "unlatchDateTime": "2026-08-02T21:48:31+10:00",
+      "countryCode": "AU",
+      "fees": [
+        {
+          "sessionFeeId": 2,
+          "feeType": "CHARGING",
+          "currencyCode": "AUD",
+          "pricingType": "PAYMENT",
+          "rateBase": 0.5,
+          "rateTier1": 0,
+          "rateTier2": 0.5,
+          "rateTier3": null,
+          "rateTier4": null,
+          "usageBase": 30,
+          "usageTier1": 0,
+          "usageTier2": 30,
+          "usageTier3": null,
+          "usageTier4": null,
+          "totalBase": 15.0,
+          "totalTier1": 0,
+          "totalTier2": 15.0,
+          "totalTier3": 0,
+          "totalTier4": 0,
+          "totalDue": 15.0,
+          "netDue": 13.64,
+          "uom": "kwh",
+          "isPaid": true,
+          "status": "PAID"
+        },
+        {
+          "sessionFeeId": 3,
+          "feeType": "PARKING",
+          "currencyCode": "AUD",
+          "pricingType": "PAYMENT",
+          "rateBase": 1,
+          "rateTier1": 0,
+          "rateTier2": 1,
+          "rateTier3": null,
+          "rateTier4": null,
+          "usageBase": 0,
+          "usageTier1": 0,
+          "usageTier2": 0,
+          "usageTier3": null,
+          "usageTier4": null,
+          "totalBase": 0,
+          "totalTier1": 0,
+          "totalTier2": 0,
+          "totalTier3": 0,
+          "totalTier4": 0,
+          "totalDue": 0,
+          "netDue": 0,
+          "uom": "min",
+          "isPaid": true,
+          "status": "PAID"
+        }
+      ],
+      "billingType": "IMMEDIATE",
+      "invoices": [
+        {
+          "fileName": "INVOICE-100000002.pdf",
+          "contentId": "content-100000002",
+          "invoiceType": "IMMEDIATE"
+        }
+      ],
+      "vehicleMakeType": "TSLA"
+    },
+    {
+      "sessionId": 100000001,
+      "vin": "LRW3F7EK4NC700000",
+      "siteLocationName": "Brisbane, QLD",
+      "chargeStartDateTime": "2026-08-01T20:01:12+10:00",
+      "chargeStopDateTime": "2026-08-01T20:30:40+10:00",
+      "unlatchDateTime": "2026-08-01T20:30:40+10:00",
+      "countryCode": "AU",
+      "fees": [
+        {
+          "sessionFeeId": 1,
+          "feeType": "CHARGING",
+          "currencyCode": "AUD",
+          "pricingType": "PAYMENT",
+          "rateBase": 0.46,
+          "rateTier1": 0,
+          "rateTier2": 0.46,
+          "rateTier3": null,
+          "rateTier4": null,
+          "usageBase": 42.5,
+          "usageTier1": 0,
+          "usageTier2": 42.5,
+          "usageTier3": null,
+          "usageTier4": null,
+          "totalBase": 19.55,
+          "totalTier1": 0,
+          "totalTier2": 19.55,
+          "totalTier3": 0,
+          "totalTier4": 0,
+          "totalDue": 19.55,
+          "netDue": 17.77,
+          "uom": "kwh",
+          "isPaid": true,
+          "status": "PAID"
+        }
+      ],
+      "billingType": "IMMEDIATE",
+      "invoices": [
+        {
+          "fileName": "INVOICE-100000001.pdf",
+          "contentId": "content-100000001",
+          "invoiceType": "IMMEDIATE"
+        }
+      ],
+      "vehicleMakeType": "TSLA"
+    }
+  ],
+  "totalResults": 2
+}
