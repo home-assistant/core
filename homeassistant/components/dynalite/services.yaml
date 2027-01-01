@@ -1,5 +1,9 @@
 request_area_preset:
   fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: dynalite
     host:
       example: "192.168.0.101"
       selector:
@@ -19,6 +23,10 @@ request_area_preset:
 
 request_channel_level:
   fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: dynalite
     host:
       example: "192.168.0.101"
       selector:

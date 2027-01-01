@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import (
     ATTR_AREA,
+    ATTR_ENTRY_ID,
     ATTR_HOST,
     ATTR_PACKET,
     ATTR_PRESET,
@@ -100,6 +101,7 @@ class DynaliteBridge:
             self.hass.bus.async_fire(
                 "dynalite_packet",
                 {
+                    ATTR_ENTRY_ID: self.entry_id,
                     ATTR_HOST: self.host,
                     ATTR_PACKET: notification.data[NOTIFICATION_PACKET],
                 },
@@ -108,6 +110,7 @@ class DynaliteBridge:
             self.hass.bus.async_fire(
                 "dynalite_preset",
                 {
+                    ATTR_ENTRY_ID: self.entry_id,
                     ATTR_HOST: self.host,
                     ATTR_AREA: notification.data[dyn_CONF_AREA],
                     ATTR_PRESET: notification.data[dyn_CONF_PRESET],

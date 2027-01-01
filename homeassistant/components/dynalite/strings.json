@@ -53,6 +53,10 @@
           "description": "Channel to request the preset to be reported from.",
           "name": "Channel"
         },
+        "config_entry_id": {
+          "description": "Network to send to, or all of them if neither this nor the host is specified.",
+          "name": "Network"
+        },
         "host": {
           "description": "Host gateway IP to send to or all configured gateways if not specified.",
           "name": "[%key:common::config_flow::data::host%]"
@@ -70,6 +74,10 @@
         "channel": {
           "description": "Channel to request the brightness level for.",
           "name": "Channel"
+        },
+        "config_entry_id": {
+          "description": "[%key:component::dynalite::services::request_area_preset::fields::config_entry_id::description%]",
+          "name": "[%key:component::dynalite::services::request_area_preset::fields::config_entry_id::name%]"
         },
         "host": {
           "description": "[%key:component::dynalite::services::request_area_preset::fields::host::description%]",

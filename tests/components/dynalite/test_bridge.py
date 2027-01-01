@@ -146,6 +146,7 @@ async def test_notifications(hass: HomeAssistant) -> None:
     event_listener1.assert_called_once()
     my_event = event_listener1.mock_calls[0][1][0]
     assert my_event.data[ATTR_HOST] == host
+    assert my_event.data["entry_id"] == entry.entry_id
     assert my_event.data[ATTR_PACKET] == packet
     event_listener2 = Mock()
     hass.bus.async_listen("dynalite_preset", event_listener2)
@@ -158,6 +159,7 @@ async def test_notifications(hass: HomeAssistant) -> None:
     event_listener2.assert_called_once()
     my_event = event_listener2.mock_calls[0][1][0]
     assert my_event.data[ATTR_HOST] == host
+    assert my_event.data["entry_id"] == entry.entry_id
     assert my_event.data[ATTR_AREA] == 7
     assert my_event.data[ATTR_PRESET] == 2
 
