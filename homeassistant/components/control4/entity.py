@@ -1,7 +1,13 @@
 """The Control4 integration."""
 
-from typing import override
+from collections.abc import Callable, Coroutine
+from functools import wraps
+from typing import Any, Concatenate, override
 
+from aiohttp import ClientError
+from pyControl4.error_handling import C4CorruptResponse, C4Exception
+
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -9,6 +15,30 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from . import Control4RuntimeData
 from .const import DOMAIN
 from .coordinator import Control4DataUpdateCoordinator
+
+
+def control4_command[_EntityT: Control4Entity, **_P](
+    func: Callable[Concatenate[_EntityT, _P], Coroutine[Any, Any, None]],
+) -> Callable[Concatenate[_EntityT, _P], Coroutine[Any, Any, None]]:
+    """Raise HomeAssistantError when a Control4 command fails."""
+
+    @wraps(func)
+    async def wrapper(self: _EntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        try:
+            await func(self, *args, **kwargs)
+        except (TimeoutError, ClientError, C4CorruptResponse) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+            ) from err
+        except C4Exception as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_not_accepted",
+                translation_placeholders={"entity_id": self.entity_id},
+            ) from err
+
+    return wrapper
 
 
 class Control4Entity(CoordinatorEntity[Control4DataUpdateCoordinator]):

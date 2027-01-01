@@ -33,7 +33,7 @@ from .const import (
     CONTROL4_HVAC_STATE,
     CONTROL4_SCALE,
 )
-from .entity import Control4Entity
+from .entity import Control4Entity, control4_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -297,6 +297,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         return [m.strip().lower() for m in modes.split(",") if m.strip()]
 
     @override
+    @control4_command
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target HVAC mode."""
         c4_hvac_mode = HA_TO_C4_HVAC_MODE[hvac_mode]
@@ -305,6 +306,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         c4_climate = self._create_api_object()
@@ -340,6 +342,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
         c4_climate = self._create_api_object()
