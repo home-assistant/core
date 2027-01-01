@@ -898,7 +898,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "twinkly",
     "twitch",
     "twitter",
-    "ubus",
     "uk_transport",
     "ukraine_alarm",
     "unifi_direct",
