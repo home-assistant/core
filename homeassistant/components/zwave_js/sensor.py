@@ -122,11 +122,13 @@ from .entity import (
     ZWaveEntityDescription,
     ZWaveNameSource,
     ZWaveNodeBaseEntity,
+    ZWaveNodeDiscoveryInfo,
 )
 from .models import (
     ValueType,
     ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
+    ZWaveNodeDiscoverySchema,
     ZWaveValueDiscoverySchema,
 )
 
@@ -345,33 +347,9 @@ async def async_setup_entry(
         async_add_entities([info.entity_class(config_entry, driver, info)])
 
     @callback
-    def async_add_controller_status_sensor() -> None:
-        """Add controller status sensor."""
-        async_add_entities([ZWaveControllerStatusSensor(config_entry, driver)])
-
-    @callback
-    def async_add_node_status_sensor(node: ZwaveNode) -> None:
-        """Add node status sensor."""
-        async_add_entities([ZWaveNodeStatusSensor(config_entry, driver, node)])
-
-    @callback
-    def async_add_statistics_sensors(node: ZwaveNode) -> None:
-        """Add statistics sensors."""
-        async_add_entities(
-            [
-                ZWaveStatisticsSensor(
-                    config_entry,
-                    driver,
-                    driver.controller if driver.controller.own_node == node else node,
-                    entity_description,
-                )
-                for entity_description in (
-                    ENTITY_DESCRIPTION_CONTROLLER_STATISTICS_LIST
-                    if driver.controller.own_node == node
-                    else ENTITY_DESCRIPTION_NODE_STATISTICS_LIST
-                )
-            ]
-        )
+    def async_add_node_sensor(info: ZWaveNodeDiscoveryInfo) -> None:
+        """Add Z-Wave node sensor."""
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -384,24 +362,8 @@ async def async_setup_entry(
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
-            f"{DOMAIN}_{config_entry.entry_id}_add_controller_status_sensor",
-            async_add_controller_status_sensor,
-        )
-    )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            f"{DOMAIN}_{config_entry.entry_id}_add_node_status_sensor",
-            async_add_node_status_sensor,
-        )
-    )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            f"{DOMAIN}_{config_entry.entry_id}_add_statistics_sensors",
-            async_add_statistics_sensors,
+            f"{DOMAIN}_{config_entry.entry_id}_add_node_{SENSOR_DOMAIN}",
+            async_add_node_sensor,
         )
     )
 
@@ -673,14 +635,6 @@ class ZWaveNodeStatusSensor(ZWaveNodeBaseEntity, SensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_translation_key = "node_status"
 
-    def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, node: ZwaveNode
-    ) -> None:
-        """Initialize a generic Z-Wave device entity."""
-        super().__init__(driver, node)
-        self.config_entry = config_entry
-        self._attr_unique_id = f"{self._base_unique_id}.node_status"
-
     @callback
     def _status_changed(self, _: dict) -> None:
         """Call when status event is received."""
@@ -703,14 +657,15 @@ class ZWaveControllerStatusSensor(ZWaveNodeBaseEntity, SensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_translation_key = "controller_status"
 
-    def __init__(self, config_entry: ZwaveJSConfigEntry, driver: Driver) -> None:
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZWaveNodeDiscoveryInfo,
+    ) -> None:
         """Initialize a generic Z-Wave device entity."""
+        super().__init__(config_entry, driver, info)
         self.controller = driver.controller
-        node = self.controller.own_node
-        assert node
-        super().__init__(driver, node)
-        self.config_entry = config_entry
-        self._attr_unique_id = f"{self._base_unique_id}.controller_status"
 
     @callback
     def _status_changed(self, _: dict) -> None:
@@ -736,21 +691,13 @@ class ZWaveStatisticsSensor(ZWaveNodeBaseEntity, SensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        statistics_src: Controller | ZwaveNode,
-        description: ZWaveJSStatisticsSensorEntityDescription,
+        info: ZWaveNodeDiscoveryInfo,
     ) -> None:
         """Initialize a Z-Wave statistics entity."""
-        self.statistics_src = statistics_src
-        node = (
-            statistics_src.own_node
-            if isinstance(statistics_src, Controller)
-            else statistics_src
+        super().__init__(config_entry, driver, info)
+        self.statistics_src: Controller | ZwaveNode = (
+            driver.controller if info.node.is_controller_node else info.node
         )
-        assert node
-        super().__init__(driver, node)
-        self.entity_description = description
-        self.config_entry = config_entry
-        self._attr_unique_id = f"{self._base_unique_id}.statistics_{description.key}"
 
     @callback
     def _statistics_updated(self, event_data: dict) -> None:
@@ -1784,5 +1731,34 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             name_source=ZWaveNameSource.PROPERTY,
         ),
         entity_class=ZWaveConfigParameterSensor,
+    ),
+]
+
+NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
+    ZWaveNodeDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_class=ZWaveControllerStatusSensor,
+        unique_id_suffix="controller_status",
+        is_controller_node=True,
+    ),
+    ZWaveNodeDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_class=ZWaveNodeStatusSensor,
+        unique_id_suffix="node_status",
+        is_controller_node=False,
+    ),
+    *(
+        ZWaveNodeDiscoverySchema(
+            platform=Platform.SENSOR,
+            entity_class=ZWaveStatisticsSensor,
+            unique_id_suffix=f"statistics_{description.key}",
+            is_controller_node=is_controller_node,
+            entity_description=description,
+        )
+        for is_controller_node, descriptions in (
+            (True, ENTITY_DESCRIPTION_CONTROLLER_STATISTICS_LIST),
+            (False, ENTITY_DESCRIPTION_NODE_STATISTICS_LIST),
+        )
+        for description in descriptions
     ),
 ]

@@ -243,6 +243,38 @@ async def test_device_registry_updated_after_update(
     assert device_entry.serial_number == "SN12345678"
 
 
+@pytest.mark.usefixtures("mock_nintendo_client")
+async def test_device_registry_keeps_known_details(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_device: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test details that an update leaves out are kept."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_nintendo_device.name = ""
+    mock_nintendo_device.model = None
+    mock_nintendo_device.generation = None
+    mock_nintendo_device.extra = {}
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.name == "Home Assistant Test"
+    assert device_entry.sw_version == "99.99.99"
+    assert device_entry.model == "Test Model"
+    assert device_entry.model_id == "P00"
+    assert device_entry.serial_number == "SN12345678"
+    assert "deprecated" not in caplog.text
+
+
 async def test_device_update_invalid_session_token(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

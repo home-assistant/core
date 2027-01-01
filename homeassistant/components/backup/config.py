@@ -50,6 +50,9 @@ class StoredBackupConfig(TypedDict):
     last_attempted_automatic_backup: str | None
     last_completed_automatic_backup: str | None
     last_completed_automatic_backup_size: int | None
+    last_attempted_manual_backup: str | None
+    last_completed_manual_backup: str | None
+    last_completed_manual_backup_size: int | None
     retention: StoredRetentionConfig
     schedule: StoredBackupSchedule
 
@@ -64,6 +67,10 @@ class BackupConfigData:
     last_attempted_automatic_backup: datetime | None = None
     last_completed_automatic_backup: datetime | None = None
     last_completed_automatic_backup_size: int | None = None
+    # Only manual backups that hold Home Assistant
+    last_attempted_manual_backup: datetime | None = None
+    last_completed_manual_backup: datetime | None = None
+    last_completed_manual_backup_size: int | None = None
     retention: RetentionConfig
     schedule: BackupSchedule
 
@@ -86,6 +93,16 @@ class BackupConfigData:
             last_completed = dt_util.parse_datetime(last_attempted_str)
         else:
             last_completed = None
+
+        if last_attempted_str := data["last_attempted_manual_backup"]:
+            last_attempted_manual = dt_util.parse_datetime(last_attempted_str)
+        else:
+            last_attempted_manual = None
+
+        if last_completed_str := data["last_completed_manual_backup"]:
+            last_completed_manual = dt_util.parse_datetime(last_completed_str)
+        else:
+            last_completed_manual = None
 
         if time_str := data["schedule"]["time"]:
             time = dt_util.parse_time(time_str)
@@ -127,6 +144,9 @@ class BackupConfigData:
             last_completed_automatic_backup_size=data[
                 "last_completed_automatic_backup_size"
             ],
+            last_attempted_manual_backup=last_attempted_manual,
+            last_completed_manual_backup=last_completed_manual,
+            last_completed_manual_backup_size=data["last_completed_manual_backup_size"],
             retention=RetentionConfig(
                 copies=retention["copies"],
                 days=retention["days"],
@@ -150,6 +170,16 @@ class BackupConfigData:
         else:
             last_completed = None
 
+        if self.last_attempted_manual_backup:
+            last_attempted_manual = self.last_attempted_manual_backup.isoformat()
+        else:
+            last_attempted_manual = None
+
+        if self.last_completed_manual_backup:
+            last_completed_manual = self.last_completed_manual_backup.isoformat()
+        else:
+            last_completed_manual = None
+
         return StoredBackupConfig(
             agents={
                 agent_id: agent.to_dict() for agent_id, agent in self.agents.items()
@@ -159,6 +189,9 @@ class BackupConfigData:
             last_attempted_automatic_backup=last_attempted,
             last_completed_automatic_backup=last_completed,
             last_completed_automatic_backup_size=self.last_completed_automatic_backup_size,
+            last_attempted_manual_backup=last_attempted_manual,
+            last_completed_manual_backup=last_completed_manual,
+            last_completed_manual_backup_size=self.last_completed_manual_backup_size,
             retention=self.retention.to_dict(),
             schedule=self.schedule.to_dict(),
         )
