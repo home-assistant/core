@@ -973,7 +973,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "youless",
     "youtube",
     "zabbix",
-    "zamg",
     "zengge",
     "zeroconf",
     "zerproc",
