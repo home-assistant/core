@@ -1,5 +1,6 @@
 """Roth Touchline SL controller operating mode select."""
 
+from collections.abc import Callable
 from typing import override
 
 from aiohttp import ClientError
@@ -7,7 +8,7 @@ from pytouchlinesl import OperatingMode
 from pytouchlinesl.client import RothAPIError
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -25,11 +26,33 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up one select per controller with writable modes."""
-    async_add_entities(
-        TouchlineSLOperatingMode(coordinator)
-        for coordinator in entry.runtime_data
-        if coordinator.data.writable_operating_modes
-    )
+
+    def async_discover(coordinator: TouchlineSLModuleCoordinator) -> None:
+        """Add the select now or when a later update finds writable modes."""
+        if coordinator.data.writable_operating_modes:
+            async_add_entities([TouchlineSLOperatingMode(coordinator)])
+            return
+
+        @callback
+        def async_stop_discovery() -> None:
+            nonlocal unsubscribe
+            if unsubscribe is not None:
+                unsubscribe()
+                unsubscribe = None
+
+        @callback
+        def async_check_writable_modes() -> None:
+            if coordinator.data.writable_operating_modes:
+                async_stop_discovery()
+                async_add_entities([TouchlineSLOperatingMode(coordinator)])
+
+        unsubscribe: Callable[[], None] | None = coordinator.async_add_listener(
+            async_check_writable_modes
+        )
+        entry.async_on_unload(async_stop_discovery)
+
+    for coordinator in entry.runtime_data:
+        async_discover(coordinator)
 
 
 class TouchlineSLOperatingMode(

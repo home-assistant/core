@@ -183,13 +183,46 @@ async def test_delayed_controller_change(
 
 
 async def test_locked_mode_does_not_hide_heating(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, module: MagicMock
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    module: MagicMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Keep the zone available without exposing a read-only control."""
     module.writable_operating_modes.return_value = ()
     await _setup(hass, mock_config_entry)
     assert hass.states.get(ENTITY_ID) is None
     assert hass.states.get("climate.zone_1_zone_1") is not None
+
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert module.writable_operating_modes.await_count == 2
+    assert hass.states.get(ENTITY_ID) is None
+
+
+async def test_select_added_after_installer_menu_recovers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    module: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Add the select once when a later poll finds writable modes."""
+    module.writable_operating_modes.side_effect = RothAPIError(503)
+    await _setup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID) is None
+    assert hass.states.get("climate.zone_1_zone_1") is not None
+
+    module.writable_operating_modes.side_effect = None
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert hass.states.is_state(ENTITY_ID, "normal")
+        assert hass.states.async_entity_ids(SELECT_DOMAIN) == [ENTITY_ID]
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert hass.states.is_state(ENTITY_ID, STATE_UNAVAILABLE)
 
 
 async def test_only_writable_options(
