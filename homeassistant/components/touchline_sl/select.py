@@ -24,11 +24,11 @@ async def async_setup_entry(
     entry: TouchlineSLConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up one select per supported controller."""
+    """Set up one select per controller with writable modes."""
     async_add_entities(
         TouchlineSLOperatingMode(coordinator)
         for coordinator in entry.runtime_data
-        if coordinator.data.supports_operating_mode
+        if coordinator.data.writable_operating_modes
     )
 
 
@@ -38,7 +38,6 @@ class TouchlineSLOperatingMode(
     """Select the operating mode of a Touchline SL controller."""
 
     _attr_has_entity_name = True
-    _attr_options = [mode.name.lower() for mode in OperatingMode]
     _attr_translation_key = "operating_mode"
 
     def __init__(self, coordinator: TouchlineSLModuleCoordinator) -> None:
@@ -51,8 +50,18 @@ class TouchlineSLOperatingMode(
     @property
     @override
     def available(self) -> bool:
-        """Return whether the module still exposes the control."""
-        return super().available and self.coordinator.data.supports_operating_mode
+        """Return whether the module still has writable options."""
+        return super().available and bool(
+            self.coordinator.data.writable_operating_modes
+        )
+
+    @property
+    @override
+    def options(self) -> list[str]:
+        """Return the writable options reported by the installer menu."""
+        return [
+            mode.name.lower() for mode in self.coordinator.data.writable_operating_modes
+        ]
 
     @property
     @override

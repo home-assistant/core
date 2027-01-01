@@ -38,7 +38,7 @@ def module(mock_touchlinesl_client: MagicMock) -> MagicMock:
     zone = make_mock_zone()
     zone.battery_level = 85
     module = make_mock_module([zone])
-    module.supports_operating_mode.return_value = True
+    module.writable_operating_modes.return_value = tuple(OperatingMode)
     module.operating_mode.return_value = OperatingMode.NORMAL
     mock_touchlinesl_client.modules.return_value = [module]
     return module
@@ -182,6 +182,43 @@ async def test_delayed_controller_change(
     assert hass.states.is_state(ENTITY_ID, "holiday")
 
 
+async def test_locked_mode_does_not_hide_heating(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, module: MagicMock
+) -> None:
+    """Keep the zone available without exposing a read-only control."""
+    module.writable_operating_modes.return_value = ()
+    await _setup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID) is None
+    assert hass.states.get("climate.zone_1_zone_1") is not None
+
+
+async def test_only_writable_options(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    module: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Expose the offered subset and disable the select if access is lost."""
+    module.writable_operating_modes.return_value = (
+        OperatingMode.NORMAL,
+        OperatingMode.COMFORT,
+    )
+    await _setup(hass, mock_config_entry)
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "normal",
+        "comfort",
+    ]
+
+    module.writable_operating_modes.side_effect = RothAPIError(503)
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.is_state(ENTITY_ID, STATE_UNAVAILABLE)
+    assert not hass.states.is_state("climate.zone_1_zone_1", STATE_UNAVAILABLE)
+
+
 async def test_multiple_modules_and_reload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -191,7 +228,7 @@ async def test_multiple_modules_and_reload(
     """Create one select per supported module and none on unsupported modules."""
     other = make_mock_module([])
     other.name, other.id = "Other", "other"
-    other.supports_operating_mode.return_value = True
+    other.writable_operating_modes.return_value = tuple(OperatingMode)
     other.operating_mode.return_value = OperatingMode.ECONOMY
     unsupported = make_mock_module([make_mock_zone(2, "Unsupported zone")])
     unsupported.name, unsupported.id = "Unsupported", "unsupported"

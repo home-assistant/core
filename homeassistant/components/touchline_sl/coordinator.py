@@ -5,6 +5,7 @@ from datetime import timedelta
 import logging
 from typing import override
 
+from aiohttp import ClientError
 from pytouchlinesl import Module, OperatingMode, Zone
 from pytouchlinesl.client import RothAPIError
 from pytouchlinesl.client.models import GlobalScheduleModel
@@ -25,7 +26,7 @@ class TouchlineSLModuleData:
     zones: dict[int, Zone]
     schedules: dict[str, GlobalScheduleModel]
     operating_mode: OperatingMode | None
-    supports_operating_mode: bool
+    writable_operating_modes: tuple[OperatingMode, ...]
 
 
 type TouchlineSLConfigEntry = ConfigEntry[list[TouchlineSLModuleCoordinator]]
@@ -57,7 +58,6 @@ class TouchlineSLModuleCoordinator(DataUpdateCoordinator[TouchlineSLModuleData])
             zones = await self.module.zones()
             schedules = await self.module.schedules()
             operating_mode = await self.module.operating_mode()
-            supports_operating_mode = await self.module.supports_operating_mode()
         except RothAPIError as error:
             if error.status == 401:
                 # Trigger a reauthentication if the data update fails due to
@@ -65,10 +65,17 @@ class TouchlineSLModuleCoordinator(DataUpdateCoordinator[TouchlineSLModuleData])
                 raise ConfigEntryAuthFailed from error
             raise UpdateFailed(error) from error
 
+        try:
+            writable_operating_modes = await self.module.writable_operating_modes()
+        except RothAPIError, ClientError, TimeoutError:
+            # Installer-menu access is optional; keep zone data available.
+            _LOGGER.debug("Could not read writable operating modes for %s", self.name)
+            writable_operating_modes = ()
+
         return TouchlineSLModuleData(
             module=self.module,
             zones={z.id: z for z in zones},
             schedules={s.name: s for s in schedules},
             operating_mode=operating_mode,
-            supports_operating_mode=supports_operating_mode,
+            writable_operating_modes=writable_operating_modes,
         )
