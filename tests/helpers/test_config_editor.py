@@ -161,11 +161,13 @@ async def test_concurrent_edits(
     assert yaml_util.parse_yaml(config_file.read_text()) == {"moon": {}}
 
 
+@pytest.mark.parametrize("cancellations", [1, 2])
 async def test_cancelled_save(
     hass: HomeAssistant,
     editor: KeyBasedConfigEditor,
     config_file: Path,
     post_write_hook: AsyncMock,
+    cancellations: int,
 ) -> None:
     """Test a cancelled save keeps the lock until the file is written."""
     started = threading.Event()
@@ -181,15 +183,18 @@ async def test_cancelled_save(
     with patch("homeassistant.helpers.config_editor._write", _slow_write):
         task = hass.async_create_task(editor.async_save("sun", {}))
         await hass.async_add_executor_job(started.wait)
-        task.cancel()
-        await asyncio.sleep(0)
+        for _ in range(cancellations):
+            task.cancel()
+            await asyncio.sleep(0)
         done_before_write = task.done()
+        next_save = hass.async_create_task(editor.async_save("moon", {}))
         release.set()
         assert not done_before_write
+
         with pytest.raises(asyncio.CancelledError):
             await task
+        await next_save
 
-    await editor.async_save("moon", {})
     await hass.async_block_till_done()
     assert yaml_util.parse_yaml(config_file.read_text()) == {"sun": {}, "moon": {}}
     assert post_write_hook.await_args_list == [

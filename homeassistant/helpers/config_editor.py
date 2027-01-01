@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 import asyncio
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha256
 import os
@@ -81,7 +82,9 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             await asyncio.wait([write])
         except asyncio.CancelledError:
             # Keep the lock until the file is written, and apply it
-            await asyncio.wait([write])
+            while not write.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait([write])
             if write.exception() is None:
                 self.hass.async_create_task(self.post_write_hook(action, key))
             raise
