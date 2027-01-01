@@ -15,12 +15,10 @@ from homeassistant.components.homekit.const import (
     CHAR_HUE,
 )
 from homeassistant.components.homekit.light_commands import (
-    ABANDONED_CALL_LIFETIME,
     CURVE_HOLD_AFTER_OFF,
     DATA_LIGHT_COMMANDS,
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
-    MAX_ABANDONED_CALLS,
     POWER_CONFIRM_TIMEOUT,
     UNLOADED_QUEUE_LIFETIME,
     LightCommand,
@@ -235,7 +233,7 @@ async def test_a_call_that_does_not_return_stops_holding_the_queue(
     light: _SlowLight,
     slot: LightCommandSlot,
 ) -> None:
-    """The next command goes, and is repeated when the old call lands."""
+    """The next command goes, and nothing is repeated when the old call lands."""
     slot.submit(_brightness(10))
     slot.submit(_brightness(20))
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
@@ -243,105 +241,40 @@ async def test_a_call_that_does_not_return_stops_holding_the_queue(
 
     await light.finish(1)
     await light.finish(0)
-    assert light.sent[2] == _brightness(20)
-    await light.finish_all()
-
-
-async def _abandon_calls(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    slot: LightCommandSlot,
-    brightnesses: tuple[int, ...],
-) -> None:
-    """Send one command after another, each given up on before the next."""
-    for brightness in brightnesses:
-        slot.submit(_brightness(brightness))
-        await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-
-
-async def test_a_call_that_never_returns_is_forgotten(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """The curve comes back, and a very late end repeats nothing."""
-    await _abandon_calls(hass, freezer, slot, (10, 20))
-    await light.finish(1)
-    await _pass_time(hass, freezer, ABANDONED_CALL_LIFETIME)
-
-    slot.submit(_curve_point(300))
-    await light.finish(2)
-    await light.finish(0)
-
-    assert light.sent == [_brightness(10), _brightness(20), _curve_point(300)]
-
-
-async def test_the_calls_given_up_on_are_limited(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A light that answers nothing stops being sent more calls."""
-    await _abandon_calls(hass, freezer, slot, (10, 20, 30, 40, 50))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-
-    assert len(light.sent) == MAX_ABANDONED_CALLS + 1
-
-    await _pass_time(hass, freezer, ABANDONED_CALL_LIFETIME)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-
-    assert light.sent[-1] == _brightness(50)
-    await light.finish_all()
-
-
-async def test_a_superseded_request_is_not_sent_again(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A change made elsewhere is newer than what would be repeated."""
-    await _abandon_calls(hass, freezer, slot, (10, 20))
-    await light.finish(1)
-
-    slot.forget_repeat()
-    await light.finish(0)
-
     assert light.sent == [_brightness(10), _brightness(20)]
 
 
-async def test_no_curve_point_is_sent_while_an_abandoned_call_is_out(
+async def test_calls_sent_around_the_queue_that_hang_stop_holding_it(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     light: _SlowLight,
     slot: LightCommandSlot,
 ) -> None:
-    """Calls of the curve do not pile up on a light that does not answer."""
-    slot.submit(_brightness(10))
+    """A batch of plain calls is given up on like a single one."""
+    for brightness in (10, 20, 30, 40):
+        command = _brightness(brightness)
+        slot.track(
+            hass.async_create_task(light.run(command), eager_start=True),
+            command.service,
+        )
+    slot.submit(_turn_off())
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    slot.submit(_curve_point(300))
 
-    assert light.sent == [_brightness(10)]
-    assert light.discard_curve.call_count == 1
+    assert light.sent[-1] == _turn_off()
     await light.finish_all()
 
 
-async def test_a_command_recorded_outside_the_queue_is_repeated(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
+async def test_a_turn_on_slower_than_its_guards_is_waited_for_again(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, slot: LightCommandSlot
 ) -> None:
-    """What was sent around the queue also survives a late call."""
-    slot.submit(_brightness(10))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    slot.record(_brightness(40))
-    await light.finish(0)
+    """The confirmation window starts when the call returns, however late."""
+    slot.request_turn_on(entity_on=False)
+    await _pass_time(hass, freezer, CURVE_HOLD_AFTER_OFF)
+    assert not slot.turn_on_unconfirmed
 
-    assert light.sent == [_brightness(10), _brightness(40)]
-    await light.finish_all()
+    slot.turn_on_returned()
+
+    assert slot.turn_on_unconfirmed
 
 
 async def test_the_replacement_sends_what_waits(
@@ -600,29 +533,6 @@ async def test_removing_an_entry_discards_what_waits(
     assert light.sent == [_brightness(10)]
 
 
-async def test_removing_an_entry_discards_what_would_be_repeated(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
-) -> None:
-    """A late call of a removed bridge does not bring a repeat with it."""
-    slot = async_get_light_command_slot(
-        hass,
-        "entry",
-        "light.demo",
-        light.run,
-        light.discard_curve,
-        lambda: None,
-        adaptive=True,
-    )
-    slot.submit(_brightness(10))
-    slot.submit(_brightness(20))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    async_drop_light_commands(hass, "entry", keep_in_use=False)
-    await light.finish(1)
-    await light.finish_all()
-
-    assert light.sent == [_brightness(10), _brightness(20)]
-
-
 async def test_removing_an_entry_leaves_what_waits_to_the_other_bridge(
     hass: HomeAssistant, light: _SlowLight
 ) -> None:
@@ -681,21 +591,6 @@ async def test_an_unloaded_bridge_sends_nothing_more(
     await light.finish_all()
 
     assert light.sent == [_brightness(10)]
-
-
-async def test_an_unloaded_bridge_repeats_nothing(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
-) -> None:
-    """A late call is only corrected by a bridge that is loaded."""
-    slot = _expose(hass, "entry", light)
-    slot.submit(_brightness(10))
-    slot.submit(_brightness(20))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    async_drop_light_commands(hass, "entry", keep_in_use=True)
-    await light.finish(1)
-    await light.finish_all()
-
-    assert light.sent == [_brightness(10), _brightness(20)]
 
 
 async def test_a_reloaded_bridge_sends_what_waited_while_it_was_unloaded(
@@ -772,33 +667,15 @@ async def test_a_queue_nobody_takes_over_is_forgotten(
     assert not replacement.sent
 
 
-async def test_a_call_still_in_flight_is_not_forgotten_with_the_requests(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
-) -> None:
-    """The bridge enabled again corrects the call when it lands."""
-    replacement = _SlowLight()
-    slot = _expose(hass, "entry", light)
-    slot.submit(_brightness(10))
-    slot.submit(_brightness(20))
-    async_drop_light_commands(hass, "entry", keep_in_use=True)
-    await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME)
-
-    enabled_again = _expose(hass, "entry", replacement)
-    enabled_again.submit(_turn_off())
-    await replacement.finish_all()
-    assert replacement.sent == [_turn_off()]
-    await light.finish_all()
-
-    assert light.sent == [_brightness(10)]
-    assert replacement.sent == [_turn_off(), _turn_off()]
-    await replacement.finish_all()
-
-
 async def test_a_queue_is_forgotten_once_its_last_call_returned(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
 ) -> None:
     """Nothing stays in memory for a bridge that never comes back."""
-    _expose(hass, "entry", light).submit(_brightness(10))
+    slot = _expose(hass, "entry", light)
+    slot.track(
+        hass.async_create_task(light.run(_brightness(10)), eager_start=True),
+        LightService.TURN_ON,
+    )
     async_drop_light_commands(hass, "entry", keep_in_use=True)
     await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME)
     assert hass.data[DATA_LIGHT_COMMANDS]
@@ -858,223 +735,4 @@ async def test_removing_an_unloaded_entry_forgets_its_queue(
     async_drop_light_commands(hass, "entry", keep_in_use=False)
 
     assert not hass.data[DATA_LIGHT_COMMANDS]
-    await light.finish_all()
-
-
-async def test_a_late_call_sent_around_the_queue_does_not_have_the_last_word(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """An Off is sent again when the older call it stopped waiting for lands."""
-    slot.record(_brightness(10))
-    slot.track(
-        hass.async_create_task(light.run(_brightness(10)), eager_start=True),
-        LightService.TURN_ON,
-    )
-    slot.submit(_turn_off())
-    assert light.sent == [_brightness(10)]
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(1)
-    await light.finish(0)
-    await _settle()
-
-    assert light.sent == [_brightness(10), _turn_off(), _turn_off()]
-    await light.finish_all()
-
-
-async def test_a_repeat_waits_for_the_calls_sent_around_the_queue(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A repeat does not overtake a call that is still on its way."""
-    slot.submit(_brightness(10))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    slot.record(_brightness(20))
-    slot.track(
-        hass.async_create_task(light.run(_brightness(20)), eager_start=True),
-        LightService.TURN_ON,
-    )
-    await light.finish(0)
-    assert light.sent == [_brightness(10), _brightness(20)]
-    await light.finish(1)
-    await _settle()
-
-    assert light.sent == [_brightness(10), _brightness(20), _brightness(20)]
-    await light.finish_all()
-
-
-async def test_each_late_call_sent_around_the_queue_is_corrected_on_its_own(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A call that never returns does not hold back the repeat for another."""
-    for brightness in (10, 20):
-        slot.track(
-            hass.async_create_task(
-                light.run(_brightness(brightness)), eager_start=True
-            ),
-            LightService.TURN_ON,
-        )
-    slot.submit(_turn_off())
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(2)
-    sent_before = [_brightness(10), _brightness(20), _turn_off()]
-    assert light.sent == sent_before
-
-    await light.finish(0)
-    assert light.sent == [*sent_before, _turn_off()]
-    await light.finish(3)
-    assert not slot.busy
-
-    await light.finish(1)
-    assert light.sent == [*sent_before, _turn_off(), _turn_off()]
-    await light.finish_all()
-
-
-def _send_around(
-    hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot, brightness: int
-) -> None:
-    """Send a brightness as a plain accessory does, without waiting."""
-    command = _brightness(brightness)
-    slot.record(command)
-    slot.track(
-        hass.async_create_task(light.run(command), eager_start=True), command.service
-    )
-
-
-async def test_calls_over_the_limit_are_still_waited_for(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A batch sent around the queue is not given up on past the limit."""
-    for brightness in range(MAX_ABANDONED_CALLS + 1):
-        _send_around(hass, light, slot, brightness)
-    slot.submit(_brightness(50))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    assert len(light.sent) == MAX_ABANDONED_CALLS + 1
-
-    await light.finish(MAX_ABANDONED_CALLS)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-
-    assert light.sent[-1] == _brightness(50)
-    await light.finish_all()
-
-
-async def test_a_call_over_the_limit_is_given_up_on_once_there_is_room(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A batch that never returns does not hold the queue for good."""
-    for brightness in range(MAX_ABANDONED_CALLS + 1):
-        _send_around(hass, light, slot, brightness)
-    slot.submit(_brightness(50))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-
-    await _pass_time(hass, freezer, ABANDONED_CALL_LIFETIME)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-
-    assert light.sent[-1] == _brightness(50)
-    await light.finish_all()
-
-
-async def test_a_call_that_returned_in_time_is_not_corrected(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """Only the call that still hangs is given up on."""
-    _send_around(hass, light, slot, 10)
-    _send_around(hass, light, slot, 20)
-    slot.submit(_turn_off())
-    await light.finish(0)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(2)
-
-    assert light.sent == [_brightness(10), _brightness(20), _turn_off()]
-    await light.finish_all()
-
-
-async def test_the_older_of_two_calls_given_up_on_together_is_corrected(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """Each call remembers which requests came after it."""
-    slot.submit(_brightness(10))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    _send_around(hass, light, slot, 20)
-    _send_around(hass, light, slot, 30)
-    slot.submit(_curve_point(300))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(2)
-    sent_before = [_brightness(10), _brightness(20), _brightness(30)]
-    assert light.sent == sent_before
-
-    await light.finish(1)
-
-    assert light.sent == [*sent_before, _brightness(30)]
-    await light.finish_all()
-
-
-async def test_a_slow_light_is_not_sent_the_same_command_forever(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A repeat that is slow itself asks for no further repeat."""
-    slot.submit(_brightness(10))
-    slot.submit(_brightness(20))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(0)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(1)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(2)
-
-    assert light.sent == [_brightness(10), _brightness(20), _brightness(20)]
-    assert not slot.busy
-    assert not slot.in_use
-
-
-@pytest.mark.parametrize(
-    "newest",
-    [
-        pytest.param(_turn_off(), id="off"),
-        pytest.param(_brightness(20), id="brightness"),
-    ],
-)
-async def test_the_newest_command_is_repeated_after_an_older_one_lands(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-    newest: LightCommand,
-) -> None:
-    """Only a call older than the newest request can leave the light behind."""
-    slot.submit(_brightness(10))
-    slot.submit(newest)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-
-    await light.finish(1)
-    assert len(light.sent) == 2
-    await light.finish(0)
-
-    assert [(command.service, command.char_values) for command in light.sent] == [
-        (command.service, command.char_values)
-        for command in (_brightness(10), newest, newest)
-    ]
     await light.finish_all()

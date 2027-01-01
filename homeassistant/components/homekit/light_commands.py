@@ -1,10 +1,10 @@
 """The queue that sends the commands of a light one at a time."""
 
 import asyncio
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.light import LightService
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
@@ -30,13 +30,9 @@ DATA_LIGHT_COMMANDS: HassKey[dict[str, LightCommandSlot]] = HassKey(
 # How long a curve point waits behind the call in flight.
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
 
-# How long before the next command goes. The call is not cancelled.
+# How long before the next command goes. The call is not cancelled, and what
+# it does to the light if it lands later is not corrected.
 LIGHT_CALL_ABANDON_TIMEOUT = 30
-
-# A call given up on that has not returned by then is forgotten, and until then
-# no more than this many are left behind.
-ABANDONED_CALL_LIFETIME = 300
-MAX_ABANDONED_CALLS = 3
 
 # A polled light can confirm a power request late or never.
 POWER_CONFIRM_TIMEOUT = 15
@@ -65,23 +61,11 @@ class LightCommand:
     sets_colour: bool = False
     turn_on_token: int | None = None
     turn_off_token: int | None = None
-    # Whether it only repeats what was asked before, after a late call.
-    repeat: bool = field(default=False, compare=False)
 
     @property
     def curve_only(self) -> bool:
         """Whether the curve's temperature is all the command holds."""
         return self.curve and self.char_values.keys() == {CHAR_COLOR_TEMPERATURE}
-
-    def without_curve(self) -> LightCommand | None:
-        """Return what a person asked for in this command, if anything."""
-        if not self.curve:
-            return replace(self, char_values=dict(self.char_values))
-        if self.curve_only:
-            return None
-        char_values = dict(self.char_values)
-        del char_values[CHAR_COLOR_TEMPERATURE]
-        return replace(self, char_values=char_values, curve=False, sets_colour=False)
 
 
 class _ExpiringFlag:
@@ -137,14 +121,6 @@ class _Sender:
     stop_curve: Callable[[], None]
 
 
-class _SentCall(NamedTuple):
-    """What a call in flight asked for."""
-
-    service: str
-    # How many requests had been sent, its own included.
-    request: int
-
-
 async def _wait_for_calls(calls: Iterable[asyncio.Task[bool]]) -> bool:
     """Return once all the calls have."""
     await asyncio.wait(calls)
@@ -167,7 +143,7 @@ class LightCommandSlot:
         self.unloaded_entry_id: str | None = None
         self._cancel_forget: CALLBACK_TYPE | None = None
         # Calls of plain accessories, which are sent without waiting.
-        self._outside: dict[asyncio.Task[bool], _SentCall] = {}
+        self._outside: dict[asyncio.Task[bool], str] = {}
         self._active: asyncio.Task[bool] | None = None
         # Unconfirmed power requests live here to survive a reload. The tokens
         # tell a request from a newer one when its call ends.
@@ -181,15 +157,12 @@ class LightCommandSlot:
         self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
         # The calls that hold the slot, several while it waits for plain ones.
-        self._active_calls: dict[asyncio.Task[bool], _SentCall] = {}
+        self._active_calls: dict[asyncio.Task[bool], str] = {}
+        # Turn-offs given up on, which may still land.
+        self._late_offs: set[asyncio.Task[bool]] = set()
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
-        # Abandoned calls may still land, so what came after them is kept.
-        self._requests = 0
-        self._abandoned: dict[asyncio.Task[bool], _SentCall] = {}
-        self._forget_timers: dict[asyncio.Task[bool], CALLBACK_TYPE] = {}
-        self._sent_since_abandon: LightCommand | None = None
 
     @property
     def in_use(self) -> bool:
@@ -197,7 +170,6 @@ class LightCommandSlot:
         return bool(
             self.busy
             or self._outside
-            or self._abandoned
             or self.turn_on_unconfirmed
             or self.turn_off_blocks_colour
             or self.turn_off_blocks_curve
@@ -224,10 +196,8 @@ class LightCommandSlot:
         return (
             self._waiting is not None
             and self._waiting.service == LightService.TURN_OFF
-            and all(
-                call.service != LightService.TURN_OFF
-                for call in (*self._active_calls.values(), *self._abandoned.values())
-            )
+            and LightService.TURN_OFF not in self._active_calls.values()
+            and not self._late_offs
         )
 
     @callback
@@ -269,9 +239,9 @@ class LightCommandSlot:
     @callback
     def turn_on_returned(self) -> None:
         """Count the wait for the confirmation from the end of the call."""
-        if self.turn_on_unconfirmed:
-            self.on_in_flight.clear()
-            self.pending_turn_on.set()
+        self.on_in_flight.clear()
+        # A slow call may have outlived both flags, not a confirmation.
+        self.pending_turn_on.restart()
 
     @callback
     def forget_turn_off(self) -> None:
@@ -358,7 +328,7 @@ class LightCommandSlot:
         That one sends what waits. Without one it is kept for a replacement.
         """
         self.drop_curve(entry_id)
-        del self._senders[entry_id]
+        self._senders.pop(entry_id, None)
         if self._senders:
             return True
         self.unloaded_entry_id = entry_id
@@ -373,7 +343,7 @@ class LightCommandSlot:
         @callback
         def async_forget(_now: datetime) -> None:
             self.close()
-            if self._active or self._outside or self._abandoned:
+            if self._active or self._outside:
                 # A bridge that is back by then has to know of these calls.
                 self.forget_later(forget)
             else:
@@ -389,7 +359,6 @@ class LightCommandSlot:
     def close(self) -> None:
         """Send nothing more. The call in flight is not cancelled."""
         self._waiting = None
-        self._sent_since_abandon = None
         if self._cancel_forget:
             self._cancel_forget()
             self._cancel_forget = None
@@ -429,7 +398,7 @@ class LightCommandSlot:
         """Remember a call sent without waiting for the others."""
         if call.done():
             return
-        self._outside[call] = _SentCall(service, self._requests)
+        self._outside[call] = service
         call.add_done_callback(lambda done: self._outside.pop(done, None))
 
     def _wait_for_outside_calls(self) -> None:
@@ -458,68 +427,26 @@ class LightCommandSlot:
         waiting.curve = False
         waiting.sets_colour = False
 
-    @callback
-    def record(self, command: LightCommand) -> None:
-        """Remember what is sent while an abandoned call may still land."""
-        if (intent := command.without_curve()) is None:
-            return
-        if not command.repeat:
-            self._requests += 1
-        if self._abandoned:
-            self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
-
     def _start(self, command: LightCommand) -> None:
-        if self._abandoned and command.curve:
-            # No more curve calls pile up on a light that has not answered.
-            self._discard_curve()
-            if (person := command.without_curve()) is None:
-                return
-            command = person
-        self.record(command)
         task = self._hass.async_create_task(self._run(command), eager_start=True)
         if not task.done():
-            self._occupy(task, {task: _SentCall(command.service, self._requests)})
+            self._occupy(task, {task: command.service})
 
     def _occupy(
-        self, task: asyncio.Task[bool], calls: dict[asyncio.Task[bool], _SentCall]
+        self, task: asyncio.Task[bool], calls: dict[asyncio.Task[bool], str]
     ) -> None:
         """Hold the slot until the task ends or takes too long."""
         self._active = task
         self._active_calls = calls
-        self._arm_abandon()
-        task.add_done_callback(self._async_done)
-
-    def _arm_abandon(self) -> None:
         self._abandon_timer = async_call_later(
             self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
         )
-
-    @callback
-    def _async_forget_call(self, call: asyncio.Task[bool], _now: datetime) -> None:
-        """Stop expecting a call that may never return."""
-        del self._forget_timers[call]
-        del self._abandoned[call]
-        # Not to be given up on again if the slot still waits for its batch.
-        self._active_calls.pop(call, None)
-        if not self._abandoned:
-            self.forget_repeat()
-            self._discard_curve()
-
-    @callback
-    def forget_repeat(self) -> None:
-        """Drop what would be sent again once a late call lands."""
-        self._sent_since_abandon = None
+        task.add_done_callback(self._async_done)
 
     @callback
     def _async_done(self, task: asyncio.Task[bool]) -> None:
-        if task in self._abandoned:
-            self._forget_timers.pop(task)()
-            # Whatever came after it owns the slot now.
-            request = self._abandoned.pop(task).request
-            self._send_again(overwrote_newer=request < self._requests)
-            return
         if task is not self._active:
-            # The wait for calls that were given up on one by one.
+            # Given up on, the slot has moved on.
             return
         if self._abandon_timer:
             self._abandon_timer()
@@ -530,60 +457,11 @@ class LightCommandSlot:
     def _async_abandon_call(self, _now: datetime) -> None:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
-        if self._active is not None:
-            running = [
-                (call, sent)
-                for call, sent in self._active_calls.items()
-                if not call.done() and call not in self._abandoned
-            ]
-            room = MAX_ABANDONED_CALLS - len(self._abandoned)
-            for call, sent in running[:room]:
-                # Each may land, and need correcting, long before the others.
-                self._abandoned[call] = sent
-                self._forget_timers[call] = async_call_later(
-                    self._hass,
-                    ABANDONED_CALL_LIFETIME,
-                    HassJob(
-                        partial(self._async_forget_call, call), cancel_on_shutdown=True
-                    ),
-                )
-                if call is not self._active:
-                    call.add_done_callback(self._async_done)
-            if running[room:]:
-                # Those over the limit are still waited for, and what is asked
-                # from now on merges into the command that waits.
-                self._arm_abandon()
-                return
+        for call, service in self._active_calls.items():
+            if service == LightService.TURN_OFF and not call.done():
+                self._late_offs.add(call)
+                call.add_done_callback(self._late_offs.discard)
         self._release()
-
-    def _send_again(self, *, overwrote_newer: bool) -> None:
-        """Repeat what was asked since a call that has only now landed.
-
-        A call of the newest request leaves the light as asked, which is what
-        ends the repeats.
-        """
-        intent = self._sent_since_abandon
-        if not self._abandoned:
-            self._sent_since_abandon = None
-        # The late call may have overwritten the colour of the curve too.
-        self._discard_curve()
-        if intent is None or not overwrote_newer:
-            return
-        intent = replace(intent, char_values=dict(intent.char_values), repeat=True)
-        if (waiting := self._waiting) is not None:
-            # What waits is newer than what is repeated. A request is still one
-            # to count, a curve point is not.
-            intent = replace(
-                self._merge(intent, waiting),
-                repeat=waiting.repeat or waiting.curve_only,
-            )
-        if intent.repeat and intent.turn_off_token is not None:
-            # The light may have confirmed the first Off before the late call.
-            intent.turn_off_token = self.request_turn_off(confirmable=True)
-        if self._active is None and waiting is None:
-            self.submit(intent)
-        else:
-            self._waiting = intent
 
     def _release(self) -> None:
         """Free the slot for the next command, the one waiting first."""
@@ -662,8 +540,6 @@ class LightCommandSlot:
             char_values,
             curve=curve and CHAR_COLOR_TEMPERATURE in char_values,
             sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
-            # A curve point joining a repeat asks for nothing new.
-            repeat=waiting.repeat and command.curve_only,
             turn_on_token=(
                 command.turn_on_token
                 if command.turn_on_token is not None

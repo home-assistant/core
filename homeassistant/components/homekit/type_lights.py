@@ -146,9 +146,7 @@ class Light(HomeAccessory):
         self.chars = []
         self._event_timer: CALLBACK_TYPE | None = None
         self._pending_events: dict[str, Any] = {}
-        # The point of the transition curve that is in the batch waiting for
-        # the coalesce timer, which must not outlive the accessory: a reload
-        # creates a replacement that writes its own.
+        # Whether the batch being coalesced holds a point of the curve.
         self._curve_temperature_pending = False
         # Whether the light changed and this accessory waits to be replaced.
         self.outdated = False
@@ -179,10 +177,7 @@ class Light(HomeAccessory):
         ):
             self.chars.append(CHAR_COLOR_TEMPERATURE)
 
-        # Adaptive lighting transitions both brightness and colour temperature,
-        # so it is only offered when the light can really change its colour
-        # temperature. WHITE and RGBW lights also get the characteristic, but
-        # with a single value, so there is no curve to follow.
+        # WHITE and RGBW lights get a single temperature, with no curve to follow.
         self._adaptive_lighting_enabled = self._supports_adaptive_lighting(attributes)
         if self.config.get(CONF_ADAPTIVE_LIGHTING) and _is_group(attributes):
             _LOGGER.warning(
@@ -228,10 +223,7 @@ class Light(HomeAccessory):
                 self._entity_max_mireds,
             )
 
-            # Mireds run opposite to kelvin: the cold end is the smaller
-            # value. Each override is kept only while it leaves a valid
-            # interval; an inverted one is ignored so HomeKit never sees
-            # a min above the max.
+            # Mireds run opposite to kelvin; an override that inverts them is ignored.
             min_kelvin = self.config.get(CONF_MIN_COLOR_TEMP_KELVIN)
             max_kelvin = self.config.get(CONF_MAX_COLOR_TEMP_KELVIN)
             warm_override = (
@@ -358,14 +350,12 @@ class Light(HomeAccessory):
                 self._light_commands.curve_hold.clear()
             else:
                 self._light_commands.forget_turn_on()
-        if new_state and (new_state.context.user_id or new_state.context.parent_id):
-            # A user or an automation has acted since, our own calls have neither.
-            self._light_commands.forget_repeat()
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             # The base class does not compare across an unavailable spell. A light
             # unavailable at startup had no colour modes, and one that comes back
             # with another range would still be written to in the old one.
             supported = self._supports_adaptive_lighting(new_state.attributes)
+            was_outdated = self.outdated
             self.outdated = supported != self._adaptive_lighting_enabled or (
                 supported
                 and self._reload_values(new_state.attributes) != self._built_with
@@ -374,7 +364,8 @@ class Light(HomeAccessory):
                 # The reload may have to wait for another accessory.
                 self.async_forget_curve()
                 self._async_discard_curve()
-                self.async_reload()
+                if not was_outdated:
+                    self.async_reload()
                 return
         super().async_update_event_state_callback(event)
 
@@ -388,10 +379,7 @@ class Light(HomeAccessory):
             self.adaptive_lighting.start()
             self.adaptive_lighting.schedule_restore()
         elif self.aid is not None and not self.config.get(CONF_ADAPTIVE_LIGHTING):
-            # Adaptive lighting is off for this entity: drop the persisted
-            # transition so re-enabling cannot resurrect an old schedule.
-            # An enabled option that lost its capability check (e.g. the
-            # entity reports no colour modes yet) keeps the schedule.
+            # Only turning the option off drops the schedule, missing modes do not.
             accessory_state = self.driver.accessory_state(self.aid)
             if STATE_KEY in accessory_state:
                 del accessory_state[STATE_KEY]
@@ -413,6 +401,8 @@ class Light(HomeAccessory):
         if self._event_timer and self._pending_events:
             self._event_timer()
             self._async_send_events(dt_util.utcnow())
+        # What still waits goes out through the replacement.
+        self._light_commands.detach(self.driver.entry_id)
 
     @callback
     def async_forget_curve(self) -> None:
@@ -559,6 +549,8 @@ class Light(HomeAccessory):
             events.append(f"brightness at {char_values[CHAR_BRIGHTNESS]}%")
 
         if service == LightService.TURN_OFF:
+            if curve:
+                self._async_discard_curve()
             # A slow entity still reports on after the Off, and one that reads
             # off may still be on its way on.
             turn_off_token = self._light_commands.request_turn_off(
@@ -616,7 +608,6 @@ class Light(HomeAccessory):
         if self._adaptive_lighting_enabled or self._light_commands.busy:
             self._light_commands.submit(command)
             return
-        self._light_commands.record(command)
         self._light_commands.track(
             self.hass.async_create_task(
                 self._async_run_light_command(command), eager_start=True
@@ -671,7 +662,7 @@ class Light(HomeAccessory):
             command.sets_colour,
             command.turn_on_token,
             command.turn_off_token,
-            fire_event=not (command.curve_only or command.repeat),
+            fire_event=not command.curve_only,
         )
         if (
             not succeeded
