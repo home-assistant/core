@@ -593,7 +593,6 @@ ENUM_TEMPERATURE_SENSOR_MAP: dict[DeviceType, tuple[SensorEntityDescription, ...
     DeviceType.KIMCHI_REFRIGERATOR: (
         SensorEntityDescription(
             key=ThinQProperty.TARGET_TEMPERATURE,
-            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
             translation_key=ThinQProperty.TARGET_TEMPERATURE,
         ),
     ),
@@ -935,7 +934,12 @@ class ThinQEnumTempSensorEntity(ThinQEntity, SensorEntity):
             # Set options to display the correct value in the UI.
             self._attr_options = self.data.options
             self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_native_unit_of_measurement = None
+
+    @property
+    @override
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the unit, which only exists for a numeric value."""
+        return self._get_unit_of_measurement(self.data.unit)
 
     @override
     def _update_status(self) -> None:

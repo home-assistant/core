@@ -4,6 +4,7 @@ from importlib.metadata import version
 from importlib.resources import files
 from importlib.util import find_spec
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -16,6 +17,9 @@ from hassfest.serializer import format_python_namespace
 
 def main() -> None:
     """Check the installed artifact and runner with the shared validators."""
+    # The failures below are expected and must not become annotations
+    os.environ.pop("GITHUB_ACTIONS", None)
+
     assert find_spec("homeassistant") is None
     data = files("hassfest") / "_data"
     assert json.loads((data / "build.json").read_text())["version"] == version(

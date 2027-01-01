@@ -58,6 +58,9 @@ class CommandLineAuthProvider(AuthProvider):
         """
         super().__init__(*args, **kwargs)
         self._user_meta: dict[str, dict[str, Any]] = {}
+        # Credentials removed per username, so a command that was still running
+        # when they were removed can't sign the username in.
+        self._removals: dict[str, int] = {}
 
     @override
     async def async_login_flow(
@@ -69,6 +72,7 @@ class CommandLineAuthProvider(AuthProvider):
     async def async_validate_login(self, username: str, password: str) -> None:
         """Validate a username and password."""
         env = {"username": username, "password": password}
+        removals = self._removals.get(username)
         try:
             process = await asyncio.create_subprocess_exec(
                 self.config[CONF_COMMAND],
@@ -89,6 +93,10 @@ class CommandLineAuthProvider(AuthProvider):
                 username,
                 process.returncode,
             )
+            raise InvalidAuthError
+
+        # The command may have answered for credentials removed while it ran.
+        if self._removals.get(username) != removals:
             raise InvalidAuthError
 
         if self.config[CONF_META]:
@@ -120,6 +128,12 @@ class CommandLineAuthProvider(AuthProvider):
 
         # Create new credentials.
         return self.async_create_credentials({"username": username})
+
+    @override
+    async def async_will_remove_credentials(self, credentials: Credentials) -> None:
+        """Make logins of the username that are being checked stale."""
+        username = credentials.data["username"]
+        self._removals[username] = self._removals.get(username, 0) + 1
 
     @override
     async def async_user_meta_for_credentials(

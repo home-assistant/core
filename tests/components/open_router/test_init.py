@@ -1,5 +1,7 @@
 """Tests for the OpenRouter integration."""
 
+import subprocess
+import sys
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -23,6 +25,29 @@ from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL
 from homeassistant.core import HomeAssistant
 
 from . import setup_integration
+
+IMPORT_TIMEOUT = 60
+
+CHECK_CLIENT_RESOURCE_IMPORTS = """
+import importlib
+
+import homeassistant.components.open_router
+import openai
+
+imports = []
+import_module = importlib.import_module
+
+
+def record_import(name, package=None):
+    imports.append(name)
+    return import_module(name, package)
+
+
+importlib.import_module = record_import
+client = openai.AsyncOpenAI(api_key="test")
+client.chat.completions
+print(imports)
+"""
 
 
 async def test_migrate_entry_from_v1_1_to_v1_4(
@@ -413,3 +438,25 @@ async def test_setup_entry_errors(
 
     assert mock_config_entry.state is state
     assert mock_config_entry.reason == reason
+
+
+def test_client_resources_are_imported_with_the_integration() -> None:
+    """Accessing the client chat resource must not import anything in the event loop.
+
+    The OpenAI client imports its chat resource on first use through
+    importlib.import_module, which Home Assistant reports as a blocking call
+    when it happens in the event loop. Having the submodules in sys.modules is
+    not enough: the call uses a relative name that the check does not resolve.
+
+    A clean interpreter is the only way to see this: anything the test suite
+    imported first would hide it.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", CHECK_CLIENT_RESOURCE_IMPORTS],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=IMPORT_TIMEOUT,
+    )
+
+    assert result.stdout.strip() == "[]"

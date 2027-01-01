@@ -1,5 +1,8 @@
 """Tests for the iCloud config flow."""
 
+from functools import partial
+import threading
+from typing import Any
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
 from pyicloud.const import AppleAuthError
@@ -23,6 +26,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
 
@@ -42,6 +46,11 @@ class MockDevices(list):
     """Devices response that also carries the account's user info."""
 
     user_info = USER_INFO
+
+    @property
+    def devices(self) -> dict[str, MockDevice]:
+        """Return the cached devices by ID."""
+        return {device["id"]: device for device in self}
 
 
 @pytest.fixture(name="service_2fa")
@@ -194,6 +203,197 @@ async def test_reload_unsubscribes_platform_listeners(
     assert old_account.listeners == []
     # Only the new account's four listeners remain on the shared signal.
     assert len(dispatchers[signal]) == 4
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_unload_stops_find_my_keep_alive(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that unloading stops pyicloud's Find My keep-alive thread."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    api = config_entry.runtime_data.api
+    api.stop_monitoring.assert_not_called()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    api.stop_monitoring.assert_called_once()
+
+
+async def test_poll_in_flight_at_unload_stops_its_keep_alive(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_icloud_service: MagicMock
+) -> None:
+    """Test that a poll logging in while the entry unloads leaves nothing running."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    account = config_entry.runtime_data
+    account._discard_api()
+
+    late_service = MagicMock()
+    late_service.requires_2fa = False
+
+    def _log_in_after_unload(*args: Any, **kwargs: Any) -> MagicMock:
+        # The entry unloads while the poll is still waiting for Apple.
+        account.close()
+        return late_service
+
+    mock_icloud_service.side_effect = _log_in_after_unload
+    with patch.object(
+        account,
+        "update_devices",
+        side_effect=lambda locate=True: account._schedule_next_fetch(),
+    ):
+        await hass.async_add_executor_job(account.keep_alive)
+
+    assert late_service.stop_monitoring.called
+    assert account._unsub_fetch is None
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_unload_while_a_poll_arms_its_timer_leaves_no_timer(
+    hass: HomeAssistant, devices_config_entry: MockConfigEntry
+) -> None:
+    """Test that closing the account mid-registration still cancels the timer."""
+    devices_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(devices_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    account = devices_config_entry.runtime_data
+    unsub = Mock()
+    closing = threading.Thread(target=account.close)
+
+    def _arm_while_closing(*args: Any) -> Mock:
+        # close() starts while this poll is still registering its timer.
+        closing.start()
+        closing.join(0.1)
+        return unsub
+
+    with patch(
+        "homeassistant.components.icloud.account.track_point_in_utc_time",
+        side_effect=_arm_while_closing,
+    ):
+        await hass.async_add_executor_job(account._schedule_next_fetch)
+    await hass.async_add_executor_job(closing.join)
+
+    unsub.assert_called_once()
+    assert account._unsub_fetch is None
+
+
+@pytest.mark.parametrize(
+    ("polling_disabled", "refresh_interval"), [(True, None), (False, 300)]
+)
+async def test_find_my_keep_alive_follows_the_polling_preference(
+    hass: HomeAssistant,
+    devices_config_entry: MockConfigEntry,
+    mock_icloud_service: MagicMock,
+    polling_disabled: bool,
+    refresh_interval: int | None,
+) -> None:
+    """Test that the keep-alive thread only runs while polling is enabled.
+
+    pyicloud refreshes Find My from its own thread, which would otherwise keep
+    contacting iCloud for a user who turned polling off.
+    """
+    # This entry polls every 15 minutes: with no interval, the enabled case
+    # would keep rescheduling an immediate poll and never let the test settle.
+    devices_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        devices_config_entry, pref_disable_polling=polling_disabled
+    )
+
+    assert await hass.config_entries.async_setup(devices_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_icloud_service.call_args.kwargs["refresh_interval"] == refresh_interval
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_failed_setup_stops_find_my_keep_alive(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_icloud_service: MagicMock,
+) -> None:
+    """Test that a setup that fails after the keep-alive started stops both it and its timer.
+
+    Home Assistant runs the unload callbacks for a failed setup, not
+    async_unload_entry, so every retry would otherwise leave a thread and a
+    fetch timer behind.
+    """
+    unsub_fetch = MagicMock()
+    config_entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.icloud.account.track_point_in_utc_time",
+            return_value=unsub_fetch,
+        ),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=ConfigEntryNotReady("Failed to set up platforms"),
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_icloud_service.return_value.stop_monitoring.assert_called_once()
+    unsub_fetch.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_discarding_the_session_stops_find_my_keep_alive(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that the thread of a session iCloud rejected is stopped with it.
+
+    Once the session is dropped, unload can no longer reach it, so the thread
+    would keep polling next to the one the new login starts.
+    """
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    account = config_entry.runtime_data
+    api = account.api
+    api.stop_monitoring.assert_not_called()
+
+    await hass.async_add_executor_job(
+        partial(account._handle_auth_required, two_factor=False, keep_session=False)
+    )
+
+    assert account.api is None
+    api.stop_monitoring.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_stopping_the_keep_alive_does_not_build_the_find_my_manager(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that cleanup never creates the Find My manager it means to stop.
+
+    The devices property builds the manager on first use, which sends requests
+    over a session that may be the one iCloud just rejected.
+    """
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    api = config_entry.runtime_data.api
+    api._devices = None
+    devices = PropertyMock(side_effect=AssertionError("built the manager"))
+    type(api).devices = devices
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    devices.assert_not_called()
 
 
 @pytest.mark.usefixtures("service_auth_required")
@@ -676,7 +876,7 @@ async def test_transient_error_in_reauth_keeps_the_stored_session(
 
     built.session.clear_persistence.assert_not_called()
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "unknown"}
+    assert result["errors"] == {"base": "cannot_connect"}
 
 
 async def test_reauth_login_challenged_asks_for_a_code(
@@ -919,15 +1119,13 @@ async def test_auth_status_at_login_starts_reauth(
         ),
     ],
 )
-async def test_a_challenge_that_cannot_send_a_code_is_retried(
+async def test_a_challenge_that_cannot_send_a_code_keeps_its_session(
     hass: HomeAssistant, service_2fa: Mock, failure: Exception
 ) -> None:
-    """Test that setup is retried when the challenge can deliver no code.
+    """Test that a challenge with an unknown route still opens code entry.
 
-    The options fetch that sets a delivery route up can be refused on its own.
-    iCloud still reports the challenge, but nothing can send a code for it, so
-    asking leaves the user on a form they cannot complete. Retrying is what
-    recovers this, and both shapes the challenge arrives in have to do it.
+    The code may already be displayed on a trusted device, so both shapes the
+    challenge arrives in have to keep the session for the reauth flow.
     """
     service_2fa.return_value.requires_2fa = False
     service_2fa.return_value.requires_2sa = False
@@ -942,18 +1140,20 @@ async def test_a_challenge_that_cannot_send_a_code_is_retried(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert not [
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert [
         flow
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"]["source"] == "reauth"
     ]
+    assert config_entry.runtime_data.api is service_2fa.return_value
+    assert config_entry.runtime_data.requires_verification_code
 
 
-async def test_a_flagged_challenge_that_cannot_send_a_code_is_retried(
+async def test_a_flagged_challenge_that_cannot_send_a_code_opens_code_entry(
     hass: HomeAssistant, service_2fa: Mock
 ) -> None:
-    """Test that setup is retried when the login ends in a challenge nothing can send.
+    """Test that a flagged challenge with no known route is not discarded.
 
     This is the shape where the service reports the challenge itself instead of
     raising it, and it has to be treated like the other two.
@@ -968,24 +1168,19 @@ async def test_a_flagged_challenge_that_cannot_send_a_code_is_retried(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert not [
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert [
         flow
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"]["source"] == "reauth"
     ]
+    assert config_entry.runtime_data.api is service_2fa.return_value
 
 
-async def test_reauth_challenge_without_a_delivery_route_asks_for_the_password(
+async def test_reauth_challenge_without_a_delivery_route_accepts_an_existing_code(
     hass: HomeAssistant, service_auth_required: Mock
 ) -> None:
-    """Test that a challenge that can send no code does not open code entry.
-
-    The options fetch that establishes a delivery route can be refused on its
-    own. iCloud still reports the challenge, but the code entry form is then a
-    dead end. Going back to the password is what recovers it: a fresh login
-    raises the challenge again with a route behind it.
-    """
+    """Test that a challenged login with no known route still offers code entry."""
     config_entry = MockConfigEntry(
         domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
     )
@@ -1023,24 +1218,18 @@ async def test_reauth_challenge_without_a_delivery_route_asks_for_the_password(
         )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "send_verification_code"}
-    # The forced challenge goes with the session, or the retry below reads it
-    # and comes straight back here even though the login succeeded.
-    working_api = MagicMock()
-    working_api.requires_2fa = False
-    working_api.requires_2sa = False
-    working_api.two_factor_delivery_method = "unknown"
-    working_api.devices = MockDevices([MockDevice(DEVICE)])
+    assert result["step_id"] == "verification_code"
+    challenged_api.use_existing_trusted_device_code.assert_called()
 
-    with patch(
-        "homeassistant.components.icloud.config_flow.PyiCloudService",
-        return_value=working_api,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_PASSWORD: "new-password"}
-        )
+    challenged_api.validate_2fa_code.side_effect = lambda code: (
+        setattr(challenged_api, "requires_2fa", False) or True
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_VERIFICATION_CODE: "123456"}
+    )
 
     assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
 
 
 async def test_reauth_device_fetch_rejected_as_a_failed_login_is_reported(
@@ -1087,14 +1276,13 @@ async def test_reauth_device_fetch_rejected_as_a_failed_login_is_reported(
     assert result["errors"] == {"base": "unknown"}
 
 
-async def test_an_undeliverable_challenge_drops_the_stored_session(
+async def test_an_undeliverable_challenge_keeps_the_stored_session(
     hass: HomeAssistant, service_2fa: Mock
 ) -> None:
-    """Test that a challenge with no delivery route clears the stored session.
+    """Test that a challenge with no delivery route keeps its session and code form.
 
-    Dropping the service only clears it from memory. The stored session is
-    what the next login reads back, and it is the one that produced a
-    challenge nothing can deliver a code for, so it has to go too.
+    The code may already be on a trusted device, so clearing the session and
+    sending the user back to the password would discard a usable challenge.
     """
     service_2fa.return_value.requires_2fa = True
     service_2fa.return_value.requires_2sa = False
@@ -1107,27 +1295,15 @@ async def test_an_undeliverable_challenge_drops_the_stored_session(
 
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    await config_entry.start_reauth_flow(hass)
 
     flows = [
         flow
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"]["source"] == "reauth"
     ]
-
-    service_2fa.return_value.session.clear_persistence.reset_mock()
-
-    with patch(
-        "homeassistant.components.icloud.config_flow.PyiCloudService",
-        return_value=service_2fa.return_value,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            flows[0]["flow_id"], {CONF_PASSWORD: "new-password"}
-        )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "send_verification_code"}
-    assert service_2fa.return_value.session.clear_persistence.called
+    assert [flow["step_id"] for flow in flows] == ["verification_code"]
+    service_2fa.return_value.use_existing_trusted_device_code.assert_called()
+    service_2fa.return_value.session.clear_persistence.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_icloud_service")
@@ -1254,3 +1430,21 @@ async def test_a_device_gone_while_hass_was_stopped_is_removed(
         is not None
     )
     assert entity_registry.async_get("sensor.iphone_battery") is not None
+
+
+@pytest.mark.usefixtures("icloud_client")
+async def test_unload_without_runtime_data(hass: HomeAssistant) -> None:
+    """Test that unloading an entry whose setup never completed does not raise.
+
+    An entry can be unloaded without runtime_data, for example when setup did
+    not finish; the account cleanup must be skipped instead of raising.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    del entry.runtime_data
+
+    assert await hass.config_entries.async_unload(entry.entry_id)

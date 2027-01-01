@@ -283,7 +283,7 @@ class PersonStorageCollection(collection.DictStorageCollection):
         if (user_id := data.get(CONF_USER_ID)) is not None:
             await self._validate_user_id(user_id)
 
-        return data
+        return data  # type: ignore[no-any-return]
 
     @callback
     @override
@@ -436,7 +436,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         logging.getLogger(f"{__name__}.yaml_collection"), id_manager
     )
     storage_collection = PersonStorageCollection(
-        PersonStore(hass, STORAGE_VERSION, STORAGE_KEY),
+        PersonStore(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
         yaml_collection,
     )

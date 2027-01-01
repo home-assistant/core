@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, patch
 
+from pysnmp.error import PySnmpError
 from pysnmp.proto.rfc1902 import Integer32
 from pytest_homeassistant.common import async_fire_time_changed
 
@@ -50,6 +51,24 @@ async def test_entity_recovers_when_device_unreachable(hass: HomeAssistant) -> N
         assert state.state == "unknown"
 
         async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.snmp").state == "13"
+
+
+async def test_setup_falls_back_to_ipv6(hass: HomeAssistant) -> None:
+    """Test setup falls back to an IPv6 transport for IPv6-only hosts."""
+    get_cmd = AsyncMock(return_value=(None, None, None, [[Integer32(13)]]))
+    config = {SENSOR_DOMAIN: {**CONFIG[SENSOR_DOMAIN], "host": "2001:db8::1"}}
+
+    with (
+        patch(
+            "homeassistant.components.snmp.sensor.UdpTransportTarget.create",
+            side_effect=PySnmpError("Bad IPv4/UDP transport address"),
+        ),
+        patch("homeassistant.components.snmp.sensor.get_cmd", get_cmd),
+    ):
+        assert await async_setup_component(hass, SENSOR_DOMAIN, config)
         await hass.async_block_till_done()
 
     assert hass.states.get("sensor.snmp").state == "13"

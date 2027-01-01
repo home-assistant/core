@@ -2,12 +2,22 @@
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.powerwall import (
+    BatteryUnit,
+    battery_units,
+    component_float,
+    component_serial,
+)
+from tesla_fleet_api.tesla.powerwall.dispatch import (
+    DispatchRoute,
+    select_dispatch_route,
+)
 from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 from teslemetry_stream import TeslemetryStream, TeslemetryStreamVehicle
@@ -23,6 +33,7 @@ from .coordinator import (
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
     TeslemetryLocalComponentsCoordinator,
+    TeslemetryLocalConfigCoordinator,
     TeslemetryLocalStatusCoordinator,
     TeslemetryMetadataCoordinator,
     TeslemetryVehicleDataCoordinator,
@@ -82,10 +93,13 @@ class TeslemetryChargeOnSolarStore:
     entity's restore state expires, so the settings are stored independently of them.
     """
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
         """Initialize the store."""
         self._store = Store[dict[str, dict[str, Any]]](
-            hass, STORAGE_VERSION, f"{DOMAIN}.charge_on_solar.{entry_id}"
+            hass,
+            STORAGE_VERSION,
+            f"{DOMAIN}.charge_on_solar.{entry.entry_id}",
+            owner=entry,
         )
         self._data: dict[str, dict[str, Any]] = {}
 
@@ -133,6 +147,64 @@ class TeslemetryEnergyData:
     # Only set when the site is paired with its local gateway.
     local_status_coordinator: TeslemetryLocalStatusCoordinator | None = None
     local_components_coordinator: TeslemetryLocalComponentsCoordinator | None = None
+    local_config_coordinator: TeslemetryLocalConfigCoordinator | None = None
+    # Battery units by DIN, or by serial number for an expansion; None until matched.
+    local_battery_units: dict[str, BatteryUnit] | None = None
+    # Serial number of each battery row, and whether the row reports a capacity.
+    local_battery_rows: list[tuple[str | None, bool]] | None = None
+
+    def match_battery_units(self) -> dict[str, BatteryUnit] | None:
+        """Return the battery units of a paired site, or None until they are known.
+
+        The gateway can answer before it lists its Powerwalls or their battery
+        readings, and the last known units are kept through such an answer.
+        """
+        status = self.local_status_coordinator
+        components = self.local_components_coordinator
+        if TYPE_CHECKING:
+            assert status
+            assert components
+        if not status.data or not components.last_update_success:
+            return self.local_battery_units
+        data = components.data
+        rows = [
+            (
+                component_serial(data, slot),
+                (component_float(data, "bms", "BMS_nominalFullPackEnergy", slot) or 0)
+                > 0,
+            )
+            for slot in range(len(data.get("components", {}).get("bms") or []))
+        ]
+        # The library logs a warning on every match that drops a phantom battery.
+        if self.local_battery_units is not None and rows == self.local_battery_rows:
+            return self.local_battery_units
+        units = battery_units({}, status.data, data)
+        if any(unit.din for unit in units) and any(
+            has_energy for _, has_energy in rows
+        ):
+            self.local_battery_rows = rows
+            self.local_battery_units = {
+                unit_id: unit for unit in units if (unit_id := unit.unit_id)
+            }
+        return self.local_battery_units
+
+    @property
+    def battery_command_route(self) -> DispatchRoute:
+        """Return where battery commands go, as gateway firmware 27.2 refuses local dispatch."""
+        return select_dispatch_route(
+            self.info_coordinator.data.get("version"),
+            locally_paired=isinstance(self.api, EnergySiteRouter),
+            remote_service_enabled=None,
+        ).route
+
+    def config_writes_available(self, metadata: dict[str, Any]) -> bool:
+        """Return whether a gateway config.json write can reach the site.
+
+        Unlike battery dispatch, local control writes it on any gateway firmware.
+        """
+        return isinstance(self.api, EnergySiteRouter) or self.signed_commands_available(
+            metadata
+        )
 
     def signed_commands_available(self, metadata: dict[str, Any]) -> bool:
         """Return whether commands Teslemetry signs with its own key can reach the site.
@@ -140,6 +212,6 @@ class TeslemetryEnergyData:
         The cloud can only route them once Teslemetry's key is verified on the
         gateway, which metadata reports as paired; null means not yet known.
         """
-        return isinstance(self.api, EnergySiteRouter) or bool(
+        return self.battery_command_route is DispatchRoute.LOCAL or bool(
             metadata["energy_sites"].get(str(self.id), {}).get("paired")
         )

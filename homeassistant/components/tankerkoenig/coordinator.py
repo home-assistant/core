@@ -62,9 +62,11 @@ STATION_DETAILS_MAX_AGE = timedelta(hours=1)
 type TankerkoenigConfigEntry = ConfigEntry[TankerkoenigDataUpdateCoordinator]
 
 
-def station_cache(hass: HomeAssistant, entry_id: str) -> Store[dict]:
+def station_cache(hass: HomeAssistant, entry: TankerkoenigConfigEntry) -> Store[dict]:
     """Return the store with the station master data of a config entry."""
-    return Store(hass, STATION_CACHE_VERSION, f"{DOMAIN}.{entry_id}.stations")
+    return Store(
+        hass, STATION_CACHE_VERSION, f"{DOMAIN}.{entry.entry_id}.stations", owner=entry
+    )
 
 
 class TankerkoenigDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PriceInfo]]):
@@ -96,7 +98,7 @@ class TankerkoenigDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PriceInf
         )
         self.show_on_map: bool = self.config_entry.options[CONF_SHOW_ON_MAP]
 
-        self._station_cache = station_cache(hass, config_entry.entry_id)
+        self._station_cache = station_cache(hass, config_entry)
 
         self._tankerkoenig = Tankerkoenig(
             api_key=self.config_entry.data[CONF_API_KEY],
