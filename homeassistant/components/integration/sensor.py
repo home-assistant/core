@@ -452,7 +452,7 @@ class IntegrationSensor(RestoreSensor):
 
         # Only update device class if unit of measurement or source device class change,
         # or if a manual update has been requested (e.g. on sensor being added)
-        if update_device_class := (
+        if (
             self._refresh_device_class
             or unit_of_measurement != self._unit_of_measurement
             or source_device_class != self._source_device_class
@@ -460,13 +460,12 @@ class IntegrationSensor(RestoreSensor):
             self._attr_device_class = self._calculate_device_class(
                 source_device_class, unit_of_measurement
             )
-        self._refresh_device_class = False
-        self._unit_of_measurement = unit_of_measurement
-        self._source_device_class = source_device_class
-
-        if update_device_class and self.registry_entry:
-            # The unit selected by the user depends on the device class and unit
-            self.async_registry_entry_updated()
+            self._refresh_device_class = False
+            self._unit_of_measurement = unit_of_measurement
+            self._source_device_class = source_device_class
+            if self.registry_entry:
+                # The unit selected by the user depends on the device class and unit
+                self.async_registry_entry_updated()
 
         if self._attr_device_class:
             # Remove this sensors icon default and allow

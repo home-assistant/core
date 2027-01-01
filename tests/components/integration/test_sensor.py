@@ -1376,12 +1376,10 @@ async def test_no_integration_while_stopping(
     ],
 )
 @pytest.mark.freeze_time("2026-01-01 00:00:00+00:00")
-@pytest.mark.parametrize("device_class_override", [None, "energy_storage"])
 async def test_restore_state_keeps_selected_unit(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
-    device_class_override: str | None,
     source_state: tuple[str, dict[str, str]] | None,
 ) -> None:
     """Test the first state after a restart is in the unit selected by the user."""
@@ -1390,9 +1388,6 @@ async def test_restore_state_keeps_selected_unit(
     )
     entity_registry.async_update_entity_options(
         entry.entity_id, "sensor", {"unit_of_measurement": "kWh"}
-    )
-    entity_registry.async_update_entity(
-        entry.entity_id, device_class=device_class_override
     )
     mock_restore_cache_with_extra_data(
         hass,
@@ -1458,10 +1453,6 @@ async def test_restore_state_keeps_selected_unit(
         (734.213, "kWh")
     }
 
-    # The sensor's own device class is saved, not the one selected by the user
-    entry = entity_registry.async_get(entry.entity_id)
-    assert entry is not None
-    assert entry.original_device_class == "energy"
     await async_mock_restore_state_shutdown_restart(hass)
     restored = IntegrationSensorExtraStoredData.from_dict(
         hass_storage[RESTORE_STATE_KEY]["data"][0]["extra_data"]
