@@ -54,6 +54,72 @@ async def test_unsupported_device_type(
     assert len([e for e in entities if e.domain == "binary_sensor"]) == 0
 
 
+@pytest.mark.usefixtures("mock_setup_webhook")
+@pytest.mark.parametrize("device_model", ["Plug Mini (EU)", "Plug Mini (IT)"])
+@pytest.mark.parametrize(
+    ("overload", "over_temperature", "overload_state", "over_temperature_state"),
+    [
+        (True, False, STATE_ON, STATE_OFF),
+        (False, True, STATE_OFF, STATE_ON),
+        ("Warming", "Warming", STATE_ON, STATE_ON),
+        ("Normal", "Normal", STATE_OFF, STATE_OFF),
+    ],
+)
+async def test_plug_mini_warning_values(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    device_model: str,
+    overload: bool | str,
+    over_temperature: bool | str,
+    overload_state: str,
+    over_temperature_state: str,
+) -> None:
+    """Test the warnings accept the documented booleans and the text value."""
+    device_id = "AABBCCDDEEFF"
+    mock_list_devices.return_value = [
+        Device(
+            deviceId=device_id,
+            deviceName="Plug",
+            deviceType=device_model,
+            hubDeviceId=None,
+        )
+    ]
+    mock_get_status.return_value = {"deviceId": device_id, "switchStatus": 1}
+    await async_process_ha_core_config(hass, {"external_url": "https://example.com"})
+    mock_get_webook_configuration.return_value = {"urls": []}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    client = await hass_client_no_auth()
+    response = await client.post(
+        f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "deviceMac": device_id,
+                "deviceType": device_model,
+                "online": True,
+                "overTemperature": over_temperature,
+                "overload": overload,
+                "switchStatus": 1,
+            },
+        },
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.plug_overload").state == overload_state
+    assert (
+        hass.states.get("binary_sensor.plug_overtemperature").state
+        == over_temperature_state
+    )
+
+
 async def test_motion_sensor_light_off_when_dim(
     hass: HomeAssistant,
     mock_list_devices: AsyncMock,
