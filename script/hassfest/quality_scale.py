@@ -252,7 +252,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "crownstone",
     "currencylayer",
     "daikin",
-    "danfoss_air",
     "datadog",
     "ddwrt",
     "deako",
