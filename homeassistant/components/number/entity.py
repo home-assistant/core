@@ -62,6 +62,11 @@ def floor_decimal(value: float, precision: float = 0) -> float:
     return floor(value * factor) / factor
 
 
+def _decimals(value: float) -> int:
+    """Return the number of decimals of a value."""
+    return max(0, -int(Decimal(str(value)).normalize().as_tuple().exponent))
+
+
 CACHED_PROPERTIES_WITH_ATTR_ = {
     "device_class",
     "native_max_value",
@@ -247,8 +252,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         # Round to the decimals of the native step, so 5 °F becomes 3 °C and not
         # 2.7777777777777777, but keep one significant digit, so 1 Wh becomes
         # 0.001 kWh and not 0
-        native_decimals = max(0, -int(Decimal(str(native_step)).as_tuple().exponent))
-        return round(step, max(native_decimals, -floor(log10(abs(step)))))
+        return round(step, max(_decimals(native_step), -floor(log10(abs(step)))))
 
     @cached_property
     def mode(self) -> NumberMode:
@@ -386,7 +390,17 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the entity value to represent the entity state."""
         if (native_value := self.native_value) is None:
             return native_value
-        return self._convert_to_state_value(native_value, round, self.device_class)
+        # Show enough decimals to step from the value, so 20 Wh becomes
+        # 0.020 kWh with a step of 0.001 kWh and not 0 kWh
+        step_decimals = (
+            _decimals(step)
+            if (native_step := self.native_step)
+            and (step := self._convert_step(native_step))
+            else 0
+        )
+        return self._convert_to_state_value(
+            native_value, round, self.device_class, step_decimals
+        )
 
     def set_native_value(self, value: float) -> None:
         """Set new value."""
@@ -401,6 +415,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         value: float,
         method: Callable[[float, int], float],
         device_class: NumberDeviceClass | None,
+        min_precision: int = 0,
     ) -> float:
         """Convert a value in the number's native unit to the configured unit."""
         # device_class is checked first since most of the time we can avoid
@@ -417,6 +432,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
             value_s = str(value)
             prec = len(value_s) - value_s.index(".") - 1 if "." in value_s else 0
+            prec = max(prec, min_precision)
 
             # Suppress ValueError (Could not convert value to float)
             with suppress(ValueError):
@@ -444,10 +460,20 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 assert native_unit_of_measurement
                 assert unit_of_measurement
 
-            return UNIT_CONVERTERS[device_class].converter_factory(
+            native_value = UNIT_CONVERTERS[device_class].converter_factory(
                 unit_of_measurement,
                 native_unit_of_measurement,
             )(value)
+            if not (native_step := self.native_step):
+                return native_value
+            # The converted step is rounded, so snap the value back to the
+            # native step grid that the device accepts
+            native_min_value = self.native_min_value
+            steps = round((native_value - native_min_value) / native_step)
+            return round(
+                native_min_value + steps * native_step,
+                max(_decimals(native_step), _decimals(native_min_value)),
+            )
 
         return value
 

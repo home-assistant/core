@@ -52,6 +52,7 @@ from homeassistant.const import (
     UnitOfEnergyDistance,
     UnitOfRatio,
     UnitOfTemperature,
+    UnitOfTime,
     UnitOfVolumeFlowRate,
 )
 from homeassistant.core import HomeAssistant, State
@@ -375,8 +376,8 @@ async def test_set_value(
             UnitOfTemperature.CELSIUS,
             100,
             38,
-            50,
-            10,
+            51,
+            11,
             140,
             60,
             -9,
@@ -781,6 +782,118 @@ async def test_custom_unit_step(
 
     state = hass.states.get(entity0.entity_id)
     assert state.attributes[NumberEntityCapabilityAttribute.STEP] == step
+
+
+@pytest.mark.parametrize(
+    (
+        "device_class",
+        "native_unit",
+        "custom_unit",
+        "native_min_value",
+        "native_max_value",
+        "native_step",
+        "value",
+        "native_value",
+        "state_value",
+    ),
+    [
+        pytest.param(
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            -10,
+            50,
+            1,
+            -17.4,
+            1,
+            "-17.2",
+            id="temperature",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.MINUTES,
+            0,
+            7200,
+            60,
+            67.2,
+            4020,
+            "67.0",
+            id="duration",
+        ),
+        pytest.param(
+            NumberDeviceClass.ENERGY,
+            UnitOfEnergy.WATT_HOUR,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            10,
+            30,
+            1,
+            0.0214,
+            21,
+            "0.021",
+            id="energy",
+        ),
+        pytest.param(
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            UnitOfTemperature.FAHRENHEIT,
+            7.5,
+            35,
+            0.5,
+            70,
+            21,
+            "69.8",
+            id="grid_from_min_value",
+        ),
+    ],
+)
+async def test_custom_unit_set_value_native_step(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_class: NumberDeviceClass,
+    native_unit: str,
+    custom_unit: str,
+    native_min_value: float,
+    native_max_value: float,
+    native_step: float,
+    value: float,
+    native_value: float,
+    state_value: str,
+) -> None:
+    """Test a value in a custom unit is set on the native step grid."""
+    entry = entity_registry.async_get_or_create("number", "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "number", {"unit_of_measurement": custom_unit}
+    )
+    await hass.async_block_till_done()
+
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_max_value=native_max_value,
+        native_min_value=native_min_value,
+        native_step=native_step,
+        native_value=native_min_value,
+        native_unit_of_measurement=native_unit,
+        device_class=device_class,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"number": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            NumberServiceArgument.VALUE: value,
+            TargetKey.ENTITY_ID: entity0.entity_id,
+        },
+        blocking=True,
+    )
+
+    assert entity0._values["native_value"] == native_value
+    assert hass.states.get(entity0.entity_id).state == state_value
 
 
 @pytest.mark.parametrize(
