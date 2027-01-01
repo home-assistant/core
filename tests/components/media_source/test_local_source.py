@@ -95,6 +95,26 @@ async def test_resolve_media_special_characters(
     assert await resp.text() == "music"
 
 
+async def test_browse_media_directory_with_double_dots(
+    hass: HomeAssistant,
+    temp_dir: str,
+) -> None:
+    """Test browsing a directory with consecutive dots finds files inside it."""
+    folder_path = Path(temp_dir) / "dir..name"
+    folder_path.mkdir()
+    (folder_path / "X..mp3").write_text("music")
+
+    folder = await media_source.async_browse_media(
+        hass, f"{const.URI_SCHEME}{const.DOMAIN}/test_dir/dir..name"
+    )
+    assert folder.title == "dir..name"
+    assert [child.title for child in folder.children] == ["X..mp3"]
+    assert (
+        folder.children[0].media_content_id
+        == f"{const.URI_SCHEME}{const.DOMAIN}/test_dir/dir..name/X..mp3"
+    )
+
+
 @pytest.mark.usefixtures("temp_dir")
 @pytest.mark.parametrize(
     "file_path",
