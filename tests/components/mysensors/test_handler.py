@@ -417,8 +417,6 @@ async def test_child_discovery_mapping(
     } == expected_entities
 
 
-# Use protocol version 2.4 here. Importing the 2.4 constants of pymysensors changes
-# the 2.3 cover constants, so a 2.3 cover would depend on the order of the tests.
 @pytest.mark.parametrize("config_entry", ["2.4"], indirect=True)
 @pytest.mark.parametrize(
     ("value_type", "payload"),

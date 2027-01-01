@@ -98,6 +98,7 @@ EVENT_ADDON = "addon"
 UPDATE_KEY_SUPERVISOR = "supervisor"
 UPDATE_KEY_NETWORK = "network"
 STARTUP_COMPLETE = "complete"
+SIGNAL_SUPERVISOR_RESTARTED = "hassio_supervisor_restarted"
 
 MAIN_COORDINATOR: HassKey[HassioMainDataUpdateCoordinator] = HassKey(
     "hassio_main_coordinator"
@@ -116,6 +117,8 @@ DATA_AUTO_UPDATE: HassKey[AutoUpdateManager] = HassKey("hassio_auto_update")
 DATA_QUEUED_CORE_UPDATE: HassKey[tuple[CALLBACK_TYPE, str | None, bool]] = HassKey(
     "hassio_queued_core_update"
 )
+# Set while a Core update from the queue runs
+DATA_RESUMED_CORE_UPDATE: HassKey[bool] = HassKey("hassio_resumed_core_update")
 
 
 DATA_CORE_INFO: HassKey[HomeAssistantInfo] = HassKey("hassio_core_info")

@@ -1692,3 +1692,20 @@ async def test_search_related_real_device_action_registry_ids(
     response = await client.receive_json()
     assert response["success"], response
     assert response["result"][ItemType.ENTITY] == unordered([entity.entity_id])
+
+
+async def test_search_related_invalid_entity_id(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test an entity ID that is not valid has no related items."""
+    assert await async_setup_component(hass, "person", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {"type": "search/related", "item_type": "entity", "item_id": "invalid"}
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == {}

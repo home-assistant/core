@@ -50,6 +50,7 @@ from .const import (
     CONF_INITIAL_STATE,
     CONF_TRACE,
     CONF_TRIGGER_VARIABLES,
+    DATA_COMPONENT,
     DOMAIN,
     LOGGER,
     AutomationService,
@@ -531,7 +532,16 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
         if entity_id is None:
             return
 
+        # The integration can be not set up while the registry has the entity
+        entity = (
+            component.get_entity(entity_id)
+            if (component := hass.data.get(DATA_COMPONENT))
+            else None
+        )
         ent_reg.async_remove(entity_id)
+        if entity is not None:
+            # The registry only starts the removal of the entity
+            await entity.async_remove()
 
     return IdBasedConfigEditor(
         hass,
@@ -539,6 +549,8 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
         key_schema=cv.string,
         async_validate=async_validate_config_item,
         post_write_hook=hook,
+        # The reload action reloads one automation and runs reloads in order
+        hook_per_key=True,
         key_order=(
             "alias",
             "description",

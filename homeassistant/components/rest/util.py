@@ -54,6 +54,10 @@ def parse_json_attributes(
     value: str | None, json_attrs: list[str], json_attrs_path: str | None
 ) -> dict[str, Any]:
     """Parse JSON attributes."""
+    if value is None:
+        # The request failed, which is already logged when fetching the data
+        return {}
+
     if not value:
         _LOGGER.warning("Empty reply found when expecting JSON data")
         return {}
