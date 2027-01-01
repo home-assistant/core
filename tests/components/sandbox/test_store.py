@@ -109,7 +109,6 @@ async def test_one_file(
             {"domain": "demo", "entry_id": "third"},
             {"domain": "demo", "entry_id": "third"},
         ),
-        ({"domain": "http"}, {"domain": "http"}),
         (
             {"domain": "http", "entry_id": "first"},
             {"domain": "http", "entry_id": "first"},
@@ -137,6 +136,19 @@ async def test_reject_wrong_owner(
             "sandbox/store_remove", pb.StoreRemove(key=key, owner=requested)
         )
     assert path.read_bytes() == original
+
+
+async def test_dependency_uses_defaults(worker: Channel, root: Path) -> None:
+    """A dependency without entries here neither sees nor changes the host's data."""
+    owner = {"domain": "http"}
+    original = _save("http", owner).data
+    (root / "http").write_bytes(original)
+    load = pb.StoreLoad(key="http", owner=owner)
+    assert not (await worker.call("sandbox/store_load", load)).HasField("data")
+    changed = original.replace(b"true", b"false")
+    await worker.call("sandbox/store_save", pb.StoreSave(key="http", data=changed))
+    await worker.call("sandbox/store_remove", pb.StoreRemove(key="http", owner=owner))
+    assert (root / "http").read_bytes() == original
 
 
 @pytest.mark.parametrize(

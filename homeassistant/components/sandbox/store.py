@@ -81,6 +81,18 @@ class SandboxStoreServer:
         )
         return owners
 
+    def _is_dependency(self, owner: object, owners: set[_Owner]) -> bool:
+        """Return if the owner only runs in the worker because others depend on it.
+
+        It works with its defaults there, because its data belongs to the instance on
+        the host. Selected integrations are refused instead, so no data is lost.
+        """
+        domain, entry_id = owner_id = _owner_id(owner)
+        if entry_id is not None or owner_id == _WORKER_CORE or owner_id in owners:
+            return False
+        router = self.hass.config_entries.router
+        return router is None or not router.is_remote_domain(domain)
+
     def _authorize(self, key: str, owner: object, owners: set[_Owner]) -> Path:
         """Return the file for a key that this worker may use."""
         _validate_key(key)
@@ -110,7 +122,10 @@ class SandboxStoreServer:
 
     async def async_load(self, key: str, owner: object) -> bytes | None:
         """Return the original envelope so Store handles migrations in the worker."""
-        path = self._authorize(key, owner, self._assigned_owners())
+        owners = self._assigned_owners()
+        if self._is_dependency(owner, owners):
+            return None
+        path = self._authorize(key, owner, owners)
         return await self.hass.async_add_executor_job(self._read, path, key, owner)
 
     async def async_save(self, key: str, raw: bytes) -> None:
@@ -133,6 +148,8 @@ class SandboxStoreServer:
 
     async def _async_update(self, key: str, owner: object, raw: bytes | None) -> None:
         owners = self._assigned_owners()
+        if self._is_dependency(owner, owners):
+            return
         path = self._authorize(key, owner, owners)
         if path == self._root / key:
             get_internal_store_manager(self.hass).async_invalidate(key)

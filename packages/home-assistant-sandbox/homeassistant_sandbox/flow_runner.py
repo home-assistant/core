@@ -60,6 +60,7 @@ from .messages import (
     to_jsonable,
 )
 from .schema_bridge import serialize_schema
+from .worker_router import WorkerRouter
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -220,6 +221,7 @@ class FlowRunner:
         hass.config.skip_pip = True
         hass.config.skip_pip_packages = []
         hass.config_entries = _SandboxConfigEntries(hass, {})
+        hass.config_entries.router = WorkerRouter(hass)
         # Swap in the sandbox-aware flow manager *after* ConfigEntries
         # has built its default one, so we inherit all the wiring.
         hass.config_entries.flow = _SandboxFlowManager(hass, hass.config_entries, {})
