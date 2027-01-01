@@ -236,6 +236,23 @@ async def test_url_rewrite(
     assert result["data"][CONF_URL] == expected_url
 
 
+async def test_hyphenated_hostname(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test the client connects to a hyphenated hostname."""
+    mock_connection(aioclient_mock, url="https://radarr-se.example.com:443")
+
+    with patch_async_setup_entry():
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={CONF_SOURCE: SOURCE_USER},
+            data=MOCK_USER_INPUT | {CONF_URL: "https://radarr-se.example.com"},
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == "https://radarr-se.example.com:443/"
+
+
 @pytest.mark.freeze_time("2021-12-03 00:00:00+00:00")
 async def test_full_reauth_flow_implementation(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker

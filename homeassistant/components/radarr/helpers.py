@@ -1,8 +1,33 @@
 """Helper functions for Radarr."""
 
+from collections.abc import Mapping
 from typing import Any
 
 from aiopyarr import RadarrMovie, RadarrQueue
+from aiopyarr.models.host_configuration import PyArrHostConfiguration
+from yarl import URL
+
+from homeassistant.const import CONF_API_KEY, CONF_URL, CONF_VERIFY_SSL
+
+from .const import DEFAULT_PORT
+
+
+def create_host_configuration(data: Mapping[str, Any]) -> PyArrHostConfiguration:
+    """Create the aiopyarr host configuration from config entry data.
+
+    The URL is passed in parts because aiopyarr corrupts a full URL when its
+    host is hyphenated or an IPv6 address.
+    """
+    url = URL(data[CONF_URL])
+    return PyArrHostConfiguration(
+        api_token=data.get(CONF_API_KEY, ""),
+        # Keeps any credentials and the brackets of an IPv6 address
+        hostname=url.with_port(None).raw_authority,
+        port=url.explicit_port or DEFAULT_PORT,
+        ssl=url.scheme == "https",
+        verify_ssl=data[CONF_VERIFY_SSL],
+        base_api_path=url.raw_path.rstrip("/"),
+    )
 
 
 def format_queue_item(item: Any, base_url: str | None = None) -> dict[str, Any]:

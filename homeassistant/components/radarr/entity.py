@@ -31,7 +31,7 @@ class RadarrEntity(CoordinatorEntity[RadarrDataUpdateCoordinator[T]]):
     def device_info(self) -> DeviceInfo:
         """Return device information about the Radarr instance."""
         device_info = DeviceInfo(
-            configuration_url=self.coordinator.host_configuration.url,
+            configuration_url=self.coordinator.host_configuration.base_url,
             entry_type=DeviceEntryType.SERVICE,
             identifiers={(DOMAIN, self.coordinator.config_entry.entry_id)},
             manufacturer=DEFAULT_NAME,
