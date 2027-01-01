@@ -73,7 +73,7 @@ rules:
   entity-category:
     status: exempt
     comment: Both sensors are primary entities.
-  entity-device-class: todo
+  entity-device-class: done
   entity-disabled-by-default:
     status: exempt
     comment: Both sensors are primary entities.
