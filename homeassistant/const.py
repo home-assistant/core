@@ -16,12 +16,17 @@ from .util.event_type import EventType
 from .util.hass_dict import HassKey
 
 if TYPE_CHECKING:
-    from .core import EventStateChangedData, EventStateReportedData
+    from .core import (
+        EventCallServiceData,
+        EventServiceEventData,
+        EventStateChangedData,
+        EventStateReportedData,
+    )
     from .helpers.typing import NoEventData
 
 APPLICATION_NAME: Final = "HomeAssistant"
 MAJOR_VERSION: Final = 2027
-MINOR_VERSION: Final = 1
+MINOR_VERSION: Final = 2
 PATCH_VERSION: Final = "0.dev0"
 __short_version__: Final = f"{MAJOR_VERSION}.{MINOR_VERSION}"
 __version__: Final = f"{__short_version__}.{PATCH_VERSION}"
@@ -182,6 +187,8 @@ CONF_MONITORED_VARIABLES: Final = "monitored_variables"
 CONF_NAME: Final = "name"
 CONF_NOTE: Final = "note"
 CONF_OFFSET: Final = "offset"
+CONF_ON_COMPLETE: Final = "on_complete"
+CONF_ON_TIMEOUT: Final = "on_timeout"
 CONF_OPTIMISTIC: Final = "optimistic"
 CONF_OPTIONS: Final = "options"
 CONF_PACKAGES: Final = "packages"
@@ -267,7 +274,7 @@ CONF_XY: Final = "xy"
 CONF_ZONE: Final = "zone"
 
 # #### EVENTS ####
-EVENT_CALL_SERVICE: Final = "call_service"
+EVENT_CALL_SERVICE: EventType[EventCallServiceData] = EventType("call_service")
 EVENT_COMPONENT_LOADED: Final = "component_loaded"
 EVENT_CORE_CONFIG_UPDATE: Final = "core_config_updated"
 EVENT_HOMEASSISTANT_CLOSE: EventType[NoEventData] = EventType("homeassistant_close")
@@ -280,8 +287,10 @@ EVENT_HOMEASSISTANT_FINAL_WRITE: EventType[NoEventData] = EventType(
 EVENT_LABS_UPDATED: Final = "labs_updated"
 EVENT_LOGBOOK_ENTRY: Final = "logbook_entry"
 EVENT_LOGGING_CHANGED: Final = "logging_changed"
-EVENT_SERVICE_REGISTERED: Final = "service_registered"
-EVENT_SERVICE_REMOVED: Final = "service_removed"
+EVENT_SERVICE_REGISTERED: EventType[EventServiceEventData] = EventType(
+    "service_registered"
+)
+EVENT_SERVICE_REMOVED: EventType[EventServiceEventData] = EventType("service_removed")
 EVENT_STATE_CHANGED: EventType[EventStateChangedData] = EventType("state_changed")
 EVENT_STATE_REPORTED: EventType[EventStateReportedData] = EventType("state_reported")
 EVENT_THEMES_UPDATED: Final = "themes_updated"

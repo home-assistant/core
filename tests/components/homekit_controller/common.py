@@ -36,7 +36,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 logger = logging.getLogger(__name__)
@@ -205,15 +204,14 @@ async def setup_accessories_from_file(hass: HomeAssistant, path: str) -> Accesso
 
 
 async def setup_platform(hass: HomeAssistant) -> FakeController:
-    """Load the platform but with a fake Controller API."""
-    config = {"discovery": {}}
+    """Create the shared controller, with a fake Controller API.
 
+    Setting up a config entry later sets up the integration, which reuses it.
+    """
     with mock.patch(
         "homeassistant.components.homekit_controller.utils.Controller", FakeController
     ):
-        await async_setup_component(hass, DOMAIN, config)
-
-    return await async_get_controller(hass)
+        return await async_get_controller(hass)
 
 
 async def setup_test_accessories(

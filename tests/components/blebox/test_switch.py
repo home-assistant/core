@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -57,7 +57,9 @@ async def test_switchbox_init(
     state = hass.states.get(entity_id)
     assert state.name == "My switch box"
 
-    assert state.attributes[ATTR_DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    )
 
     assert state.state == STATE_OFF
 
@@ -184,7 +186,9 @@ async def test_switchbox_d_init(
 
     state = hass.states.get(entity_ids[0])
     assert state.name == "My relays"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    )
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -200,7 +204,9 @@ async def test_switchbox_d_init(
 
     state = hass.states.get(entity_ids[1])
     assert state.name == "My relays"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    )
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)

@@ -1,5 +1,6 @@
 """Support for Qbus light."""
 
+from abc import abstractmethod
 from typing import Any, override
 
 from qbusmqttapi.discovery import QbusMqttOutput
@@ -8,7 +9,9 @@ from qbusmqttapi.state.analog import QbusMqttAnalogState
 from qbusmqttapi.state.light import (
     LightRegime,
     MultiColorStateProperty,
+    QbusMqttLightState,
     QbusMqttMultiColorState,
+    QbusMqttWwcwState,
 )
 
 from homeassistant.components.light import (
@@ -27,6 +30,32 @@ from .coordinator import QbusConfigEntry
 from .entity import QbusEntity, create_new_entities
 
 PARALLEL_UPDATES = 0
+
+# Same key for all color outputs
+_PRESET_MOVIE = MultiColorStateProperty.PRESET_MOVIE
+
+# Qbus mixes the warm (0) and cold (100) white channels without knowing the
+# Kelvin range of the LED strip, so assume a typical CCT strip range.
+# Mixing two whites is linear in mired, not in Kelvin.
+_WWCW_MIN_KELVIN = 2700
+_WWCW_MAX_KELVIN = 6500
+_WWCW_WARM_MIRED = 1_000_000 / _WWCW_MIN_KELVIN
+_WWCW_COLD_MIRED = 1_000_000 / _WWCW_MAX_KELVIN
+
+
+def _kelvin_to_temperature(kelvin: int) -> float:
+    """Convert a color temperature in Kelvin to the Qbus 0-100 scale."""
+    mired = 1_000_000 / max(_WWCW_MIN_KELVIN, min(_WWCW_MAX_KELVIN, kelvin))
+    return round(
+        (_WWCW_WARM_MIRED - mired) / (_WWCW_WARM_MIRED - _WWCW_COLD_MIRED) * 100, 1
+    )
+
+
+def _temperature_to_kelvin(temperature: float) -> int:
+    """Convert the Qbus 0-100 temperature scale to Kelvin."""
+    mired = _WWCW_WARM_MIRED - (_WWCW_WARM_MIRED - _WWCW_COLD_MIRED) * temperature / 100
+    kelvin = round(1_000_000 / mired)
+    return max(_WWCW_MIN_KELVIN, min(_WWCW_MAX_KELVIN, kelvin))
 
 
 async def async_setup_entry(
@@ -52,6 +81,12 @@ async def async_setup_entry(
                 added_outputs,
                 lambda output: output.type == "multicolor",
                 QbusMultiColor,
+            ),
+            *create_new_entities(
+                coordinator,
+                added_outputs,
+                lambda output: output.type == "wwcw",
+                QbusWwcw,
             ),
         ]
 
@@ -114,23 +149,17 @@ class QbusLight(QbusEntity, LightEntity):
         self._attr_brightness = value_to_brightness((1, 100), percentage)
 
 
-class QbusMultiColor(QbusEntity, LightEntity):
-    """Representation of a Qbus multi-color entity."""
-
-    _state_cls = QbusMqttMultiColorState
+class QbusColorLight[StateT: QbusMqttLightState](QbusEntity[StateT], LightEntity):
+    """Base class for Qbus color outputs with brightness, color and effects."""
 
     _attr_name = None
-    _attr_supported_color_modes = {ColorMode.HS}
-    _attr_color_mode = ColorMode.HS
 
     def __init__(self, mqtt_output: QbusMqttOutput) -> None:
         """Initialize light entity."""
 
         super().__init__(mqtt_output)
 
-        preset_movie: dict = mqtt_output.properties.get(
-            MultiColorStateProperty.PRESET_MOVIE, {}
-        )
+        preset_movie: dict = mqtt_output.properties.get(_PRESET_MOVIE, {})
         effects: list[dict[str, Any]] = preset_movie.get("valueList", [])
 
         self._effect_name_to_value: dict[str, int] = {
@@ -145,17 +174,16 @@ class QbusMultiColor(QbusEntity, LightEntity):
             self._attr_effect_list = [EFFECT_OFF]
             self._attr_effect_list.extend(effect["name"] for effect in effects)
 
-        self._set_state(brightness=0)
+        self._set_brightness(0)
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
 
         brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
-        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
         effect = kwargs.get(LightServiceArgument.EFFECT)
 
-        state = QbusMqttMultiColorState(id=self._mqtt_output.id, type=StateType.STATE)
+        state = self._state_cls(id=self._mqtt_output.id, type=StateType.STATE)
 
         if len(kwargs) == 0:
             state.write_on(True)
@@ -164,9 +192,7 @@ class QbusMultiColor(QbusEntity, LightEntity):
             percentage = round(brightness_to_value((1, 100), brightness))
             state.write_brightness(percentage)
 
-        if hs_color is not None:
-            state.write_hue(hs_color[0])
-            state.write_saturation(hs_color[1])
+        self._write_color(state, **kwargs)
 
         if effect == EFFECT_OFF:
             state.write_current_regime(LightRegime.COLOR_WHEEL)
@@ -181,58 +207,94 @@ class QbusMultiColor(QbusEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
-        state = QbusMqttMultiColorState(id=self._mqtt_output.id, type=StateType.STATE)
+        state = self._state_cls(id=self._mqtt_output.id, type=StateType.STATE)
         state.write_on(False)
 
         await self._async_publish_output_state(state)
 
     @override
-    async def _handle_state_received(self, state: QbusMqttMultiColorState) -> None:
+    async def _handle_state_received(self, state: StateT) -> None:
         if state.type == StateType.EVENT:
             # An event doesn't contain all properties, request full state
             await self._async_request_state()
             return
 
-        effect: str | None = None
-        hs: tuple[float, float] | None = None
-
         brightness = state.read_brightness()
-        brightness = round(brightness) if brightness is not None else None
 
-        regime = state.read_current_regime()
+        if brightness is not None:
+            self._set_brightness(round(brightness))
 
-        if regime == LightRegime.MOVIE_SELECT:
+        if state.read_current_regime() == LightRegime.MOVIE_SELECT:
             movie = state.read_preset_movie()
             if movie is None:
                 movie = -1
-            effect = self._effect_value_to_name.get(movie, EFFECT_OFF)
+            self._attr_effect = self._effect_value_to_name.get(movie, EFFECT_OFF)
         else:
-            hue = state.read_hue()
-            saturation = state.read_saturation()
-            hs = (
-                (hue, saturation)
-                if hue is not None and saturation is not None
-                else None
-            )
-            effect = EFFECT_OFF
+            self._read_color(state)
+            self._attr_effect = EFFECT_OFF
 
-        self._set_state(brightness=brightness, hs=hs, effect=effect)
+    @abstractmethod
+    def _write_color(self, state: StateT, **kwargs: Any) -> None:
+        """Write the requested color to the state."""
 
-    def _set_state(
-        self,
-        brightness: int | None = None,
-        hs: tuple[float, float] | None = None,
-        effect: str | None = None,
-    ) -> None:
-        if brightness is not None:
-            self._attr_is_on = brightness > 0
-            self._attr_brightness = value_to_brightness((1, 100), brightness)
+    @abstractmethod
+    def _read_color(self, state: StateT) -> None:
+        """Update the color attributes from the received state."""
 
-        if hs is not None:
-            self._attr_hs_color = hs
-
-        self._attr_effect = effect
+    def _set_brightness(self, brightness: int) -> None:
+        self._attr_is_on = brightness > 0
+        self._attr_brightness = value_to_brightness((1, 100), brightness)
 
     async def _async_request_state(self) -> None:
         request = self._message_factory.create_state_request([self._mqtt_output.id])
         await mqtt.async_publish(self.hass, request.topic, request.payload)
+
+
+class QbusMultiColor(QbusColorLight[QbusMqttMultiColorState]):
+    """Representation of a Qbus multi-color entity."""
+
+    _state_cls = QbusMqttMultiColorState
+
+    _attr_supported_color_modes = {ColorMode.HS}
+    _attr_color_mode = ColorMode.HS
+
+    @override
+    def _write_color(self, state: QbusMqttMultiColorState, **kwargs: Any) -> None:
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+
+        if hs_color is not None:
+            state.write_hue(hs_color[0])
+            state.write_saturation(hs_color[1])
+
+    @override
+    def _read_color(self, state: QbusMqttMultiColorState) -> None:
+        hue = state.read_hue()
+        saturation = state.read_saturation()
+
+        if hue is not None and saturation is not None:
+            self._attr_hs_color = (hue, saturation)
+
+
+class QbusWwcw(QbusColorLight[QbusMqttWwcwState]):
+    """Representation of a Qbus WWCW (warm white/cold white) entity."""
+
+    _state_cls = QbusMqttWwcwState
+
+    _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
+    _attr_color_mode = ColorMode.COLOR_TEMP
+    _attr_min_color_temp_kelvin = _WWCW_MIN_KELVIN
+    _attr_max_color_temp_kelvin = _WWCW_MAX_KELVIN
+
+    @override
+    def _write_color(self, state: QbusMqttWwcwState, **kwargs: Any) -> None:
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+
+        if color_temp_kelvin is not None:
+            state.write_temperature(_kelvin_to_temperature(color_temp_kelvin))
+
+    @override
+    def _read_color(self, state: QbusMqttWwcwState) -> None:
+        temperature = state.read_temperature()
+
+        if temperature is not None:
+            self._attr_color_temp_kelvin = _temperature_to_kelvin(temperature)

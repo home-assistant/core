@@ -7,7 +7,7 @@ from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import conversation
 from homeassistant.components.conversation import DOMAIN, trace
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_OFF
+from homeassistant.const import STATE_OFF, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -90,7 +90,9 @@ async def test_conversation_trace_name_fallback(
         "light", "demo", "lights", original_name="lights"
     )
     entity_registry.async_update_entity(light.entity_id, area_id=area_kitchen.id)
-    hass.states.async_set(light.entity_id, STATE_OFF, {ATTR_FRIENDLY_NAME: "lights"})
+    hass.states.async_set(
+        light.entity_id, STATE_OFF, {EntityStateAttribute.FRIENDLY_NAME: "lights"}
+    )
 
     satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
     entity_registry.async_update_entity(satellite.entity_id, area_id=area_bedroom.id)

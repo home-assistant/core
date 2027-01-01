@@ -18,7 +18,7 @@ import os
 from pathlib import PurePath
 from typing import Any, cast
 from unittest.mock import ANY, AsyncMock, Mock, patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from aiohasupervisor.exceptions import (
     SupervisorBadRequestError,
@@ -47,11 +47,14 @@ from homeassistant.components.backup import (
     BackupAgentPlatformProtocol,
     BackupNotFound,
     Folder,
+    async_get_manager,
     store as backup_store,
 )
 from homeassistant.components.hassio import DOMAIN
 from homeassistant.components.hassio.backup import RESTORE_JOB_ID_ENV
+from homeassistant.components.hassio.services import HassioService
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
@@ -3019,6 +3022,9 @@ async def test_restore_progress_after_restart_unknown_job(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -3052,6 +3058,9 @@ async def test_restore_progress_after_restart_unknown_job(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -3218,3 +3227,105 @@ async def test_reader_writer_create_location_fallback(
 
     response = await client.receive_json()
     assert response["event"] == {"manager_state": "idle"}
+
+
+@pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
+@pytest.mark.parametrize(
+    ("action", "action_data", "expected_time", "expected_size"),
+    [
+        pytest.param(
+            HassioService.BACKUP_FULL,
+            {},
+            datetime(2025, 1, 30, 13, 42, 12, tzinfo=dt.UTC),
+            1048576,
+            id="full",
+        ),
+        pytest.param(
+            HassioService.BACKUP_PARTIAL,
+            {"homeassistant": True},
+            datetime(2025, 1, 30, 13, 42, 12, tzinfo=dt.UTC),
+            1048576,
+            id="partial_with_homeassistant",
+        ),
+        pytest.param(
+            HassioService.BACKUP_PARTIAL,
+            {"folders": ["ssl"]},
+            None,
+            None,
+            id="partial_without_homeassistant",
+        ),
+    ],
+)
+async def test_backup_action_last_manual_backup(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    action: HassioService,
+    action_data: dict[str, Any],
+    expected_time: datetime | None,
+    expected_size: int | None,
+) -> None:
+    """Test the backup actions report their backup to the backup manager."""
+    freezer.move_to("2025-01-30 13:42:12+00:00")
+    new_backup = supervisor_backups.NewBackup(job_id=uuid4(), slug="abc123")
+    supervisor_client.backups.full_backup.return_value = new_backup
+    supervisor_client.backups.partial_backup.return_value = new_backup
+    supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS
+
+    response = await hass.services.async_call(
+        DOMAIN, action, action_data, blocking=True, return_response=True
+    )
+
+    assert response == {"backup": "abc123"}
+    config = async_get_manager(hass).config.data
+    assert config.last_attempted_manual_backup == expected_time
+    assert config.last_completed_manual_backup == expected_time
+    assert config.last_completed_manual_backup_size == expected_size
+
+
+@pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
+async def test_backup_action_size_error(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the backup action reports its backup when the size is unknown."""
+    freezer.move_to("2025-01-30 13:42:12+00:00")
+    supervisor_client.backups.full_backup.return_value = supervisor_backups.NewBackup(
+        job_id=uuid4(), slug="abc123"
+    )
+    supervisor_client.backups.backup_info.side_effect = SupervisorError("Boom")
+
+    response = await hass.services.async_call(
+        DOMAIN, HassioService.BACKUP_FULL, {}, blocking=True, return_response=True
+    )
+
+    assert response == {"backup": "abc123"}
+    config = async_get_manager(hass).config.data
+    assert config.last_completed_manual_backup == datetime(
+        2025, 1, 30, 13, 42, 12, tzinfo=dt.UTC
+    )
+    assert config.last_completed_manual_backup_size is None
+
+
+@pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
+async def test_backup_action_error(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed backup action is reported to the backup manager."""
+    freezer.move_to("2025-01-30 13:42:12+00:00")
+    supervisor_client.backups.full_backup.side_effect = SupervisorError("Boom")
+
+    with pytest.raises(HomeAssistantError, match="Failed to create full backup"):
+        await hass.services.async_call(
+            DOMAIN, HassioService.BACKUP_FULL, {}, blocking=True, return_response=True
+        )
+
+    config = async_get_manager(hass).config.data
+    assert config.last_attempted_manual_backup == datetime(
+        2025, 1, 30, 13, 42, 12, tzinfo=dt.UTC
+    )
+    assert config.last_completed_manual_backup is None
+    assert config.last_completed_manual_backup_size is None

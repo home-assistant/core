@@ -137,7 +137,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_TYPE: "laser",
             SECTION_ADVANCED_SETTINGS: {CONF_PORT: 161, CONF_COMMUNITY: "public"},
         },
-        minor_version=2,
+        minor_version=3,
     )
 
 
@@ -153,5 +153,5 @@ def mock_ink_config_entry() -> MockConfigEntry:
             CONF_TYPE: "ink",
             SECTION_ADVANCED_SETTINGS: {CONF_PORT: 161, CONF_COMMUNITY: "public"},
         },
-        minor_version=2,
+        minor_version=3,
     )

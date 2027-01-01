@@ -1,4 +1,4 @@
-"""Diagnostics support for BleBox devices."""
+"""Diagnostics support for BleBox."""
 
 from typing import Any
 

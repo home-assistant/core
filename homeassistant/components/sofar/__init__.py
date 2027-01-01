@@ -1,15 +1,18 @@
 """Integrate Sofar devices into Home Assistant."""
 
+from collections.abc import Iterable
 from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING
 
+from modbus_connection import ModbusError
 from sofar_modbus import (
     BATTERY_PACKS,
     BATTERY_STRING_COMPONENTS,
     PV_STRING_COMPONENTS,
     InverterSilentError,
     SofarInverter,
+    SofarLegacyInverter,
 )
 
 from homeassistant.components.modbus import async_get_unit
@@ -40,7 +43,14 @@ from .const import (
     SETTINGS_SCAN_INTERVAL,
     TYPE_TCP,
 )
-from .coordinator import SofarConfigEntry, SofarDataUpdateCoordinator, SofarRuntimeData
+from .coordinator import (
+    SofarAnyConfigEntry,
+    SofarDataUpdateCoordinator,
+    SofarDevice,
+    SofarLegacyConfigEntry,
+    SofarRuntimeData,
+    is_legacy_entry,
+)
 from .entity import (
     SofarPart,
     battery_pack_identifier,
@@ -48,7 +58,12 @@ from .entity import (
     part_identifier,
 )
 from .helpers import create_modbus_params
-from .sensor import TOTAL_SENSOR_DESCRIPTIONS, restored_total
+from .sensor import (
+    LEGACY_TOTAL_SENSOR_DESCRIPTIONS,
+    TOTAL_SENSOR_DESCRIPTIONS,
+    SofarTotalSensorDescription,
+    restored_total,
+)
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,10 +72,13 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.EVENT,
+    Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
+
+LEGACY_IDENTITY_ATTEMPTS = 3
 
 _REMOVED_SENSOR_KEYS = ("serial_number", "waiting_time")
 
@@ -79,13 +97,16 @@ def _async_remove_stale_sensors(hass: HomeAssistant, serial: str) -> None:
             registry.async_remove(entity_id)
 
 
-def _async_seed_high_water_marks(
-    hass: HomeAssistant, serial: str, device: SofarInverter
+def _async_seed_high_water_marks[DeviceT: SofarDevice](
+    hass: HomeAssistant,
+    serial: str,
+    device: DeviceT,
+    descriptions: Iterable[SofarTotalSensorDescription[DeviceT]],
 ) -> None:
     """Prime high-water marks before the first poll has nothing to compare."""
     registry = er.async_get(hass)
     restore_state_data = restore_state.async_get(hass)
-    for description in TOTAL_SENSOR_DESCRIPTIONS:
+    for description in descriptions:
         entity_id = registry.async_get_entity_id(
             SENSOR_DOMAIN, DOMAIN, entity_unique_id(serial, description.key)
         )
@@ -106,7 +127,7 @@ def _async_seed_high_water_marks(
 
 @callback
 def _async_store_served(
-    hass: HomeAssistant, entry: SofarConfigEntry, served: frozenset[str]
+    hass: HomeAssistant, entry: SofarAnyConfigEntry, served: frozenset[str]
 ) -> None:
     """Remember what the inverter serves for a setup it sleeps through."""
     hass.config_entries.async_update_entry(
@@ -114,12 +135,54 @@ def _async_store_served(
     )
 
 
-async def _async_refresh_versions(hass: HomeAssistant, entry: SofarConfigEntry) -> None:
+async def _async_refresh_versions(
+    hass: HomeAssistant,
+    entry: SofarAnyConfigEntry,
+    readings: SofarDataUpdateCoordinator[SofarInverter],
+) -> None:
     """Read the firmware versions a setup without the inverter missed."""
-    await entry.runtime_data.readings.device.async_read_identity()
+    await readings.device.async_read_identity()
     dr.async_get(hass).async_get_or_create_from_info(
-        config_entry_id=entry.entry_id,
-        device_info=entry.runtime_data.readings.device_info,
+        config_entry_id=entry.entry_id, device_info=readings.device_info
+    )
+
+
+async def _async_read_legacy_identity(
+    entry: SofarAnyConfigEntry, device: SofarLegacyInverter
+) -> None:
+    """Read the firmware versions, which only the identity record holds."""
+    for attempt in range(1, LEGACY_IDENTITY_ATTEMPTS + 1):
+        try:
+            await device.identity.async_update(notify=False)
+        except ModbusError as err:
+            _LOGGER.debug(
+                "%s: identity record not read (attempt %d): %s",
+                entry.title,
+                attempt,
+                err,
+            )
+        else:
+            return
+
+
+async def _async_refresh_legacy_versions(
+    hass: HomeAssistant,
+    entry: SofarAnyConfigEntry,
+    readings: SofarDataUpdateCoordinator[SofarLegacyInverter],
+) -> None:
+    """Read the firmware versions a setup without the inverter missed."""
+    await _async_read_legacy_identity(entry, readings.device)
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=readings.device_info
+    )
+
+
+def _inverter_is_asleep[DeviceT: SofarDevice](
+    readings: SofarDataUpdateCoordinator[DeviceT],
+) -> bool:
+    """Whether the first refresh failed only because the inverter is silent."""
+    return isinstance(readings.last_exception, UpdateFailed) and isinstance(
+        readings.last_exception.__cause__, InverterSilentError
     )
 
 
@@ -129,10 +192,70 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> None:
+async def _async_setup_legacy_entry(
+    hass: HomeAssistant, entry: SofarLegacyConfigEntry, serial: str
+) -> None:
+    """Set up an older-generation inverter: one poll, sensors only."""
+    unit = async_get_unit(
+        hass,
+        entry,
+        create_modbus_params(entry.data),
+        entry.data[CONF_UNIT_ID],
+    )
+    device = SofarLegacyInverter(unit, serial_number=serial)
+    _async_seed_high_water_marks(hass, serial, device, LEGACY_TOTAL_SENSOR_DESCRIPTIONS)
+    readings = SofarDataUpdateCoordinator(
+        hass,
+        entry,
+        entry.title,
+        device,
+        device.async_update,
+        timedelta(seconds=SCAN_INTERVAL),
+        link=unit,
+    )
+    try:
+        await readings.async_config_entry_first_refresh()
+    except ConfigEntryNotReady as err:
+        if not _inverter_is_asleep(readings):
+            raise
+        _LOGGER.info(
+            "%s: inverter is not answering, setting up without it: %s",
+            entry.title,
+            err,
+        )
+
+        @callback
+        def _async_read_versions_on_first_answer() -> None:
+            """Read the firmware versions once the inverter answers."""
+            remove_listener()
+            entry.async_create_background_task(
+                hass,
+                _async_refresh_legacy_versions(hass, entry, readings),
+                "sofar_refresh_versions",
+            )
+
+        remove_listener = readings.async_add_listener(
+            _async_read_versions_on_first_answer
+        )
+    else:
+        await _async_read_legacy_identity(entry, device)
+
+    inverter = dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=readings.device_info
+    )
+    entry.runtime_data = SofarRuntimeData(
+        readings, readings, readings, inverter.id, device.expected_components
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -> None:
     """Set up Sofar from a config entry."""
     serial = entry.unique_id
     assert serial is not None
+    if is_legacy_entry(entry):
+        await _async_setup_legacy_entry(hass, entry, serial)
+        return
     _async_remove_stale_sensors(hass, serial)
 
     unit = async_get_unit(
@@ -149,7 +272,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         has_fault_log=FAULT_LOG in stored,
         has_battery_tower=BATTERY_PACKS in stored,
     )
-    _async_seed_high_water_marks(hass, serial, device)
+    _async_seed_high_water_marks(hass, serial, device, TOTAL_SENSOR_DESCRIPTIONS)
 
     readings = SofarDataUpdateCoordinator(
         hass,
@@ -158,6 +281,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         device,
         device.async_update_readings,
         timedelta(seconds=SCAN_INTERVAL),
+        link=unit,
     )
     settings = SofarDataUpdateCoordinator(
         hass,
@@ -166,6 +290,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         device,
         device.async_update_settings,
         timedelta(seconds=SETTINGS_SCAN_INTERVAL),
+        link=None,
     )
     packs = SofarDataUpdateCoordinator(
         hass,
@@ -174,14 +299,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         device,
         device.async_update_packs,
         timedelta(seconds=PACKS_SCAN_INTERVAL),
+        link=None,
     )
     try:
         await readings.async_config_entry_first_refresh()
     except ConfigEntryNotReady as err:
-        if not (
-            isinstance(readings.last_exception, UpdateFailed)
-            and isinstance(readings.last_exception.__cause__, InverterSilentError)
-        ):
+        if not _inverter_is_asleep(readings):
             raise
         _LOGGER.info(
             "%s: inverter is not answering, setting up without it: %s",
@@ -202,7 +325,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
                 hass.config_entries.async_schedule_reload(entry.entry_id)
                 return
             entry.async_create_background_task(
-                hass, _async_refresh_versions(hass, entry), "sofar_refresh_versions"
+                hass,
+                _async_refresh_versions(hass, entry, readings),
+                "sofar_refresh_versions",
             )
 
         remove_listener = readings.async_add_listener(_async_settle_on_first_answer)
@@ -228,7 +353,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
 
 async def async_remove_config_entry_device(
     hass: HomeAssistant,
-    config_entry: SofarConfigEntry,
+    config_entry: SofarAnyConfigEntry,
     device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Allow removing a battery string or pack the inverter no longer reports."""
@@ -247,23 +372,26 @@ async def async_remove_config_entry_device(
         if (DOMAIN, part_identifier(serial, SofarPart("battery", number)))
         in device_entry.identifiers
     }
-    if config_entry.state is not ConfigEntryState.LOADED:
+    if config_entry.state is not ConfigEntryState.LOADED or is_legacy_entry(
+        config_entry
+    ):
         return True
+    runtime_data = config_entry.runtime_data
     packs = {
         place: pack
-        for place, pack in config_entry.runtime_data.readings.device.battery_packs.items()
+        for place, pack in runtime_data.readings.device.battery_packs.items()
         if (DOMAIN, battery_pack_identifier(serial, pack)) in device_entry.identifiers
     }
-    if strings & config_entry.runtime_data.readings.device.wired_battery_strings or any(
+    if strings & runtime_data.readings.device.wired_battery_strings or any(
         pack.answered for pack in packs.values()
     ):
         return False
-    config_entry.runtime_data.added_battery_strings -= strings
-    config_entry.runtime_data.added_battery_packs -= packs.keys()
+    runtime_data.added_battery_strings -= strings
+    runtime_data.added_battery_packs -= packs.keys()
     return True
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> None:
+async def async_migrate_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -> None:
     """Migrate an old config entry."""
     if entry.version == 1 and entry.minor_version == 1:
         hass.config_entries.async_update_entry(
@@ -271,6 +399,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> N
         )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

@@ -5,14 +5,16 @@ from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket_api
-from .connection import async_get_temporary_unit, async_get_unit
+from .connection import ModbusDeviceInUseError, async_get_temporary_unit, async_get_unit
 from .const import DATA_MODBUS_HUBS, DOMAIN
+from .llm_api import async_register_llm_api
 from .modbus import ModbusHub, async_modbus_setup
 from .schemas import CONFIG_SCHEMA
 from .services import async_setup_services
 
 __all__ = [
     "CONFIG_SCHEMA",
+    "ModbusDeviceInUseError",
     "ModbusHub",
     "async_get_temporary_unit",
     "async_get_unit",
@@ -48,7 +50,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
     websocket_api.async_setup(hass)
 
-    if DOMAIN not in config:
-        return True
+    if DOMAIN in config and not await async_modbus_setup(hass, config):
+        return False
 
-    return await async_modbus_setup(hass, config)
+    async_register_llm_api(hass)
+    return True

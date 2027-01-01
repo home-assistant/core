@@ -117,7 +117,7 @@ class UnifiWirelessClients:
         self.hass = hass
         self.data: dict[str, dict[str, list[str]] | list[str]] = {}
         self.wireless_clients: set[str] = set()
-        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
 
     async def async_load(self) -> None:
         """Load data from file."""

@@ -48,7 +48,7 @@ __all__ = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Labs component."""
     store: Store[NativeLabsStoreData] = Store(
-        hass, STORAGE_VERSION, STORAGE_KEY, private=True
+        hass, STORAGE_VERSION, STORAGE_KEY, private=True, owner=DOMAIN
     )
     data = LabsStoreData.from_store_format(await store.async_load())
 

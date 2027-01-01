@@ -1,21 +1,47 @@
 """Representation of Z-Wave buttons."""
 
+from dataclasses import dataclass
 from typing import override
 
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.meter import (
+    RESET_PROPERTY as RESET_METER_PROPERTY,
+)
 from zwave_js_server.model.driver import Driver
-from zwave_js_server.model.node import Node as ZwaveNode
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonEntity
-from homeassistant.const import EntityCategory
+from homeassistant.components.button import (
+    DOMAIN as BUTTON_DOMAIN,
+    ButtonEntity,
+    ButtonEntityDescription,
+)
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .entity import ZWaveBaseEntity, ZWaveNodeBaseEntity
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+    ZWaveNodeBaseEntity,
+    ZWaveNodeDiscoveryInfo,
+)
+from .models import (
+    ValueType,
+    ZWaveDiscoverySchema,
+    ZwaveJSConfigEntry,
+    ZWaveNodeDiscoverySchema,
+    ZWaveValueDiscoverySchema,
+)
 
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveButtonEntityDescription(ButtonEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave button entity."""
 
 
 async def async_setup_entry(
@@ -31,26 +57,23 @@ async def async_setup_entry(
         """Add Z-Wave Button."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if info.platform_hint == "notification idle":
-            entities.append(ZWaveNotificationIdleButton(config_entry, driver, info))
-        else:
-            entities.append(ZwaveBooleanNodeButton(config_entry, driver, info))
-
+        entities: list[ZWaveBaseEntity] = [
+            info.entity_class(config_entry, driver, info)
+        ]
         async_add_entities(entities)
 
     @callback
-    def async_add_ping_button_entity(node: ZwaveNode) -> None:
-        """Add ping button entity."""
+    def async_add_node_button(info: ZWaveNodeDiscoveryInfo) -> None:
+        """Add Z-Wave node button."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        async_add_entities([ZWaveNodePingButton(driver, node)])
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
-            f"{DOMAIN}_{config_entry.entry_id}_add_ping_button_entity",
-            async_add_ping_button_entity,
+            f"{DOMAIN}_{config_entry.entry_id}_add_node_{BUTTON_DOMAIN}",
+            async_add_node_button,
         )
     )
 
@@ -66,13 +89,6 @@ async def async_setup_entry(
 class ZwaveBooleanNodeButton(ZWaveBaseEntity, ButtonEntity):
     """Representation of a ZWave button entity for a boolean value."""
 
-    def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
-    ) -> None:
-        """Initialize entity."""
-        super().__init__(config_entry, driver, info)
-        self._attr_name = self.generate_name(include_value_name=True)
-
     @override
     async def async_press(self) -> None:
         """Press the button."""
@@ -85,11 +101,6 @@ class ZWaveNodePingButton(ZWaveNodeBaseEntity, ButtonEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "ping"
 
-    def __init__(self, driver: Driver, node: ZwaveNode) -> None:
-        """Initialize a ping Z-Wave device button entity."""
-        super().__init__(driver, node)
-        self._attr_unique_id = f"{self._base_unique_id}.ping"
-
     @override
     async def async_press(self) -> None:
         """Press the button."""
@@ -99,17 +110,25 @@ class ZWaveNodePingButton(ZWaveNodeBaseEntity, ButtonEntity):
 class ZWaveNotificationIdleButton(ZWaveBaseEntity, ButtonEntity):
     """Button to idle Notification CC values."""
 
-    _attr_entity_category = EntityCategory.CONFIG
-
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveNotificationIdleButton entity."""
         super().__init__(config_entry, driver, info)
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[self.info.primary_value.property_key_name],
-            name_prefix="Idle",
+        primary_value = self.info.primary_value
+        self._attr_name = self._generate_name(
+            " ".join(
+                part
+                for part in (
+                    "Idle",
+                    primary_value.property_name,
+                    primary_value.property_key_name,
+                )
+                if part
+            )
         )
         self._attr_unique_id = f"{self._attr_unique_id}.notification_idle"
 
@@ -119,3 +138,63 @@ class ZWaveNotificationIdleButton(ZWaveBaseEntity, ButtonEntity):
         await self.info.node.async_manually_idle_notification_value(
             self.info.primary_value
         )
+
+
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
+    # Indicator CC
+    ZWaveDiscoverySchema(
+        platform=Platform.BUTTON,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.INDICATOR},
+            type={ValueType.BOOLEAN},
+            readable=False,
+            writeable=True,
+        ),
+        entity_description=ZWaveButtonEntityDescription(
+            key="indicator",
+            entity_category=EntityCategory.CONFIG,
+            name_source=ZWaveNameSource.VALUE_LABEL,
+        ),
+        entity_class=ZwaveBooleanNodeButton,
+    ),
+    # Notification CC idle
+    ZWaveDiscoverySchema(
+        platform=Platform.BUTTON,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states={(0, "idle")},
+        ),
+        allow_multi=True,
+        entity_description=ButtonEntityDescription(
+            key="notification_idle",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveNotificationIdleButton,
+    ),
+    # Meter CC reset
+    ZWaveDiscoverySchema(
+        platform=Platform.BUTTON,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            property={RESET_METER_PROPERTY},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=ZWaveButtonEntityDescription(
+            key="meter_reset",
+            entity_category=EntityCategory.CONFIG,
+            name_source=ZWaveNameSource.VALUE_LABEL,
+        ),
+        entity_class=ZwaveBooleanNodeButton,
+    ),
+]
+
+NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
+    ZWaveNodeDiscoverySchema(
+        platform=Platform.BUTTON,
+        entity_class=ZWaveNodePingButton,
+        unique_id_suffix="ping",
+        is_controller_node=False,
+    ),
+]

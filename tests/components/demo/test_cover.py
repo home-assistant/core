@@ -8,21 +8,15 @@ import pytest
 from pytest_homeassistant.common import assert_setup_component, async_fire_time_changed
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
     CoverEntityCapabilityAttribute,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -52,13 +46,13 @@ async def setup_comp(hass: HomeAssistant, cover_only: None) -> None:
 async def test_supported_features(hass: HomeAssistant) -> None:
     """Test cover supported features."""
     state = hass.states.get("cover.garage_door")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 3
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 3
     state = hass.states.get("cover.kitchen_window")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 11
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 11
     state = hass.states.get("cover.hall_window")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 15
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 15
     state = hass.states.get("cover.living_room_window")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 511
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 511
 
 
 @pytest.mark.parametrize(
@@ -80,14 +74,14 @@ async def test_device_class(
     """Test cover device classes."""
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
 
 async def test_close_cover(hass: HomeAssistant) -> None:
     """Test closing the cover."""
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 70
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 70
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -104,14 +98,14 @@ async def test_close_cover(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
 
 async def test_open_cover(hass: HomeAssistant) -> None:
     """Test opening the cover."""
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 70
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 70
     await hass.services.async_call(
         COVER_DOMAIN,
         CoverService.OPEN,
@@ -127,7 +121,7 @@ async def test_open_cover(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
 async def test_toggle_cover(hass: HomeAssistant) -> None:
@@ -161,7 +155,7 @@ async def test_toggle_cover(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
     # Toggle open
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -176,13 +170,13 @@ async def test_toggle_cover(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
 async def test_set_cover_position(hass: HomeAssistant) -> None:
     """Test moving the cover to a specific position."""
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 70
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 70
 
     # close to 10%
     await hass.services.async_call(
@@ -200,7 +194,7 @@ async def test_set_cover_position(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 10
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 10
     assert state.state == CoverState.OPEN
 
     # open to 80%
@@ -219,14 +213,14 @@ async def test_set_cover_position(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 80
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 80
     assert state.state == CoverState.OPEN
 
 
 async def test_stop_cover(hass: HomeAssistant) -> None:
     """Test stopping the cover."""
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 70
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 70
     await hass.services.async_call(
         COVER_DOMAIN,
         CoverService.OPEN,
@@ -245,14 +239,14 @@ async def test_stop_cover(hass: HomeAssistant) -> None:
     async_fire_time_changed(hass, future)
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 80
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 80
     assert state.state == CoverState.OPEN
 
 
 async def test_close_cover_tilt(hass: HomeAssistant) -> None:
     """Test closing the cover tilt."""
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
     await hass.services.async_call(
         COVER_DOMAIN,
         CoverService.CLOSE_TILT,
@@ -268,13 +262,13 @@ async def test_close_cover_tilt(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
 
 async def test_open_cover_tilt(hass: HomeAssistant) -> None:
     """Test opening the cover tilt."""
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
     await hass.services.async_call(
         COVER_DOMAIN,
         CoverService.OPEN_TILT,
@@ -290,7 +284,7 @@ async def test_open_cover_tilt(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
 
 @pytest.mark.parametrize(
@@ -357,7 +351,7 @@ async def test_tilt_with_open_position_in_the_middle(
     entity_id = "cover.office_blind"
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
     await hass.services.async_call(
         COVER_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
@@ -368,7 +362,10 @@ async def test_tilt_with_open_position_in_the_middle(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == tilt_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION]
+        == tilt_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -421,7 +418,7 @@ async def test_tilt_moving_state_across_the_open_position(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.CLOSING
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     for _ in range(5):
         future = dt_util.utcnow() + timedelta(seconds=1)
@@ -431,7 +428,7 @@ async def test_tilt_moving_state_across_the_open_position(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
 
 async def test_open_tilt_stops_at_the_open_position(hass: HomeAssistant) -> None:
@@ -462,7 +459,7 @@ async def test_open_tilt_stops_at_the_open_position(hass: HomeAssistant) -> None
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
 
 @pytest.mark.parametrize(
@@ -506,7 +503,7 @@ async def test_close_tilt_always_goes_to_the_same_closed_position(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
 
 async def test_close_tilt_stops_a_move_from_the_closed_position(
@@ -544,7 +541,7 @@ async def test_close_tilt_stops_a_move_from_the_closed_position(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
 
 async def test_tilt_only_cover_state(hass: HomeAssistant) -> None:
@@ -553,7 +550,7 @@ async def test_tilt_only_cover_state(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 60
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 60
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -569,7 +566,7 @@ async def test_tilt_only_cover_state(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
 
 async def test_toggle_cover_tilt(hass: HomeAssistant) -> None:
@@ -587,7 +584,7 @@ async def test_toggle_cover_tilt(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
     # Toggle closed
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -601,7 +598,7 @@ async def test_toggle_cover_tilt(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
     # Toggle Open
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -615,13 +612,13 @@ async def test_toggle_cover_tilt(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
 
 async def test_set_cover_tilt_position(hass: HomeAssistant) -> None:
     """Test moving the cover til to a specific position."""
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
     await hass.services.async_call(
         COVER_DOMAIN,
         CoverService.SET_TILT_POSITION,
@@ -637,7 +634,7 @@ async def test_set_cover_tilt_position(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 90
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 90
 
 
 async def test_toggle_cover_during_tilt_move(hass: HomeAssistant) -> None:
@@ -667,13 +664,13 @@ async def test_toggle_cover_during_tilt_move(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 40
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 40
 
 
 async def test_stop_cover_tilt(hass: HomeAssistant) -> None:
     """Test stopping the cover tilt."""
     state = hass.states.get(ENTITY_COVER)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
     await hass.services.async_call(
         COVER_DOMAIN,
         CoverService.CLOSE_TILT,
@@ -693,4 +690,4 @@ async def test_stop_cover_tilt(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_COVER)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 40
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 40

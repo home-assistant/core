@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 from homeassistant.components import assist_pipeline
 from homeassistant.components.assist_pipeline import OPTION_PREFERRED, VadSensitivity
-from homeassistant.components.assist_pipeline.pipeline import PipelineData  # pylint: disable=home-assistant-component-root-import
+from homeassistant.components.assist_pipeline.runtime import PipelineData  # pylint: disable=home-assistant-component-root-import
 from homeassistant.components.wyoming.devices import SatelliteDevice
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -131,6 +131,7 @@ async def test_noise_suppression_level_select(
     state = hass.states.get(nsl_entity_id)
     assert state is not None
     assert state.state == "max"
+    assert satellite_device.noise_suppression_level == 4
 
     await hass.services.async_call(
         "select",

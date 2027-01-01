@@ -4,8 +4,8 @@ from copy import deepcopy
 import json
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -36,7 +36,7 @@ async def test_ventilation_fan(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_PERCENTAGE] == 1
+    assert ha_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 1
 
     channel = hmip_device.functionalChannels[1]
 
@@ -69,13 +69,17 @@ async def test_ventilation_fan(
     await async_manipulate_test_data(
         hass, hmip_device, "ventilationLevel", 0.5, channel=1
     )
-    assert hass.states.get(entity_id).attributes[ATTR_PERCENTAGE] == 50
+    assert (
+        hass.states.get(entity_id).attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    )
 
     # 0.07 * 100 is 7.000000000000001 in binary floating point.
     await async_manipulate_test_data(
         hass, hmip_device, "ventilationLevel", 0.07, channel=1
     )
-    assert hass.states.get(entity_id).attributes[ATTR_PERCENTAGE] == 7
+    assert (
+        hass.states.get(entity_id).attributes[FanEntityStateAttribute.PERCENTAGE] == 7
+    )
 
 
 async def test_ventilation_fan_percentage_zero_stops_ventilation(

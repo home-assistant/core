@@ -7,11 +7,7 @@ import pytest
 from python_snoo.containers import SnooDevice
 from python_snoo.exceptions import SnooCommandException
 
-from homeassistant.components.switch import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
+from homeassistant.components.switch import SwitchService
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -62,8 +58,8 @@ async def test_update_success(hass: HomeAssistant, bypass_api: AsyncMock) -> Non
 @pytest.mark.parametrize(
     ("command", "error_str"),
     [
-        (SERVICE_TURN_ON, "Turning Sleepytime sounds on failed"),
-        (SERVICE_TURN_OFF, "Turning Sleepytime sounds off failed"),
+        (SwitchService.TURN_ON, "Turning Sleepytime sounds on failed"),
+        (SwitchService.TURN_OFF, "Turning Sleepytime sounds off failed"),
     ],
 )
 async def test_update_failed(

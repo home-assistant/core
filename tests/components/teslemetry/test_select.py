@@ -8,7 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
-from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode
+from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode, Seat
 from tesla_fleet_api.exceptions import InvalidCommand
 from teslemetry_stream.const import Signal
 
@@ -123,6 +123,41 @@ async def test_rear_seat_heater_configurations(
     assert (created & ALL_REAR_KEYS) == expected
 
 
+@pytest.mark.parametrize(
+    ("config", "created"),
+    [
+        pytest.param({"car_type": "models"}, False, id="models"),
+        pytest.param({"car_type": "models2"}, False, id="models2"),
+        pytest.param({"car_type": "modelx"}, False, id="modelx"),
+        pytest.param({"car_type": "model3"}, True, id="model3"),
+        pytest.param({"car_type": "tamarind"}, True, id="tamarind"),
+        pytest.param({}, True, id="missing"),
+    ],
+)
+async def test_steering_wheel_heat_level_car_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_metadata: AsyncMock,
+    config: dict[str, str],
+    created: bool,
+) -> None:
+    """Older Model S and X never report the steering wheel heat level."""
+    metadata = deepcopy(METADATA)
+    metadata["vehicles"][VEHICLE_VIN]["config"] = config
+    mock_metadata.return_value = metadata
+
+    await setup_platform(hass, [Platform.SELECT])
+
+    assert (
+        entity_registry.async_get_entity_id(
+            SELECT_DOMAIN,
+            "teslemetry",
+            f"{VEHICLE_VIN}-climate_state_steering_wheel_heat_level",
+        )
+        is not None
+    ) is created
+
+
 async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
     """Tests that the select services work."""
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
@@ -204,8 +239,8 @@ async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
 @pytest.mark.parametrize(
     ("entity_id", "seat_position"),
     [
-        ("select.test_seat_cooler_front_left", 1),
-        ("select.test_seat_cooler_front_right", 2),
+        ("select.test_seat_cooler_front_left", Seat.FRONT_LEFT),
+        ("select.test_seat_cooler_front_right", Seat.FRONT_RIGHT),
     ],
 )
 async def test_seat_cooler_services(
@@ -213,13 +248,9 @@ async def test_seat_cooler_services(
     mock_metadata: AsyncMock,
     mock_vehicle_data: AsyncMock,
     entity_id: str,
-    seat_position: int,
+    seat_position: Seat,
 ) -> None:
-    """Test the seat cooler entities send the 1-indexed seat position.
-
-    remote_seat_cooler_request is 1-indexed (front-left=1, front-right=2),
-    unlike the 0-indexed Seat enum used for the seat heaters.
-    """
+    """Test the seat cooler entities send the Seat position."""
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
     metadata = deepcopy(METADATA)
     metadata["vehicles"][VEHICLE_VIN]["config"] = {"has_seat_cooling": True}
@@ -242,6 +273,7 @@ async def test_seat_cooler_services(
         )
         assert hass.states.get(entity_id).state == LOW
         call.assert_called_once_with(seat_position, LEVEL[LOW])
+        assert call.call_args.args[0] is seat_position
 
 
 async def test_seat_cooler_polling(

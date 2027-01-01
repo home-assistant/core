@@ -1,0 +1,118 @@
+# serializer version: 1
+# name: test_tool_exposure_and_schema
+  dict({
+    'person__create_person': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': 'Create a person, to follow where someone is with device trackers. Returns the new person.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'device_trackers': dict({
+            'description': 'The device tracker entities that give the location of the person. This list replaces the current list.',
+            'items': dict({
+              'type': 'string',
+            }),
+            'type': 'array',
+          }),
+          'name': dict({
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'user_id': dict({
+            'description': 'The ID of the Home Assistant user that this person logs in with. A user can only belong to one person. An empty string means no user.',
+            'format': 'strip',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'name',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Create person',
+    }),
+    'person__delete_person': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': 'Delete an editable person. This does not delete the user account of the person and does not change it. The device trackers also stay. Only delete a person when the user asks for it.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'entity_id': dict({
+            'description': 'The entity ID of the person, from person__list_persons.',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Delete person',
+    }),
+    'person__list_persons': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': "List the persons, sorted by name, with their user and the device trackers that give their location. 'state' is where the person is: 'home', 'not_home' or the name of a zone. Only editable persons can be changed with the person tools. Persons that are not editable come from configuration.yaml.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+      'title': 'List persons',
+    }),
+    'person__update_person': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': 'Update the settings of an editable person. Only the given settings change. Returns the updated person.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'device_trackers': dict({
+            'description': 'The device tracker entities that give the location of the person. This list replaces the current list.',
+            'items': dict({
+              'type': 'string',
+            }),
+            'type': 'array',
+          }),
+          'entity_id': dict({
+            'description': 'The entity ID of the person, from person__list_persons.',
+            'type': 'string',
+          }),
+          'name': dict({
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'user_id': dict({
+            'description': 'The ID of the Home Assistant user that this person logs in with. A user can only belong to one person. An empty string means no user.',
+            'format': 'strip',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Update person',
+    }),
+  })
+# ---
