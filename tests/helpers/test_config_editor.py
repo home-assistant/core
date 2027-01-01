@@ -159,6 +159,39 @@ async def test_concurrent_edits(
     assert yaml_util.parse_yaml(config_file.read_text()) == {"moon": {}}
 
 
+async def test_post_write_hooks_in_write_order(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a write waits for the hooks of the writes before it."""
+    release = asyncio.Event()
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {action} {key}")
+        if key == "sun":
+            await release.wait()
+        events.append(f"end {action} {key}")
+
+    post_write_hook.side_effect = _hook
+
+    await editor.async_save("sun", {})
+    await editor.async_save("moon", {})
+    await editor.async_delete("moon")
+    await asyncio.sleep(0)
+    assert events == ["start create_update sun"]
+
+    release.set()
+    await hass.async_block_till_done()
+    assert events == [
+        "start create_update sun",
+        "end create_update sun",
+        "start create_update moon",
+        "end create_update moon",
+        "start delete moon",
+        "end delete moon",
+    ]
+
+
 async def test_expected_hash(
     hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
 ) -> None:

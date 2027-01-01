@@ -44,6 +44,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
     async_validate: Callable[[HomeAssistant, str, Config], Coroutine[Any, Any, Any]]
     post_write_hook: Callable[[str, str], Coroutine[Any, Any, None]]
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    _hook_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     @abstractmethod
     def _empty_config(self) -> _DataT:
@@ -69,6 +70,15 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         if not current:
             return self._empty_config()
         return cast(_DataT, current)
+
+    async def _async_post_write(self, action: str, key: str) -> None:
+        """Apply a write after the writes before it are applied.
+
+        The hook of an older write could otherwise finish last and apply
+        the contents it read before a newer write.
+        """
+        async with self._hook_lock:
+            await self.post_write_hook(action, key)
 
     async def async_get(self, key: str) -> Config | None:
         """Return the stored config, or None if the item does not exist."""
@@ -109,7 +119,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             )
 
         return self.hass.async_create_task(
-            self.post_write_hook(ACTION_CREATE_UPDATE, key)
+            self._async_post_write(ACTION_CREATE_UPDATE, key)
         )
 
     async def async_delete(
@@ -128,7 +138,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
                 _write, self.hass.config.path(self.path), current
             )
 
-        self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
+        self.hass.async_create_task(self._async_post_write(ACTION_DELETE, key))
         return value
 
 
