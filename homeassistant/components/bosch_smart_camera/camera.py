@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from functools import partial
 import logging
 from typing import override
 
@@ -71,6 +72,16 @@ class BoschCamera(BoschCameraEntity, Camera):
         self._attr_unique_id = camera_id
 
     @override
+    async def async_added_to_hass(self) -> None:
+        """Follow the live session of the camera."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.async_add_stream_listener(
+                self._camera_id, self._session_changed, self._async_stop_stream
+            )
+        )
+
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
@@ -80,12 +91,14 @@ class BoschCamera(BoschCameraEntity, Camera):
     @override
     async def stream_source(self) -> str | None:
         """Return the address of the live stream."""
-        if self._removing:
+        if self._is_gone():
             # A queued stream request must not open a session after removal began.
             return None
         try:
             url = await self.coordinator.live_sessions.async_get_url(
-                self._camera_id, self._is_streaming, self._session_changed
+                self._camera_id,
+                self._is_streaming,
+                partial(self.coordinator.async_session_changed, self._camera_id),
             )
         except BoschCameraAuthError as err:
             raise HomeAssistantError(
@@ -96,7 +109,11 @@ class BoschCamera(BoschCameraEntity, Camera):
                 translation_domain=DOMAIN, translation_key="stream_failed"
             ) from err
         # Removal may have begun while the session opened.
-        return None if self._removing else url
+        return None if self._is_gone() else url
+
+    def _is_gone(self) -> bool:
+        """Return whether the camera is being removed or left the camera list."""
+        return self._removing or self._camera_id in self.coordinator.delisted_ids
 
     @override
     async def async_create_stream(self) -> Stream | None:
@@ -165,6 +182,12 @@ class BoschCamera(BoschCameraEntity, Camera):
     async def async_will_remove_from_hass(self) -> None:
         """Stop the stream, its worker keeps retrying a closed proxy otherwise."""
         self._removing = True
+        await self._async_stop_stream()
+        # Closed last: a running worker would reopen the session otherwise.
+        await self.coordinator.live_sessions.async_close(self._camera_id)
+
+    async def _async_stop_stream(self) -> None:
+        """Stop the stream and any pending reopen of it."""
         if self._reopen_task:
             self._reopen_task.cancel()
             await asyncio.wait([self._reopen_task])
@@ -175,8 +198,6 @@ class BoschCamera(BoschCameraEntity, Camera):
             )
             self.stream = None
             await stream.stop()
-        # Closed last: a running worker would reopen the session otherwise.
-        await self.coordinator.live_sessions.async_close(self._camera_id)
 
     @property
     @override

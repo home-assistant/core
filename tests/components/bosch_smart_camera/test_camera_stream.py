@@ -30,6 +30,7 @@ from homeassistant.components.camera import (
 )
 from homeassistant.components.stream import Stream
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
@@ -802,20 +803,28 @@ async def test_failed_preload_does_not_stop_later_cameras(
     assert await async_setup_component(hass, "stream", {})
     real = mock_live.open.side_effect
 
-    async def fail_for_other(session: object, token: str, camera_id: str):
-        if camera_id == OTHER_ID:
+    async def fail_first(session: object, token: str, camera_id: str):
+        # The order of the cameras in the preload loop does not matter.
+        if mock_live.open.await_count == 1:
             raise error
         return await real(session, token, camera_id)
 
-    mock_live.open.side_effect = fail_for_other
+    mock_live.open.side_effect = fail_first
 
     preload = DynamicStreamSettings(preload_stream=True)
-    with patch(
-        f"{CAMERA_MODULE}.get_dynamic_camera_stream_settings", return_value=preload
+    with (
+        patch(
+            "homeassistant.components.camera.prefs.CameraPreferences."
+            "get_dynamic_stream_settings",
+            return_value=preload,
+        ),
+        patch.object(Stream, "start") as start,
     ):
-        # The camera component's preload loop has no error handling.
-        assert await _entity(hass, "camera.hall").async_create_stream() is None
-        assert await _entity(hass).async_create_stream() is not None
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    assert mock_live.open.await_count == 2
+    start.assert_awaited_once()
 
 
 async def test_failed_stream_without_preload_raises(
@@ -841,14 +850,30 @@ async def test_delisted_camera_session_closes_when_the_states_call_fails(
     """Test a failing states call does not keep the session of a removed camera."""
     mock_list_cameras.return_value = [*CAMERAS, OTHER]
     await setup_integration(hass, mock_config_entry)
+    assert await async_setup_component(hass, "stream", {})
     await async_get_stream_source(hass, "camera.hall")
+    entity = _entity(hass, "camera.hall")
+    stream = await entity.async_create_stream()
+    stream.dynamic_stream_settings.preload_stream = True
     sessions = mock_config_entry.runtime_data.live_sessions
     assert OTHER_ID in sessions.camera_ids
 
     mock_list_cameras.return_value = list(CAMERAS)
     mock_account_states.side_effect = BoschCameraConnectionError
-    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
 
+    async def check_order() -> None:
+        # The worker stops while the proxy still runs, and cannot be replaced.
+        assert OTHER_ID in sessions.camera_ids
+        assert not stream.dynamic_stream_settings.preload_stream
+        assert await entity.stream_source() is None
+
+    with patch.object(stream, "stop", side_effect=check_order) as stop:
+        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    stop.assert_awaited_once()
+    assert entity.stream is None
+    # A failed check in the stop mock would end the update before the close.
     assert OTHER_ID not in sessions.camera_ids
+    mock_live.open.assert_awaited_once()

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -105,6 +105,12 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         self._motion_unreachable: set[str] = set()
         self._snapshots: dict[str, tuple[float, bytes | None]] = {}
         self._snapshot_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._stream_listeners: dict[
+            str,
+            tuple[Callable[[str | None], None], Callable[[], Awaitable[None]]],
+        ] = {}
+        # Cameras with an entity that the last camera list no longer had.
+        self.delisted_ids: set[str] = set()
         self.live_sessions = LiveSessions(
             async_get_clientsession(hass),
             self.async_get_access_token,
@@ -117,6 +123,28 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             on_auth_error=partial(config_entry.async_start_reauth_if_available, hass),
             token_errors=(HomeAssistantError,),
         )
+
+    @callback
+    def async_add_stream_listener(
+        self,
+        camera_id: str,
+        session_changed: Callable[[str | None], None],
+        stop_stream: Callable[[], Awaitable[None]],
+    ) -> CALLBACK_TYPE:
+        """Register the camera entity that owns the stream of a camera."""
+        self._stream_listeners[camera_id] = (session_changed, stop_stream)
+
+        @callback
+        def remove() -> None:
+            self._stream_listeners.pop(camera_id, None)
+
+        return remove
+
+    @callback
+    def async_session_changed(self, camera_id: str, url: str | None) -> None:
+        """Tell the camera entity about a renewed or ended session."""
+        if listener := self._stream_listeners.get(camera_id):
+            listener[0](url)
 
     def _create_live_task[_T](
         self, coroutine: Coroutine[Any, Any, _T], name: str
@@ -164,6 +192,12 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             cameras = await self._client.list_cameras()
             # Closed before the states call, whose failure would skip it.
             listed_ids = {camera.id for camera in cameras}
+            # A preloaded worker would otherwise keep retrying the closed proxy.
+            # Marked first: no new stream may open while the old one stops.
+            self.delisted_ids = self._stream_listeners.keys() - listed_ids
+            for camera_id in self.delisted_ids:
+                if listener := self._stream_listeners.get(camera_id):
+                    await listener[1]()
             for camera_id in self.live_sessions.camera_ids - listed_ids:
                 await self.live_sessions.async_close(camera_id)
             states = await self._client.get_camera_account_states()
