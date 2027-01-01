@@ -9,6 +9,7 @@ from hashlib import sha256
 import os
 from typing import Any, cast, override
 import uuid
+from weakref import WeakValueDictionary
 
 import probatio
 
@@ -44,7 +45,14 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
     key_schema: Callable[[Any], str]
     async_validate: Callable[[HomeAssistant, str, Config], Coroutine[Any, Any, Any]]
     post_write_hook: Callable[[str, str], Coroutine[Any, Any, None]]
+    # Set when the hook applies only the item of its key in write order
+    # by itself, so it does not wait for the hooks of other keys.
+    hook_per_key: bool = field(default=False, kw_only=True)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    # A lock is kept while a hook runs or waits for it
+    _hook_locks: WeakValueDictionary[str | None, asyncio.Lock] = field(
+        default_factory=WeakValueDictionary, init=False
+    )
 
     @abstractmethod
     def _empty_config(self) -> _DataT:
@@ -86,9 +94,21 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
                 with suppress(asyncio.CancelledError):
                     await asyncio.wait([write])
             if write.exception() is None:
-                self.hass.async_create_task(self.post_write_hook(action, key))
+                self.hass.async_create_task(self._async_post_write(action, key))
             raise
         write.result()
+
+    async def _async_post_write(self, action: str, key: str) -> None:
+        """Apply a write after the writes before it are applied.
+
+        The hook of an older write could otherwise finish last and apply
+        the contents it read before a newer write.
+        """
+        lock_key = key if self.hook_per_key else None
+        if (lock := self._hook_locks.get(lock_key)) is None:
+            lock = self._hook_locks[lock_key] = asyncio.Lock()
+        async with lock:
+            await self.post_write_hook(action, key)
 
     async def async_get(self, key: str) -> Config | None:
         """Return the stored config, or None if the item does not exist."""
@@ -127,7 +147,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             await self._async_write(current, ACTION_CREATE_UPDATE, key)
 
         return self.hass.async_create_task(
-            self.post_write_hook(ACTION_CREATE_UPDATE, key)
+            self._async_post_write(ACTION_CREATE_UPDATE, key)
         )
 
     async def async_delete(
@@ -144,7 +164,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
                 return None
             await self._async_write(current, ACTION_DELETE, key)
 
-        self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
+        self.hass.async_create_task(self._async_post_write(ACTION_DELETE, key))
         return value
 
 

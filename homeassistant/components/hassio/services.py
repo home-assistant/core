@@ -4,13 +4,14 @@ from collections.abc import Awaitable, Callable
 from enum import StrEnum
 import json
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohasupervisor import SupervisorClient, SupervisorError
 from aiohasupervisor.models import (
     Folder,
     FullBackupOptions,
     FullRestoreOptions,
+    NewBackup,
     PartialBackupOptions,
     PartialRestoreOptions,
 )
@@ -345,6 +346,48 @@ def async_register_host_services(
         )
 
 
+async def _async_create_manual_backup(
+    hass: HomeAssistant,
+    supervisor_client: SupervisorClient,
+    create_backup: Callable[[], Awaitable[NewBackup]],
+    *,
+    include_homeassistant: bool,
+) -> str | None:
+    """Create a backup in the Supervisor and report it to the backup manager.
+
+    The Supervisor creates the backup without the backup manager, so the manager
+    would not know about it. Returns the slug of the backup.
+    """
+    # Imported here like auto_update does, to keep backup out of startup
+    from homeassistant.components.backup import ExternalBackup, async_get_manager  # noqa: PLC0415
+
+    try:
+        manager = async_get_manager(hass)
+    except HomeAssistantError:
+        return (await create_backup()).slug
+
+    async def create_external_backup() -> ExternalBackup:
+        slug = (await create_backup()).slug
+        # The actions wait for the backup, so the Supervisor returns its slug
+        if TYPE_CHECKING:
+            assert slug is not None
+        try:
+            details = await supervisor_client.backups.backup_info(slug)
+        except SupervisorError:
+            # The backup exists, only its size is unknown
+            return ExternalBackup(backup_id=slug, size=None)
+        # Each location holds the same file
+        size = next(
+            (attrs.size_bytes for attrs in details.location_attributes.values()), None
+        )
+        return ExternalBackup(backup_id=slug, size=size)
+
+    backup = await manager.async_track_external_backup(
+        create_external_backup, include_homeassistant=include_homeassistant
+    )
+    return backup.backup_id
+
+
 @callback
 def async_register_backup_restore_services(
     hass: HomeAssistant, supervisor_client: SupervisorClient
@@ -356,14 +399,19 @@ def async_register_backup_restore_services(
     ) -> ServiceResponse:
         """Handler for create full backup service. Returns the new backup's ID."""
         options = FullBackupOptions(**service.data)
-        try:
-            backup = await supervisor_client.backups.full_backup(options)
-        except SupervisorError as err:
-            raise HomeAssistantError(
-                f"Failed to create full backup {options.name}: {err}"
-            ) from err
 
-        return {"backup": backup.slug}
+        async def create_backup() -> NewBackup:
+            try:
+                return await supervisor_client.backups.full_backup(options)
+            except SupervisorError as err:
+                raise HomeAssistantError(
+                    f"Failed to create full backup {options.name}: {err}"
+                ) from err
+
+        slug = await _async_create_manual_backup(
+            hass, supervisor_client, create_backup, include_homeassistant=True
+        )
+        return {"backup": slug}
 
     async_register_admin_service(
         hass,
@@ -381,14 +429,21 @@ def async_register_backup_restore_services(
         data = _normalize_partial_options_data(service.data.copy())
         options = PartialBackupOptions(**data)
 
-        try:
-            backup = await supervisor_client.backups.partial_backup(options)
-        except SupervisorError as err:
-            raise HomeAssistantError(
-                f"Failed to create partial backup {options.name}: {err}"
-            ) from err
+        async def create_backup() -> NewBackup:
+            try:
+                return await supervisor_client.backups.partial_backup(options)
+            except SupervisorError as err:
+                raise HomeAssistantError(
+                    f"Failed to create partial backup {options.name}: {err}"
+                ) from err
 
-        return {"backup": backup.slug}
+        slug = await _async_create_manual_backup(
+            hass,
+            supervisor_client,
+            create_backup,
+            include_homeassistant=bool(options.homeassistant),
+        )
+        return {"backup": slug}
 
     async_register_admin_service(
         hass,
