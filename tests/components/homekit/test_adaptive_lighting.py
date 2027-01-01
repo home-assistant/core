@@ -2648,6 +2648,73 @@ async def test_each_bridge_sends_its_command_with_its_own_settings(
     assert LightServiceArgument.RGB_COLOR in landed[1].data
 
 
+async def test_a_colour_of_a_bridge_being_reset_keeps_its_own_settings(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """The other bridge does not apply its calibration to what waited."""
+    hk_driver.entry_id = "first"
+    run_driver.entry_id = "second"
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP,
+                ColorMode.RGB,
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    first = await _add_to_a_bridge(
+        hass,
+        hk_driver,
+        {
+            CONF_ADAPTIVE_LIGHTING: True,
+            CONF_RGB_BELOW_KELVIN: 3000,
+            CONF_WARM_RGB_COLOR: (255, 130, 30),
+        },
+    )
+    gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, first, [gate, next_gate])
+    await _add_to_a_bridge(hass, run_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    await _send_chars(hk_driver, first, {"color_temp": 500})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    first.async_stop()
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert LightServiceArgument.RGB_COLOR in landed[1].data
+
+
+async def test_what_waited_for_a_replacement_that_came_too_late_is_not_sent(
+    hass: HomeAssistant, hk_driver: HomeDriver, freezer: FrozenDateTimeFactory
+) -> None:
+    """An accessory that comes back much later does not replay an old request."""
+    acc = await _setup_light(hass, hk_driver)
+    gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [gate, next_gate])
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    acc.async_stop()
+    gate.set()
+    await hass.async_block_till_done()
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
 async def test_an_off_waits_for_the_calls_sent_before_the_option_was_on(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

@@ -140,6 +140,10 @@ class LightCommandSlot:
         """Create the slot of a light."""
         self._hass = hass
         self._senders: dict[str, _Sender] = {}
+        # How a bridge that left, to be replaced, sends what was written on it.
+        self._left: dict[str, Callable[[LightCommand], Coroutine[Any, Any, bool]]] = {}
+        # Set while what waits is still worth sending for a replacement.
+        self._kept_for_replacement = _ExpiringFlag(hass, UNLOADED_QUEUE_LIFETIME)
         # Set while no bridge is loaded: the last one, and the end of the wait.
         self.unloaded_entry_id: str | None = None
         self._cancel_forget: CALLBACK_TYPE | None = None
@@ -312,6 +316,10 @@ class LightCommandSlot:
         stop_curve: Callable[[], None],
     ) -> None:
         """Send the commands of a bridge through its new accessory from now on."""
+        if self.unloaded_entry_id is not None and not self._kept_for_replacement:
+            # Nothing replaced the accessory in time, what waited is stale.
+            self._waiting = None
+        self._left.pop(entry_id, None)
         self._senders[entry_id] = _Sender(run, discard_curve, stop_curve)
         self.unloaded_entry_id = None
         if self._cancel_forget:
@@ -338,11 +346,18 @@ class LightCommandSlot:
         That one sends what waits. Without one it is kept for a replacement.
         """
         self.drop_curve(entry_id)
-        self._senders.pop(entry_id, None)
+        if sender := self._senders.pop(entry_id, None):
+            self._left[entry_id] = sender.run
         if self._senders:
             return True
         self.unloaded_entry_id = entry_id
+        self._kept_for_replacement.set()
         return False
+
+    @callback
+    def forget_bridge(self, entry_id: str) -> None:
+        """Let another bridge send what was written on a removed one."""
+        self._left.pop(entry_id, None)
 
     @callback
     def forget_later(self, forget: Callable[[], None]) -> None:
@@ -374,9 +389,11 @@ class LightCommandSlot:
             self._cancel_forget = None
 
     def _run(self, command: LightCommand) -> Coroutine[Any, Any, bool]:
-        """Send the command through its bridge, or another if that one is gone."""
-        sender = self._senders.get(command.entry_id)
-        return (sender or next(iter(self._senders.values()))).run(command)
+        """Send the command with the settings of the bridge it was written on."""
+        if sender := self._senders.get(command.entry_id):
+            return sender.run(command)
+        other = next(iter(self._senders.values())).run
+        return self._left.get(command.entry_id, other)(command)
 
     def _discard_curve(self) -> None:
         """Let the curves send again a point that did not reach the light."""
@@ -608,8 +625,13 @@ def async_drop_light_commands(
         slots.pop(entity_id).close()
 
     for entity_id, slot in list(slots.items()):
+        if not keep_in_use:
+            slot.forget_bridge(entry_id)
         if slot.is_attached(entry_id):
-            if slot.detach(entry_id):
+            others = slot.detach(entry_id)
+            if not keep_in_use:
+                slot.forget_bridge(entry_id)
+            if others:
                 continue
         elif slot.unloaded_entry_id != entry_id:
             continue
