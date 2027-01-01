@@ -33,8 +33,10 @@ LIGHT_COMMAND_WAIT_TIMEOUT = 10
 # How long before the next command goes. The call is not cancelled.
 LIGHT_CALL_ABANDON_TIMEOUT = 30
 
-# A call given up on that has not returned by then is forgotten.
+# A call given up on that has not returned by then is forgotten, and until then
+# no more than this many are left behind.
 ABANDONED_CALL_LIFETIME = 300
+MAX_ABANDONED_CALLS = 3
 
 # A polled light can confirm a power request late or never.
 POWER_CONFIRM_TIMEOUT = 15
@@ -485,10 +487,13 @@ class LightCommandSlot:
         """Hold the slot until the task ends or takes too long."""
         self._active = task
         self._active_calls = calls
+        self._arm_abandon()
+        task.add_done_callback(self._async_done)
+
+    def _arm_abandon(self) -> None:
         self._abandon_timer = async_call_later(
             self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
         )
-        task.add_done_callback(self._async_done)
 
     @callback
     def _async_forget_call(self, call: asyncio.Task[bool], _now: datetime) -> None:
@@ -524,6 +529,10 @@ class LightCommandSlot:
     def _async_abandon_call(self, _now: datetime) -> None:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
+        if len(self._abandoned) >= MAX_ABANDONED_CALLS:
+            # What is asked from now on merges into the command that waits.
+            self._arm_abandon()
+            return
         if self._active is not None:
             for call, sent in self._active_calls.items():
                 if call.done():

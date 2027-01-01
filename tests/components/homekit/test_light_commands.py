@@ -20,6 +20,7 @@ from homeassistant.components.homekit.light_commands import (
     DATA_LIGHT_COMMANDS,
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
+    MAX_ABANDONED_CALLS,
     POWER_CONFIRM_TIMEOUT,
     UNLOADED_QUEUE_LIFETIME,
     LightCommand,
@@ -274,6 +275,25 @@ async def test_a_call_that_never_returns_is_forgotten(
     await light.finish(0)
 
     assert light.sent == [_brightness(10), _brightness(20), _curve_point(300)]
+
+
+async def test_the_calls_given_up_on_are_limited(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A light that answers nothing stops being sent more calls."""
+    await _abandon_calls(hass, freezer, slot, (10, 20, 30, 40, 50))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    assert len(light.sent) == MAX_ABANDONED_CALLS + 1
+
+    await _pass_time(hass, freezer, ABANDONED_CALL_LIFETIME)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    assert light.sent[-1] == _brightness(50)
+    await light.finish_all()
 
 
 async def test_a_superseded_request_is_not_sent_again(
