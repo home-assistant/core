@@ -2240,7 +2240,7 @@ pycync==0.6.1
 pydaikin==2.28.0
 
 # homeassistant.components.danfoss_air
-pydanfossair==1.0.0
+pydanfossair==1.1.0
 
 # homeassistant.components.deako
 pydeako-community==0.7.1
