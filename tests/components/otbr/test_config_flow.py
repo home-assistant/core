@@ -1289,6 +1289,47 @@ async def test_reconfigure_flow(hass: HomeAssistant) -> None:
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize(
+    ("title", "expected_title"),
+    [
+        pytest.param(
+            "OpenThread Border Router (custom_url)",
+            "OpenThread Border Router (new_url)",
+            id="generated",
+        ),
+        pytest.param("Upstairs router", "Upstairs router", id="custom"),
+        pytest.param(
+            "OpenThread Border Router", "OpenThread Border Router", id="legacy"
+        ),
+    ],
+)
+@pytest.mark.usefixtures(
+    "get_active_dataset_tlvs",
+    "get_border_agent_id",
+    "get_extended_address",
+    "get_coprocessor_version",
+    "fast_border_agent_discovery",
+)
+async def test_reconfigure_flow_title(
+    hass: HomeAssistant, title: str, expected_title: str
+) -> None:
+    """Test the reconfigure flow only updates a title generated from the URL."""
+    config_entry = await _setup_user_entry(hass)
+    hass.config_entries.async_update_entry(config_entry, title=title)
+    await hass.async_block_till_done()
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": "http://new_url:1234"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {"url": "http://new_url:1234"}
+    assert config_entry.title == expected_title
+
+
 @pytest.mark.usefixtures(
     "get_active_dataset_tlvs",
     "get_extended_address",
@@ -1305,7 +1346,7 @@ async def test_reconfigure_flow_setup_retry(
         domain=otbr.DOMAIN,
         options={},
         source="user",
-        title="OpenThread Border Router",
+        title="OpenThread Border Router (custom_url)",
         unique_id=TEST_BORDER_AGENT_ID.hex(),
     )
     config_entry.add_to_hass(hass)
@@ -1323,6 +1364,7 @@ async def test_reconfigure_flow_setup_retry(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {"url": "http://new_url:1234"}
+    assert config_entry.title == "OpenThread Border Router (new_url)"
     assert config_entry.state is ConfigEntryState.LOADED
 
 
