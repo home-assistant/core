@@ -50,10 +50,13 @@ RUN \
 
 ## Setup Home Assistant Core
 COPY --parents LICENSE* README* homeassistant/ pyproject.toml homeassistant/
+COPY --parents packages/home-assistant-sandbox/README.md packages/home-assistant-sandbox/homeassistant_sandbox/ packages/home-assistant-sandbox/pyproject.toml homeassistant/
 RUN \
     uv pip install \
         -e ./homeassistant \
+        -e ./homeassistant/packages/home-assistant-sandbox \
     && python3 -m compileall \
-        homeassistant/homeassistant
+        homeassistant/homeassistant \
+        homeassistant/packages/home-assistant-sandbox/homeassistant_sandbox
 
 WORKDIR /config
