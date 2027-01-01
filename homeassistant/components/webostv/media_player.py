@@ -26,6 +26,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -354,6 +355,9 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
                     translation_domain=DOMAIN,
                     translation_key="wake_failed",
                 ) from error
+
+            if self._platform_state is EntityPlatformState.REMOVED:
+                return
 
             if not (self._client.is_connected() and self._client.tv_state.is_on):
                 if self._cancel_wake_check:

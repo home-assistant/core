@@ -1772,3 +1772,32 @@ async def test_successful_wake(
     assert (
         issue_registry.async_get_issue(DOMAIN, f"wake_timeout_{entry.entry_id}") is None
     )
+
+
+async def test_unload_during_wake(
+    hass: HomeAssistant,
+    client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Unloading while sending wake packets must not leave a timeout repair."""
+    client.tv_state.is_on = False
+    entry = await setup_webostv(hass)
+
+    async def unload_during_send(_macs: list[str]) -> None:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    client.turn_on.side_effect = unload_during_send
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    client.turn_on.assert_awaited_once()
+    freezer.tick(31)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"wake_timeout_{entry.entry_id}") is None
+    )
