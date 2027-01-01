@@ -356,6 +356,41 @@ async def test_failing_energy_site_retried(
     mock_site_info.assert_not_called()
 
 
+async def test_failing_energy_site_retry_outlasts_reload(
+    hass: HomeAssistant,
+    mock_products: AsyncMock,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a read that ends after a reload does not reload again."""
+    site_info = mock_site_info.side_effect
+    mock_site_info.side_effect = BadGateway
+    entry = await setup_platform(hass)
+
+    started = asyncio.Event()
+    answer = asyncio.Event()
+
+    async def _slow_site_info() -> dict[str, Any]:
+        started.set()
+        await answer.wait()
+        return site_info()
+
+    mock_site_info.side_effect = _slow_site_info
+    freezer.tick(ENERGY_SITE_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await started.wait()
+
+    mock_site_info.side_effect = site_info
+    mock_products.reset_mock()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    mock_products.assert_called_once()
+
+    answer.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_products.assert_called_once()
+    assert entry.state is ConfigEntryState.LOADED
+
+
 async def test_failing_energy_site_gateway_not_polled(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

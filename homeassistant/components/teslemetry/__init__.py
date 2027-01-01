@@ -1617,6 +1617,7 @@ def _retry_skipped_sites(
     energysites: list[TeslemetryEnergyData],
 ) -> None:
     """Read the sites that were left out, and reload once one answers."""
+    runtime_data = entry.runtime_data
 
     async def _async_retry(_now: datetime) -> None:
         for site in energysites:
@@ -1624,6 +1625,8 @@ def _retry_skipped_sites(
             if (
                 site.info_coordinator.last_update_success
                 and entry.state is ConfigEntryState.LOADED
+                # A read can outlast a reload that already loaded the site.
+                and entry.runtime_data is runtime_data
             ):
                 hass.config_entries.async_schedule_reload(entry.entry_id)
                 return
