@@ -13,6 +13,7 @@ from .bridge import DynaliteBridge
 from .const import DEFAULT_PORT, DOMAIN, LOGGER, PLATFORMS
 from .devices import (
     async_create_network_device,
+    async_remove_hidden_entities,
     async_remove_leftover_devices,
     async_remove_unconfigured_entities,
     async_update_area_names,
@@ -56,6 +57,7 @@ async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -
         return
     LOGGER.debug("Reconfiguring entry %s", entry.data)
     bridge.reload_config(entry.data)
+    async_remove_hidden_entities(hass, entry)
     # The title of the entry may have changed
     async_create_network_device(hass, entry)
     async_update_area_names(hass, entry)

@@ -662,6 +662,49 @@ async def test_removed_channel_is_discovered_again(
     assert hass.states.get(entity_id)
 
 
+async def test_template_hides_unseen_channel(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a template removes a discovered channel not seen since the start."""
+
+    def config(area: dict[str, Any]) -> dict[str, Any]:
+        return {CONF_HOST: "1.2.3.4", "autodiscover": True, "area": {"4": area}}
+
+    channels = {"channel": {"2": {}}, "nodefault": True}
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, version=2, data=config(channels))
+    entry.add_to_hass(hass)
+
+    def add_entity(key: str) -> str:
+        return entity_registry.async_get_or_create(
+            Platform.LIGHT,
+            dynalite.DOMAIN,
+            f"{entry.entry_id}_{key}",
+            config_entry=entry,
+        ).entity_id
+
+    discovered = add_entity("area_4_channel_1")
+    configured = add_entity("area_4_channel_2")
+    other_area = add_entity("area_5_channel_1")
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entity_registry.async_get(discovered)
+
+    bridge = entry.runtime_data
+    hass.config_entries.async_update_entry(
+        entry, data=config({**channels, "template": "room"})
+    )
+    await hass.async_block_till_done()
+    # Without setting up the entry again
+    assert entry.runtime_data is bridge
+    assert entity_registry.async_get(discovered) is None
+    assert entity_registry.async_get(configured)
+    assert entity_registry.async_get(other_area)
+
+
 async def test_rename_in_config(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

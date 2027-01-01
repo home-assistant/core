@@ -22,7 +22,7 @@ from .const import CONF_AREA, CONF_AUTO_DISCOVER, CONF_TEMPLATE, DOMAIN, LOGGER
 # Device identifiers only need to be unique within a config entry
 NETWORK_IDENTIFIER = (DOMAIN, "network")
 # Unique IDs of the entities that autodiscovery can add, without the entry's ID
-_DISCOVERABLE = re.compile(r"^area_(\d+)_(?:channel|preset)_\d+$")
+_DISCOVERABLE = re.compile(r"^area_(\d+)_(channel|preset)_(\d+)$")
 
 
 def area_identifier(area: int) -> tuple[str, str]:
@@ -122,6 +122,27 @@ def async_remove_unconfigured_entities(
             continue
         LOGGER.debug("Removing %s, which is not configured", entity.entity_id)
         ent_reg.async_remove(entity.entity_id)
+
+
+@callback
+def async_remove_hidden_entities(
+    hass: HomeAssistant, entry: DynaliteConfigEntry
+) -> None:
+    """Remove discovered entities that an area's new template hides.
+
+    The bridge only removes the ones that were seen on the bus since it started.
+    """
+    areas = area_configs(entry)
+    ent_reg = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        match = _DISCOVERABLE.match(entity.unique_id.removeprefix(f"{entry.entry_id}_"))
+        if not match:
+            continue
+        area = areas.get(int(match[1]), {})
+        configured = {int(number) for number in area.get(match[2]) or {}}
+        if area.get(CONF_TEMPLATE) and int(match[3]) not in configured:
+            LOGGER.debug("Removing %s, which a template hides", entity.entity_id)
+            ent_reg.async_remove(entity.entity_id)
 
 
 def _has_unknown_references(hass: HomeAssistant) -> bool:
