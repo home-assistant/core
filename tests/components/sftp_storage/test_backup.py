@@ -163,18 +163,18 @@ async def test_agents_list_backups_fail(
 
 
 @pytest.mark.parametrize(
-    ("connect_error", "expected_error", "reauth_flows"),
+    ("connect_error", "expected_error", "expected_flows"),
     [
         (
             PermissionDenied("Permission denied"),
             "Authentication failed for username@127.0.0.1."
             " Check the password or private key",
-            1,
+            [("reauth_confirm", SOURCE_REAUTH, TEST_AGENT_ID)],
         ),
         (
             ConnectionLost("Connection lost"),
             "Cannot connect to the SSH server 127.0.0.1",
-            0,
+            [],
         ),
     ],
     ids=["login_rejected", "connection_lost"],
@@ -184,7 +184,7 @@ async def test_agents_rejected_login_starts_reauth(
     hass_ws_client: WebSocketGenerator,
     connect_error: Exception,
     expected_error: str,
-    reauth_flows: int,
+    expected_flows: list[tuple[str, str, str]],
 ) -> None:
     """Test that only a rejected login asks for a new one, and only once."""
     client = await hass_ws_client(hass)
@@ -200,12 +200,10 @@ async def test_agents_rejected_login_starts_reauth(
             }
     await hass.async_block_till_done()
 
-    flows = hass.config_entries.flow.async_progress()
-    assert len(flows) == reauth_flows
-    for flow in flows:
-        assert flow["step_id"] == "reauth_confirm"
-        assert flow["context"]["source"] == SOURCE_REAUTH
-        assert flow["context"]["entry_id"] == TEST_AGENT_ID
+    assert [
+        (flow["step_id"], flow["context"]["source"], flow["context"]["entry_id"])
+        for flow in hass.config_entries.flow.async_progress()
+    ] == expected_flows
 
 
 async def test_agents_list_backups_closes_connection_on_open_error(
@@ -788,6 +786,32 @@ async def test_agents_download_closes_connection_on_open_error(
 
     assert not downloaded_files
     assert [conn.close.call_count for conn in ssh_connections] == [1, 1, 1]
+
+
+@pytest.mark.usefixtures("downloaded_files")
+async def test_agents_download_rejected_login_starts_reauth(
+    hass: HomeAssistant,
+) -> None:
+    """Test a login that is rejected when the download opens its own connection."""
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+    stream = await agent.async_download_backup(TEST_AGENT_BACKUP.backup_id)
+    assert not hass.config_entries.flow.async_progress()
+
+    with (
+        patch(
+            "homeassistant.components.sftp_storage.client.connect",
+            side_effect=PermissionDenied("Permission denied"),
+        ),
+        pytest.raises(BackupAgentError, match="Authentication failed for username"),
+    ):
+        await anext(stream)
+    await stream.aclose()
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "reauth_confirm"
+    assert flows[0]["context"]["entry_id"] == TEST_AGENT_ID
 
 
 async def test_agents_download_closed_while_connecting(

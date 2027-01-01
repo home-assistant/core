@@ -340,6 +340,7 @@ class BackupAgentClient:
                 ),
             )
         except PermissionDenied as e:
+            self.cfg.async_start_reauth(self.hass)
             raise SFTPAuthenticationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
