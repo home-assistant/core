@@ -1,6 +1,7 @@
 """LLM tools for the system_log integration."""
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -35,7 +36,7 @@ _LOG_LEVELS = ["error", "warning", "critical"]
 _DEFAULT_LIMIT = 25
 _MAX_LIMIT = 50
 
-# Lines read from each source, the oldest ones in the time window
+# Lines read from each source, from one end of the time window
 LOG_QUERY_READ_LINES = 2000
 # Characters of the messages on a page, more records go to the next page
 LOG_QUERY_MAX_CHARACTERS = 10000
@@ -220,24 +221,37 @@ def _parse_log_records(lines: list[str]) -> list[_LogRecord]:
     return records
 
 
-def _read_log_file(path: str, start_time: datetime, lines: int) -> list[str]:
-    """Return the lines of the log file from the first record at the start time."""
-    result: list[str] = []
+def _read_log_file(
+    path: str, start_time: datetime, end_time: datetime, lines: int, newest: bool
+) -> list[str]:
+    """Return lines of the log file from the first record at the start time.
+
+    The oldest lines are returned, or the newest lines until the end time.
+    """
+    result: list[str] | deque[str] = deque(maxlen=lines) if newest else []
+    # Records written after the end time can be older than it
+    last_time = end_time + _LOG_QUERY_ORDER_MARGIN
+    keep = False
     try:
         with open(path, encoding="utf-8", errors="replace") as log_file:
             for line in log_file:
-                if not result and not (
-                    (match := _RECORD_START.match(line))
-                    and (time := datetime.fromisoformat(match[1])).tzinfo
-                    and time >= start_time
-                ):
+                if (match := _RECORD_START.match(line)) and (
+                    time := datetime.fromisoformat(match[1])
+                ).tzinfo:
+                    if newest and time > last_time:
+                        break
+                    # The lines that continue a record follow it
+                    keep = (bool(result) or time >= start_time) and not (
+                        newest and time > end_time
+                    )
+                if not keep:
                     continue
                 result.append(line.rstrip("\n"))
-                if len(result) >= lines:
+                if not newest and len(result) >= lines:
                     break
     except OSError as err:
         raise HomeAssistantError("Could not read the log file") from err
-    return result
+    return list(result)
 
 
 def _shorten(message: str) -> str:
@@ -267,10 +281,13 @@ class SystemLogGetLogsTool(Tool):
         "a summary of Home Assistant errors and warnings. Use this tool to see "
         "what happened around a specific time, or to find the cause of an error. "
         "Records are sorted oldest first, with times in local time, starting at "
-        "start_time. Long messages are shortened in the middle, and values "
-        "that look like credentials are masked. If "
+        "start_time. Set newest_first to read back from end_time instead, for "
+        "example to find the last errors. Long messages are shortened in the "
+        "middle, and values that look like credentials are masked. If "
         "'next_start_time' is set, the records stop before it: call the tool "
-        "again with it as start_time to read the records after."
+        "again with it as start_time to read the records after. With "
+        "newest_first, 'next_end_time' is set instead: call the tool again with "
+        "it as end_time to read the records before."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -327,7 +344,8 @@ class SystemLogGetLogsTool(Tool):
                     "limit",
                     description=(
                         "Maximum number of records to return from the start of "
-                        "the time window. Records with the same time as the last "
+                        "the time window, or from its end with newest_first. "
+                        "Records with the same time as the last "
                         "one are also returned "
                         f"(default: {_LOG_QUERY_DEFAULT_LIMIT}, max: "
                         f"{_LOG_QUERY_MAX_LIMIT})."
@@ -337,6 +355,14 @@ class SystemLogGetLogsTool(Tool):
                     probatio.Coerce(int),
                     probatio.Range(min=1, max=_LOG_QUERY_MAX_LIMIT),
                 ),
+                probatio.Optional(
+                    "newest_first",
+                    description=(
+                        "Return the newest records of the time window, sorted "
+                        "newest first (default: false)."
+                    ),
+                    default=False,
+                ): probatio.All(probatio.Boolean(), bool),
             }
         )
 
@@ -347,13 +373,19 @@ class SystemLogGetLogsTool(Tool):
         start_time: datetime,
         end_time: datetime,
         lines: int,
+        newest: bool,
     ) -> list[str]:
-        """Return the oldest lines of the log of a source in the time window.
+        """Return the oldest or newest lines of a source in the time window.
 
         Raise HomeAssistantError when the log cannot be read.
         """
         return await hass.async_add_executor_job(
-            _read_log_file, hass.data[KEY_DATA_LOGGING], start_time, lines
+            _read_log_file,
+            hass.data[KEY_DATA_LOGGING],
+            start_time,
+            end_time,
+            lines,
+            newest,
         )
 
     @override
@@ -384,12 +416,13 @@ class SystemLogGetLogsTool(Tool):
 
         min_level = _LEVEL_NUMBERS[args["level"].upper()] if "level" in args else None
         contains = args.get("contains", "").lower()
+        newest_first: bool = args["newest_first"]
 
         names: list[str] = args.get("source", self._default_sources)
         results = await asyncio.gather(
             *(
                 self.async_read_source(
-                    hass, name, start_time, end_time, LOG_QUERY_READ_LINES
+                    hass, name, start_time, end_time, LOG_QUERY_READ_LINES, newest_first
                 )
                 for name in names
             ),
@@ -398,7 +431,8 @@ class SystemLogGetLogsTool(Tool):
 
         errors: dict[str, str] = {}
         # The merged log is complete until this time, as a source that reached
-        # the line limit has no records after its last one
+        # the line limit has no records after its last one. With the newest
+        # first, it is complete from this time.
         complete_end: datetime | None = None
         merged: list[tuple[str, _LogRecord]] = []
         for name, result in zip(names, results, strict=True):
@@ -408,7 +442,21 @@ class SystemLogGetLogsTool(Tool):
             if isinstance(result, BaseException):
                 raise result
             records = _parse_log_records(result)
-            if len(result) >= LOG_QUERY_READ_LINES and records:
+            if len(result) >= LOG_QUERY_READ_LINES and records and newest_first:
+                source_end = max(
+                    records[0].time,
+                    min(record.time for record in records) + _LOG_QUERY_ORDER_MARGIN,
+                )
+                last_time = max(
+                    (record.time for record in records if record.time <= end_time),
+                    default=end_time,
+                )
+                if source_end >= last_time:
+                    # Keep the records of the last time, so the next page
+                    # ends earlier
+                    source_end = last_time - timedelta(milliseconds=1)
+                complete_end = max(complete_end or source_end, source_end)
+            elif len(result) >= LOG_QUERY_READ_LINES and records:
                 # The last record read can miss lines and moves to the next page
                 source_end = min(
                     records[-1].time,
@@ -435,8 +483,16 @@ class SystemLogGetLogsTool(Tool):
                 and contains in record.message.lower()
             )
         if complete_end is not None:
-            merged = [item for item in merged if item[1].time < complete_end]
-        merged.sort(key=lambda item: item[1].time)
+            merged = [
+                item
+                for item in merged
+                if (
+                    item[1].time > complete_end
+                    if newest_first
+                    else item[1].time < complete_end
+                )
+            ]
+        merged.sort(key=lambda item: item[1].time, reverse=newest_first)
         for _, record in merged:
             record.message = _shorten(record.message)
 
@@ -457,7 +513,7 @@ class SystemLogGetLogsTool(Tool):
                 break
             characters += group_characters
             end = group_end
-        next_start_time = merged[end][1].time if end < len(merged) else complete_end
+        next_time = merged[end][1].time if end < len(merged) else complete_end
 
         data: JsonObjectType = {
             "records": [
@@ -471,9 +527,9 @@ class SystemLogGetLogsTool(Tool):
                 for name, record in merged[:end]
             ]
         }
-        if next_start_time is not None and next_start_time <= end_time:
-            data["next_start_time"] = dt_util.as_local(next_start_time).isoformat(
-                timespec="milliseconds"
+        if next_time is not None and start_time <= next_time <= end_time:
+            data["next_end_time" if newest_first else "next_start_time"] = (
+                dt_util.as_local(next_time).isoformat(timespec="milliseconds")
             )
         if errors:
             data["errors"] = dict(errors.items())

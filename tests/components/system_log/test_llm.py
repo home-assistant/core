@@ -510,6 +510,7 @@ async def _async_call_with_logs(
         start_time: datetime,
         end_time: datetime,
         lines: int,
+        newest: bool,
     ) -> list[str]:
         if isinstance(log := logs[source], HomeAssistantError):
             raise log
@@ -580,6 +581,37 @@ async def test_get_logs_source_line_limit(
         "quiet[1]: Before busy stopped",
     ]
     assert result.data["next_start_time"] == "2026-10-20T04:51:59.900-07:00"
+
+
+@pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_newest_first_source_line_limit(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test the merged log with the newest first stops where a source started."""
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3):
+        result = await _async_call_with_logs(
+            hass,
+            llm_context,
+            {
+                "busy": [
+                    f"2026-10-20 13:5{minute}:00.000+02:00 INFO (MainThread) "
+                    f"[busy] Message {minute}"
+                    for minute in range(7, 10)
+                ],
+                "quiet": [
+                    "2026-10-20 13:55:00.000+02:00 quiet[1]: Before busy started",
+                    "2026-10-20 13:58:30.000+02:00 quiet[1]: After busy started",
+                ],
+            },
+            {"newest_first": True},
+        )
+
+    assert [record["message"] for record in result.data["records"]] == [
+        "INFO (MainThread) [busy] Message 9",
+        "quiet[1]: After busy started",
+        "INFO (MainThread) [busy] Message 8",
+    ]
+    assert result.data["next_end_time"] == "2026-10-20T04:57:00.100-07:00"
 
 
 @pytest.mark.parametrize(
@@ -680,6 +712,106 @@ async def test_get_logs_pages(
             ]
             assert result.data.get("next_start_time") == expected_next_start_time
             start_time = expected_next_start_time
+
+
+@pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_newest_first(
+    hass: HomeAssistant, llm_context: llm.LLMContext, logs_tool: llm.Tool
+) -> None:
+    """Test reading the newest records of the log file first."""
+    result = await logs_tool.async_call(
+        hass,
+        llm.ToolInput(logs_tool.name, {"newest_first": True, "limit": 2}),
+        llm_context,
+    )
+
+    assert result.data == {
+        "records": [
+            {
+                "time": "2026-10-20T04:58:00.000-07:00",
+                "source": "core",
+                "message": (
+                    "WARNING (MainThread) [homeassistant.components.hue] Slow update"
+                ),
+            },
+            {
+                "time": "2026-10-20T04:55:00.000-07:00",
+                "source": "core",
+                "message": (
+                    "ERROR (MainThread) [homeassistant.components.zwave_js] "
+                    "Connection lost\nTraceback (most recent call last):\n"
+                    "ValueError: Boom"
+                ),
+            },
+        ],
+        "next_end_time": "2026-10-20T04:50:00.000-07:00",
+    }
+
+
+@pytest.mark.parametrize(
+    ("log", "pages"),
+    [
+        pytest.param(
+            [
+                "13:50:00.000 First",
+                "13:50:00.000 Same time",
+                "13:50:00.500 Second",
+                "13:51:00.000 Third",
+            ],
+            [
+                (["Third"], "2026-10-20T04:50:00.600-07:00"),
+                (["Second"], "2026-10-20T04:50:00.100-07:00"),
+                (["First", "Same time"], "2026-10-20T04:49:59.999-07:00"),
+                ([], None),
+            ],
+            id="same_time",
+        ),
+        pytest.param(
+            [
+                "13:50:00.000 First",
+                "13:50:01.000 Third",
+                # Created before the record above, but written after it
+                "13:50:00.950 Second",
+                "13:50:02.000 Fourth",
+            ],
+            [
+                (["Fourth"], "2026-10-20T04:50:01.050-07:00"),
+                (["Third"], "2026-10-20T04:50:00.999-07:00"),
+                (["Second"], "2026-10-20T04:50:00.100-07:00"),
+                (["First"], None),
+            ],
+            id="written_out_of_order",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_newest_first_pages(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    logs_tool: llm.Tool,
+    tmp_path: Path,
+    log: list[str],
+    pages: list[tuple[list[str], str | None]],
+) -> None:
+    """Test following next_end_time returns every record once."""
+    (tmp_path / "home-assistant.log").write_text(
+        "".join(
+            f"2026-10-20 {time}+02:00 INFO (MainThread) [core] {message}\n"
+            for time, message in (line.split(" ", 1) for line in log)
+        )
+    )
+    tool_args = {"start_time": "2026-10-20T13:45:00+02:00", "newest_first": True}
+
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+        for expected_messages, expected_next_end_time in pages:
+            result = await logs_tool.async_call(
+                hass, llm.ToolInput(logs_tool.name, tool_args), llm_context
+            )
+            assert [record["message"] for record in result.data["records"]] == [
+                f"INFO (MainThread) [core] {message}" for message in expected_messages
+            ]
+            assert result.data.get("next_end_time") == expected_next_end_time
+            tool_args["end_time"] = expected_next_end_time
 
 
 @pytest.mark.usefixtures("frozen_time")
