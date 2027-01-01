@@ -9,9 +9,13 @@ from homeassistant.components import llm as llm_component, weather
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.weather import llm as weather_llm
 from homeassistant.components.weather.const import WeatherEntityFeature
-from homeassistant.const import ATTR_FRIENDLY_NAME, ATTR_SUPPORTED_FEATURES
+from homeassistant.const import (
+    ATTR_FRIENDLY_NAME,
+    ATTR_SUPPORTED_FEATURES,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import Context, HomeAssistant, ServiceCall
-from homeassistant.helpers import llm
+from homeassistant.helpers import entity_registry as er, llm
 from homeassistant.setup import async_setup_component
 
 ENTITY_ID = "weather.home"
@@ -100,6 +104,19 @@ async def test_no_tool_without_forecast_entity(
 ) -> None:
     """Test no tool is offered without an exposed weather entity with a forecast."""
     _set_weather(hass, ENTITY_ID, "Home", features, expose)
+
+    assert weather_llm.async_get_tools(hass, _llm_context(), "assist") is None
+
+
+async def test_no_tool_without_names(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test no tool is offered when the weather entity has no names."""
+    entity_registry.async_get_or_create(
+        weather.DOMAIN, "test", "home", suggested_object_id="home"
+    )
+    entity_registry.async_update_entity(ENTITY_ID, aliases=[])
+    _set_weather(hass, ENTITY_ID, "Home", WeatherEntityFeature.FORECAST_DAILY)
 
     assert weather_llm.async_get_tools(hass, _llm_context(), "assist") is None
 
@@ -238,16 +255,15 @@ async def test_get_forecast_entity_removed(hass: HomeAssistant) -> None:
     )
 
 
-async def test_get_forecast_unavailable(hass: HomeAssistant) -> None:
-    """Test the tool reports a weather entity that the action leaves out."""
+async def test_get_forecast_removed_entity_with_same_name(
+    hass: HomeAssistant,
+) -> None:
+    """Test a removed weather entity does not make the name ambiguous."""
     _set_weather(hass, ENTITY_ID, "Home", WeatherEntityFeature.FORECAST_DAILY)
+    _set_weather(hass, OTHER_ENTITY_ID, "Home", WeatherEntityFeature.FORECAST_DAILY)
     tool = await _get_tool(hass)
-    async_mock_service(
-        hass,
-        domain=weather.DOMAIN,
-        service=weather.WeatherService.GET_FORECASTS,
-        response={},
-    )
+    hass.states.async_remove(OTHER_ENTITY_ID)
+    calls = _mock_forecast_service(hass, ENTITY_ID, [FORECAST])
 
     result = await tool.async_call(
         hass,
@@ -255,6 +271,31 @@ async def test_get_forecast_unavailable(hass: HomeAssistant) -> None:
         _llm_context(),
     )
 
+    assert [call.data for call in calls] == [{"entity_id": ENTITY_ID, "type": "daily"}]
+    assert result == llm.ToolResult(data={"units": UNITS, "forecast": [FORECAST]})
+
+
+async def test_get_forecast_unavailable(hass: HomeAssistant) -> None:
+    """Test the tool reports an unavailable weather entity."""
+    _set_weather(hass, ENTITY_ID, "Home", WeatherEntityFeature.FORECAST_DAILY)
+    tool = await _get_tool(hass)
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_UNAVAILABLE,
+        {
+            ATTR_FRIENDLY_NAME: "Home",
+            ATTR_SUPPORTED_FEATURES: WeatherEntityFeature.FORECAST_DAILY,
+        },
+    )
+    calls = _mock_forecast_service(hass, ENTITY_ID, [FORECAST])
+
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"weather": "Home", "type": "daily"}),
+        _llm_context(),
+    )
+
+    assert calls == []
     assert result == llm.ToolResult(
         data={"error": "Weather entity is unavailable"}, error=True
     )

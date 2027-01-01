@@ -7,7 +7,7 @@ import probatio
 
 from homeassistant.components.homeassistant import async_should_expose
 from homeassistant.components.llm import LLMTools
-from homeassistant.const import ATTR_SUPPORTED_FEATURES
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er, intent
 from homeassistant.helpers.llm import (
@@ -65,7 +65,7 @@ class WeatherGetForecastTool(Tool):
 
     def __init__(self, states: list[State], names: list[str]) -> None:
         """Init the get forecast tool."""
-        self._states = states
+        self._entity_ids = [state.entity_id for state in states]
         forecast_types = {
             forecast_type
             for state in states
@@ -90,8 +90,16 @@ class WeatherGetForecastTool(Tool):
     ) -> ToolResult:
         """Get the forecast."""
         data = self.parameters(tool_input.tool_args)
+        states = [
+            state
+            for entity_id in self._entity_ids
+            if (state := hass.states.get(entity_id))
+        ]
         # Match only the offered entities, so a weather entity without a
-        # forecast and with the same name does not make the name ambiguous
+        # forecast and with the same name does not make the name ambiguous.
+        # The matcher uses all entities when states is empty.
+        if not states:
+            return ToolResult(data={"error": "Weather entity not found"}, error=True)
         result = intent.async_match_targets(
             hass,
             intent.MatchTargetsConstraints(
@@ -99,13 +107,17 @@ class WeatherGetForecastTool(Tool):
                 domains=[DOMAIN],
                 assistant=llm_context.assistant,
             ),
-            states=self._states,
+            states=states,
         )
-        if (
-            not result.is_match
-            or (state := hass.states.get(result.states[0].entity_id)) is None
-        ):
+        if not result.is_match:
             return ToolResult(data={"error": "Weather entity not found"}, error=True)
+
+        state = result.states[0]
+        # The action raises for an unavailable entity
+        if state.state == STATE_UNAVAILABLE:
+            return ToolResult(
+                data={"error": "Weather entity is unavailable"}, error=True
+            )
 
         if data["type"] not in (forecast_types := _forecast_types(state)):
             return ToolResult(
@@ -124,12 +136,7 @@ class WeatherGetForecastTool(Tool):
             blocking=True,
             return_response=True,
         )
-        # The action leaves out an unavailable entity
-        if (response := cast(dict, service_result).get(state.entity_id)) is None:
-            return ToolResult(
-                data={"error": "Weather entity is unavailable"}, error=True
-            )
-        forecast = response["forecast"]
+        forecast = cast(dict, service_result)[state.entity_id]["forecast"]
         tool_result: JsonObjectType = {
             "units": {
                 attribute.value: unit
@@ -163,6 +170,6 @@ def async_get_tools(
         entity_entry = entity_registry.async_get(state.entity_id)
         names.extend(intent.async_get_entity_aliases(hass, entity_entry, state=state))
 
-    if not states:
+    if not names:
         return None
     return LLMTools(tools=[WeatherGetForecastTool(states, names)])
