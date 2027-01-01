@@ -506,8 +506,10 @@ async def test_reconfigure_device_timeout(
     release = asyncio.Event()
     finished = False
 
-    async def reinterview(_: EUI64) -> None:
+    async def reinterview(ieee: EUI64) -> None:
         nonlocal finished
+        # zigpy registers a temporary device while the device is interviewed
+        gateway.application_controller.devices[ieee] = Mock()
         await release.wait()
         _reinterview_answered(hass)
         finished = True
@@ -519,13 +521,20 @@ async def test_reconfigure_device_timeout(
         result = await _async_call_tool(
             hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
         )
-        assert result["completed"] is False
         assert not finished
 
         release.set()
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert finished
+    # The result does not change when the reconfiguration goes on
+    assert result == {
+        "ieee": IEEE_PLUG,
+        "completed": False,
+        "reinterviewed": False,
+        "bindings": [],
+        "reporting": [],
+    }
 
 
 @pytest.mark.usefixtures("zha_devices")

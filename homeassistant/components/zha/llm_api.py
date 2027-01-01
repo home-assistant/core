@@ -333,7 +333,8 @@ class ReconfigureDeviceTool(Tool):
         "keeps its entities. A battery device must be awake: ask the user to "
         "press a button on it right before the call. 'reinterviewed' is "
         "false when the device did not answer the interview, and then "
-        "nothing changed. 'bindings' and 'reporting' show the result for "
+        "nothing changed, or when 'completed' is false and the interview is "
+        "not done yet. 'bindings' and 'reporting' show the result for "
         "each cluster. 'completed' is false when the device was not done "
         f"after {_RECONFIGURE_TIMEOUT} seconds: Home Assistant then goes on "
         "in the background. The coordinator cannot be reconfigured. Give "
@@ -360,6 +361,7 @@ class ReconfigureDeviceTool(Tool):
         bindings: list[JsonValueType] = []
         reporting: list[JsonValueType] = []
         configured = asyncio.Event()
+        reinterviewed = False
 
         @callback
         def handle_event(event: dict[str, Any]) -> None:
@@ -400,7 +402,14 @@ class ReconfigureDeviceTool(Tool):
 
         async def reconfigure() -> None:
             """Interview the device and wait until it is configured again."""
+            nonlocal reinterviewed
             await gateway.async_reinterview_device(device.ieee)
+            # zigpy registers a temporary device during the interview, so only
+            # a replaced device after the interview means it answered
+            reinterviewed = (
+                gateway.application_controller.devices.get(device.ieee)
+                is not zigpy_device
+            )
             await configured.wait()
 
         unsubscribe = async_dispatcher_connect(
@@ -431,10 +440,10 @@ class ReconfigureDeviceTool(Tool):
             data={
                 "ieee": str(device.ieee),
                 "completed": bool(done),
-                "reinterviewed": gateway.application_controller.devices.get(device.ieee)
-                is not zigpy_device,
-                "bindings": bindings,
-                "reporting": reporting,
+                "reinterviewed": reinterviewed,
+                # The reconfiguration can go on after the timeout
+                "bindings": bindings.copy(),
+                "reporting": reporting.copy(),
             }
         )
 
