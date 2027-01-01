@@ -495,7 +495,12 @@ def async_get_config_editor(hass: HomeAssistant) -> KeyBasedConfigEditor:
         if entity_id is None:
             return
 
-        entity = hass.data[DOMAIN].get_entity(entity_id)
+        # The integration can be not set up while the registry has the entity
+        entity = (
+            component.get_entity(entity_id)
+            if (component := hass.data.get(DOMAIN))
+            else None
+        )
         ent_reg.async_remove(entity_id)
         if entity is not None:
             # The registry only starts the removal of the entity

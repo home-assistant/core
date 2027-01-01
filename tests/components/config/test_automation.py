@@ -1122,6 +1122,17 @@ async def test_delete_waits_for_entity_removal(hass: HomeAssistant) -> None:
     assert hass.states.get("automation.automation_0") is None
 
 
+async def test_delete_without_integration(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the delete hook removes the entity when the integration is not set up."""
+    entry = entity_registry.async_get_or_create("automation", "automation", "sun")
+
+    await async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "sun")
+
+    assert entity_registry.async_get(entry.entity_id) is None
+
+
 @pytest.mark.parametrize("automation_config", [{}])
 @pytest.mark.usefixtures("setup_automation")
 async def test_api_calls_require_admin(
