@@ -423,6 +423,10 @@
           'rainDelayDuration': 0,
           'rainDelayStartTime': 1524854551,
         }),
+        'watering.queue': dict({
+          'queue': list([
+          ]),
+        }),
         'zones': dict({
           '1': dict({
             'ETcoef': 0.8,
@@ -1555,6 +1559,10 @@
           'noWaterInWeekDays': '0000000',
           'rainDelayDuration': 0,
           'rainDelayStartTime': 1524854551,
+        }),
+        'watering.queue': dict({
+          'queue': list([
+          ]),
         }),
         'zones': dict({
           '1': dict({

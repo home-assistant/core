@@ -89,7 +89,7 @@
         "description": "Please choose how Home Assistant connects to the MQTT broker:",
         "menu_options": {
           "broker": "Over the network (hostname or IP address)",
-          "socket": "Through a unix socket"
+          "socket": "Through a unix socket (experimental)"
         }
       },
       "hassio_confirm": {
@@ -100,7 +100,7 @@
         "description": "The {addon} app offers a unix socket. Please choose how Home Assistant connects to the MQTT broker:",
         "menu_options": {
           "hassio_network": "Over the network",
-          "hassio_socket": "Through the unix socket (recommended)"
+          "hassio_socket": "Through the unix socket (experimental)"
         }
       },
       "hassio_socket": {
@@ -125,7 +125,7 @@
         "description": "Please choose how Home Assistant connects to the MQTT broker. The current option is marked with ✓:",
         "menu_options": {
           "broker": "{broker_marker}Over the network (hostname or IP address)",
-          "socket": "{socket_marker}Through a unix socket"
+          "socket": "{socket_marker}Through a unix socket (experimental)"
         }
       },
       "socket": {
@@ -139,7 +139,7 @@
           "socket": "The absolute path of the unix socket of your MQTT broker, as seen from Home Assistant.",
           "username": "[%key:component::mqtt::config::step::broker::data_description::username%]"
         },
-        "description": "Connect to the MQTT broker through a unix socket, without using the network. The host, port, TLS and WebSocket settings do not apply, but are kept in case you switch back. The official Mosquitto broker app offers a unix socket once its `unix_socket` option is enabled. Its default path is `/share/core-mosquitto/mosquitto.sock`.",
+        "description": "Connect to the MQTT broker through a unix socket, without using the network. The host, port, TLS and WebSocket settings do not apply, but are kept in case you switch back.\n\n**Support for unix sockets is experimental and may change in a future release.**",
         "sections": {
           "other_settings": {
             "data": {
@@ -1179,6 +1179,9 @@
     "mqtt_max_subscription_id_reached": {
       "message": "MQTT Subscription ID limit reached. Cannot generate more IDs to subscribe."
     },
+    "mqtt_not_connected_cannot_listen": {
+      "message": "Cannot listen to topic \"{topic}\", MQTT is not connected to the broker."
+    },
     "mqtt_not_enabled_cannot_subscribe": {
       "message": "Cannot subscribe to topic \"{topic}\" because MQTT is not enabled, make sure MQTT is set up correctly."
     },
@@ -1281,7 +1284,7 @@
         },
         "step": {
           "confirm": {
-            "description": "The Mosquitto broker app offers a unix socket, which Home Assistant can use to connect to MQTT broker {broker} without using the network. Select **Submit** to connect through the unix socket. The network settings are kept, and Home Assistant connects over the network if the unix socket is not available.",
+            "description": "The Mosquitto broker app offers a unix socket, which Home Assistant can use to connect to MQTT broker {broker} without using the network. Select **Submit** to connect through the unix socket. The network settings are kept, and Home Assistant connects over the network if the unix socket is not available.\n\n**Support for unix sockets is experimental and may change in a future release.**",
             "title": "[%key:component::mqtt::issues::unix_socket_available::title%]"
           }
         }

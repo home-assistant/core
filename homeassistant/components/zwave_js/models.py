@@ -160,7 +160,7 @@ class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
 
 
 @dataclass
-class NewZWaveDiscoverySchema:
+class ZWaveDiscoverySchema:
     """Z-Wave discovery schema.
 
     The Z-Wave node and it's (primary) value for an entity must match these conditions.

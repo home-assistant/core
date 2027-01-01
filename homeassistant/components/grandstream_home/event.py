@@ -6,29 +6,22 @@ from grandstream_home_api import (
     ACCESS_TYPE_SLUGS,
     ALERT_TYPE_SLUGS,
     BIZ_TYPE_ADMIN_KEY,
-    BIZ_TYPE_DI_STATE,
     BIZ_TYPE_DOORBELL,
     BIZ_TYPE_QUICK_KEY,
-    DEVICE_CAPABILITIES,
-    DEVICE_TYPE_FLAG_OVERRIDES,
     DEVICE_TYPE_GSC,
-    DEVICE_UI_FEATURES,
-    DI_ACTIVE_LEVEL,
-    DI_INPUT_IDS,
-    DI_MODE_SLUGS,
     EVENT_TYPE_ACCESS,
     EVENT_TYPE_ALERT,
     FIELD_ACCESS_TYPE,
     FIELD_ALERT_TYPE,
     FIELD_BIZ_TYPE,
-    FIELD_DI_INPUT_ID,
-    FIELD_DI_MODE,
     FIELD_QUICK_KEY_ID,
     NOTIFICATION_ALARM,
     NOTIFICATION_BIZ,
     QUICK_KEY_IDS,
-    as_int,
-    parse_di_level,
+    parse_di_event,
+    resolve_di_mode_slugs,
+    resolve_event_capabilities,
+    supported_di_ports,
 )
 
 from homeassistant.components.event import EventEntity
@@ -54,11 +47,6 @@ EVENT_TYPE_ADMIN_KEY = "admin_key"
 DI_STATE_ACTIVE = "active"
 DI_STATE_INACTIVE = "inactive"
 
-# The library maps the wiring mode to its slug, this is the other way around
-_DI_MODE_SLUGS_BY_MODE: dict[int, str] = {
-    mode: slug for slug, mode in DI_MODE_SLUGS.items()
-}
-
 # Capability flag -> event types the flag controls
 _ACCESS_CAPABILITIES: dict[str, frozenset[str]] = {
     "has_qr_code_unlock": frozenset({"qrcode", "guest_qrcode"}),
@@ -67,6 +55,7 @@ _ACCESS_CAPABILITIES: dict[str, frozenset[str]] = {
     "has_rfid": frozenset({"rfid"}),
     "has_indoor_unit": frozenset({"indoor_unit"}),
     "has_indoor_unit_remote": frozenset({"indoor_unit_remote"}),
+    "has_sip_call": frozenset({"sip"}),
     "has_password_unlock": frozenset(
         {"common_password", "personal_password", "temp_password", "card_password"}
     ),
@@ -93,29 +82,6 @@ _KEY_CAPABILITIES: dict[str, frozenset[str]] = {
     "has_quick_key": frozenset({f"quick_key_{key_id}" for key_id in QUICK_KEY_IDS}),
 }
 
-_ALL_CAPABILITIES: dict[str, bool] = dict.fromkeys(
-    (*_ACCESS_CAPABILITIES, *_ALARM_CAPABILITIES, *_KEY_CAPABILITIES, "has_di_3"), True
-)
-
-
-def _resolve_capabilities(
-    device_type: str, product_model: str | None
-) -> dict[str, bool]:
-    """Return the capability flags of the device.
-
-    A device with a listed product model uses its model specific flags. Every
-    other device assumes all capabilities are present, because hiding an event
-    type the device does report is worse than showing one it never does.
-    """
-    features = dict(DEVICE_CAPABILITIES.get(product_model or "", _ALL_CAPABILITIES))
-    features.update(DEVICE_TYPE_FLAG_OVERRIDES.get(device_type, {}))
-    # Only DEVICE_UI_FEATURES declares SIP support, which a digital input
-    # doorbell call needs to place the call.
-    sip = DEVICE_UI_FEATURES.get(product_model or "", {}).get("has_sip_call")
-    if sip is not None:
-        features["has_sip_call"] = sip
-    return features
-
 
 def _filter_event_types(
     event_types: set[str],
@@ -136,7 +102,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Grandstream event entities."""
     runtime_data = config_entry.runtime_data
-    features = _resolve_capabilities(
+    features = resolve_event_capabilities(
         runtime_data.device_model, runtime_data.product_model
     )
 
@@ -391,17 +357,8 @@ class GrandstreamDigitalInputEvent(GrandstreamEventEntity):
         features: dict[str, bool],
     ) -> None:
         """Initialize the digital input event entity."""
-        ports = [
-            port
-            for port in DI_INPUT_IDS
-            if port != 3 or features.get("has_di_3", False)
-        ]
-        # A doorbell call on a digital input needs SIP to place the call
-        modes = [
-            mode
-            for mode in DI_MODE_SLUGS
-            if mode != "doorbell" or features.get("has_sip_call", True)
-        ]
+        ports = supported_di_ports(features)
+        modes = resolve_di_mode_slugs(features)
         event_types = [
             f"di_{port}_{mode}_{state}"
             for port in ports
@@ -422,30 +379,11 @@ class GrandstreamDigitalInputEvent(GrandstreamEventEntity):
         self, data: dict[str, Any]
     ) -> tuple[str, dict[str, Any]] | None:
         """Return the input and its state of a digital input notification."""
-        if str(data.get(FIELD_BIZ_TYPE)) != BIZ_TYPE_DI_STATE:
+        parsed = parse_di_event(data)
+        if parsed is None:
             return None
 
-        mode = as_int(data.get(FIELD_DI_MODE))
-        if mode is None:
-            return None
-
-        mode_slug = _DI_MODE_SLUGS_BY_MODE.get(mode)
-        if mode_slug is None:
-            return None
-
-        level = parse_di_level(data)
-        if level is None:
-            return None
-
-        active_level = DI_ACTIVE_LEVEL.get(mode)
-        if active_level is None:
-            return None
-
-        port = data.get(FIELD_DI_INPUT_ID)
-        if port is None:
-            return None
-
-        active = level == active_level
+        port, mode_slug, active = parsed
         state = DI_STATE_ACTIVE if active else DI_STATE_INACTIVE
         return (
             f"di_{port}_{mode_slug}_{state}",
