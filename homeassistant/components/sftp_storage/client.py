@@ -331,22 +331,25 @@ class BackupAgentClient:
         """
 
         # Configure SSH Client Connection
+        login = self.cfg.runtime_data
         try:
             self._ssh = await connect(
-                host=self.cfg.runtime_data.host,
-                port=self.cfg.runtime_data.port,
+                host=login.host,
+                port=login.port,
                 options=await self.hass.async_add_executor_job(
-                    get_client_options, self.cfg.runtime_data
+                    get_client_options, login
                 ),
             )
         except PermissionDenied as e:
-            self.cfg.async_start_reauth(self.hass)
+            # The login may have been replaced while waiting for the server
+            if login is self.cfg.runtime_data:
+                self.cfg.async_start_reauth(self.hass)
             raise SFTPAuthenticationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
                 translation_placeholders={
-                    "username": self.cfg.runtime_data.username,
-                    "host": self.cfg.runtime_data.host,
+                    "username": login.username,
+                    "host": login.host,
                 },
             ) from e
         except (OSError, SSHError) as e:

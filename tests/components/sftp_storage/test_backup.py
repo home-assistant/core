@@ -29,6 +29,7 @@ from homeassistant.components.sftp_storage.const import (
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 
 from .asyncssh_mock import SFTPOpenMock, SSHClientConnectionMock, async_context_manager
@@ -812,6 +813,36 @@ async def test_agents_download_rejected_login_starts_reauth(
     assert len(flows) == 1
     assert flows[0]["step_id"] == "reauth_confirm"
     assert flows[0]["context"]["entry_id"] == TEST_AGENT_ID
+
+
+@pytest.mark.usefixtures("downloaded_files")
+async def test_agents_old_login_rejected_after_new_login(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test no login is asked for if the rejected one was replaced meanwhile."""
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+    stream = await agent.async_download_backup(TEST_AGENT_BACKUP.backup_id)
+
+    connect = sftp_client.connect.side_effect
+
+    @async_context_manager
+    async def reject_after_new_login(*args: Any, **kwargs: Any) -> None:
+        sftp_client.connect.side_effect = connect
+        hass.config_entries.async_update_entry(
+            config_entry, data=config_entry.data | {CONF_PASSWORD: "new_password"}
+        )
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        raise PermissionDenied("Permission denied")
+
+    sftp_client.connect.side_effect = reject_after_new_login
+    with pytest.raises(BackupAgentError, match="Authentication failed for username"):
+        await anext(stream)
+    await stream.aclose()
+    await hass.async_block_till_done()
+
+    assert config_entry.runtime_data.password == "new_password"
+    assert not hass.config_entries.flow.async_progress()
 
 
 async def test_agents_download_closed_while_connecting(
