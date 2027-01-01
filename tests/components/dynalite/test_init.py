@@ -509,6 +509,77 @@ async def test_config_change_removes_entities(
         assert not entity_id(*item)
 
 
+@pytest.mark.parametrize(
+    ("autodiscover", "kept"),
+    [
+        (False, {("light", "area_4_channel_1")}),
+        # These may have been found on the bus
+        (
+            True,
+            {
+                ("light", "area_4_channel_1"),
+                ("light", "area_4_channel_2"),
+                ("switch", "area_9_preset_1"),
+            },
+        ),
+    ],
+)
+async def test_config_change_while_not_loaded(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    autodiscover: bool,
+    kept: set[tuple[str, str]],
+) -> None:
+    """Test entities go if the config changed when the gateway was unreachable."""
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN,
+        version=2,
+        data={
+            CONF_HOST: "1.2.3.4",
+            "autodiscover": autodiscover,
+            "area": {
+                "4": {"nodefault": True, "channel": {"1": {}}},
+                "5": {"template": "room", "nodefault": True},
+            },
+        },
+    )
+    entry.add_to_hass(hass)
+    for platform, key in (
+        ("light", "area_4_channel_1"),
+        ("light", "area_4_channel_2"),
+        # The channel was a switch before
+        ("switch", "area_4_channel_1"),
+        # The area had a template before
+        ("switch", "area_4_room_switch"),
+        # The area has a template now
+        ("switch", "area_5_preset_2"),
+        ("switch", "area_9_preset_1"),
+    ):
+        entity_registry.async_get_or_create(
+            platform, dynalite.DOMAIN, f"{entry.entry_id}_{key}", config_entry=entry
+        )
+    before = {entity.id for entity in entity_registry.entities.values()}
+
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=False,
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert {entity.id for entity in entity_registry.entities.values()} == before
+
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    assert {
+        (entity.domain, entity.unique_id.removeprefix(f"{entry.entry_id}_"))
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    } == kept | {("switch", "area_5_room_switch")}
+
+
 async def test_config_change_replaces_cover(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:

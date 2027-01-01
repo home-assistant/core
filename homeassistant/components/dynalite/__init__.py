@@ -14,6 +14,7 @@ from .const import DEFAULT_PORT, DOMAIN, LOGGER, PLATFORMS
 from .devices import (
     async_create_network_device,
     async_remove_leftover_devices,
+    async_remove_unconfigured_entities,
     async_update_area_names,
     is_removable_device,
 )
@@ -78,6 +79,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DynaliteConfigEntry) -> 
     entry.async_on_unload(bridge.async_reset)
     entry.async_on_unload(entry.add_update_listener(async_entry_changed))
     async_create_network_device(hass, entry)
+    async_remove_unconfigured_entities(hass, entry, bridge)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     @callback

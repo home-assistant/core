@@ -4,6 +4,7 @@ A config entry is one Dynet network, shown as a service device. Each Dynet area
 is a child device of it, and holds the area's entities.
 """
 
+import re
 from typing import Any
 
 from homeassistant.components.automation import (
@@ -15,11 +16,13 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .bridge import DynaliteConfigEntry
-from .const import CONF_AREA, DOMAIN, LOGGER
+from .bridge import DynaliteBridge, DynaliteConfigEntry
+from .const import CONF_AREA, CONF_AUTO_DISCOVER, CONF_TEMPLATE, DOMAIN, LOGGER
 
 # Device identifiers only need to be unique within a config entry
 NETWORK_IDENTIFIER = (DOMAIN, "network")
+# Unique IDs of the entities that autodiscovery can add, without the entry's ID
+_DISCOVERABLE = re.compile(r"^area_(\d+)_(?:channel|preset)_\d+$")
 
 
 def area_identifier(area: int) -> tuple[str, str]:
@@ -81,6 +84,44 @@ def is_removable_device(entry: DynaliteConfigEntry, device: dr.AnyDeviceEntry) -
             area_identifier(area) in device.identifiers for area in area_configs(entry)
         )
     return NETWORK_IDENTIFIER not in device.identifiers
+
+
+@callback
+def async_remove_unconfigured_entities(
+    hass: HomeAssistant, entry: DynaliteConfigEntry, bridge: DynaliteBridge
+) -> None:
+    """Remove entities that the config no longer has, before the platforms load.
+
+    The bridge removes them when a config is applied in place. This is for
+    changes that were not, such as ones saved while the gateway was unreachable.
+    """
+    configured = {
+        (platform, bridge.entity_unique_id(device.unique_id))
+        for platform, devices in bridge.waiting_devices.items()
+        for device in devices
+    }
+    configured_ids = {unique_id for _, unique_id in configured}
+    areas = area_configs(entry)
+    ent_reg = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if (entity.domain, entity.unique_id) in configured:
+            continue
+        if (
+            entry.data.get(CONF_AUTO_DISCOVER)
+            # Else it is configured as another type
+            and entity.unique_id not in configured_ids
+            and (
+                match := _DISCOVERABLE.match(
+                    entity.unique_id.removeprefix(f"{entry.entry_id}_")
+                )
+            )
+            # A template hides what is discovered in its area
+            and not areas.get(int(match[1]), {}).get(CONF_TEMPLATE)
+        ):
+            # It was found on the bus, and may be found again
+            continue
+        LOGGER.debug("Removing %s, which is not configured", entity.entity_id)
+        ent_reg.async_remove(entity.entity_id)
 
 
 @callback
