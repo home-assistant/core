@@ -32,7 +32,7 @@ from homeassistant.core import (
     State,
     callback,
 )
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.entity_platform import (
@@ -109,9 +109,17 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Mold indicator sensor entry."""
     name: str = entry.options[CONF_NAME]
-    indoor_temp_sensor: str = entry.options[CONF_INDOOR_TEMP]
-    outdoor_temp_sensor: str = entry.options[CONF_OUTDOOR_TEMP]
-    indoor_humidity_sensor: str = entry.options[CONF_INDOOR_HUMIDITY]
+    registry = er.async_get(hass)
+    # The entity selector also accepts entity registry IDs
+    indoor_temp_sensor = er.async_validate_entity_id(
+        registry, entry.options[CONF_INDOOR_TEMP]
+    )
+    outdoor_temp_sensor = er.async_validate_entity_id(
+        registry, entry.options[CONF_OUTDOOR_TEMP]
+    )
+    indoor_humidity_sensor = er.async_validate_entity_id(
+        registry, entry.options[CONF_INDOOR_HUMIDITY]
+    )
     calib_factor: float = entry.options[CONF_CALIBRATION_FACTOR]
 
     async_add_entities(
