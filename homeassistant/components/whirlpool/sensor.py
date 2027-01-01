@@ -340,7 +340,7 @@ MICROWAVE_SENSORS: tuple[WhirlpoolSensorEntityDescription[Microwave], ...] = (
     ),
 )
 
-MICROWAVE_POWER_WATTS_SENSOR = WhirlpoolSensorEntityDescription(
+MICROWAVE_POWER_WATTS_SENSOR = WhirlpoolSensorEntityDescription[Microwave](
     key="cook_power_watts",
     translation_key="microwave_cook_power_watts",
     device_class=SensorDeviceClass.POWER,
@@ -349,7 +349,7 @@ MICROWAVE_POWER_WATTS_SENSOR = WhirlpoolSensorEntityDescription(
     value_fn=lambda microwave: microwave.get_cook_power_watts(),
 )
 
-MICROWAVE_POWER_LEVEL_SENSOR = WhirlpoolSensorEntityDescription(
+MICROWAVE_POWER_LEVEL_SENSOR = WhirlpoolSensorEntityDescription[Microwave](
     key="cook_power_level",
     translation_key="microwave_cook_power_level",
     native_unit_of_measurement="%",

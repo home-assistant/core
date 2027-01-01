@@ -3,13 +3,7 @@
 from typing import override
 
 from whirlpool.microwave import Microwave
-from whirlpool.oven import (
-    Cavity as OvenCavity,
-    CookMode,
-    CookOperation,
-    KitchenTimerOperations,
-    Oven,
-)
+from whirlpool.oven import Cavity as OvenCavity, CookMode, CookOperation, Oven
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity
 from homeassistant.const import UnitOfTemperature, UnitOfTime
@@ -116,19 +110,19 @@ class WhirlpoolMicrowaveKitchenTimerNumber(WhirlpoolEntity, NumberEntity):
     def __init__(self, appliance: Microwave) -> None:
         """Initialize the microwave kitchen timer number."""
         super().__init__(appliance, unique_id_suffix="-kitchen_timer")
+        self._duration: float | None = None
 
     @property
     @override
     def native_value(self) -> float | None:
         """Return the kitchen timer duration."""
+        if self._duration is not None:
+            return self._duration
         total = self._appliance.get_kitchen_timer().get_total_time()
         return None if total is None else float(total)
 
     @override
     async def async_set_native_value(self, value: float) -> None:
-        """Start the kitchen timer for the selected duration."""
-        WhirlpoolMicrowaveKitchenTimerNumber._check_service_request(
-            await self._appliance.get_kitchen_timer().set_timer(
-                int(value), KitchenTimerOperations.Start
-            )
-        )
+        """Store the kitchen timer duration without starting it."""
+        self._duration = float(int(value))
+        self.async_write_ha_state()

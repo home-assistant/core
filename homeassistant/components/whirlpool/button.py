@@ -2,17 +2,36 @@
 
 from typing import override
 
-from whirlpool.microwave import Microwave
-from whirlpool.oven import Cavity as OvenCavity, Oven
+from whirlpool.microwave import Microwave, MicrowaveCavityState
+from whirlpool.oven import (
+    Cavity as OvenCavity,
+    KitchenTimerOperations,
+    KitchenTimerState,
+    Oven,
+)
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WhirlpoolConfigEntry
+from .const import DOMAIN
 from .entity import WhirlpoolEntity, WhirlpoolOvenEntity
 
 PARALLEL_UPDATES = 1
+
+# Cavity states where Stop can cancel a cycle that is already underway.
+_STOPPABLE_CAVITY_STATES = frozenset(
+    {
+        MicrowaveCavityState.Cooking,
+        MicrowaveCavityState.Paused,
+        MicrowaveCavityState.Preheating,
+        MicrowaveCavityState.PreheatReached,
+        MicrowaveCavityState.DelayedStart,
+    }
+)
 
 
 async def async_setup_entry(
@@ -33,6 +52,11 @@ async def async_setup_entry(
             *(
                 WhirlpoolMicrowaveStopButton(microwave)
                 for microwave in appliances_manager.microwaves
+            ),
+            *(
+                WhirlpoolMicrowaveKitchenTimerStartButton(microwave)
+                for microwave in appliances_manager.microwaves
+                if microwave.get_kitchen_timer().get_state() is not None
             ),
             *(
                 WhirlpoolMicrowaveKitchenTimerCancelButton(microwave)
@@ -73,8 +97,49 @@ class WhirlpoolMicrowaveStopButton(WhirlpoolEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Stop cooking."""
+        state = self._appliance.get_cavity_state()
+        if state is not None and state not in _STOPPABLE_CAVITY_STATES:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="nothing_to_stop",
+            )
         WhirlpoolMicrowaveStopButton._check_service_request(
             await self._appliance.stop_cook()
+        )
+
+
+class WhirlpoolMicrowaveKitchenTimerStartButton(WhirlpoolEntity, ButtonEntity):
+    """Button to start the microwave kitchen timer."""
+
+    _appliance: Microwave
+    _attr_translation_key = "microwave_kitchen_timer_start"
+
+    def __init__(self, appliance: Microwave) -> None:
+        """Initialize the kitchen timer start button."""
+        super().__init__(appliance, unique_id_suffix="-kitchen_timer_start")
+
+    @override
+    async def async_press(self) -> None:
+        """Start the kitchen timer for the duration selected on the number entity."""
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "number", DOMAIN, f"{self._appliance.said}-kitchen_timer"
+        )
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None or state.state in ("unknown", "unavailable"):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_value_set",
+            )
+        duration = int(float(state.state))
+        if duration < 1:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_value_set",
+            )
+        WhirlpoolMicrowaveKitchenTimerStartButton._check_service_request(
+            await self._appliance.get_kitchen_timer().set_timer(
+                duration, KitchenTimerOperations.Start
+            )
         )
 
 
@@ -91,6 +156,12 @@ class WhirlpoolMicrowaveKitchenTimerCancelButton(WhirlpoolEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Cancel the kitchen timer."""
+        timer_state = self._appliance.get_kitchen_timer().get_state()
+        if timer_state is not None and timer_state is not KitchenTimerState.Running:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="kitchen_timer_not_running",
+            )
         WhirlpoolMicrowaveKitchenTimerCancelButton._check_service_request(
             await self._appliance.get_kitchen_timer().cancel_timer()
         )

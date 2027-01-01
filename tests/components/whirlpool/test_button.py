@@ -8,7 +8,7 @@ from whirlpool.types import CommandResult, CommandStatus
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import init_integration, snapshot_whirlpool_entities
@@ -53,6 +53,9 @@ async def test_microwave_stop_button_press(
     hass: HomeAssistant, mock_microwave_api
 ) -> None:
     """Test pressing the microwave stop button cancels the cook."""
+    mock_microwave_api.get_cavity_state.return_value = (
+        whirlpool.microwave.MicrowaveCavityState.Cooking
+    )
     await init_integration(hass)
 
     await hass.services.async_call(
@@ -64,10 +67,52 @@ async def test_microwave_stop_button_press(
     mock_microwave_api.stop_cook.assert_called_once_with()
 
 
+async def test_microwave_stop_button_idle(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test Stop is refused while the microwave is idle."""
+    await init_integration(hass)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.microwave_stop"},
+            blocking=True,
+        )
+    mock_microwave_api.stop_cook.assert_not_called()
+
+
+async def test_microwave_kitchen_timer_start_button(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test pressing the kitchen timer start button."""
+    await init_integration(hass)
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": "number.microwave_kitchen_timer", "value": 90},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.microwave_start_kitchen_timer"},
+        blocking=True,
+    )
+    mock_microwave_api.get_kitchen_timer.return_value.set_timer.assert_called_once_with(
+        90, whirlpool.oven.KitchenTimerOperations.Start
+    )
+
+
 async def test_microwave_kitchen_timer_cancel_button(
     hass: HomeAssistant, mock_microwave_api
 ) -> None:
     """Test pressing the kitchen timer cancel button."""
+    mock_microwave_api.get_kitchen_timer.return_value.get_state.return_value = (
+        whirlpool.oven.KitchenTimerState.Running
+    )
     await init_integration(hass)
 
     await hass.services.async_call(
@@ -77,6 +122,22 @@ async def test_microwave_kitchen_timer_cancel_button(
         blocking=True,
     )
     mock_microwave_api.get_kitchen_timer.return_value.cancel_timer.assert_called_once_with()
+
+
+async def test_microwave_kitchen_timer_cancel_button_standby(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test Cancel is refused while the kitchen timer is in standby."""
+    await init_integration(hass)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.microwave_cancel_kitchen_timer"},
+            blocking=True,
+        )
+    mock_microwave_api.get_kitchen_timer.return_value.cancel_timer.assert_not_called()
 
 
 async def test_stop_button_press(

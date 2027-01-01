@@ -54,6 +54,9 @@
       "microwave_kitchen_timer_cancel": {
         "name": "Cancel kitchen timer"
       },
+      "microwave_kitchen_timer_start": {
+        "name": "Start kitchen timer"
+      },
       "microwave_stop": {
         "name": "Stop"
       },
@@ -396,6 +399,12 @@
     },
     "invalid_value_set": {
       "message": "Invalid value provided"
+    },
+    "kitchen_timer_not_running": {
+      "message": "The kitchen timer is not running"
+    },
+    "nothing_to_stop": {
+      "message": "There is no cook cycle to stop"
     },
     "request_failed": {
       "message": "Request failed"
