@@ -120,7 +120,8 @@
               "away": "[%key:common::state::not_home%]",
               "bypass_boost": "Bypass boost",
               "home_boost": "Home boost",
-              "kitchen_boost": "Kitchen boost"
+              "kitchen_boost": "Kitchen boost",
+              "silent": "Silent"
             }
           },
           "preset_mode": {
