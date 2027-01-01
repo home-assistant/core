@@ -55,6 +55,7 @@ from homeassistant.helpers.typing import VolDictType
 from . import const
 from .config_validation import BITMASK_SCHEMA, VALUE_SCHEMA
 from .const import ZWaveJSService, ZWaveJSServiceArgument
+from .entity import ZWaveBaseEntity
 from .helpers import (
     DriverNotReadyError,
     async_get_node_from_device_id,
@@ -64,7 +65,6 @@ from .helpers import (
     get_value_id_from_unique_id,
 )
 from .lock_helpers import CREDENTIAL_RULE_REVERSE_MAP, USER_TYPE_REVERSE_MAP
-from .sensor import ZWaveMeterSensor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -637,7 +637,8 @@ async def _async_reset_meters(entities: list[Entity], call: ServiceCall) -> None
         {
             entity.info.node.endpoints[entity.info.primary_value.endpoint or 0]
             for entity in entities
-            if isinstance(entity, ZWaveMeterSensor)
+            if isinstance(entity, ZWaveBaseEntity)
+            and entity.info.primary_value.command_class == CommandClass.METER
         },
         key=lambda endpoint: (endpoint.node.node_id, endpoint.index),
     )
