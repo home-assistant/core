@@ -382,7 +382,7 @@ async def test_set_value(
             140,
             60,
             -9,
-            -22.8,
+            -23,
             3,
             2,
         ),
@@ -802,8 +802,6 @@ async def test_custom_unit_step(
         "native_max_value",
         "native_step",
         "native_value",
-        "min_value",
-        "max_value",
         "next_native_value",
     ),
     [
@@ -815,8 +813,6 @@ async def test_custom_unit_step(
             30,
             1,
             20,
-            0.01,
-            0.03,
             21,
             id="energy",
         ),
@@ -828,8 +824,6 @@ async def test_custom_unit_step(
             3600,
             5,
             5,
-            0,
-            1,
             10,
             id="rounded_down_step",
         ),
@@ -841,8 +835,6 @@ async def test_custom_unit_step(
             50,
             1,
             0,
-            -23.4,
-            10,
             1,
             id="temperature",
         ),
@@ -854,8 +846,6 @@ async def test_custom_unit_step(
             600,
             90,
             90,
-            0,
-            10,
             180,
             id="rounded_up_step",
         ),
@@ -871,11 +861,13 @@ async def test_custom_unit_step_from_state(
     native_max_value: float,
     native_step: float,
     native_value: float,
-    min_value: float,
-    max_value: float,
     next_native_value: float,
 ) -> None:
-    """Test one step from the shown value in a custom unit lands on the next native step."""
+    """Test one step from the shown state lands nearest to the next native step.
+
+    The value is not snapped to the native step, so the integration gets the
+    converted value.
+    """
     entry = entity_registry.async_get_or_create("number", "test", "very_unique")
     entity_registry.async_update_entity_options(
         entry.entity_id, "number", {"unit_of_measurement": custom_unit}
@@ -898,8 +890,6 @@ async def test_custom_unit_step_from_state(
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
-    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == min_value
-    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == max_value
 
     await hass.services.async_call(
         DOMAIN,

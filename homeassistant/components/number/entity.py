@@ -126,12 +126,11 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     def capability_attributes(self) -> dict[str, Any]:
         """Return capability attributes."""
         device_class = self.device_class
-        precision = self._state_precision()
         min_value = self._convert_to_state_value(
-            self.native_min_value, floor_decimal, device_class, precision
+            self.native_min_value, floor_decimal, device_class
         )
         max_value = self._convert_to_state_value(
-            self.native_max_value, ceil_decimal, device_class, precision
+            self.native_max_value, ceil_decimal, device_class
         )
         return {
             NumberEntityCapabilityAttribute.MIN: min_value,
@@ -177,10 +176,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     def min_value(self) -> float:
         """Return the minimum value."""
         return self._convert_to_state_value(
-            self.native_min_value,
-            floor_decimal,
-            self.device_class,
-            self._state_precision(),
+            self.native_min_value, floor_decimal, self.device_class
         )
 
     @cached_property
@@ -200,10 +196,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     def max_value(self) -> float:
         """Return the maximum value."""
         return self._convert_to_state_value(
-            self.native_max_value,
-            ceil_decimal,
-            self.device_class,
-            self._state_precision(),
+            self.native_max_value, ceil_decimal, self.device_class
         )
 
     @cached_property
@@ -276,7 +269,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         )
 
     def _state_precision(self) -> int:
-        """Return the decimals that converted values need for the step.
+        """Return the decimals that the converted state needs for the step.
 
         One step from a shown value must land nearest to the next native step,
         so 20 Wh shows as 0.020 kWh with a step of 0.001 kWh and not as 0 kWh.
