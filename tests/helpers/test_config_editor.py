@@ -225,6 +225,8 @@ async def test_post_write_hooks_per_key(
         "start delete sun",
         "end delete sun",
     ]
+    # The locks of the keys are not kept
+    assert not editor._hook_locks
 
 
 async def test_expected_hash(

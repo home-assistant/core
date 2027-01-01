@@ -2,13 +2,13 @@
 
 from abc import ABC, abstractmethod
 import asyncio
-from collections import defaultdict
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from hashlib import sha256
 import os
 from typing import Any, cast, override
 import uuid
+from weakref import WeakValueDictionary
 
 import probatio
 
@@ -48,8 +48,9 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
     # by itself, so it does not wait for the hooks of other keys.
     hook_per_key: bool = field(default=False, kw_only=True)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
-    _hook_locks: defaultdict[str | None, asyncio.Lock] = field(
-        default_factory=lambda: defaultdict(asyncio.Lock), init=False
+    # A lock is kept while a hook runs or waits for it
+    _hook_locks: WeakValueDictionary[str | None, asyncio.Lock] = field(
+        default_factory=WeakValueDictionary, init=False
     )
 
     @abstractmethod
@@ -83,7 +84,10 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         The hook of an older write could otherwise finish last and apply
         the contents it read before a newer write.
         """
-        async with self._hook_locks[key if self.hook_per_key else None]:
+        lock_key = key if self.hook_per_key else None
+        if (lock := self._hook_locks.get(lock_key)) is None:
+            lock = self._hook_locks[lock_key] = asyncio.Lock()
+        async with lock:
             await self.post_write_hook(action, key)
 
     async def async_get(self, key: str) -> Config | None:
