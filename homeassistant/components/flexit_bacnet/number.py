@@ -34,6 +34,10 @@ _MIN_FAN_SETPOINT = 30
 _MAX_RUNTIME_DURATION = 360
 _MIN_RUNTIME_DURATION = 1
 
+_MAX_FREE_COOLING_DIFFERENCE = 10
+_MIN_FREE_COOLING_DIFFERENCE = 0
+_FREE_COOLING_DIFFERENCE_STEP = 0.5
+
 
 @dataclass(kw_only=True, frozen=True)
 class FlexitNumberEntityDescription(NumberEntityDescription):
@@ -70,6 +74,19 @@ def _setting(
         convert_fn=float if step < 1 else int,
         exists_fn=lambda data: value_fn(data) is not None,
         **kwargs,
+    )
+
+
+def _offset(value: float | None, offset: float) -> float | None:
+    """Return the value moved by the offset, or None if the value is missing."""
+    return None if value is None else value + offset
+
+
+def _has_free_cooling_differences(device: FlexitBACnet) -> bool:
+    """Return whether both differences are reported, as they limit each other."""
+    return (
+        device.free_cooling_dt_enable_start is not None
+        and device.free_cooling_dt_disable is not None
     )
 
 
@@ -323,25 +340,40 @@ NUMBERS: tuple[FlexitNumberEntityDescription, ...] = (
         device_class=NumberDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     ),
-    _setting(
-        "free_cooling_start_difference",
-        lambda data: data.free_cooling_dt_enable_start,
-        lambda data: data.set_free_cooling_dt_enable_start,
-        0,
-        10,
-        0.5,
+    # Free cooling has to start at a larger difference than it stops at.
+    FlexitNumberEntityDescription(
+        key="free_cooling_start_difference",
+        translation_key="free_cooling_start_difference",
+        entity_category=EntityCategory.CONFIG,
         device_class=NumberDeviceClass.TEMPERATURE_DELTA,
+        native_step=_FREE_COOLING_DIFFERENCE_STEP,
+        mode=NumberMode.BOX,
+        native_value_fn=lambda device: device.free_cooling_dt_enable_start,
+        set_native_value_fn=lambda device: device.set_free_cooling_dt_enable_start,
         native_unit_of_measurement=UnitOfTemperature.KELVIN,
+        native_max_value_fn=lambda _: _MAX_FREE_COOLING_DIFFERENCE,
+        native_min_value_fn=lambda device: _offset(
+            device.free_cooling_dt_disable, _FREE_COOLING_DIFFERENCE_STEP
+        ),
+        convert_fn=float,
+        exists_fn=_has_free_cooling_differences,
     ),
-    _setting(
-        "free_cooling_stop_difference",
-        lambda data: data.free_cooling_dt_disable,
-        lambda data: data.set_free_cooling_dt_disable,
-        0,
-        10,
-        0.5,
+    FlexitNumberEntityDescription(
+        key="free_cooling_stop_difference",
+        translation_key="free_cooling_stop_difference",
+        entity_category=EntityCategory.CONFIG,
         device_class=NumberDeviceClass.TEMPERATURE_DELTA,
+        native_step=_FREE_COOLING_DIFFERENCE_STEP,
+        mode=NumberMode.BOX,
+        native_value_fn=lambda device: device.free_cooling_dt_disable,
+        set_native_value_fn=lambda device: device.set_free_cooling_dt_disable,
         native_unit_of_measurement=UnitOfTemperature.KELVIN,
+        native_max_value_fn=lambda device: _offset(
+            device.free_cooling_dt_enable_start, -_FREE_COOLING_DIFFERENCE_STEP
+        ),
+        native_min_value_fn=lambda _: _MIN_FREE_COOLING_DIFFERENCE,
+        convert_fn=float,
+        exists_fn=_has_free_cooling_differences,
     ),
 )
 

@@ -21,7 +21,7 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import utcnow
 
@@ -209,6 +209,56 @@ async def test_setting_value_type(
 
 
 @pytest.mark.parametrize(
+    ("entity_id", "method", "allowed", "rejected"),
+    [
+        pytest.param(
+            "number.device_name_free_cooling_start_difference",
+            "set_free_cooling_dt_enable_start",
+            2.5,
+            2.0,
+            id="start_above_stop",
+        ),
+        pytest.param(
+            "number.device_name_free_cooling_stop_difference",
+            "set_free_cooling_dt_disable",
+            3.5,
+            4.0,
+            id="stop_below_start",
+        ),
+    ],
+)
+async def test_free_cooling_difference_limits(
+    hass: HomeAssistant,
+    mock_flexit_bacnet: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_id: str,
+    method: str,
+    allowed: float,
+    rejected: float,
+) -> None:
+    """Test the start difference always stays above the stop difference."""
+    await setup_with_selected_platforms(hass, mock_config_entry, [Platform.NUMBER])
+    mocked_method = getattr(mock_flexit_bacnet, method)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: rejected},
+            blocking=True,
+        )
+    mocked_method.assert_not_awaited()
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: allowed},
+        blocking=True,
+    )
+    mocked_method.assert_awaited_once_with(allowed)
+
+
+@pytest.mark.parametrize(
     ("property_name", "unique_id"),
     [
         pytest.param(
@@ -270,6 +320,16 @@ async def test_setting_value_type(
             "free_cooling_dt_disable",
             "0000-0001-free_cooling_stop_difference",
             id="free_cooling_stop_difference",
+        ),
+        pytest.param(
+            "free_cooling_dt_disable",
+            "0000-0001-free_cooling_start_difference",
+            id="free_cooling_start_difference_without_stop",
+        ),
+        pytest.param(
+            "free_cooling_dt_enable_start",
+            "0000-0001-free_cooling_stop_difference",
+            id="free_cooling_stop_difference_without_start",
         ),
     ],
 )
