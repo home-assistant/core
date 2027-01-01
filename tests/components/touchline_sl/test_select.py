@@ -1,7 +1,7 @@
 """Tests for the Roth Touchline SL operating mode select."""
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -15,7 +15,10 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
+from homeassistant.components.touchline_sl import async_unload_entry
 from homeassistant.components.touchline_sl.const import DOMAIN
+from homeassistant.components.touchline_sl.coordinator import TouchlineSLConfigEntry
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
     STATE_UNAVAILABLE,
@@ -223,6 +226,37 @@ async def test_select_added_after_installer_menu_recovers(
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     assert hass.states.is_state(ENTITY_ID, STATE_UNAVAILABLE)
+
+
+async def test_select_not_added_during_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    module: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Ignore the first writable modes if they arrive during unload."""
+    module.writable_operating_modes.side_effect = RothAPIError(503)
+    await _setup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID) is None
+
+    async def unload_with_recovering_poll(
+        hass: HomeAssistant, entry: TouchlineSLConfigEntry
+    ) -> None:
+        await async_unload_entry(hass, entry)
+        assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+        module.writable_operating_modes.side_effect = None
+        await entry.runtime_data[0].async_refresh()
+        await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.touchline_sl.async_unload_entry",
+        side_effect=unload_with_recovering_poll,
+    ):
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    assert module.writable_operating_modes.await_count == 2
+    assert hass.states.get(ENTITY_ID) is None
+    assert entity_registry.async_get(ENTITY_ID) is None
 
 
 async def test_only_writable_options(

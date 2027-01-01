@@ -8,6 +8,7 @@ from pytouchlinesl import OperatingMode
 from pytouchlinesl.client import RothAPIError
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -42,6 +43,8 @@ async def async_setup_entry(
 
         @callback
         def async_check_writable_modes() -> None:
+            if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+                return
             if coordinator.data.writable_operating_modes:
                 async_stop_discovery()
                 async_add_entities([TouchlineSLOperatingMode(coordinator)])
