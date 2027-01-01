@@ -16,6 +16,7 @@ import pytest
 from pytest_homeassistant.common import MockUser, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components import tts
 from homeassistant.components.conversation import (
     AssistantContent,
@@ -570,6 +571,40 @@ async def test_llm_api_object_requires_admin_unauthorized(
         )
 
     assert chat_log.llm_api is None
+
+
+async def test_llm_api_requires_admin_checked_each_turn(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test a user who lost admin rights cannot reuse an admin-only LLM API."""
+    api = AdminAPI(hass=hass, id="admin-api", name="Admin", requires_admin=True)
+    llm_context = llm.LLMContext(
+        platform="test",
+        context=Context(user_id=hass_admin_user.id),
+        language="en",
+        assistant=None,
+        device_id=None,
+        agent_id="conversation.test",
+    )
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(llm_context, user_llm_hass_api=api)
+        llm_api = chat_log.llm_api
+        assert llm_api
+
+        await chat_log.async_provide_llm_data(llm_context, user_llm_hass_api=api)
+        assert chat_log.llm_api is llm_api
+
+        await hass.auth.async_update_user(hass_admin_user, group_ids=[GROUP_ID_USER])
+        with pytest.raises(Unauthorized):
+            await chat_log.async_provide_llm_data(llm_context, user_llm_hass_api=api)
+
+        assert chat_log.llm_api is None
 
 
 async def test_llm_api_object_requires_admin_authorized(
