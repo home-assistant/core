@@ -84,6 +84,33 @@ async def test_form_errors(
     )
 
 
+async def test_form_invalid_host(
+    hass: HomeAssistant, mock_zeversolar_client: MagicMock
+) -> None:
+    """Test we handle a malformed host string when constructing the client."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "homeassistant.components.zeversolar.config_flow.zeversolar.ZeverSolarClient",
+        side_effect=ValueError("Invalid IPv6 URL"),
+    ):
+        result2 = await hass.config_entries.flow.async_configure(
+            flow_id=result["flow_id"],
+            user_input={
+                CONF_HOST: "[::1",
+            },
+        )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["errors"] == {"base": "invalid_host"}
+
+    await _set_up_zeversolar(
+        hass=hass, flow_id=result["flow_id"], mock_client=mock_zeversolar_client
+    )
+
+
 async def test_abort_already_configured(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

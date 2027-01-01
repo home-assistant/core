@@ -38,10 +38,10 @@ class ZeverSolarConfigFlow(ConfigFlow, domain=DOMAIN):
 
         errors = {}
 
-        client = zeversolar.ZeverSolarClient(host=user_input[CONF_HOST])
         try:
+            client = zeversolar.ZeverSolarClient(host=user_input[CONF_HOST])
             data = await self.hass.async_add_executor_job(client.get_data)
-        except zeversolar.ZeverSolarHTTPNotFound:
+        except ValueError, zeversolar.ZeverSolarHTTPNotFound:
             errors["base"] = "invalid_host"
         except (
             zeversolar.ZeverSolarHTTPError,
