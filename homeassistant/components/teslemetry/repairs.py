@@ -1,7 +1,7 @@
 """Repairs for the Teslemetry integration."""
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientError
 from bleak.exc import BleakError
@@ -41,6 +41,7 @@ from .const import (
     BLE_DISCONNECT_TIMEOUT,
     CONF_LEGACY_GATEWAY,
     CONF_VIN,
+    ISSUE_ENERGY_SITE_NOT_LOADED,
     ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_TYPE_BLE_KEY_REJECTED,
@@ -103,6 +104,32 @@ class VehicleMetadataRepairFlow(RepairsFlow):
             step_id="confirm",
             description_placeholders=self.placeholders,
         )
+
+
+class EnergySiteNotLoadedRepairFlow(ConfirmRepairFlow):
+    """Reload the integration to read an energy site that setup left out."""
+
+    def __init__(self, entry_id: str) -> None:
+        """Create flow."""
+        self._entry_id = entry_id
+
+    @override
+    async def async_step_confirm(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Reload on confirmation, which clears the issue once the site is read."""
+        if user_input is None:
+            return await super().async_step_confirm()
+        await self.hass.config_entries.async_reload(self._entry_id)
+        if issue := ir.async_get(self.hass).async_get_issue(
+            self.handler, self.issue_id
+        ):
+            return self.async_show_form(
+                step_id="confirm",
+                description_placeholders=issue.translation_placeholders,
+                errors={"base": "not_resolved"},
+            )
+        return self.async_create_entry(data={})
 
 
 class BluetoothKeyRepairFlow(RepairsFlow):
@@ -436,6 +463,12 @@ async def async_create_fix_flow(
         and entry.state is ConfigEntryState.LOADED
     ):
         return VehicleMetadataRepairFlow(entry, vin, issue_type, vehicle)
+    if (
+        issue_id.startswith(f"{ISSUE_ENERGY_SITE_NOT_LOADED}_")
+        and data is not None
+        and isinstance(entry_id := data.get("entry_id"), str)
+    ):
+        return EnergySiteNotLoadedRepairFlow(entry_id)
     if (
         issue_id.startswith(f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_")
         and data is not None

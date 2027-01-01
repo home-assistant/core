@@ -654,62 +654,6 @@ class TeslemetryEnergySiteInfoCoordinator(DataUpdateCoordinator[dict[str, Any]])
         return self._ingest_site_info(data)
 
 
-class TeslemetryEnergySiteRetryCoordinator(DataUpdateCoordinator[None]):
-    """Class to retry the setup reads of an energy site that failed them.
-
-    It has no update interval, as Home Assistant never schedules one for an entry
-    with polling turned off; setup times the retries instead.
-    """
-
-    config_entry: TeslemetryConfigEntry
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        config_entry: TeslemetryConfigEntry,
-        api: EnergySite,
-    ) -> None:
-        """Initialize the energy site retry coordinator."""
-        super().__init__(
-            hass,
-            LOGGER,
-            config_entry=config_entry,
-            name=f"Teslemetry Energy Site {api.energy_site_id} Retry",
-        )
-        self.api = api
-
-    @override
-    async def _async_update_data(self) -> None:
-        """Make both reads setup needs, so a reload does not fail on the other."""
-        try:
-            # Only a refusal of this read is a sign-in problem, as in setup: signing
-            # in reloads the entry, so asking for site_info too would never end.
-            try:
-                await async_call_with_token_refresh(
-                    self.hass, self.config_entry, self.api.live_status
-                )
-            except Forbidden as e:
-                raise ConfigEntryAuthFailed from e
-            await async_call_with_token_refresh(
-                self.hass, self.config_entry, self.api.site_info
-            )
-        except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
-            raise ConfigEntryAuthFailed from e
-        except RETRY_EXCEPTIONS as e:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="update_failed",
-                translation_placeholders={"message": e.message},
-                retry_after=_get_retry_after(e),
-            ) from e
-        except TeslaFleetError as e:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="update_failed",
-                translation_placeholders={"message": e.message},
-            ) from e
-
-
 class TeslemetryStreamTotalsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Base class for daily energy totals pushed by the Teslemetry stream.
 
