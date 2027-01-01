@@ -1159,7 +1159,8 @@ async def _account_data(
         "remote_certificate": certificate,
         "remote_certificate_status": remote.certificate_status,
         "remote_connected": remote.is_connected,
-        "remote_domain": remote.instance_domain,
+        # The saved domain is used while the remote backend is not loaded
+        "remote_domain": remote.instance_domain or client.prefs.remote_domain,
         "http_use_ssl": hass.config.api.use_ssl,
         "active_subscription": not cloud.subscription_expired,
     }
