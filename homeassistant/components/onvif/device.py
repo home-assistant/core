@@ -24,7 +24,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -709,17 +709,24 @@ def get_device(
 
 @callback
 def async_get_registered_macs(hass: HomeAssistant, config_entry_id: str) -> list[str]:
-    """Return registered MAC addresses for a config entry, oldest device first."""
+    """Return registered MAC addresses for a config entry."""
     device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
     devices = sorted(
         dr.async_entries_for_config_entry(device_registry, config_entry_id),
-        key=lambda device: (device.created_at, device.id),
+        key=lambda device: (
+            not er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            ),
+            device.created_at,
+            device.id,
+        ),
     )
     macs: list[str] = []
     for device in devices:
-        for domain, identifier in sorted(device.identifiers):
-            if domain == DOMAIN:
-                macs.append(identifier)
+        for identifier in sorted(device.identifiers):
+            if identifier[0] == DOMAIN:
+                macs.append(identifier[1])
         for conn_type, conn_id in sorted(device.connections):
             if conn_type == dr.CONNECTION_NETWORK_MAC:
                 macs.append(conn_id)

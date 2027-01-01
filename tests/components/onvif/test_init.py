@@ -468,3 +468,119 @@ async def test_setup_entry_prefers_onvif_identifier_over_other_mac_connection(
     devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
     assert len(devices) == 1
     assert (DOMAIN, MAC) in devices[0].identifiers
+
+
+@pytest.mark.parametrize(
+    "interface_macs",
+    [
+        (MAC, "c6:e8:35:04:05:06"),
+        ("c6:e8:35:04:05:06", MAC),
+    ],
+)
+async def test_setup_entry_prefers_device_with_entities_over_older_empty_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    interface_macs: tuple[str, str],
+) -> None:
+    """Test setup prefers a device with entities over an older empty device."""
+    newer_mac = "c6:e8:35:04:05:06"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        unique_id=MAC,
+        data={
+            CONF_NAME: NAME,
+            CONF_HOST: HOST,
+            CONF_PORT: PORT,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        identifiers={(DOMAIN, MAC)},
+    )
+    freezer.tick(timedelta(seconds=10))
+    newer_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, newer_mac)},
+        identifiers={(DOMAIN, newer_mac)},
+    )
+    entity_registry.async_get_or_create(
+        domain="camera",
+        platform=DOMAIN,
+        unique_id=f"{newer_mac}_existing",
+        config_entry=entry,
+        device_id=newer_device.id,
+    )
+
+    interfaces = [
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=mac))
+        for mac in interface_macs
+    ]
+
+    with patch(
+        "homeassistant.components.onvif.device.ONVIFCamera"
+    ) as mock_onvif_camera_cls:
+        setup_mock_onvif_camera(mock_onvif_camera_cls, with_full_setup=True)
+        devicemgmt = mock_onvif_camera_cls.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(return_value=interfaces)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.info.mac == newer_mac
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert len(devices) == 2
+
+
+async def test_setup_entry_handles_three_part_other_domain_identifier(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test setup handles a device with an extra 3-part identifier."""
+    other_mac = "c6:e8:35:04:05:06"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        unique_id=MAC,
+        data={
+            CONF_NAME: NAME,
+            CONF_HOST: HOST,
+            CONF_PORT: PORT,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        identifiers={(DOMAIN, MAC), ("other", "hub_id", "device_id")},
+    )
+
+    interfaces = [
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=MAC)),
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=other_mac)),
+    ]
+
+    with patch(
+        "homeassistant.components.onvif.device.ONVIFCamera"
+    ) as mock_onvif_camera_cls:
+        setup_mock_onvif_camera(mock_onvif_camera_cls, with_full_setup=True)
+        devicemgmt = mock_onvif_camera_cls.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(return_value=interfaces)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.info.mac == MAC
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert len(devices) == 1
+    assert (DOMAIN, MAC) in devices[0].identifiers
