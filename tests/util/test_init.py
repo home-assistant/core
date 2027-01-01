@@ -27,15 +27,47 @@ def test_raise_if_invalid_filename() -> None:
         util.raise_if_invalid_filename("\\../test")
 
 
-def test_raise_if_invalid_path() -> None:
-    """Test raise_if_invalid_path."""
-    assert util.raise_if_invalid_path("test/path") is None
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("test/path", id="simple_path"),
+        pytest.param("X..mp3", id="double_dot_before_extension"),
+        pytest.param("Wait...mp3", id="triple_dot_before_extension"),
+        pytest.param("dir..name/X..mp3", id="double_dot_in_dir_and_file"),
+        pytest.param("foo../bar.mp3", id="trailing_double_dot_dir"),
+        pytest.param("..foo.mp3", id="leading_double_dot_file"),
+        pytest.param(".", id="single_dot"),
+        pytest.param("test/.", id="trailing_single_dot"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_raise_if_invalid_path_valid(path: str) -> None:
+    """Test raise_if_invalid_path accepts valid paths."""
+    assert util.raise_if_invalid_path(path) is None
 
-    with pytest.raises(ValueError):
-        assert util.raise_if_invalid_path("~test/path")
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("..", id="parent_only"),
+        pytest.param("../x", id="leading_parent"),
+        pytest.param("a/../b", id="middle_parent"),
+        pytest.param("a/..", id="trailing_parent"),
+        pytest.param("..\\x", id="backslash_leading_parent"),
+        pytest.param("a\\..\\b", id="backslash_middle_parent"),
+        pytest.param("a\\..", id="backslash_trailing_parent"),
+        pytest.param("a/..\\b", id="mixed_sep_slash_backslash"),
+        pytest.param("a\\../b", id="mixed_sep_backslash_slash"),
+        pytest.param(".../test/path", id="triple_dot_segment"),
+        pytest.param("~test/path", id="leading_tilde"),
+        pytest.param("~/../test/path", id="tilde_with_parent"),
+        pytest.param("/home/~evil", id="embedded_tilde"),
+    ],
+)
+def test_raise_if_invalid_path_invalid(path: str) -> None:
+    """Test raise_if_invalid_path rejects traversal and tilde paths."""
     with pytest.raises(ValueError):
-        assert util.raise_if_invalid_path("~/../test/path")
+        util.raise_if_invalid_path(path)
 
 
 def test_slugify() -> None:

@@ -60,6 +60,9 @@ async def test_resolve_media_unknown_type(
         "100%25.mp3",
         "a+b & c.mp3",
         "é à.mp3",
+        "X..mp3",
+        "Wait...mp3",
+        "dir..name/X..mp3",
     ],
 )
 async def test_resolve_media_special_characters(
@@ -90,6 +93,33 @@ async def test_resolve_media_special_characters(
     resp = await client.get(msg["result"]["url"])
     assert resp.status == HTTPStatus.OK
     assert await resp.text() == "music"
+
+
+@pytest.mark.usefixtures("temp_dir")
+@pytest.mark.parametrize(
+    "file_path",
+    [
+        pytest.param("..", id="parent_only"),
+        pytest.param("../secret.mp3", id="leading_parent"),
+        pytest.param("sub/../secret.mp3", id="middle_parent"),
+        pytest.param("sub/..", id="trailing_parent"),
+        pytest.param("..\\secret.mp3", id="backslash_leading_parent"),
+        pytest.param("sub\\..\\secret.mp3", id="backslash_middle_parent"),
+        pytest.param(".../secret.mp3", id="triple_dot_segment"),
+        pytest.param("~secret.mp3", id="leading_tilde"),
+    ],
+)
+async def test_resolve_media_rejects_invalid_paths(
+    hass: HomeAssistant,
+    file_path: str,
+) -> None:
+    """Test resolving and browsing media still reject traversal and tilde paths."""
+    media_content_id = f"{const.URI_SCHEME}{const.DOMAIN}/test_dir/{file_path}"
+    with pytest.raises(media_source.Unresolvable, match="Invalid path."):
+        await media_source.async_resolve_media(hass, media_content_id, None)
+
+    with pytest.raises(BrowseError, match="Invalid path."):
+        await media_source.async_browse_media(hass, media_content_id)
 
 
 async def test_async_browse_media(hass: HomeAssistant) -> None:
