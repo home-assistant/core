@@ -210,17 +210,23 @@ class Light(HomeAccessory):
         if CHAR_COLOR_TEMPERATURE in self.chars:
             # Some bulbs report a wider range than the hardware accepts and go
             # dark instead of clamping, so the range can be overridden per entity.
-            warmest_kelvin, coldest_kelvin = self._entity_kelvin_range(attributes)
+            limit_options = (CONF_MIN_COLOR_TEMP_KELVIN, CONF_MAX_COLOR_TEMP_KELVIN)
+            warmest_kelvin, coldest_kelvin = self._entity_kelvin_range(
+                attributes, limit_options
+            )
             entity_min_mireds: float = color_temperature_kelvin_to_mired(coldest_kelvin)
             entity_max_mireds: float = color_temperature_kelvin_to_mired(warmest_kelvin)
-            # The override only changes what HomeKit advertises. Mixing the
-            # white channels still has to use the range the entity reports.
-            self._entity_min_mireds, self._entity_max_mireds = get_min_max(
+            entity_min_mireds, entity_max_mireds = get_min_max(
                 entity_min_mireds, entity_max_mireds
             )
-            entity_min_mireds, entity_max_mireds = (
-                self._entity_min_mireds,
-                self._entity_max_mireds,
+            # Mixing the white channels uses the range of the light, whatever
+            # HomeKit is offered. The warm colour needs it, but keeps the slider.
+            mix_warmest, mix_coldest = self._entity_kelvin_range(
+                attributes, (*limit_options, CONF_RGB_BELOW_KELVIN)
+            )
+            self._entity_min_mireds, self._entity_max_mireds = get_min_max(
+                color_temperature_kelvin_to_mired(mix_coldest),
+                color_temperature_kelvin_to_mired(mix_warmest),
             )
 
             # Mireds run opposite to kelvin; an override that inverts them is ignored.
@@ -299,15 +305,16 @@ class Light(HomeAccessory):
             and (color_temp_supported(color_modes) or ColorMode.RGBWW in color_modes)
         )
 
-    def _entity_kelvin_range(self, attributes: Mapping[str, Any]) -> tuple[int, int]:
+    def _entity_kelvin_range(
+        self, attributes: Mapping[str, Any], options: tuple[str, ...]
+    ) -> tuple[int, int]:
         """Return the warmest and the coldest temperature of the light."""
         if (
             self.rgbww_supported
             and not self.color_temp_supported
             and (
                 self._adaptive_lighting_enabled
-                or CONF_MIN_COLOR_TEMP_KELVIN in self.config
-                or CONF_MAX_COLOR_TEMP_KELVIN in self.config
+                or any(option in self.config for option in options)
             )
             and (component := self.hass.data.get(DATA_INSTANCES, {}).get(LIGHT_DOMAIN))
             and isinstance(light := component.get_entity(self.entity_id), LightEntity)

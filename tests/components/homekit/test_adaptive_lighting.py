@@ -430,12 +430,18 @@ async def test_an_rgbww_light_is_offered_the_range_of_its_white_channels(
             {CONF_MAX_COLOR_TEMP_KELVIN: 5000}, (200, 370), 2700, id="cold limit"
         ),
         pytest.param({}, (153, 500), 2000, id="as before without any option"),
+        pytest.param(
+            {CONF_RGB_BELOW_KELVIN: 3000, CONF_WARM_RGB_COLOR: (255, 130, 30)},
+            (153, 500),
+            2700,
+            id="warm colour keeps the slider",
+        ),
     ],
 )
 async def test_a_temperature_limit_alone_mixes_the_range_of_the_white_channels(
     hass: HomeAssistant,
     hk_driver: HomeDriver,
-    config: dict[str, int],
+    config: dict[str, Any],
     advertised: tuple[int, int],
     mixed_from: int,
 ) -> None:
