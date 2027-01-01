@@ -287,7 +287,8 @@ class InterviewNodeTool(Tool):
         "interview causes network traffic and uses the battery of a battery "
         "device. Use it only when a device still misses entities after the "
         "other checks found no cause, and the user agrees. The "
-        "device stays on the network and keeps its entities. The node must "
+        "device stays on the network, but Home Assistant removes the "
+        "entities that the node no longer supports. The node must "
         "be available: a battery device must be awake, so ask the user to "
         "press a button on it right before the call."
     )
