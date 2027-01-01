@@ -280,11 +280,11 @@ class BackupAgentClient:
                 await f.write(json.dumps(metadata))
         except BaseException:
             if written_files:
-                await self._async_delete_failed_upload(written_files, metadata_path)
+                await self._async_delete_failed_upload(written_files, backup.backup_id)
             raise
 
     async def _async_delete_failed_upload(
-        self, files: list[str], metadata_path: str
+        self, files: list[str], backup_id: str
     ) -> None:
         """Delete the files of a failed upload, as they are never listed as a backup."""
         # The upload may have failed because its own connection was lost
@@ -292,11 +292,11 @@ class BackupAgentClient:
         try:
             async with asyncio.timeout(CLEANUP_TIMEOUT):
                 await client.open()
-                # Untouched metadata of an earlier upload still lists this backup
-                if metadata_path not in files and await client.sftp.exists(
-                    metadata_path
-                ):
-                    return
+                # Keep the archive if metadata of an earlier upload still lists it
+                with suppress(FileNotFoundError, TypeError, ValueError):
+                    metadata = await client._load_metadata(backup_id)
+                    if metadata.file_path in files:
+                        return
                 for file in files:
                     with suppress(SFTPNoSuchFile):
                         await client.sftp.unlink(file)

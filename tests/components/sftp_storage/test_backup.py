@@ -550,10 +550,15 @@ async def test_agents_upload_fail_keeps_listed_backup(
     """Test the archive is kept if metadata of an earlier upload still lists it."""
     agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
     sftp = mock_ssh_connection._sftp
+    metadata_file = SFTPOpenMock()
+    metadata_file._mock_read.return_value = json.dumps(
+        BACKUP_METADATA | {"file_path": ARCHIVE_PATH}
+    )
     sftp.open = Mock(
         side_effect=[
             SFTPOpenMock(),
             SFTPPermissionDenied("Permission denied"),
+            metadata_file,
         ]
     )
 
@@ -569,9 +574,42 @@ async def test_agents_upload_fail_keeps_listed_backup(
     assert [c.args[0] for c in sftp.open.call_args_list] == [
         ARCHIVE_PATH,
         METADATA_PATH,
+        METADATA_PATH,
     ]
-    sftp._mock_exists.assert_awaited_once_with(METADATA_PATH)
     sftp._mock_unlink.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        pytest.param("", id="truncated"),
+        pytest.param("{}", id="incomplete"),
+        pytest.param(json.dumps(BACKUP_METADATA), id="other_archive"),
+    ],
+)
+async def test_agents_upload_fail_deletes_unlisted_archive(
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_ssh_connection: SSHClientConnectionMock,
+    metadata: str,
+) -> None:
+    """Test the archive is deleted if existing metadata does not list it."""
+    agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
+    sftp = mock_ssh_connection._sftp
+    sftp._mock_open._mock_write.side_effect = ConnectionLost("Connection lost")
+    sftp._mock_open._mock_read.return_value = metadata
+
+    resp = await upload_backup_via_http(
+        await hass_client(), agent_id, TEST_AGENT_BACKUP, [b"test"]
+    )
+
+    assert resp.status == 201
+    assert (
+        f"Upload failed for {agent_id}: "
+        f"Failed to upload backup {TEST_AGENT_BACKUP.backup_id}" in caplog.messages
+    )
+    assert "Failed to delete a partially uploaded backup" not in caplog.text
+    sftp._mock_unlink.assert_awaited_once_with(ARCHIVE_PATH)
 
 
 @pytest.mark.parametrize(
