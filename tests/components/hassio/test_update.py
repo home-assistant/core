@@ -2552,6 +2552,34 @@ async def test_not_release_notes(
     assert result["result"]["release_notes"] is None
 
 
+async def test_release_notes_error(
+    hass: HomeAssistant, addon_changelog: AsyncMock, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test release notes that the Supervisor cannot return."""
+    config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+    config_entry.add_to_hass(hass)
+
+    addon_changelog.side_effect = SupervisorError("Boom")
+
+    with patch.dict(os.environ, MOCK_ENVIRON):
+        assert await async_setup_component(hass, DOMAIN, {"hassio": {}})
+    await hass.async_block_till_done()
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "update/release_notes", "entity_id": "update.test_update"}
+    )
+    result = await client.receive_json()
+    assert not result["success"]
+    assert result["error"] == {
+        "code": "home_assistant_error",
+        "message": "Could not read the release notes from the Supervisor",
+        "translation_domain": DOMAIN,
+        "translation_key": "release_notes_error",
+        "translation_placeholders": None,
+    }
+
+
 async def test_no_os_entity(
     hass: HomeAssistant, supervisor_root_info: AsyncMock
 ) -> None:

@@ -50,6 +50,9 @@
     "mount_reload_invalid_device": {
       "message": "Device is not a supervisor mount point"
     },
+    "release_notes_error": {
+      "message": "Could not read the release notes from the Supervisor"
+    },
     "supervisor_not_connected": {
       "message": "Not connected with the supervisor / system too busy"
     },
