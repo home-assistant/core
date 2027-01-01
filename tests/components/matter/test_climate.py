@@ -455,7 +455,8 @@ async def test_thermostat_service_calls(
     )
     matter_client.write_attribute.reset_mock()
 
-    # ensure that no command is executed when the temperature is the same
+    # the command is sent even if the reported temperature already matches,
+    # as an earlier write may still be in progress
     set_node_attribute(matter_node, 1, 513, 17, 2500)
     await trigger_subscription_callback(hass, matter_client)
     await hass.services.async_call(
@@ -468,7 +469,12 @@ async def test_thermostat_service_calls(
         blocking=True,
     )
 
-    assert matter_client.write_attribute.call_count == 0
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path="1/513/17",
+        value=2500,
+    )
     matter_client.write_attribute.reset_mock()
 
     # test single-setpoint temperature adjustment when heat mode is active
