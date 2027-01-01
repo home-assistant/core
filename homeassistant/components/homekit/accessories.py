@@ -815,6 +815,7 @@ class HomeAccessory(Accessory):  # type: ignore[misc]
         value: Any | None = None,
         *,
         fire_event: bool = True,
+        context: Context | None = None,
     ) -> bool:
         """Fire event and call service, returning True when it succeeded.
 
@@ -831,7 +832,8 @@ class HomeAccessory(Accessory):  # type: ignore[misc]
             ATTR_SERVICE: service,
             ATTR_VALUE: value,
         }
-        context = Context()
+        if context is None:
+            context = Context()
 
         if fire_event:
             self.hass.bus.async_fire(EVENT_HOMEKIT_CHANGED, event_data, context=context)

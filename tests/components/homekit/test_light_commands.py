@@ -16,9 +16,11 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.light_commands import (
     CURVE_HOLD_AFTER_OFF,
+    CURVE_RETRY_DELAY,
     DATA_LIGHT_COMMANDS,
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
+    MAX_ABANDONED_CALLS,
     POWER_CONFIRM_TIMEOUT,
     UNLOADED_QUEUE_LIFETIME,
     LightCommand,
@@ -287,12 +289,12 @@ async def test_the_guards_of_a_turn_off(
     slot.turn_off_returned()
 
     assert slot.turn_off_blocks_colour is blocks_colour
-    assert slot.turn_off_blocks_curve
+    assert slot.turn_off_blocks_curve is confirmable
     await _pass_time(hass, freezer, POWER_CONFIRM_TIMEOUT)
     assert not slot.turn_off_blocks_colour
-    assert slot.turn_off_blocks_curve
+    assert slot.turn_off_blocks_curve is confirmable
     await _pass_time(hass, freezer, CURVE_HOLD_AFTER_OFF - POWER_CONFIRM_TIMEOUT)
-    assert not slot.turn_off_blocks_curve
+    assert slot.turn_off_blocks_curve is confirmable
 
 
 async def test_the_guards_count_from_the_end_of_the_call(
@@ -934,4 +936,54 @@ async def test_the_newest_command_is_repeated_after_an_older_one_lands(
         (command.service, command.char_values)
         for command in (_brightness(10), newest, newest)
     ]
+    await light.finish_all()
+
+
+@pytest.mark.parametrize("first", [_brightness(20), _curve_point(310)])
+async def test_curve_expiry_counts_from_latest_point(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+    first: LightCommand,
+) -> None:
+    """A fresh point survives the previous deadline."""
+    slot.submit(_brightness(10))
+    slot.submit(first)
+    await _pass_time(hass, freezer, LIGHT_COMMAND_WAIT_TIMEOUT - 1)
+    slot.submit(_curve_point(320))
+    await _pass_time(hass, freezer, 2)
+    await light.finish_all()
+    assert light.sent[-1].char_values[CHAR_COLOR_TEMPERATURE] == 320
+
+
+async def test_curve_retries_after_backoff(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A single stuck call cannot disable the schedule indefinitely."""
+    slot.submit(_curve_point(300))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await _pass_time(hass, freezer, CURVE_RETRY_DELAY)
+    slot.submit(_curve_point(320))
+    assert light.sent == [_curve_point(300), _curve_point(320)]
+    await light.finish_all()
+
+
+async def test_stuck_calls_are_bounded(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """At capacity only the latest request waits for a free slot."""
+    for number in range(MAX_ABANDONED_CALLS + 2):
+        slot.submit(_brightness(10 + number))
+        await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    slot.submit(_turn_off())
+    assert len(light.sent) == MAX_ABANDONED_CALLS
+    await light.finish(0)
+    assert light.sent[-1] == _turn_off()
     await light.finish_all()

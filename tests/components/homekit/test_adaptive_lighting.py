@@ -4062,7 +4062,7 @@ async def _tick_after(hass: HomeAssistant, acc: Light, seconds: int) -> None:
     await _wait_for_light_coalesce(hass)
 
 
-@pytest.mark.parametrize("seconds", [16, 59])
+@pytest.mark.parametrize("seconds", [16, 59, 61, 600])
 async def test_the_curve_waits_for_a_late_confirmation_of_an_off(
     hass: HomeAssistant, hk_driver: HomeDriver, seconds: int
 ) -> None:
@@ -4074,19 +4074,6 @@ async def test_the_curve_waits_for_a_late_confirmation_of_an_off(
     await _tick_after(hass, acc, seconds)
 
     assert not call_turn_on
-
-
-async def test_the_curve_resumes_when_the_off_was_never_confirmed(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """A confirmation missed by polling does not stop the curve for good."""
-    acc, call_turn_on = await _switch_off_a_light_that_keeps_reporting_on(
-        hass, hk_driver
-    )
-
-    await _tick_after(hass, acc, 61)
-
-    assert len(call_turn_on) == 1
 
 
 async def test_a_colour_of_the_person_goes_out_once_an_off_is_old(
@@ -4723,3 +4710,96 @@ async def test_the_tile_keeps_its_temperature_when_a_waiting_point_is_dropped(
     await hass.async_block_till_done()
 
     assert acc.char_color_temp.value == shown
+
+
+async def test_scene_colour_before_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """HomeKit may write a scene's colour and power in separate batches."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 400})
+    assert not calls
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    assert len(calls) == 1
+    assert calls[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 2500
+
+
+async def test_external_off_supersedes_replay(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An external Off supersedes a brightness correction."""
+    acc = await _setup_light(hass, hk_driver)
+    landed, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"brightness": 50})
+    await _switch_the_light_off_elsewhere(hass)
+    hung_call.set()
+    await hass.async_block_till_done()
+    assert len(landed) == 2
+
+
+@pytest.mark.parametrize("members_attribute", [ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES])
+async def test_group_off_waits_for_member_and_blocks_curve(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    members_attribute: str,
+) -> None:
+    """A late curve cannot undo a group Off before its member confirms."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set(
+        "light.group",
+        STATE_ON,
+        {**hass.states.get("light.demo").attributes, members_attribute: ["light.demo"]},
+    )
+    group = Light(hass, run_driver, "Group", "light.group", 1, {})
+    run_driver.add_accessory(group)
+    gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [gate, gate])
+    off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _send_chars(run_driver, group, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    assert not off
+    gate.set()
+    await hass.async_block_till_done()
+    assert len(off) == 1
+    assert acc.turn_off_pending
+    await _write_a_curve_point(hass, acc)
+    assert len(landed) == 1
+    _report_the_light(hass, STATE_OFF)
+    await asyncio.sleep(0)
+    assert not acc.turn_off_pending
+
+
+async def test_newer_group_brightness_supersedes_member_replay(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """A late group write must not restore the intermediate member brightness."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set(
+        "light.group",
+        STATE_ON,
+        {**hass.states.get("light.demo").attributes, ATTR_ENTITY_ID: ["light.demo"]},
+    )
+    group = Light(hass, run_driver, "Group", "light.group", 1, {})
+    run_driver.add_accessory(group)
+    release = asyncio.Event()
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        if call.data[LightServiceArgument.BRIGHTNESS_PCT] == 10:
+            await release.wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    await _send_chars(run_driver, group, {"brightness": 10})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"brightness": 40})
+    await _send_chars(run_driver, group, {"brightness": 60})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    release.set()
+    await hass.async_block_till_done()
+    assert _brightnesses(landed) == [40, 60, 10, 60]
