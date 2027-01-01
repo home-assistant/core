@@ -2,7 +2,7 @@
   "domain": "ovhcloud_ai_endpoints",
   "name": "OVHcloud AI Endpoints",
   "after_dependencies": ["assist_pipeline", "intent"],
-  "categories": ["ai_voice.ai_models"],
+  "categories": ["ai_voice.ai_models", "ai_voice.speech"],
   "codeowners": ["@Crocmagnon"],
   "config_flow": true,
   "connectivity": ["cloud"],

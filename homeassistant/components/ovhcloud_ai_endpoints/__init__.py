@@ -8,8 +8,9 @@ from openai import (
     PermissionDeniedError,
 )
 
-# The client imports its chat resource lazily on first use,
-# which would happen inside the event loop. Import it with the integration.
+# The client imports its chat and audio resources lazily on first use,
+# which would happen inside the event loop. Import them with the integration.
+from openai.resources.audio import AsyncAudio  # noqa: F401
 from openai.resources.chat import AsyncChat  # noqa: F401
 from openai.types.chat import ChatCompletionUserMessageParam
 
@@ -21,7 +22,7 @@ from homeassistant.helpers.httpx_client import get_async_client
 
 from .const import BASE_URL
 
-PLATFORMS = [Platform.CONVERSATION]
+PLATFORMS = [Platform.CONVERSATION, Platform.STT]
 
 type OVHcloudAIEndpointsConfigEntry = ConfigEntry[AsyncOpenAI]
 

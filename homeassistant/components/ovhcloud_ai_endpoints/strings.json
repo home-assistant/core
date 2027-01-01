@@ -74,6 +74,39 @@
           "description": "Update the instructions and the tools for this conversation agent. Create a new conversation agent to use a different model."
         }
       }
+    },
+    "stt": {
+      "abort": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "entry_not_loaded": "[%key:component::ovhcloud_ai_endpoints::config_subentries::conversation::abort::entry_not_loaded%]",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
+      },
+      "entry_type": "Speech-to-text",
+      "initiate_flow": {
+        "user": "Add speech-to-text service"
+      },
+      "step": {
+        "reconfigure": {
+          "data": {
+            "prompt": "[%key:common::config_flow::data::prompt%]"
+          },
+          "data_description": {
+            "prompt": "[%key:component::ovhcloud_ai_endpoints::config_subentries::stt::step::user::data_description::prompt%]"
+          },
+          "description": "Update the instructions of this speech-to-text service. Create a new speech-to-text service to use a different model."
+        },
+        "user": {
+          "data": {
+            "model": "[%key:common::generic::model%]",
+            "prompt": "[%key:common::config_flow::data::prompt%]"
+          },
+          "data_description": {
+            "model": "The model to use to transcribe speech. Choose a Whisper model from the list, or enter the exact name of another speech-to-text model offered by OVHcloud AI Endpoints. A name you enter is not checked until the first transcription.",
+            "prompt": "Optional text to help the model, such as the names of your rooms and devices. Write it in the language spoken to the assistant. Whisper models only use the end of a long prompt, so keep it short."
+          },
+          "description": "Configure the speech-to-text service. The language to transcribe is selected in the Assist pipeline."
+        }
+      }
     }
   }
 }

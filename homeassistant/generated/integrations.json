@@ -11322,7 +11322,8 @@
       "name": "OVHcloud AI Endpoints",
       "integration_type": "service",
       "categories": [
-        "ai_voice.ai_models"
+        "ai_voice.ai_models",
+        "ai_voice.speech"
       ],
       "connectivity": [
         "cloud"

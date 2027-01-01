@@ -153,6 +153,8 @@ async def test_create_conversation_agent(
             "label": "Meta-Llama-3_3-70B-Instruct",
         },
         {"value": "Mistral-Nemo-Instruct-2407", "label": "Mistral-Nemo-Instruct-2407"},
+        {"value": "whisper-large-v3", "label": "whisper-large-v3"},
+        {"value": "whisper-large-v3-turbo", "label": "whisper-large-v3-turbo"},
     ]
 
     result = await hass.config_entries.subentries.async_configure(
@@ -205,6 +207,53 @@ async def test_create_conversation_agent_no_control(
 
 
 @pytest.mark.parametrize(
+    "stt_input",
+    [
+        pytest.param({CONF_MODEL: "whisper-large-v3-turbo"}, id="no_prompt"),
+        pytest.param(
+            {CONF_MODEL: "whisper-large-v3", CONF_PROMPT: "Cuisine, salon, garage."},
+            id="prompt",
+        ),
+        pytest.param({CONF_MODEL: "my-transcription-model"}, id="custom_model"),
+    ],
+)
+async def test_create_stt_service(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    stt_input: dict[str, str],
+) -> None:
+    """Test creating a speech-to-text subentry."""
+    await setup_integration(hass, mock_config_entry, mock_openai_client)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "stt"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert not result["errors"]
+    assert result["step_id"] == "user"
+
+    schema = result["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_MODEL)
+    assert model_key.default() == "whisper-large-v3-turbo"
+    assert schema[model_key].config["custom_value"] is True
+    assert schema[model_key].config["options"] == [
+        {"value": "whisper-large-v3", "label": "whisper-large-v3"},
+        {"value": "whisper-large-v3-turbo", "label": "whisper-large-v3-turbo"},
+    ]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], stt_input
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == stt_input[CONF_MODEL]
+    assert result["data"] == stt_input
+
+
+@pytest.mark.parametrize("subentry_type", ["conversation", "stt"])
+@pytest.mark.parametrize(
     ("exception", "reason"),
     [
         (OpenAIError("boom"), "cannot_connect"),
@@ -215,6 +264,7 @@ async def test_subentry_exceptions(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    subentry_type: str,
     exception: Exception,
     reason: str,
 ) -> None:
@@ -224,23 +274,25 @@ async def test_subentry_exceptions(
     mock_openai_client.models.list.side_effect = exception
 
     result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "conversation"),
+        (mock_config_entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
 
 
+@pytest.mark.parametrize("subentry_type", ["conversation", "stt"])
 async def test_subentry_entry_not_loaded(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    subentry_type: str,
 ) -> None:
     """Test the subentry flow aborts when the parent entry is not loaded."""
     mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "conversation"),
+        (mock_config_entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
     )
 
@@ -566,3 +618,53 @@ async def test_reconfigure_conversation_agent_clears_llm_api(
     schema = result["data_schema"].schema
     key = next(k for k in schema if k == CONF_LLM_HASS_API)
     assert key.default() == []
+
+
+@pytest.mark.parametrize(
+    "stt_subentry_data",
+    [{CONF_MODEL: "whisper-large-v3-turbo", CONF_PROMPT: "Cuisine, salon."}],
+)
+@pytest.mark.parametrize(
+    ("user_input", "expected_data"),
+    [
+        pytest.param(
+            {CONF_PROMPT: "Cuisine, salon, garage."},
+            {
+                CONF_MODEL: "whisper-large-v3-turbo",
+                CONF_PROMPT: "Cuisine, salon, garage.",
+            },
+            id="update_prompt",
+        ),
+        pytest.param({}, {CONF_MODEL: "whisper-large-v3-turbo"}, id="clear_prompt"),
+    ],
+)
+async def test_reconfigure_stt_service(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_stt_config_entry: MockConfigEntry,
+    user_input: dict[str, str],
+    expected_data: dict[str, str],
+) -> None:
+    """Test reconfiguring a speech-to-text subentry updates its prompt only."""
+    await setup_integration(hass, mock_stt_config_entry, mock_openai_client)
+
+    subentry_id = next(iter(mock_stt_config_entry.subentries))
+
+    result = await mock_stt_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry_id
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    schema = result["data_schema"].schema
+    assert CONF_MODEL not in schema
+    prompt_key = next(key for key in schema if key == CONF_PROMPT)
+    assert prompt_key.description == {"suggested_value": "Cuisine, salon."}
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_stt_config_entry.subentries[subentry_id].data == expected_data
