@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.const import LogLevel
+from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.endpoint import Endpoint
 from zwave_js_server.model.node import EndpointGroup, Node as ZwaveNode
 from zwave_js_server.model.value import (
@@ -210,6 +211,33 @@ class ZWaveDiscoverySchema:
     # [optional] if True, a value matching this schema is consumed but produces no
     # entity (used to suppress redundant endpoint values while blocking fallthrough)
     discovery_suppressed: bool = False
+
+
+@dataclass(kw_only=True)
+class ZWaveNodeDiscoverySchema:
+    """Z-Wave node discovery schema.
+
+    The Z-Wave node must match these conditions. The entity is for the node,
+    not for a Z-Wave value.
+    """
+
+    # specify the hass platform for which this scheme applies (e.g. sensor, button)
+    platform: Platform
+    # entity class to use to instantiate the entity
+    entity_class: type
+    # the suffix of the entity's unique ID, after the home ID and the node ID
+    unique_id_suffix: str
+    # [optional] the node's is_controller_node must match this value
+    is_controller_node: bool | None = None
+    # [optional] platform-specific entity description
+    entity_description: EntityDescription | None = None
+    # [optional] the node must pass this filter, for conditions
+    # that the other fields can't express
+    node_filter: Callable[[Driver, ZwaveNode], bool] | None = None
+    # [optional] False: discovered once when the node is added, also when the
+    # node is not ready. True: discovered each time the node is ready, so the
+    # entity class must set _remove_on_reinterview to True.
+    discover_on_ready: bool = False
 
 
 @dataclass

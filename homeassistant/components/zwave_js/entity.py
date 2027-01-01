@@ -15,6 +15,7 @@ from zwave_js_server.model.value import (
     get_value_id_str,
 )
 
+from homeassistant.const import Platform
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -75,6 +76,21 @@ class ZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
     platform_data: Any = None
     # data template to use in platform logic
     platform_data_template: BaseDiscoverySchemaDataTemplate | None = None
+
+
+@dataclass(kw_only=True)
+class ZWaveNodeDiscoveryInfo:
+    """Info discovered from a Z-Wave node to create a node entity."""
+
+    # node for which the entity is created
+    node: ZwaveNode
+    # the home assistant platform for which an entity should be created
+    platform: Platform
+    entity_class: type[ZWaveNodeBaseEntity]
+    # the unique ID of the entity
+    unique_id: str
+    # the entity description to use
+    entity_description: EntityDescription | None = None
 
 
 class ZWaveBaseEntity(Entity):
@@ -514,6 +530,7 @@ class ZWaveNodeBaseEntity(Entity):
 
     Used for entities that exist for the whole node rather than a specific
     Z-Wave Value (e.g. firmware update, ping button, node status sensor).
+    The entities are created from node discovery.
     """
 
     _attr_has_entity_name = True
@@ -524,12 +541,22 @@ class ZWaveNodeBaseEntity(Entity):
     # may disappear during reinterview.
     _remove_on_reinterview = False
 
-    def __init__(self, driver: Driver, node: ZwaveNode) -> None:
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZWaveNodeDiscoveryInfo,
+    ) -> None:
         """Initialize a Z-Wave node-level entity."""
+        self.config_entry = config_entry
         self.driver = driver
-        self.node = node
+        self.info = info
+        self.node = node = info.node
 
         self._base_unique_id = get_valueless_base_unique_id(driver, node)
+        self._attr_unique_id = info.unique_id
+        if info.entity_description is not None:
+            self.entity_description = info.entity_description
         # device may not be precreated in main handler yet
         self._attr_device_info = get_device_info(driver, node)
 
