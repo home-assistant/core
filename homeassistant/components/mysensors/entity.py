@@ -15,7 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
 from .const import CHILD_CALLBACK, DOMAIN, NODE_CALLBACK, UPDATE_DELAY, DevId, GatewayId
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsEntityInfo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,14 +124,15 @@ class MySensorsChildEntity(MySensorNodeEntity):
         config_entry: MySensorsConfigEntry,
         node_id: int,
         child_id: int,
-        value_type: int,
+        entity_info: MySensorsEntityInfo,
     ) -> None:
         """Set up the MySensors child entity."""
         super().__init__(config_entry, node_id)
         self.child_id: int = child_id
         # value_type as int. string variant can be looked up in gateway consts
-        self.value_type: int = value_type
-        self.child_type = self._child.type
+        self.value_type: int = entity_info.value_type
+        if entity_description := entity_info.schema.entity_description:
+            self.entity_description = entity_description
         self._values: dict[int, Any] = {}
 
     @property

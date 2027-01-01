@@ -68,49 +68,8 @@ type DevId = tuple[GatewayId, int, int, int]
 # of every child_id of every node.
 # The DevId tuple perfectly captures this.
 
-BINARY_SENSOR_TYPES: dict[SensorType, set[ValueType]] = {
-    "S_DOOR": {"V_TRIPPED"},
-    "S_MOTION": {"V_TRIPPED"},
-    "S_SMOKE": {"V_TRIPPED"},
-    "S_SPRINKLER": {"V_TRIPPED"},
-    "S_WATER_LEAK": {"V_TRIPPED"},
-    "S_SOUND": {"V_TRIPPED"},
-    "S_VIBRATION": {"V_TRIPPED"},
-    "S_MOISTURE": {"V_TRIPPED"},
-}
-
-SENSOR_TYPES: dict[SensorType, set[ValueType]] = {
-    "S_SOUND": {"V_LEVEL"},
-    "S_VIBRATION": {"V_LEVEL"},
-    "S_MOISTURE": {"V_LEVEL"},
-    "S_INFO": {"V_TEXT"},
-    "S_GPS": {"V_POSITION"},
-    "S_TEMP": {"V_TEMP"},
-    "S_HUM": {"V_HUM"},
-    "S_BARO": {"V_PRESSURE", "V_FORECAST"},
-    "S_WIND": {"V_WIND", "V_GUST", "V_DIRECTION"},
-    "S_RAIN": {"V_RAIN", "V_RAINRATE"},
-    "S_UV": {"V_UV"},
-    "S_WEIGHT": {"V_WEIGHT", "V_IMPEDANCE"},
-    "S_POWER": {"V_WATT", "V_KWH", "V_VAR", "V_VA", "V_POWER_FACTOR"},
-    "S_DISTANCE": {"V_DISTANCE"},
-    "S_LIGHT_LEVEL": {"V_LIGHT_LEVEL", "V_LEVEL"},
-    "S_IR": {"V_IR_RECEIVE", "V_IR_RECORD"},
-    "S_WATER": {"V_FLOW", "V_VOLUME"},
-    "S_CUSTOM": {"V_VAR1", "V_VAR2", "V_VAR3", "V_VAR4", "V_VAR5", "V_CUSTOM"},
-    "S_SCENE_CONTROLLER": {"V_SCENE_ON", "V_SCENE_OFF"},
-    "S_COLOR_SENSOR": {"V_RGB"},
-    "S_MULTIMETER": {"V_VOLTAGE", "V_CURRENT", "V_IMPEDANCE"},
-    "S_GAS": {"V_FLOW", "V_VOLUME"},
-    "S_WATER_QUALITY": {"V_TEMP", "V_PH", "V_ORP", "V_EC"},
-    "S_AIR_QUALITY": {"V_DUST_LEVEL", "V_LEVEL"},
-    "S_DUST": {"V_DUST_LEVEL", "V_LEVEL"},
-}
-
-PLATFORM_TYPES: dict[Platform, dict[SensorType, set[ValueType]]] = {
-    Platform.BINARY_SENSOR: BINARY_SENSOR_TYPES,
-    Platform.SENSOR: SENSOR_TYPES,
-}
+# All platforms use the discovery schemas. The old discovery will be removed.
+PLATFORM_TYPES: dict[Platform, dict[SensorType, set[ValueType]]] = {}
 
 FLAT_PLATFORM_TYPES: dict[tuple[str, SensorType], set[ValueType]] = {
     (platform, s_type_name): v_type_name

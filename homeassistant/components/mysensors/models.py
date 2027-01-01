@@ -9,6 +9,7 @@ from mysensors import BaseAsyncGateway
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DevId
@@ -38,6 +39,9 @@ class MySensorsDiscoverySchema:
 
     # The child must also have a value for all of these.
     required_value_types: frozenset[int] = frozenset()
+
+    # Only for the platforms that describe their entities.
+    entity_description: EntityDescription | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
