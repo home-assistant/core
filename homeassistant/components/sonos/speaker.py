@@ -63,7 +63,11 @@ from .const import (
 )
 from .exception import S1BatteryMissing, SonosSubscriptionsFailed, SonosUpdateError
 from .favorites import SonosFavorites
-from .helpers import soco_error
+from .helpers import (
+    async_create_subscriptions_failed_issue,
+    async_delete_subscriptions_failed_issue,
+    soco_error,
+)
 from .media import SonosMedia
 from .statistics import ActivityStatistics, EventStatistics
 
@@ -113,6 +117,8 @@ class SonosSpeaker:
         self.websocket: SonosWebsocket | None = None
         self.household_id: str = soco.household_id
         self.media = SonosMedia(hass, soco)
+        self._av_transport_uri: str | None = None
+        self._av_transport_uri_set: bool = False
         self._plex_plugin: PlexPlugin | None = None
         self._share_link_plugin: ShareLinkPlugin | None = None
         self.available: bool = True
@@ -129,6 +135,8 @@ class SonosSpeaker:
 
         # Subscriptions and events
         self.subscriptions_failed: bool = False
+        # Repair issues survive config entry reloads, so assume one may exist
+        self._subscriptions_failed_issue: bool = True
         self._subscriptions: list[SubscriptionBase] = []
         if zone_group_state_sub:
             zone_group_state_sub.callback = self.async_dispatch_event
@@ -406,18 +414,8 @@ class SonosSpeaker:
         if not subscriptions:
             return
 
-        _LOGGER.debug("Creating subscriptions for %s", self.zone_name)
-        results = await asyncio.gather(*subscriptions, return_exceptions=True)
-        for result in results:
-            self.log_subscription_result(
-                result, "Creating subscription", logging.WARNING
-            )
-
-        if any(isinstance(result, Exception) for result in results):
-            raise SonosSubscriptionsFailed
-
-        # Create a polling task in case subscriptions fail
-        # or callback events do not arrive
+        # Arm the fallback poll before subscribing so events that arrive
+        # while other subscriptions are pending can cancel it
         if not self._poll_timer:
             self._poll_timer = async_track_time_interval(
                 self.hass,
@@ -428,6 +426,16 @@ class SonosSpeaker:
                 ),
                 SCAN_INTERVAL,
             )
+
+        _LOGGER.debug("Creating subscriptions for %s", self.zone_name)
+        results = await asyncio.gather(*subscriptions, return_exceptions=True)
+        for result in results:
+            self.log_subscription_result(
+                result, "Creating subscription", logging.WARNING
+            )
+
+        if any(isinstance(result, Exception) for result in results):
+            raise SonosSubscriptionsFailed
 
     async def _subscribe(
         self, target: SubscriptionBase, sub_callback: Callable
@@ -484,6 +492,29 @@ class SonosSpeaker:
         self.log_subscription_result(exception, "Subscription renewal", logging.WARNING)
         await self.async_offline()
 
+    async def async_subscriptions_failed(self) -> None:
+        """Fall back to polling and raise a repair issue when events do not arrive."""
+        if self.subscriptions_failed:
+            return
+        self.subscriptions_failed = True
+        if listener_address := self.subscription_address:
+            async_create_subscriptions_failed_issue(
+                self.hass,
+                self.config_entry,
+                self.uid,
+                self.zone_name,
+                self.soco.ip_address,
+                listener_address,
+            )
+        await self.async_unsubscribe()
+
+    @callback
+    def async_clear_subscriptions_failed(self) -> None:
+        """Reset the subscription failure state and its repair issue."""
+        self.subscriptions_failed = False
+        self._subscriptions_failed_issue = False
+        async_delete_subscriptions_failed_issue(self.hass, self.uid)
+
     @callback
     def async_dispatch_event(self, event: SonosEvent) -> None:
         """Handle callback event and route as needed."""
@@ -493,6 +524,9 @@ class SonosSpeaker:
             )
             self._poll_timer()
             self._poll_timer = None
+
+        if self.subscriptions_failed or self._subscriptions_failed_issue:
+            self.async_clear_subscriptions_failed()
 
         self.speaker_activity(f"{event.service.service_type} subscription")
         self.event_stats.receive(event)
@@ -558,15 +592,22 @@ class SonosSpeaker:
     @callback
     def async_dispatch_media_update(self, event: SonosEvent) -> None:
         """Update information about currently playing media from an event."""
+        av_transport_uri = event.variables.get("av_transport_uri")
+        # Only included when it changes, which can be in an event skipped below
+        if av_transport_uri is not None:
+            self._av_transport_uri = av_transport_uri
+            self._av_transport_uri_set = True
+
         # The new coordinator can be provided in a media update event but
         # before the ZoneGroupState updates. If this happens the playback
         # state will be incorrect and should be ignored. Switching to the
         # new coordinator will use its media. The regrouping process will
         # be completed during the next ZoneGroupState update.
-        av_transport_uri = event.variables.get("av_transport_uri", "")
         current_track_uri = event.variables.get("current_track_uri", "")
-        if av_transport_uri == current_track_uri and av_transport_uri.startswith(
-            "x-rincon:"
+        if (
+            av_transport_uri is not None
+            and av_transport_uri == current_track_uri
+            and av_transport_uri.startswith("x-rincon:")
         ):
             new_coordinator_uid = av_transport_uri.split(":")[-1]
             if new_coordinator_speaker := self.data.discovered.get(new_coordinator_uid):
@@ -601,14 +642,20 @@ class SonosSpeaker:
         self.event_stats.process(event)
         self.config_entry.async_create_background_task(
             self.hass,
-            self._async_update_media_from_event(event.variables),
+            self._async_update_media_from_event(
+                event.variables | {"av_transport_uri": self._av_transport_uri},
+                self._av_transport_uri_set,
+            ),
             "sonos media update",
         )
+        self._av_transport_uri_set = False
 
-    async def _async_update_media_from_event(self, variables: dict[str, Any]) -> None:
+    async def _async_update_media_from_event(
+        self, variables: dict[str, Any], transport_uri_set: bool
+    ) -> None:
         """Update media from an event, then schedule a position re-poll."""
         await self.hass.async_add_executor_job(
-            self.media.update_media_from_event, variables
+            self.media.update_media_from_event, variables, transport_uri_set
         )
         if self.available:
             self._async_schedule_position_poll()
@@ -820,6 +867,8 @@ class SonosSpeaker:
         """Handle a detected speaker reboot."""
         _LOGGER.debug("%s rebooted, reconnecting", self.zone_name)
         await self.async_offline()
+        # A reboot means the speaker is back, so don't let the cooldown block it
+        self._resub_cooldown_expires_at = None
         self.speaker_activity("reboot")
 
     #

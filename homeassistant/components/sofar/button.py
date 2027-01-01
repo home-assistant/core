@@ -14,7 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import SofarConfigEntry
+from .coordinator import SofarAnyConfigEntry, is_legacy_entry
 from .entity import SofarEntity, SofarEntityDescription, async_remove_unserved_entities
 
 PARALLEL_UPDATES = 1
@@ -52,10 +52,12 @@ BUTTON_DESCRIPTIONS: tuple[SofarButtonEntityDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: SofarConfigEntry,
+    entry: SofarAnyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Sofar button platform."""
+    if is_legacy_entry(entry):
+        return
     async_remove_unserved_entities(hass, entry, Platform.BUTTON, BUTTON_DESCRIPTIONS)
     runtime_data = entry.runtime_data
     added: set[str] = set()

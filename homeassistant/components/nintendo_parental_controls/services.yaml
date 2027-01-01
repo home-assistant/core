@@ -1,14 +1,17 @@
 add_bonus_time:
   fields:
     bonus_time:
-      required: true
       example: 30
       selector:
         number:
           min: 5
-          max: 30
+          max: 60
           unit_of_measurement: minutes
           mode: box
+    unlimited:
+      example: true
+      selector:
+        boolean:
     device_id:
       required: true
       example: 1234567890abcdef1234567890abcdef

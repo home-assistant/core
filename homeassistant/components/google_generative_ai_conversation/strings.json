@@ -197,6 +197,26 @@
       }
     }
   },
+  "entity": {
+    "sensor": {
+      "cached_input_tokens": {
+        "name": "Cached input tokens",
+        "unit_of_measurement": "[%key:component::google_generative_ai_conversation::entity::sensor::input_tokens::unit_of_measurement%]"
+      },
+      "input_tokens": {
+        "name": "Input tokens",
+        "unit_of_measurement": "tokens"
+      },
+      "output_tokens": {
+        "name": "Output tokens",
+        "unit_of_measurement": "[%key:component::google_generative_ai_conversation::entity::sensor::input_tokens::unit_of_measurement%]"
+      },
+      "thought_tokens": {
+        "name": "Thought tokens",
+        "unit_of_measurement": "[%key:component::google_generative_ai_conversation::entity::sensor::input_tokens::unit_of_measurement%]"
+      }
+    }
+  },
   "selector": {
     "thinking_level": {
       "options": {

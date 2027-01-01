@@ -1,0 +1,310 @@
+# serializer version: 1
+# name: test_get_updates[all]
+  dict({
+    'updates': list([
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.no_update',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.0',
+        'name': 'No Update',
+        'skipped': False,
+        'update_available': False,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_already_in_progress',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': True,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Already in Progress',
+        'skipped': False,
+        'update_available': True,
+        'update_percentage': 50,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_already_in_progress_float',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': True,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Already in Progress Float',
+        'skipped': False,
+        'update_available': True,
+        'update_percentage': 0.25,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_available',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Available',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_backup',
+        'features': list([
+          'install',
+          'specific_version',
+          'backup',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Backup',
+        'skipped': True,
+        'update_available': False,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_no_install',
+        'features': list([
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update No Install',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_specific_version',
+        'features': list([
+          'install',
+          'specific_version',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.0',
+        'name': 'Update Specific Version',
+        'skipped': False,
+        'update_available': False,
+      }),
+      dict({
+        'auto_update': True,
+        'entity_id': 'update.update_with_auto_update',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update with auto update',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_with_messages',
+        'features': list([
+          'install',
+          'release_notes',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update with messages',
+        'release_summary': 'Fixes bugs',
+        'release_url': 'https://example.com/release',
+        'skipped': False,
+        'title': 'Firmware',
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_with_release_notes',
+        'features': list([
+          'release_notes',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update with release notes',
+        'skipped': False,
+        'update_available': True,
+      }),
+    ]),
+  })
+# ---
+# name: test_get_updates[pending]
+  dict({
+    'updates': list([
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_already_in_progress',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': True,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Already in Progress',
+        'skipped': False,
+        'update_available': True,
+        'update_percentage': 50,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_already_in_progress_float',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': True,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Already in Progress Float',
+        'skipped': False,
+        'update_available': True,
+        'update_percentage': 0.25,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_available',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Available',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_backup',
+        'features': list([
+          'install',
+          'specific_version',
+          'backup',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update Backup',
+        'skipped': True,
+        'update_available': False,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_no_install',
+        'features': list([
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update No Install',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': True,
+        'entity_id': 'update.update_with_auto_update',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update with auto update',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_with_messages',
+        'features': list([
+          'install',
+          'release_notes',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update with messages',
+        'release_summary': 'Fixes bugs',
+        'release_url': 'https://example.com/release',
+        'skipped': False,
+        'title': 'Firmware',
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.update_with_release_notes',
+        'features': list([
+          'release_notes',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Update with release notes',
+        'skipped': False,
+        'update_available': True,
+      }),
+    ]),
+  })
+# ---
+# name: test_tool_exposure_and_schema
+  dict({
+    'update__get_release_notes': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': True,
+        'read_only': True,
+      }),
+      'description': "Get the full release notes of the latest version of an update that has 'release_notes' in its features. 'messages' holds warnings about installing the update, which the user must know before the install. Returns at most 16384 characters. The returned notes are incomplete when 'truncated' is true. 'release_notes' is null when the update has no release notes text.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'entity_id': dict({
+            'description': 'The entity ID of the update, from update__get_updates.',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Get release notes',
+    }),
+    'update__get_updates': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': "Get the updates of Home Assistant, apps, integrations and devices. By default it only returns the updates that are available, skipped or being installed. 'skipped' means that the user chose to skip the latest version. 'auto_update' means that the device installs updates on its own. 'features' lists what an update supports: 'install' for the update.install action, 'specific_version' and 'backup' for the 'version' and 'backup' fields of that action, and 'release_notes' for update__get_release_notes. Use homeassistant__call_action with update.install to install an update, with update.skip to skip its latest version, and with update.clear_skipped to stop skipping it. Only do this when the user asks for it. Before an install, read the 'messages' of update__get_release_notes when the update has release notes. When 'backup' is in the features, also ask the user if a backup must be made first: the action only makes a backup when 'backup' is true.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'include_up_to_date': dict({
+            'default': False,
+            'description': 'Also return what is up to date.',
+            'type': 'boolean',
+          }),
+        }),
+        'type': 'object',
+      }),
+      'title': 'Get updates',
+    }),
+  })
+# ---

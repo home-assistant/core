@@ -239,7 +239,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: RiscoConfigEntry) -> No
 
 async def async_remove_entry(hass: HomeAssistant, entry: RiscoConfigEntry) -> None:
     """Remove the stored last event timestamp."""
-    await last_event_store(hass, entry.entry_id).async_remove()
+    await last_event_store(hass, entry).async_remove()
 
 
 async def _update_listener(hass: HomeAssistant, entry: RiscoConfigEntry) -> None:

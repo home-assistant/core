@@ -1,6 +1,7 @@
 """Tests for the Google Generative AI Conversation integration conversation platform."""
 
 import datetime as dt
+import json
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -12,6 +13,7 @@ from google.genai.types import (
     GenerateContentResponse,
     ThinkingConfig,
     ThinkingLevel,
+    Type,
 )
 import probatio
 import pytest
@@ -37,7 +39,6 @@ from homeassistant.components.google_generative_ai_conversation.entity import (
     ERROR_GETTING_RESPONSE,
     GoogleGenerativeAILLMBaseEntity,
     _create_thinking_config,
-    _escape_decode,
     _format_schema,
 )
 from homeassistant.components.llm import LLMTools
@@ -185,7 +186,7 @@ async def test_function_call(
                                         "args": {
                                             "param1": [
                                                 "test_value",
-                                                "param1\\'s value",
+                                                "param1's value",
                                             ],
                                             "param2": 2.7,
                                         },
@@ -278,34 +279,14 @@ async def test_function_call(
     )
     mock_tool_response_parts = mock_send_message_stream.mock_calls[1][2]["message"]
     assert len(mock_tool_response_parts) == 1
-    assert mock_tool_response_parts[0].model_dump() == {
-        "code_execution_result": None,
-        "executable_code": None,
-        "file_data": None,
-        "function_call": None,
+    assert mock_tool_response_parts[0].model_dump(exclude_none=True) == {
         "function_response": {
-            "id": None,
             "name": "test_tool",
-            "parts": None,
             "response": {
                 "data": {"result": "Test response"},
                 "error": False,
             },
-            "scheduling": None,
-            "will_continue": None,
         },
-        "inline_data": None,
-        "media_processing": None,
-        "media_resolution": None,
-        "part_metadata": None,
-        "speech_metadata": None,
-        "text": None,
-        "thought": None,
-        "thought_signature": None,
-        "tool_call": None,
-        "tool_response": None,
-        "video_metadata": None,
-        "audio_transcription": None,
     }
 
     # Test history conversion for multi-turn conversation
@@ -323,6 +304,61 @@ async def test_function_call(
         )
 
     assert mock_create.call_args[1].get("history") == snapshot
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.usefixtures("mock_ulid_tools")
+async def test_tool_arguments_unchanged(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test tool arguments keep their line breaks, quotes and backslashes."""
+    text = 'Line "one"\nC:\\temp \\d+'
+    args = {"config": json.dumps({"message": text}), "text": text}
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [
+                                {"function_call": {"name": "test_tool", "args": args}}
+                            ],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {"parts": [{"text": "Done"}], "role": "model"},
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+    ]
+    mock_chat_log.mock_tool_results({"mock-tool-call": {"result": "Test response"}})
+
+    await conversation.async_converse(
+        hass,
+        "Please call the test function",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.google_ai_conversation",
+    )
+
+    assert [
+        tool_call.tool_args
+        for content in mock_chat_log.content
+        if isinstance(content, AssistantContent)
+        for tool_call in content.tool_calls or []
+    ] == [args]
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -394,17 +430,20 @@ async def test_google_search_tool_is_sent(
 
 
 @pytest.mark.usefixtures("mock_config_entry_with_assist", "mock_init_component")
-async def test_nullable_enum_tool_parameter(
+async def test_tool_parameters(
     hass: HomeAssistant,
     mock_chat_create: AsyncMock,
     mock_send_message_stream: AsyncMock,
 ) -> None:
-    """Test a tool parameter that is null or one of some values is sent to the model."""
+    """Test nullable and undefined object tool parameters are sent to the model."""
     mock_tool = AsyncMock()
     mock_tool.name = "test_tool"
     mock_tool.description = "Test function"
     mock_tool.parameters = probatio.Schema(
-        {probatio.Optional("hidden_by"): probatio.Any(None, "user")}
+        {
+            probatio.Optional("hidden_by"): probatio.Any(None, "user"),
+            probatio.Optional("data"): dict,
+        }
     )
     mock_send_message_stream.return_value = [
         [
@@ -441,6 +480,9 @@ async def test_nullable_enum_tool_parameter(
     parameter = declaration.parameters.properties["hidden_by"]
     assert parameter.enum == ["user"]
     assert parameter.nullable
+    parameter = declaration.parameters.properties["data"]
+    assert parameter.type is Type.OBJECT
+    assert parameter.properties is None
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -611,21 +653,6 @@ async def test_conversation_agent(
     assert agent.supported_languages == "*"
 
 
-async def test_escape_decode() -> None:
-    """Test _escape_decode."""
-    assert _escape_decode(
-        {
-            "param1": ["test_value", "param1\\'s value"],
-            "param2": "param2\\'s value",
-            "param3": {"param31": "Cheminée", "param32": "Chemin\\303\\251e"},
-        }
-    ) == {
-        "param1": ["test_value", "param1's value"],
-        "param2": "param2's value",
-        "param3": {"param31": "Cheminée", "param32": "Cheminée"},
-    }
-
-
 @pytest.mark.parametrize(
     ("openapi", "genai_schema"),
     [
@@ -758,6 +785,29 @@ async def test_escape_decode() -> None:
 async def test_format_schema(openapi, genai_schema) -> None:
     """Test _format_schema."""
     assert _format_schema(openapi) == genai_schema
+
+
+async def test_format_schema_allow_undefined_objects() -> None:
+    """Test _format_schema keeps objects with undefined properties."""
+    undefined_object = {"type": "object", "additionalProperties": True}
+    assert _format_schema(
+        {
+            "type": "object",
+            "properties": {
+                "direct": undefined_object,
+                "in_list": {"type": "array", "items": undefined_object},
+                "in_all_of": {"allOf": [undefined_object]},
+            },
+        },
+        allow_undefined_objects=True,
+    ) == {
+        "type": "OBJECT",
+        "properties": {
+            "direct": {"type": "OBJECT"},
+            "in_list": {"type": "ARRAY", "items": {"type": "OBJECT"}},
+            "in_all_of": {"type": "OBJECT"},
+        },
+    }
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -1217,6 +1267,27 @@ async def test_generation_sampling_request(
         ("gemini-3.10-flash", "low", ThinkingLevel.LOW),
         ("gemini-4-flash", "high", ThinkingLevel.HIGH),
         ("gemini-4-pro", "minimal", None),
+        ("gemini-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-helium", "low", ThinkingLevel.LOW),
+        ("gemini-helium", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-helium", "high", ThinkingLevel.HIGH),
+        ("gemini-helium", "auto", None),
+        ("gemini-4-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-4-helium", "low", ThinkingLevel.LOW),
+        ("gemini-4.5-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-helium-pro", "minimal", None),
+        ("gemini-4-hydrogen", "minimal", None),
+        ("gemini-4-hydrogen", "low", ThinkingLevel.LOW),
+        ("gemini-4-neon", "minimal", None),
+        ("gemini-4-neon", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-4.5-neon", "minimal", None),
+        ("gemini-4.5-neon", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-neon", "minimal", None),
+        ("gemini-neon", "low", ThinkingLevel.LOW),
+        ("gemini-4-carbon", "minimal", None),
+        ("gemini-4-carbon", "high", ThinkingLevel.HIGH),
+        ("gemini-4-argon", "minimal", None),
+        ("gemini-4-argon", "low", ThinkingLevel.LOW),
         ("gemini-10-pro", "medium", ThinkingLevel.MEDIUM),
         ("gemini-30-flash", "low", ThinkingLevel.LOW),
         ("gemini-3.5-transcribe", "low", ThinkingLevel.LOW),
@@ -1260,6 +1331,16 @@ async def test_generation_thinking_levels(
         "gemini-4-flash-tts-preview",
         "gemini-4-flash-image-preview",
         "gemini-4-live",
+        "gemini-4-live-translate",
+        "gemini-2.0-helium",
+        "gemini-helium-tts",
+        "gemini-helium-tts-preview",
+        "gemini-heliumx",
+        "gemini-4-helium-image",
+        "gemini-4-helium-live",
+        "gemini-4-heliumx",
+        "gemini-transcribe-1",
+        "gemini-nano-banana-3",
         "gemini-robotics-er-2-preview",
         "gemini-nano-banana-2.1",
         "custom-latest",
@@ -1272,7 +1353,8 @@ def test_no_new_specialized_thinking(model: str) -> None:
 
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
-    "model", ["gemini-3.8-flash", "gemini-flash-latest", "gemini-4-flash"]
+    "model",
+    ["gemini-3.8-flash", "gemini-flash-latest", "gemini-4-flash", "gemini-helium"],
 )
 async def test_conversation_wire_tool_continuation(
     hass: HomeAssistant,
