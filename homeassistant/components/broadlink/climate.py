@@ -110,9 +110,7 @@ class BroadlinkThermostat(BroadlinkEntity, ClimateEntity):
                 self._device.api.set_power,
                 int(hvac_mode != HVACMode.OFF),
                 remote_lock=data["remote_lock"],
-                heating_cooling=(
-                    0 if hvac_mode == HVACMode.HEAT else data["heating_cooling"]
-                ),
+                heating_cooling=data["heating_cooling"],
             )
             if hvac_mode != HVACMode.OFF:
                 mode = 0 if hvac_mode == HVACMode.HEAT else 1

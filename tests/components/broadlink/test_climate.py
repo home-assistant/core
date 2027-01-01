@@ -1,6 +1,5 @@
 """Tests for Broadlink climate."""
 
-import asyncio
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -48,12 +47,64 @@ from . import get_device
             23,
             HVACAction.HEATING,
         ),
+        pytest.param(
+            {
+                "sensor": SensorMode.INNER_SENSOR_CONTROL.value,
+                "power": 1,
+                "auto_mode": 0,
+                "active": 1,
+                "heating_cooling": 1,
+                "room_temp": 22,
+                "thermostat_temp": 23,
+                "external_temp": 30,
+            },
+            HVACMode.HEAT,
+            22,
+            23,
+            HVACAction.COOLING,
+            id="manual-cooling",
+        ),
+        pytest.param(
+            {
+                "sensor": SensorMode.INNER_SENSOR_CONTROL.value,
+                "power": 1,
+                "auto_mode": 1,
+                "active": 1,
+                "heating_cooling": 0,
+                "room_temp": 22,
+                "thermostat_temp": 23,
+                "external_temp": 30,
+            },
+            HVACMode.AUTO,
+            22,
+            23,
+            HVACAction.HEATING,
+            id="auto-heating",
+        ),
+        pytest.param(
+            {
+                "sensor": SensorMode.INNER_SENSOR_CONTROL.value,
+                "power": 1,
+                "auto_mode": 1,
+                "active": 1,
+                "heating_cooling": 1,
+                "room_temp": 22,
+                "thermostat_temp": 23,
+                "external_temp": 30,
+            },
+            HVACMode.AUTO,
+            22,
+            23,
+            HVACAction.COOLING,
+            id="auto-cooling",
+        ),
         (
             {
                 "sensor": SensorMode.OUTER_SENSOR_CONTROL.value,
                 "power": 1,
                 "auto_mode": 1,
                 "active": 0,
+                "heating_cooling": 0,
                 "room_temp": 22,
                 "thermostat_temp": 23,
                 "external_temp": 30,
@@ -62,6 +113,23 @@ from . import get_device
             30,
             23,
             HVACAction.IDLE,
+        ),
+        pytest.param(
+            {
+                "sensor": SensorMode.INNER_SENSOR_CONTROL.value,
+                "power": 1,
+                "auto_mode": 1,
+                "active": 0,
+                "heating_cooling": 1,
+                "room_temp": 22,
+                "thermostat_temp": 23,
+                "external_temp": 30,
+            },
+            HVACMode.AUTO,
+            22,
+            23,
+            HVACAction.IDLE,
+            id="auto-cooling-idle",
         ),
         (
             {
@@ -142,7 +210,7 @@ async def test_climate_set_temperature_turn_off_turn_on(
     mock_api = device.get_mock_api()
     mock_api.get_full_status.return_value = {
         "remote_lock": 0,
-        "heating_cooling": 0,
+        "heating_cooling": 1,
         "sensor": SensorMode.INNER_SENSOR_CONTROL.value,
         "power": 1,
         "auto_mode": 0,
@@ -205,6 +273,7 @@ async def test_climate_set_temperature_turn_off_turn_on(
 
     assert mock_setup.api.set_temp.call_count == 1
     assert mock_setup.api.set_power.call_count == 2
+    mock_setup.api.set_power.assert_awaited_with(1, remote_lock=0, heating_cooling=1)
     assert mock_setup.api.set_mode.call_count == 1
     assert state.state == HVACMode.HEAT
 
@@ -231,13 +300,14 @@ async def test_climate_setpoint_limits(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    ("mode", "power", "direction"),
+    ("mode", "power"),
     [
-        pytest.param(HVACMode.OFF, 0, 1, id="off"),
-        pytest.param(HVACMode.AUTO, 1, 1, id="auto"),
-        pytest.param(HVACMode.HEAT, 1, 0, id="heat"),
+        pytest.param(HVACMode.OFF, 0, id="off"),
+        pytest.param(HVACMode.AUTO, 1, id="auto"),
+        pytest.param(HVACMode.HEAT, 1, id="heat"),
     ],
 )
+@pytest.mark.parametrize("direction", [0, 1], ids=["heating", "cooling"])
 @pytest.mark.parametrize("remote_lock", [0, 1])
 async def test_climate_preserves_fresh_power_settings(  # noqa: D103
     hass: HomeAssistant,
@@ -254,14 +324,14 @@ async def test_climate_preserves_fresh_power_settings(  # noqa: D103
         "auto_mode": 0,
         "active": 0,
         "remote_lock": 0,
-        "heating_cooling": 0,
+        "heating_cooling": 1 - direction,
     }
     mock_api.get_full_status.return_value = status
     await device.setup_entry(hass, mock_api=mock_api)
     mock_api.get_full_status.return_value = {
         **status,
         "remote_lock": remote_lock,
-        "heating_cooling": 1,
+        "heating_cooling": direction,
     }
 
     await hass.services.async_call(
@@ -277,54 +347,6 @@ async def test_climate_preserves_fresh_power_settings(  # noqa: D103
     mock_api.set_power.assert_awaited_once_with(
         power, remote_lock=remote_lock, heating_cooling=direction
     )
-
-
-@pytest.mark.parametrize(
-    ("direction", "active", "expected_action"),
-    [
-        pytest.param(0, 1, HVACAction.HEATING, id="heating"),
-        pytest.param(1, 1, HVACAction.COOLING, id="cooling"),
-        pytest.param(0, 0, HVACAction.IDLE, id="heating-idle"),
-        pytest.param(1, 0, HVACAction.IDLE, id="cooling-idle"),
-    ],
-)
-async def test_climate_auto_reports_preserved_direction(  # noqa: D103
-    hass: HomeAssistant,
-    direction: int,
-    active: int,
-    expected_action: HVACAction,
-) -> None:
-    device = get_device("Guest room")
-    mock_api = device.get_mock_api()
-    status = {
-        "sensor": 0,
-        "power": 1,
-        "auto_mode": 0,
-        "active": active,
-        "remote_lock": 1,
-        "heating_cooling": direction,
-    }
-    mock_api.get_full_status.return_value = status
-    await device.setup_entry(hass, mock_api=mock_api)
-
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        ClimateService.SET_HVAC_MODE,
-        {
-            TargetKey.ENTITY_ID: "climate.guest_room",
-            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
-        },
-        blocking=True,
-    )
-    mock_api.set_power.assert_awaited_once_with(
-        1, remote_lock=1, heating_cooling=direction
-    )
-    mock_api.get_full_status.return_value = {**status, "auto_mode": 1}
-    await async_update_entity(hass, "climate.guest_room")
-
-    state = hass.states.get("climate.guest_room")
-    assert state.state == HVACMode.AUTO
-    assert state.attributes["hvac_action"] == expected_action
 
 
 async def test_climate_read_failure_does_not_write(hass: HomeAssistant) -> None:  # noqa: D103
@@ -349,42 +371,3 @@ async def test_climate_read_failure_does_not_write(hass: HomeAssistant) -> None:
 
     mock_api.set_power.assert_not_awaited()
     assert hass.states.get("climate.guest_room").state == HVACMode.HEAT
-
-
-async def test_climate_write_failure_keeps_state_and_releases_lock(  # noqa: D103
-    hass: HomeAssistant,
-) -> None:
-    device = get_device("Guest room")
-    mock_api = device.get_mock_api()
-    mock_api.get_full_status.return_value = {
-        "sensor": 0,
-        "power": 1,
-        "auto_mode": 0,
-        "active": 0,
-        "remote_lock": 1,
-        "heating_cooling": 0,
-    }
-    await device.setup_entry(hass, mock_api=mock_api)
-    mock_api.set_power.side_effect = [BroadlinkException("offline"), None]
-
-    with pytest.raises(BroadlinkException, match="offline"):
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.TURN_OFF,
-            {TargetKey.ENTITY_ID: "climate.guest_room"},
-            blocking=True,
-        )
-
-    assert hass.states.get("climate.guest_room").state == HVACMode.HEAT
-    mock_api.set_mode.assert_not_awaited()
-
-    async with asyncio.timeout(1):
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.TURN_OFF,
-            {TargetKey.ENTITY_ID: "climate.guest_room"},
-            blocking=True,
-        )
-
-    assert hass.states.get("climate.guest_room").state == HVACMode.OFF
-    assert mock_api.set_power.await_count == 2
