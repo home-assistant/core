@@ -859,6 +859,37 @@ async def test_no_install_while_busy(
     supervisor_client.homeassistant.update.assert_not_called()
 
 
+async def test_installs_after_supervisor_updated_itself(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    supervisor_client: AsyncMock,
+    jobs_info: AsyncMock,
+) -> None:
+    """Test a Supervisor update does not use up the attempt of the window."""
+    idle = jobs_info.return_value
+    jobs_info.return_value = replace(
+        idle, jobs=[replace(_core_update_job(done=False), name="supervisor_update")]
+    )
+    await _setup_scheduled(
+        hass,
+        hass_storage,
+        freezer,
+        _local(22, 3, 30),
+        first_seen={"2026.10.2": _local(19, 2)},
+    )
+    supervisor_client.homeassistant.update.assert_not_called()
+
+    jobs_info.return_value = idle
+    supervisor_started(hass)
+    await hass.async_block_till_done()
+    freezer.tick(CHECK_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert _installed(supervisor_client) == ["2026.10.2"]
+
+
 async def test_no_install_in_safe_mode(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],

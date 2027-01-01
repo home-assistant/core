@@ -1,12 +1,14 @@
 """Test the ecosmart service actions."""
 
 from dataclasses import replace
+from datetime import date
 from unittest.mock import AsyncMock
 
 from aioecosmart import (
     EcosmartAuthError,
     EcosmartConnectionError,
     EcosmartError,
+    EcosmartInvalidRangeError,
     EcosmartRateLimitError,
     EcosmartUnknownPocError,
     IcpScope,
@@ -17,14 +19,23 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.ecosmart.const import DOMAIN, FORECAST_HOURS
-from homeassistant.components.ecosmart.services import EcosmartService
+from homeassistant.components.ecosmart.services import (
+    EcosmartService,
+    EcosmartServiceArgument,
+)
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
-from .conftest import TEST_ICP, TEST_POC, load_forecast, load_identity
+from .conftest import (
+    TEST_ICP,
+    TEST_POC,
+    load_final_prices,
+    load_forecast,
+    load_identity,
+)
 
 OTHER_ICP = IcpScope(
     icp="0000123456AB125",
@@ -144,12 +155,12 @@ async def test_get_forecasts_negative_price(
         (EcosmartAuthError("revoked", status=401), "invalid_auth", None),
         (
             EcosmartRateLimitError("slow down", status=429, retry_after=42),
-            "forecast_rate_limited",
+            "action_rate_limited",
             {"retry_after": "42"},
         ),
         (
             EcosmartRateLimitError("slow down", status=429),
-            "forecast_rate_limited",
+            "action_rate_limited",
             {"retry_after": "300"},
         ),
         (EcosmartConnectionError("timed out"), "cannot_connect", None),
@@ -287,20 +298,15 @@ async def test_get_forecasts_icp_no_longer_on_key(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test a device left behind by an ICP the key no longer covers is refused."""
-    identity = load_identity()
-    mock_ecosmart_client.me.return_value = replace(
-        identity, allowed_icps=[identity.allowed_icps[0], OTHER_ICP]
-    )
+    """Test a device for an ICP the key no longer covers is refused."""
     await setup_integration(hass, mock_config_entry)
-    stale_device_id = _device_id(device_registry, mock_config_entry, OTHER_ICP.icp)
-
-    mock_ecosmart_client.me.return_value = identity
-    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, OTHER_ICP.icp)},
+    )
 
     with pytest.raises(ServiceValidationError) as exc_info:
-        await _get_forecasts(hass, stale_device_id)
+        await _get_forecasts(hass, stale_device.id)
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "icp_not_on_key"
@@ -328,3 +334,122 @@ async def test_get_forecasts_device_without_icp(
     assert exc_info.value.translation_key == "invalid_device"
     assert exc_info.value.translation_placeholders == {"device_id": device.id}
     mock_ecosmart_client.forecast.assert_not_awaited()
+
+
+async def _get_final_prices(hass: HomeAssistant, device_id: str) -> dict[str, object]:
+    """Call the action for three days and return its response."""
+    response = await hass.services.async_call(
+        DOMAIN,
+        EcosmartService.GET_FINAL_PRICES,
+        {
+            ATTR_DEVICE_ID: device_id,
+            EcosmartServiceArgument.START_DATE: "2026-08-20",
+            EcosmartServiceArgument.END_DATE: "2026-08-22",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert response is not None
+    return response
+
+
+async def test_get_final_prices(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the final prices for the chosen connection point are returned."""
+    await setup_integration(hass, mock_config_entry)
+
+    response = await _get_final_prices(
+        hass, _device_id(device_registry, mock_config_entry)
+    )
+
+    assert response == snapshot
+    mock_ecosmart_client.final_prices.assert_awaited_once_with(
+        TEST_POC, date(2026, 8, 20), date(2026, 8, 22)
+    )
+
+
+async def test_get_final_prices_empty(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test days without a published price are a valid answer, not an error."""
+    mock_ecosmart_client.final_prices.return_value = replace(
+        load_final_prices(), points=[]
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    response = await _get_final_prices(
+        hass, _device_id(device_registry, mock_config_entry)
+    )
+
+    assert response == {"prices": []}
+
+
+@pytest.mark.parametrize(
+    ("error", "expected", "translation_key"),
+    [
+        (
+            EcosmartInvalidRangeError("too long", status=400),
+            ServiceValidationError,
+            "invalid_date_range",
+        ),
+        (EcosmartConnectionError("timed out"), HomeAssistantError, "cannot_connect"),
+    ],
+)
+async def test_get_final_prices_api_errors(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    error: EcosmartError,
+    expected: type[HomeAssistantError],
+    translation_key: str,
+) -> None:
+    """Test only a date range the API refuses is the caller's mistake."""
+    await setup_integration(hass, mock_config_entry)
+    mock_ecosmart_client.final_prices.side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _get_final_prices(hass, _device_id(device_registry, mock_config_entry))
+
+    assert type(exc_info.value) is expected
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+
+
+@pytest.mark.parametrize(
+    "missing", [EcosmartServiceArgument.START_DATE, EcosmartServiceArgument.END_DATE]
+)
+async def test_get_final_prices_requires_both_dates(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    missing: EcosmartServiceArgument,
+) -> None:
+    """Test the action does not choose a date on the caller's behalf."""
+    await setup_integration(hass, mock_config_entry)
+    data = {
+        ATTR_DEVICE_ID: _device_id(device_registry, mock_config_entry),
+        EcosmartServiceArgument.START_DATE: "2026-08-20",
+        EcosmartServiceArgument.END_DATE: "2026-08-22",
+    }
+    del data[missing]
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            EcosmartService.GET_FINAL_PRICES,
+            data,
+            blocking=True,
+            return_response=True,
+        )
+
+    mock_ecosmart_client.final_prices.assert_not_awaited()

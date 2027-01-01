@@ -31,5 +31,6 @@
   "documentation": "https://www.home-assistant.io/integrations/airthings_ble",
   "integration_type": "device",
   "iot_class": "local_polling",
+  "quality_scale": "silver",
   "requirements": ["airthings-ble==1.4.1"]
 }

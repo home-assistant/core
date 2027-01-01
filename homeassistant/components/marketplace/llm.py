@@ -1,0 +1,388 @@
+"""LLM tools for the Marketplace."""
+
+from typing import TYPE_CHECKING, override
+
+import probatio
+
+from homeassistant.components.llm import LLMTools
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.llm import (
+    LLM_API_HOME_ASSISTANT,
+    LLMContext,
+    Tool,
+    ToolAnnotations,
+    ToolInput,
+    ToolResult,
+)
+from homeassistant.util.json import JsonObjectType, JsonValueType
+
+from .base import MarketplaceManager, async_get_marketplace
+from .const import DOMAIN
+from .enums import RepositoryCategory
+from .repositories.base import Repository
+from .utils.storage import async_load_from_storage
+
+_MAX_REPOSITORIES = 50
+
+
+def _get_repository(marketplace: MarketplaceManager, repository_id: str) -> Repository:
+    """Return a repository, or tell that the Marketplace does not know it."""
+    if (repository := marketplace.repositories.get_by_id(repository_id)) is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="repository_not_found",
+            translation_placeholders={"repository": repository_id},
+        )
+    return repository
+
+
+def _repository_summary(
+    marketplace: MarketplaceManager, repository: Repository
+) -> JsonObjectType:
+    """Return what a list shows of a repository."""
+    return {
+        "id": repository.data.id,
+        "full_name": repository.data.full_name,
+        "name": repository.display_name,
+        "category": repository.data.category,
+        "description": repository.data.description or "",
+        "domain": repository.data.domain,
+        "custom": not marketplace.repositories.is_default(repository.data.id),
+        "installed": repository.data.installed,
+        "installed_version": repository.display_installed_version,
+        "available_version": repository.display_available_version,
+        "pending_update": repository.pending_update,
+        "stars": repository.data.stargazers_count,
+        "downloads": repository.data.downloads,
+    }
+
+
+def _matches(repository: Repository, search: str) -> bool:
+    """Return if the search text is in what names or describes the repository."""
+    return any(
+        search in text.lower()
+        for text in (
+            repository.data.full_name,
+            repository.display_name,
+            repository.data.description or "",
+            repository.data.domain or "",
+            *repository.data.topics,
+        )
+    )
+
+
+class GetInfoTool(Tool):
+    """LLM Tool to read the state of the Marketplace."""
+
+    name = "marketplace__get_info"
+    title = "Get Marketplace info"
+    description = (
+        "Get the state of the Marketplace, which installs custom integrations, "
+        "dashboard resources, templates and themes that are not part of Home "
+        "Assistant. 'categories' are the categories it can show. "
+        "'disabled_reason' says why it stopped its work, and is null when it "
+        "works. 'stage' is 'running' when the start is done. "
+        "'has_pending_tasks' says that it still updates repositories. Without "
+        "'github_connected' it can install from the catalog, but it cannot add "
+        "custom repositories. 'warning_accepted' says if the user of this "
+        "conversation accepted the warning about custom code, which is needed "
+        "before anything can be installed."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the state of the Marketplace."""
+        marketplace = async_get_marketplace(hass)
+        # The Home Assistant API is only given to a user
+        if TYPE_CHECKING:
+            assert llm_context.context
+            assert llm_context.context.user_id
+        return ToolResult(
+            data={
+                "categories": list[JsonValueType](
+                    sorted(marketplace.common.categories)
+                ),
+                "disabled_reason": marketplace.system.disabled_reason,
+                "github_connected": marketplace.github_connected,
+                "has_pending_tasks": marketplace.queue.has_pending_tasks,
+                "stage": marketplace.stage,
+                "warning_accepted": marketplace.warning_accepted(
+                    llm_context.context.user_id
+                ),
+            }
+        )
+
+
+class ListRepositoriesTool(Tool):
+    """LLM Tool to list the repositories of the Marketplace."""
+
+    name = "marketplace__list_repositories"
+    title = "List Marketplace repositories"
+    description = (
+        "List the repositories the Marketplace knows: the catalog and the "
+        "custom repositories the user added. Each one is a GitHub repository "
+        "with a custom integration, a dashboard resource ('plugin'), a "
+        "template or a theme. The catalog has thousands of repositories, so "
+        f"at most {_MAX_REPOSITORIES} are returned and 'truncated' says that "
+        "there are more: pass installed_only, categories or search to narrow "
+        "the list. Installed repositories come first, then the ones with the "
+        "most stars. 'search' looks for the text in the name, the description, "
+        "the integration domain and the topics. 'pending_update' says that a "
+        "newer version than the installed one is available. 'custom' says "
+        "that the repository is not in the catalog. Use the 'id' with the "
+        "other Marketplace tools."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "installed_only", description="Return only what is installed"
+            ): bool,
+            probatio.Optional(
+                "categories", description="Return only these categories"
+            ): [probatio.In([category.value for category in RepositoryCategory])],
+            probatio.Optional(
+                "search", description="Text to look for, in any letter case"
+            ): str,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the repositories that match the filters."""
+        marketplace = async_get_marketplace(hass)
+        args = self.parameters(tool_input.tool_args)
+        categories = args.get("categories", marketplace.common.categories)
+        installed_only = args.get("installed_only", False)
+        search = args.get("search", "").lower()
+
+        repositories = sorted(
+            (
+                repository
+                for repository in marketplace.repositories.list_all
+                if repository.data.last_fetched
+                and repository.data.category in categories
+                and (repository.data.installed or not installed_only)
+                and _matches(repository, search)
+            ),
+            key=lambda repository: (
+                not repository.data.installed,
+                -repository.data.stargazers_count,
+                repository.data.full_name_lower,
+            ),
+        )
+        return ToolResult(
+            data={
+                "repositories": list[JsonValueType](
+                    _repository_summary(marketplace, repository)
+                    for repository in repositories[:_MAX_REPOSITORIES]
+                ),
+                "truncated": len(repositories) > _MAX_REPOSITORIES,
+            }
+        )
+
+
+class GetRepositoryTool(Tool):
+    """LLM Tool to read the details of one repository."""
+
+    name = "marketplace__get_repository"
+    title = "Get Marketplace repository"
+    description = (
+        "Get the details of one repository of the Marketplace by the ID from "
+        "marketplace__list_repositories. It returns what the Marketplace has "
+        "stored, and does not ask GitHub. 'can_install' is false when the "
+        "repository needs a newer Home Assistant than this one, and "
+        "'homeassistant' is the oldest version it works with. "
+        "'replaces_built_in' says that the install takes the place of an "
+        "integration that is part of Home Assistant. 'selected_version' is "
+        "the version picked for the next install, and null when that is the "
+        "newest version: it is cleared after each install. 'beta' says that beta versions count as "
+        "updates. 'update_entity_id' is the update entity of an installed "
+        "repository. The README of the repository is not returned."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "repository_id", description="The ID of the repository"
+            ): str,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the stored details of the repository."""
+        marketplace = async_get_marketplace(hass)
+        args = self.parameters(tool_input.tool_args)
+        repository = _get_repository(marketplace, args["repository_id"])
+        return ToolResult(
+            data={
+                **_repository_summary(marketplace, repository),
+                "authors": list[JsonValueType](repository.data.authors),
+                "topics": list[JsonValueType](repository.data.topics),
+                "status": repository.display_status,
+                "can_install": repository.can_install,
+                "homeassistant": repository.repository_manifest.homeassistant,
+                "config_flow": repository.data.config_flow,
+                "replaces_built_in": await repository.async_replaces_built_in(),
+                "default_branch": repository.data.default_branch,
+                "selected_version": repository.data.selected_tag,
+                "beta": repository.data.show_beta,
+                "versions": list[JsonValueType](repository.data.published_tags),
+                "open_issues": repository.data.open_issues,
+                "last_updated": repository.data.last_updated,
+                "update_entity_id": er.async_get(hass).async_get_entity_id(
+                    Platform.UPDATE, DOMAIN, repository.data.id
+                ),
+            }
+        )
+
+
+class ListReleasesTool(Tool):
+    """LLM Tool to list the releases of one repository."""
+
+    name = "marketplace__list_releases"
+    title = "List Marketplace releases"
+    description = (
+        "List the last releases of one repository of the Marketplace, newest "
+        "first, by the ID from marketplace__list_repositories. The releases "
+        "come from GitHub, which limits how often it can be asked. The list "
+        "is empty when GitHub gave no release that can be installed."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "repository_id", description="The ID of the repository"
+            ): str,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=True
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the releases GitHub has of the repository."""
+        marketplace = async_get_marketplace(hass)
+        args = self.parameters(tool_input.tool_args)
+        repository = _get_repository(marketplace, args["repository_id"])
+        releases = await repository.async_get_releases()
+        return ToolResult(
+            data={
+                "releases": list[JsonValueType](
+                    {
+                        "name": release.name,
+                        "tag": release.tag_name,
+                        "published_at": release.published_at,
+                        "prerelease": release.prerelease,
+                    }
+                    for release in releases
+                )
+            }
+        )
+
+
+class ListRemovedRepositoriesTool(Tool):
+    """LLM Tool to list the repositories the catalog removed."""
+
+    name = "marketplace__list_removed_repositories"
+    title = "List removed Marketplace repositories"
+    description = (
+        "List the repositories that the catalog of the Marketplace removed, "
+        "with the reason and a link to more information. Use this to explain "
+        "why something that was installed is gone. 'removed' has the removed "
+        "repositories sorted by name, also the ones that were never installed "
+        f"here. At most {_MAX_REPOSITORIES} are returned and 'truncated' says "
+        "that there are more: pass search with a part of the repository name "
+        "to find one. 'critical' has every repository that was removed for a "
+        "critical reason, such as a security problem: the Marketplace "
+        "uninstalls those by itself. 'acknowledged' of a critical repository is "
+        "false while a removal that the Marketplace did here waits for the "
+        "user to confirm it."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "search",
+                description="Part of the repository name, in any letter case",
+            ): str,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the removed and the critical repositories."""
+        marketplace = async_get_marketplace(hass)
+        args = self.parameters(tool_input.tool_args)
+        search = args.get("search", "").lower()
+        removed = sorted(
+            (
+                repository
+                for repository in marketplace.repositories.list_removed
+                if repository.repository not in marketplace.common.ignored_repositories
+                and search in (repository.repository or "").lower()
+            ),
+            key=lambda repository: (repository.repository or "").lower(),
+        )
+        return ToolResult(
+            data={
+                "removed": list[JsonValueType](
+                    {
+                        "repository": repository.repository,
+                        "reason": repository.reason,
+                        "link": repository.link,
+                        "removal_type": repository.removal_type,
+                    }
+                    for repository in removed[:_MAX_REPOSITORIES]
+                ),
+                "truncated": len(removed) > _MAX_REPOSITORIES,
+                "critical": await async_load_from_storage(hass, "critical") or [],
+            }
+        )
+
+
+@callback
+def async_get_tools(
+    hass: HomeAssistant, llm_context: LLMContext, api_id: str
+) -> LLMTools | None:
+    """Return the Marketplace LLM tools for the Home Assistant API."""
+    if api_id != LLM_API_HOME_ASSISTANT:
+        return None
+
+    return LLMTools(
+        tools=[
+            GetInfoTool(),
+            ListRepositoriesTool(),
+            GetRepositoryTool(),
+            ListReleasesTool(),
+            ListRemovedRepositoriesTool(),
+        ]
+    )

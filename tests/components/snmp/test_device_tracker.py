@@ -199,7 +199,7 @@ async def test_yaml_device_tracker_unreachable_host(
             side_effect=PySnmpError("no ipv4"),
         ),
         patch(
-            "homeassistant.components.snmp.device_tracker.Udp6TransportTarget",
+            "homeassistant.components.snmp.device_tracker.Udp6TransportTarget.create",
             side_effect=PySnmpError("no ipv6"),
         ),
     ):
@@ -464,7 +464,7 @@ async def test_device_tracker_update_empty_data(
 
     async def mock_empty_walk(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         return
-        yield  # pylint: disable=unreachable
+        yield
 
     mock_walk.side_effect = mock_empty_walk
 

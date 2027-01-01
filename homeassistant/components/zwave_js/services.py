@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Collection, Generator, Sequence
 import logging
 import math
-from typing import Any
+from typing import Any, cast
 
 import probatio
 from zwave_js_server.client import Client as ZwaveClient
@@ -623,7 +623,12 @@ def _async_get_target_nodes(call: ServiceCall) -> set[ZwaveNode]:
     """Get the nodes targeted by the action call."""
     try:
         return async_get_nodes_from_targets(
-            call.hass, call.data, logger=_LOGGER, raise_on_driver_not_ready=True
+            call.hass,
+            entity_ids=call.data.get(CommonServiceArgument.ENTITY_ID, []),
+            device_ids=call.data.get(CommonServiceArgument.DEVICE_ID, []),
+            area_ids=call.data.get(ZWaveJSServiceArgument.AREA_ID, []),
+            logger=_LOGGER,
+            raise_on_driver_not_ready=True,
         )
     except DriverNotReadyError as err:
         # Not a validation error, so continue_on_error can tolerate it
@@ -895,7 +900,8 @@ async def _async_multicast_set_value(call: ServiceCall) -> None:
     property_key: int | str | None = call.data.get(ZWaveJSServiceArgument.PROPERTY_KEY)
     endpoint: int | None = call.data.get(ZWaveJSServiceArgument.ENDPOINT)
 
-    value = ValueDataType(commandClass=command_class, property=property_)
+    # The multicast command only needs the value ID fields of the value data
+    value = cast(ValueDataType, {"commandClass": command_class, "property": property_})
     if property_key is not None:
         value["propertyKey"] = property_key
     if endpoint is not None:

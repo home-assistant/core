@@ -59,6 +59,8 @@ class DSMRConnection:
             self._equipment_identifier = obis_ref.LUXEMBOURG_EQUIPMENT_IDENTIFIER
         if dsmr_version == "Q3D":
             self._equipment_identifier = obis_ref.Q3D_EQUIPMENT_IDENTIFIER
+        if dsmr_version == "5SWISS":
+            self._equipment_identifier = obis_ref.SWISS_EQUIPMENT_IDENTIFIER
 
     def equipment_identifier(self) -> str | None:
         """Equipment identifier."""
@@ -133,6 +135,10 @@ class DSMRConnection:
                 self._decryption_failed = True
         return True
 
+    def has_received_telegram(self) -> bool:
+        """Return whether a valid telegram was received."""
+        return bool(self._telegram)
+
     def decryption_failed(self) -> bool:
         """Return whether decryption failed (wrong key)."""
         return self._decryption_failed
@@ -154,6 +160,9 @@ async def _validate_dsmr_connection(
 
     if conn.decryption_failed():
         raise InvalidKey
+
+    if not conn.has_received_telegram():
+        raise CannotCommunicate
 
     equipment_identifier = conn.equipment_identifier()
     equipment_identifier_gas = conn.equipment_identifier_gas()

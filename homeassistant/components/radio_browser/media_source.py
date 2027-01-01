@@ -218,8 +218,7 @@ class RadioMediaSource(MediaSource):
             )
             return self._async_build_stations(radios, stations)
 
-        # We show country in the root additionally, when there is no item
-        if not item.identifier or category == "country":
+        if category == "country":
             countries = await radios.countries(order=Order.NAME)
             return [
                 BrowseMediaSource(
@@ -233,6 +232,19 @@ class RadioMediaSource(MediaSource):
                     thumbnail=country.favicon,
                 )
                 for country in countries
+            ]
+
+        if not item.identifier:
+            return [
+                BrowseMediaSource(
+                    domain=DOMAIN,
+                    identifier="country",
+                    media_class=MediaClass.DIRECTORY,
+                    media_content_type=MediaType.MUSIC,
+                    title="By Country",
+                    can_play=False,
+                    can_expand=True,
+                )
             ]
 
         return []

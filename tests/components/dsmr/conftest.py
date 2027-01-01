@@ -13,6 +13,7 @@ from dsmr_parser.obis_references import (
     LUXEMBOURG_EQUIPMENT_IDENTIFIER,
     P1_MESSAGE_TIMESTAMP,
     Q3D_EQUIPMENT_IDENTIFIER,
+    SWISS_EQUIPMENT_IDENTIFIER,
 )
 from dsmr_parser.objects import CosemObject
 import pytest
@@ -131,6 +132,21 @@ def dsmr_connection_send_validate_fixture() -> Generator[
             protocol.telegram = {
                 Q3D_EQUIPMENT_IDENTIFIER: CosemObject(
                     Q3D_EQUIPMENT_IDENTIFIER, [{"value": "12345678", "unit": ""}]
+                ),
+            }
+        if args[1] == "5SWISS":
+            protocol.telegram = {
+                SWISS_EQUIPMENT_IDENTIFIER: CosemObject(
+                    SWISS_EQUIPMENT_IDENTIFIER, [{"value": "12345678", "unit": ""}]
+                ),
+                P1_MESSAGE_TIMESTAMP: CosemObject(
+                    P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
+                ),
+            }
+        if args[1] == "ISKRA_IE":
+            protocol.telegram = {
+                P1_MESSAGE_TIMESTAMP: CosemObject(
+                    P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
                 ),
             }
 

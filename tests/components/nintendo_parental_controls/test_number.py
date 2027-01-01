@@ -2,7 +2,12 @@
 
 from unittest.mock import AsyncMock, patch
 
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
@@ -55,3 +60,29 @@ async def test_set_number(
         blocking=True,
     )
     assert len(mock_nintendo_device.update_max_daily_playtime.mock_calls) == 1
+
+
+async def test_new_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_new_nintendo_device: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test number entities are added for a device that appears after setup."""
+    with patch(
+        "homeassistant.components.nintendo_parental_controls._PLATFORMS",
+        [Platform.NUMBER],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("number.second_switch_max_screentime_today") is None
+
+    mock_nintendo_client.devices["newdevid"] = mock_new_nintendo_device
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("number.second_switch_max_screentime_today")
+    assert state is not None
+    assert state.state == "60"

@@ -28,6 +28,7 @@ from .const import (
     DEFAULT_CORE_AUTO_UPDATE_DELAY,
     DEFAULT_CORE_AUTO_UPDATE_WINDOW_END,
     DEFAULT_CORE_AUTO_UPDATE_WINDOW_START,
+    DOMAIN,
     JOBS_COORDINATOR,
     OPTION_CORE_AUTO_UPDATE,
     OPTION_CORE_AUTO_UPDATE_DELAY,
@@ -50,7 +51,7 @@ CHECK_INTERVAL = timedelta(minutes=5)
 MIN_WINDOW_LENGTH = timedelta(minutes=30)
 
 # Supervisor jobs that must finish before Home Assistant is updated
-_BUSY_JOB_NAME = "home_assistant_core_update"
+_BUSY_JOB_NAMES = {"home_assistant_core_update", "supervisor_update"}
 _BUSY_JOB_PREFIX = "backup_manager_"
 
 # Options are stored as text, so store times the way the settings read them
@@ -159,7 +160,11 @@ class _AutoUpdateStore(Store[AutoUpdateStoreData]):
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the store."""
         super().__init__(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         )
 
     @override
@@ -370,7 +375,7 @@ class AutoUpdateManager:
 
     @callback
     def _async_is_unsafe(self) -> bool:
-        """Return if the data is stale or another Core update is running."""
+        """Return if the data is stale or Core or Supervisor is updating."""
         jobs_coordinator = self._hass.data[JOBS_COORDINATOR]
         if (
             not self._coordinator.last_update_success
@@ -379,7 +384,7 @@ class AutoUpdateManager:
             return True
 
         return any(
-            job.done is False and job.name == _BUSY_JOB_NAME
+            job.done is False and job.name in _BUSY_JOB_NAMES
             for job in jobs_coordinator.current_jobs
         )
 

@@ -26,6 +26,7 @@ from miio import (
     FanMiot,
     FanP5,
     FanZA5,
+    HeaterMiot,
     RoborockVacuum,
     Timer,
     VacuumStatus,
@@ -66,6 +67,7 @@ from .const import (
     MODELS_AIR_MONITOR,
     MODELS_FAN,
     MODELS_FAN_MIIO,
+    MODELS_HEATER_MIOT,
     MODELS_HUMIDIFIER,
     MODELS_HUMIDIFIER_MIIO,
     MODELS_HUMIDIFIER_MIOT,
@@ -80,6 +82,7 @@ from .const import (
     SetupException,
 )
 from .coordinator import UPDATE_INTERVAL, GatewayDeviceCoordinator
+from .device import random_start_id
 from .gateway import ConnectXiaomiGateway
 from .services import async_setup_services
 from .typing import XiaomiMiioConfigEntry, XiaomiMiioRuntimeData
@@ -105,6 +108,7 @@ FAN_PLATFORMS = [
     Platform.SENSOR,
     Platform.SWITCH,
 ]
+HEATER_PLATFORMS = [Platform.CLIMATE]
 HUMIDIFIER_PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.HUMIDIFIER,
@@ -127,7 +131,6 @@ MODEL_TO_CLASS_MAP = {
     MODEL_FAN_P9: FanMiot,
     MODEL_FAN_P10: FanMiot,
     MODEL_FAN_P11: FanMiot,
-    MODEL_FAN_P18: FanMiot,
     MODEL_FAN_P33: FanMiot,
     MODEL_FAN_P5: FanP5,
     MODEL_FAN_ZA5: FanZA5,
@@ -176,6 +179,8 @@ def get_platforms(config_entry):
             return HUMIDIFIER_PLATFORMS
         if model in MODELS_FAN:
             return FAN_PLATFORMS
+        if model in MODELS_HEATER_MIOT:
+            return HEATER_PLATFORMS
         if model in MODELS_LIGHT:
             return LIGHT_PLATFORMS
         for vacuum_model in MODELS_VACUUM:
@@ -344,6 +349,7 @@ async def async_create_miio_device_and_coordinator(
     if (
         model not in MODELS_HUMIDIFIER
         and model not in MODELS_FAN
+        and model not in MODELS_HEATER_MIOT
         and model not in MODELS_VACUUM
         and not model.startswith(ROBOROCK_GENERIC)
         and not model.startswith(ROCKROBO_GENERIC)
@@ -380,14 +386,21 @@ async def async_create_miio_device_and_coordinator(
         (ROBOROCK_GENERIC, ROCKROBO_GENERIC)
     ):
         # TODO: add lazy_discover as argument  # pylint: disable=fixme
-        device = RoborockVacuum(host, token)
+        device = RoborockVacuum(host, token, start_id=random_start_id())
         update_method = _async_update_data_vacuum
         coordinator_class = DataUpdateCoordinator[VacuumCoordinatorData]
     # Pedestal fans
+    elif model == MODEL_FAN_P18:
+        # python-miio 0.5.12 maps this model to the P10 but lacks its supported
+        # angles. Fixed upstream in rytilahti/python-miio#1496, but not released yet.
+        device = FanMiot(host, token, lazy_discover=lazy_discover, model=MODEL_FAN_P10)
     elif model in MODEL_TO_CLASS_MAP:
         device = MODEL_TO_CLASS_MAP[model](host, token, lazy_discover=lazy_discover)
     elif model in MODELS_FAN_MIIO:
         device = Fan(host, token, lazy_discover=lazy_discover, model=model)
+    # Heaters
+    elif model in MODELS_HEATER_MIOT:
+        device = HeaterMiot(host, token, lazy_discover=lazy_discover, model=model)
     else:
         _LOGGER.error(
             (

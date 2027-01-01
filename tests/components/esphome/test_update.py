@@ -60,13 +60,6 @@ def enable_entity(entity_registry_enabled_by_default: None) -> None:
     """Enable update entity."""
 
 
-@pytest.fixture
-def stub_reconnect():
-    """Stub reconnect."""
-    with patch("homeassistant.components.esphome.manager.ReconnectLogic.start"):
-        yield
-
-
 @pytest.mark.parametrize(
     ("mock_dashboard_devices", "expected_state", "expected_attributes"),
     [

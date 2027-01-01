@@ -62,6 +62,20 @@
         "name": "WAN status"
       }
     },
+    "event": {
+      "voip_callhistorylist": {
+        "name": "VoIP call history",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "incoming": "Incoming",
+              "missed": "Missed",
+              "outgoing": "Outgoing"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "dsl_attenuation_down": {
         "name": "DSL attenuation down"
@@ -138,7 +152,7 @@
           "adsl_ppp": "ADSL (PPP)",
           "adsl_routed": "ADSL (Routed)",
           "ftth_routed": "FTTH (Routed)",
-          "grps_ppp": "GPRS (PPP)"
+          "gprs_ppp": "GPRS (PPP)"
         }
       }
     }
@@ -149,6 +163,9 @@
     },
     "no_data": {
       "message": "No data received from the SFR box."
+    },
+    "timeout": {
+      "message": "Timeout while communicating with the SFR box."
     },
     "unknown_error": {
       "message": "An unknown error occurred while communicating with the SFR box: {error}"

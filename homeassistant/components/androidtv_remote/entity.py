@@ -7,7 +7,11 @@ from androidtvremote2 import AndroidTVRemote, ConnectionClosed
 from homeassistant.const import CONF_MAC, CONF_NAME
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
+from homeassistant.helpers.device_registry import (
+    CONNECTION_BLUETOOTH,
+    DeviceInfo,
+    format_mac,
+)
 from homeassistant.helpers.entity import Entity
 
 from .const import CONF_APPS, DOMAIN
@@ -33,7 +37,9 @@ class AndroidTVRemoteBaseEntity(Entity):
         assert config_entry.unique_id
         assert device_info
         self._attr_device_info = DeviceInfo(
-            connections={(CONNECTION_NETWORK_MAC, config_entry.data[CONF_MAC])},
+            connections={
+                (CONNECTION_BLUETOOTH, format_mac(config_entry.data[CONF_MAC]).upper())
+            },
             identifiers={(DOMAIN, config_entry.unique_id)},
             name=config_entry.data[CONF_NAME],
             manufacturer=device_info["manufacturer"],

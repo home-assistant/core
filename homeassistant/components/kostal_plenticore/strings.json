@@ -47,7 +47,12 @@
     },
     "select": {
       "battery_charging_usage_mode": {
-        "name": "Battery charging / usage mode"
+        "name": "Battery usage",
+        "state": {
+          "none": "No optimization",
+          "smart_battery_control": "Smart battery control",
+          "time_control": "Time-controlled battery usage"
+        }
       }
     },
     "sensor": {
@@ -154,7 +159,13 @@
         "name": "Energy discharge to grid year"
       },
       "energy_manager_state": {
-        "name": "Energy manager state"
+        "name": "Energy manager state",
+        "state": {
+          "emergency_battery_charge": "Emergency battery charge",
+          "idle": "Idle",
+          "winter_mode_step_1": "Winter mode step 1",
+          "winter_mode_step_2": "Winter mode step 2"
+        }
       },
       "energy_pv1_day": {
         "name": "Energy PV1 day"
@@ -283,7 +294,27 @@
         "name": "Home power from PV"
       },
       "inverter_state": {
-        "name": "Inverter state"
+        "name": "Inverter state",
+        "state": {
+          "dc_check": "DC check",
+          "esb": "ESB",
+          "ext_switch_off": "Shutdown by external signal",
+          "feed_in": "Feed in",
+          "grid_check": "Grid check",
+          "grid_pre_check": "Grid pre-check",
+          "grid_switch_off": "Grid switch-off",
+          "grid_sync": "Grid synchronization",
+          "improper_dc_voltage": "Impermissible DC voltage",
+          "init": "Initializing",
+          "iso_meas": "Insulation measurement",
+          "off": "Off",
+          "overheating": "Overheating",
+          "shutdown": "Shutdown",
+          "standby": "Standby",
+          "start_up": "Starting",
+          "throttled": "Throttled",
+          "update": "Update"
+        }
       },
       "own_consumption_rate_day": {
         "name": "Own consumption rate day"

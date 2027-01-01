@@ -56,6 +56,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up WeatherFlow event entities using config entry."""
 
+    coordinator = config_entry.runtime_data
+
     @callback
     def async_add_events(device: WeatherFlowDevice) -> None:
         LOGGER.debug("Adding events for %s", device)
@@ -63,7 +65,9 @@ async def async_setup_entry(
         entities: list[WeatherFlowEventEntity] = []
         for description in EVENT_DESCRIPTIONS:
             if hasattr(device, description.device_attr):
-                entities.append(WeatherFlowEventEntity(device, description))
+                entities.append(
+                    WeatherFlowEventEntity(coordinator, device, description)
+                )
             elif entity_id := entity_registry.async_get_entity_id(
                 EVENT_DOMAIN, DOMAIN, f"{device.serial_number}_{description.key}"
             ):
@@ -75,7 +79,7 @@ async def async_setup_entry(
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
-            config_entry.runtime_data.signal_device_add,
+            coordinator.signal_device_add,
             async_add_events,
         )
     )

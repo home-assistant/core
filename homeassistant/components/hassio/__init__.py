@@ -124,6 +124,7 @@ from .handler import (
 from .http import HassIOView
 from .ingress import async_setup_ingress_view
 from .services import async_setup_services
+from .update_helper import async_start_queued_core_update
 from .websocket_api import async_load_websocket_api
 
 # Expose the future safe name now so integrations can use it
@@ -575,6 +576,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     entry.async_on_unload(
         async_dispatcher_connect(
             hass, EVENT_SUPERVISOR_EVENT, _async_handle_supervisor_event
+        )
+    )
+
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass,
+            SIGNAL_SUPERVISOR_RESTARTED,
+            partial(async_start_queued_core_update, hass),
         )
     )
 
