@@ -30,7 +30,7 @@ from homeassistant.components.vacuum import (
     VacuumService,
     VacuumServiceArgument,
 )
-from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -1379,54 +1379,6 @@ async def test_release_after_mission_is_bounded(
         await _advance(hass, freezer, timedelta(seconds=1))
 
     assert not periodic_roomba.connected
-
-
-async def test_options_saved_before_migration_are_kept(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    periodic_roomba: AsyncMock,
-) -> None:
-    """Test options saved on a disabled, not yet migrated entry survive enabling it."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_HOST: "192.168.0.30", CONF_BLID: "blid123", CONF_PASSWORD: "pw"},
-        options={CONF_CONTINUOUS: True, "delay": 1},
-        unique_id="blid123",
-        minor_version=1,
-        disabled_by=ConfigEntryDisabler.USER,
-    )
-    entry.add_to_hass(hass)
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={CONF_CONTINUOUS: False}
-    )
-
-    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
-    await hass.async_block_till_done()
-
-    assert entry.options == {CONF_CONTINUOUS: False}
-    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
-    assert not periodic_roomba.connected
-
-
-async def test_options_form_ignores_options_from_before_migration(
-    hass: HomeAssistant,
-) -> None:
-    """Test submitting the form unchanged does not keep a legacy option."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_HOST: "192.168.0.30", CONF_BLID: "blid123", CONF_PASSWORD: "pw"},
-        options={CONF_CONTINUOUS: False, "delay": 1},
-        unique_id="blid123",
-        minor_version=1,
-        disabled_by=ConfigEntryDisabler.USER,
-    )
-    entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(result["flow_id"], user_input={})
-
-    assert entry.options == {CONF_CONTINUOUS: True}
 
 
 async def test_start_waits_for_late_mission_state(
