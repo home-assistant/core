@@ -55,7 +55,8 @@ class ListSerialPortsTool(Tool):
         "opened the port. 'active' is false when it does not run. "
         "'discovery_flows' has the domains of the integrations that wait to "
         "be set up for the port. 'present' is false for a port that is "
-        "configured but not connected."
+        "configured but not connected. A network port (a URL such as "
+        "socket://) always has 'present' true: Home Assistant cannot check it."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
