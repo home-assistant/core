@@ -98,8 +98,8 @@ async def test_user_flow(hass: HomeAssistant, user_flow: str, host: str) -> None
         )
         await hass.async_block_till_done()
 
-    # pylint: disable-next=home-assistant-tests-config-flow-unique-id
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id is None
     assert result["title"] == host
     assert result["data"] == {
         **TEST_HOST,
@@ -613,8 +613,17 @@ async def test_discovery_cannot_connect_http(hass: HomeAssistant) -> None:
     assert result["reason"] == "cannot_connect"
 
 
-async def test_discovery_cannot_connect_ws(hass: HomeAssistant) -> None:
-    """Test discovery aborts if cannot connect to websocket."""
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(CannotConnectError, "cannot_connect", id="cannot_connect"),
+        pytest.param(Exception, "unknown", id="unknown"),
+    ],
+)
+async def test_discovery_cannot_connect_ws(
+    hass: HomeAssistant, side_effect: type[Exception], error: str
+) -> None:
+    """Test the WebSocket port step of discovery shows errors and can recover."""
     with (
         patch(
             "homeassistant.components.kodi.config_flow.Kodi.ping",
@@ -640,6 +649,33 @@ async def test_discovery_cannot_connect_ws(hass: HomeAssistant) -> None:
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {}
 
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=side_effect,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_WS_PORT
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "ws_port"
+    assert result["errors"] == {"base": error}
+
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_WS_PORT
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == UUID
+
 
 async def test_discovery_exception_http(hass: HomeAssistant) -> None:
     """Test we handle generic exception during discovery validation."""
@@ -663,8 +699,18 @@ async def test_discovery_exception_http(hass: HomeAssistant) -> None:
     assert result["reason"] == "unknown"
 
 
-async def test_discovery_invalid_auth(hass: HomeAssistant) -> None:
-    """Test we handle invalid auth during discovery."""
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(InvalidAuthError, "invalid_auth", id="invalid_auth"),
+        pytest.param(CannotConnectError, "cannot_connect", id="cannot_connect"),
+        pytest.param(Exception, "unknown", id="unknown"),
+    ],
+)
+async def test_discovery_invalid_auth(
+    hass: HomeAssistant, side_effect: type[Exception], error: str
+) -> None:
+    """Test the credentials step of discovery shows errors and can recover."""
     with (
         patch(
             "homeassistant.components.kodi.config_flow.Kodi.ping",
@@ -684,6 +730,33 @@ async def test_discovery_invalid_auth(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {}
+
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=side_effect,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_CREDENTIALS
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "credentials"
+    assert result["errors"] == {"base": error}
+
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_CREDENTIALS
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == UUID
 
 
 async def test_discovery_duplicate_data(hass: HomeAssistant) -> None:
@@ -1333,7 +1406,7 @@ async def test_reconfigure(
         pytest.param(
             None,
             MockConnection(connected=False),
-            "cannot_connect",
+            "ws_cannot_connect",
             id="ws_cannot_connect",
         ),
         pytest.param(Exception, MockConnection(), "unknown", id="unknown"),
@@ -1547,8 +1620,8 @@ async def test_ws_probe_closed_after_success(
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
         await hass.async_block_till_done()
 
-    # pylint: disable-next=home-assistant-tests-config-flow-unique-id
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id is None
     probe.close.assert_awaited_once_with()
 
 

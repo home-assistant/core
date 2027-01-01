@@ -27,6 +27,7 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_UNIQUE_ID,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
     UnitOfTime,
 )
@@ -54,6 +55,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.enum import try_parse_enum
 
 from .const import (
     CONF_MAX_SUB_INTERVAL,
@@ -203,6 +205,7 @@ class IntegrationSensorExtraStoredData(SensorExtraStoredData):
 
     source_entity: str | None
     last_valid_state: Decimal | None
+    device_class: SensorDeviceClass | None = None
 
     @override
     def as_dict(self) -> dict[str, Any]:
@@ -212,6 +215,7 @@ class IntegrationSensorExtraStoredData(SensorExtraStoredData):
         data["last_valid_state"] = (
             str(self.last_valid_state) if self.last_valid_state is not None else None
         )
+        data["device_class"] = self.device_class
         return data
 
     @classmethod
@@ -243,6 +247,7 @@ class IntegrationSensorExtraStoredData(SensorExtraStoredData):
             extra.native_unit_of_measurement,
             source_entity,
             last_valid_state,
+            try_parse_enum(SensorDeviceClass, restored.get("device_class")),
         )
 
 
@@ -429,6 +434,9 @@ class IntegrationSensor(RestoreSensor):
         source_unit = source_state.attributes.get(
             EntityStateAttribute.UNIT_OF_MEASUREMENT
         )
+        if source_unit is None and source_state.state == STATE_UNKNOWN:
+            # The source has no value yet, keep the last known unit
+            return
         if source_unit is not None:
             unit_of_measurement = self._calculate_unit(source_unit)
         else:
@@ -454,9 +462,12 @@ class IntegrationSensor(RestoreSensor):
             self._attr_device_class = self._calculate_device_class(
                 source_device_class, unit_of_measurement
             )
-        self._refresh_device_class = False
-        self._unit_of_measurement = unit_of_measurement
-        self._source_device_class = source_device_class
+            self._refresh_device_class = False
+            self._unit_of_measurement = unit_of_measurement
+            self._source_device_class = source_device_class
+            if self.registry_entry:
+                # The unit selected by the user depends on the device class and unit
+                self.async_registry_entry_updated()
 
         if self._attr_device_class:
             # Remove this sensors icon default and allow
@@ -490,6 +501,7 @@ class IntegrationSensor(RestoreSensor):
             self._state = last_sensor_data.last_valid_state
             self._attr_native_value = last_sensor_data.native_value
             self._unit_of_measurement = last_sensor_data.native_unit_of_measurement
+            self._attr_device_class = last_sensor_data.device_class
             self._last_valid_state = last_sensor_data.last_valid_state
 
             _LOGGER.debug(
@@ -512,6 +524,10 @@ class IntegrationSensor(RestoreSensor):
             state := self.hass.states.get(self._source_entity)
         ) and state.state != STATE_UNAVAILABLE:
             self._derive_and_set_attributes_from_state(state)
+
+        if self.registry_entry:
+            # Apply the selected unit even if the source has no value yet
+            self.async_registry_entry_updated()
 
         self.async_on_remove(
             async_track_state_change_event(
@@ -723,6 +739,7 @@ class IntegrationSensor(RestoreSensor):
             self.native_unit_of_measurement,
             self._source_entity,
             self._last_valid_state,
+            self.device_class,
         )
 
     @override

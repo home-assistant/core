@@ -4,22 +4,16 @@ rules:
   appropriate-polling: done
   brands: done
   common-modules: done
-  config-flow-test-coverage:
-    status: todo
-    comment: The user flow sets no unique ID, so its tests do not check one.
-  config-flow:
-    status: todo
-    comment: Only the host field has a data_description, and the notify platform can only be set up in YAML.
+  config-flow-test-coverage: done
+  config-flow: done
   dependency-transparency: done
   docs-actions: done
   docs-conditions:
     status: exempt
     comment: The integration does not provide conditions.
   docs-high-level-description: done
-  docs-installation-instructions:
-    status: todo
-    comment: There is no prerequisites section. The page only mentions the web interface, for discovery, and not the Kodi settings Allow remote control via HTTP and Allow remote control from applications on other systems.
-  docs-removal-instructions: todo
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   docs-triggers: done
   entity-event-setup: done
   entity-unique-id: done
@@ -39,7 +33,7 @@ rules:
   docs-configuration-parameters:
     status: exempt
     comment: The integration has no options flow.
-  docs-installation-parameters: todo
+  docs-installation-parameters: done
   entity-unavailable:
     status: todo
     comment: The media player reports off when Kodi cannot be reached, also when no turn on automation exists.
@@ -86,9 +80,7 @@ rules:
   entity-translations:
     status: exempt
     comment: The media player uses the name of its device.
-  exception-translations:
-    status: todo
-    comment: The errors of media browsing and of invalid action input are not translated.
+  exception-translations: done
   icon-translations:
     status: exempt
     comment: The media player has no icon of its own.

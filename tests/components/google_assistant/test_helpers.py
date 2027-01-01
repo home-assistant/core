@@ -84,6 +84,26 @@ async def test_google_entity_sync_serialize_with_local_sdk(hass: HomeAssistant) 
             assert "customData" not in serialized
 
 
+async def test_local_sdk_webhook_name(hass: HomeAssistant) -> None:
+    """Test the name of the local SDK webhook does not have the agent user ID."""
+    hass.http = Mock(server_port=1234)
+    config = MockConfig(
+        hass=hass,
+        agent_user_ids={
+            "mock-user-id": {STORE_GOOGLE_LOCAL_WEBHOOK_ID: "mock-webhook-id"},
+        },
+    )
+
+    with patch(
+        "homeassistant.components.google_assistant.helpers.webhook.async_register"
+    ) as register:
+        config.async_enable_local_sdk()
+
+    assert [mock_call.args[2:4] for mock_call in register.mock_calls] == [
+        ("Local Support", "mock-webhook-id")
+    ]
+
+
 async def test_google_entity_sync_serialize_with_matter(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

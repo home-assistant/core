@@ -16,6 +16,7 @@ import pytest
 from pytest_homeassistant.common import MockUser, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components import tts
 from homeassistant.components.conversation import (
     AssistantContent,
@@ -570,6 +571,55 @@ async def test_llm_api_object_requires_admin_unauthorized(
         )
 
     assert chat_log.llm_api is None
+
+
+@pytest.mark.parametrize(
+    ("get_user_llm_hass_api", "expected_error"),
+    [
+        pytest.param(lambda api: api, Unauthorized, id="api_object"),
+        pytest.param(lambda api: api.id, ConverseError, id="api_id"),
+        pytest.param(
+            lambda api: [api.id, "open-api"], ConverseError, id="merged_api_ids"
+        ),
+    ],
+)
+async def test_llm_api_requires_admin_checked_each_turn(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    hass_admin_user: MockUser,
+    get_user_llm_hass_api: Callable[[llm.API], str | list[str] | llm.API],
+    expected_error: type[Exception],
+) -> None:
+    """Test a user who lost admin rights cannot reuse an admin-only LLM API."""
+    admin_api = AdminAPI(hass=hass, id="admin-api", name="Admin", requires_admin=True)
+    llm.async_register_api(hass, admin_api)
+    llm.async_register_api(hass, AdminAPI(hass=hass, id="open-api", name="Open"))
+    api = get_user_llm_hass_api(admin_api)
+    llm_context = llm.LLMContext(
+        platform="test",
+        context=Context(user_id=hass_admin_user.id),
+        language="en",
+        assistant=None,
+        device_id=None,
+        agent_id="conversation.test",
+    )
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(llm_context, user_llm_hass_api=api)
+        llm_api = chat_log.llm_api
+        assert llm_api
+
+        await chat_log.async_provide_llm_data(llm_context, user_llm_hass_api=api)
+        assert chat_log.llm_api is llm_api
+
+        await hass.auth.async_update_user(hass_admin_user, group_ids=[GROUP_ID_USER])
+        with pytest.raises(expected_error):
+            await chat_log.async_provide_llm_data(llm_context, user_llm_hass_api=api)
+
+        assert chat_log.llm_api is None
 
 
 async def test_llm_api_object_requires_admin_authorized(

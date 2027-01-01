@@ -34,7 +34,8 @@ def chunk(
     *,
     role: Literal["assistant"] | None = None,
     tool_calls: list[ChoiceDeltaToolCall] | None = None,
-    finish_reason: Literal["stop", "length", "tool_calls"] | None = None,
+    finish_reason: Literal["stop", "length", "tool_calls", "content_filter"]
+    | None = None,
     **extras: Any,
 ) -> ChatCompletionChunk:
     """Build a streamed chunk; extras are delta fields such as reasoning."""
