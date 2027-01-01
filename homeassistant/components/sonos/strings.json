@@ -115,6 +115,9 @@
     "announcement_connection_error": {
       "message": "Failed to reach Sonos speaker for announcement: {error}"
     },
+    "announcement_timeout": {
+      "message": "Sonos did not confirm the end of the announcement. It may still be playing."
+    },
     "call_failed": {
       "message": "Error on {target}: {error}"
     },
@@ -198,6 +201,20 @@
     "get_queue": {
       "description": "Returns the contents of the queue.",
       "name": "Get queue"
+    },
+    "play_announcement": {
+      "description": "Plays an audio clip and waits for Sonos to report how it ended.",
+      "fields": {
+        "media_content_id": {
+          "description": "An HTTP or HTTPS URL for a short MP3 or WAV file reachable by the speaker.",
+          "name": "Audio URL"
+        },
+        "volume": {
+          "description": "Volume for this announcement only.",
+          "name": "Volume"
+        }
+      },
+      "name": "Play announcement and wait"
     },
     "play_queue": {
       "description": "Starts playing the queue from the first item.",

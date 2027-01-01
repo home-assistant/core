@@ -4,7 +4,7 @@ from collections.abc import Callable, Coroutine, Generator
 import logging
 import threading
 from typing import Any
-from unittest.mock import MagicMock, _Call, call, patch
+from unittest.mock import AsyncMock, MagicMock, _Call, call, patch
 
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
@@ -20,6 +20,7 @@ from soco.exceptions import SoCoException, SoCoUPnPException
 from sonos_websocket.exception import SonosWebsocketError
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     MediaPlayerEnqueue,
@@ -1785,6 +1786,116 @@ async def test_release_hass_media_retried_after_failure(
     ]
     assert "Failed to release finished media" in caplog.text
     assert hass.states.get("media_player.zone_a").state == MediaPlayerState.IDLE
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+@pytest.mark.parametrize("status", ["DONE", "INTERRUPTED", "DISMISSED", "ERROR"])
+async def test_play_announcement(
+    hass: HomeAssistant, sonos_websocket: AsyncMock, status: str
+) -> None:
+    """Return the specific clip outcome, including unsuccessful playback."""
+    url = "https://example.com/announcement.mp3"
+    sonos_websocket.track_clip = MagicMock()
+    clip = sonos_websocket.track_clip.return_value.__aenter__.return_value
+    clip.clip_id = "abc"
+    clip.wait_for_end.return_value = status
+    result = await hass.services.async_call(
+        DOMAIN,
+        SonosService.PLAY_ANNOUNCEMENT,
+        {
+            TargetKey.ENTITY_ID: "media_player.zone_a",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: url,
+            SonosServiceArgument.VOLUME: 28,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert result == {"media_player.zone_a": {"clip_id": "abc", "status": status}}
+    sonos_websocket.track_clip.assert_called_once_with(url, volume=28)
+    clip.wait_for_end.assert_awaited_once()
+    sonos_websocket.play_clip.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+@pytest.mark.parametrize(
+    ("error", "match"),
+    [
+        (TimeoutError(), "may still be playing"),
+        (SonosWebsocketError("disconnected"), "disconnected"),
+    ],
+)
+async def test_play_announcement_failure(
+    hass: HomeAssistant, sonos_websocket: AsyncMock, error: Exception, match: str
+) -> None:
+    """An uncertain outcome must not retry or fall back to regular playback."""
+    url = "https://example.com/announcement.mp3"
+    sonos_websocket.track_clip = MagicMock()
+    clip = sonos_websocket.track_clip.return_value.__aenter__.return_value
+    clip.clip_id = "abc"
+    clip.wait_for_end.side_effect = error
+    with pytest.raises(HomeAssistantError, match=match):
+        await hass.services.async_call(
+            DOMAIN,
+            SonosService.PLAY_ANNOUNCEMENT,
+            {
+                TargetKey.ENTITY_ID: "media_player.zone_a",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: url,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    sonos_websocket.track_clip.assert_called_once_with(url, volume=None)
+    sonos_websocket.play_clip.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "async_autosetup_sonos")
+async def test_play_announcement_interrupted(
+    hass: HomeAssistant,
+    sonos_websocket: AsyncMock,
+) -> None:
+    """Finishing an older clip must not disable cancellation of the next one."""
+    url = "https://example.com/announcement.mp3"
+    sonos_websocket.track_clip = MagicMock()
+    clip = sonos_websocket.track_clip.return_value.__aenter__.return_value
+    clip.clip_id = "first"
+
+    async def play_next(*, timeout: float) -> str:
+        sonos_websocket.play_clip.return_value = [{"success": True}, {"id": "second"}]
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                TargetKey.ENTITY_ID: "media_player.zone_a",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: url,
+                MediaPlayerServiceArgument.ANNOUNCE: True,
+            },
+            blocking=True,
+        )
+        return "INTERRUPTED"
+
+    clip.wait_for_end.side_effect = play_next
+    result = await hass.services.async_call(
+        DOMAIN,
+        SonosService.PLAY_ANNOUNCEMENT,
+        {
+            TargetKey.ENTITY_ID: "media_player.zone_a",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: url,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert result == {
+        "media_player.zone_a": {"clip_id": "first", "status": "INTERRUPTED"}
+    }
+    sonos_websocket.cancel_clip.return_value = [{"success": True}, {}]
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.zone_a_cancel_announcement"},
+        blocking=True,
+    )
+    sonos_websocket.cancel_clip.assert_awaited_once_with("second")
 
 
 async def test_play_media_announce(

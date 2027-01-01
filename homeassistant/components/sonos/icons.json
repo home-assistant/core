@@ -55,6 +55,9 @@
     "get_queue": {
       "service": "mdi:queue-first-in-last-out"
     },
+    "play_announcement": {
+      "service": "mdi:bullhorn"
+    },
     "play_queue": {
       "service": "mdi:play"
     },
