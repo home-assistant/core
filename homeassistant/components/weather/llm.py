@@ -18,6 +18,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .const import (
@@ -43,6 +44,17 @@ def _forecast_types(state: State) -> list[str]:
         for forecast_type, feature in _FORECAST_TYPES.items()
         if features & feature
     ]
+
+
+def _local_time(value: str) -> str:
+    """Return the time of a forecast entry in local time.
+
+    Many weather services use UTC, and models read such a time as local time.
+    """
+    parsed = dt_util.parse_datetime(value)
+    if parsed is None or parsed.tzinfo is None:
+        return value
+    return dt_util.as_local(parsed).isoformat()
 
 
 class WeatherGetForecastTool(Tool):
@@ -143,7 +155,10 @@ class WeatherGetForecastTool(Tool):
                 for attribute in WeatherEntityCapabilityAttribute
                 if (unit := state.attributes.get(attribute))
             },
-            "forecast": forecast[:_MAX_FORECASTS],
+            "forecast": [
+                {**entry, "datetime": _local_time(entry["datetime"])}
+                for entry in forecast[:_MAX_FORECASTS]
+            ],
         }
         if len(forecast) > _MAX_FORECASTS:
             tool_result["truncated"] = True

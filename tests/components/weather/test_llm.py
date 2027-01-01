@@ -28,7 +28,7 @@ UNITS = {
     "precipitation_unit": "mm",
 }
 FORECAST = {
-    "datetime": "2027-01-02T12:00:00+00:00",
+    "datetime": "2027-01-02T04:00:00-08:00",
     "condition": "rainy",
     "temperature": 4.0,
     "precipitation": 2.5,
@@ -195,6 +195,37 @@ async def test_get_forecast(hass: HomeAssistant) -> None:
         ({"entity_id": ENTITY_ID, "type": "daily"}, llm_context.context)
     ]
     assert result == llm.ToolResult(data={"units": UNITS, "forecast": [FORECAST]})
+
+
+@pytest.mark.parametrize(
+    ("forecast_time", "expected"),
+    [
+        pytest.param(
+            "2027-07-13T22:00:00+00:00", "2027-07-14T00:00:00+02:00", id="utc"
+        ),
+        pytest.param(
+            "2027-07-13T18:00:00-04:00", "2027-07-14T00:00:00+02:00", id="other_offset"
+        ),
+        pytest.param("2027-07-14T00:00:00", "2027-07-14T00:00:00", id="no_offset"),
+        pytest.param("2027-07-14", "2027-07-14", id="date"),
+    ],
+)
+async def test_get_forecast_local_time(
+    hass: HomeAssistant, forecast_time: str, expected: str
+) -> None:
+    """Test the tool returns the forecast in local time."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    _set_weather(hass, ENTITY_ID, "Home", WeatherEntityFeature.FORECAST_DAILY)
+    tool = await _get_tool(hass)
+    _mock_forecast_service(hass, ENTITY_ID, [{**FORECAST, "datetime": forecast_time}])
+
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(TOOL_NAME, {"weather": "Home", "type": "daily"}),
+        _llm_context(),
+    )
+
+    assert result.data["forecast"] == [{**FORECAST, "datetime": expected}]
 
 
 async def test_get_forecast_truncated(hass: HomeAssistant) -> None:
