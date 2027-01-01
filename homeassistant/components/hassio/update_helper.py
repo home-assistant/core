@@ -20,6 +20,7 @@ from homeassistant.util.logging import async_create_catching_coro
 
 from .const import (
     DATA_QUEUED_CORE_UPDATE,
+    DATA_RESUMED_CORE_UPDATE,
     DOMAIN,
     MAIN_COORDINATOR,
     SIGNAL_SUPERVISOR_RESTARTED,
@@ -178,12 +179,24 @@ async def update_core(hass: HomeAssistant, version: str | None, backup: bool) ->
     await async_install_core_update(hass, version)
 
 
+async def _async_resume_core_update(
+    hass: HomeAssistant, version: str | None, backup: bool
+) -> None:
+    """Run a queued Core update and show it as in progress until it ends."""
+    hass.data[DATA_RESUMED_CORE_UPDATE] = True
+    try:
+        await update_core(hass, version, backup)
+    finally:
+        hass.data.pop(DATA_RESUMED_CORE_UPDATE, None)
+        _async_update_entities(hass)
+
+
 @callback
 def async_start_queued_core_update(hass: HomeAssistant) -> None:
     """Start the Core update that waits for Supervisor."""
     if queued := hass.data.get(DATA_QUEUED_CORE_UPDATE):
         hass.async_create_background_task(
-            async_create_catching_coro(update_core(hass, *queued[1:])),
+            async_create_catching_coro(_async_resume_core_update(hass, *queued[1:])),
             "hassio_update_queued_core",
         )
 

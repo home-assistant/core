@@ -2022,6 +2022,8 @@ async def test_update_core_queued_updates_supervisor_first(
     supervisor_started(hass)
     await requested.wait()
     supervisor_client.homeassistant.update.assert_not_called()
+    entity_id = "update.home_assistant_core_update"
+    assert hass.states.get(entity_id).attributes["in_progress"] is True
 
     supervisor_info.return_value = replace(
         supervisor_info.return_value, version="1.0.1dev222", update_available=False
@@ -2032,6 +2034,7 @@ async def test_update_core_queued_updates_supervisor_first(
     supervisor_client.homeassistant.update.assert_called_once_with(
         HomeAssistantUpdateOptions(version=None, backup=False)
     )
+    assert hass.states.get(entity_id).attributes["in_progress"] is False
 
 
 async def test_update_core_queue_expires(
