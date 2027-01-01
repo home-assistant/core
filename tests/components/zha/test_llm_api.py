@@ -407,9 +407,9 @@ async def test_device_argument_errors(
     assert not reinterview.mock_calls
 
 
-def _reinterview_answered(hass: HomeAssistant) -> None:
+def _reinterview_answered(hass: HomeAssistant, address: str = IEEE_PLUG) -> None:
     """Send what a device that answers the interview makes Home Assistant report."""
-    ieee = EUI64.convert(IEEE_PLUG)
+    ieee = EUI64.convert(address)
     proxy = get_zha_gateway_proxy(hass).device_proxies[ieee]
     proxy.handle_zha_cluster_configure_reporting(
         ClusterConfigureReportingEvent(
@@ -470,6 +470,44 @@ async def test_reconfigure_device(
 
     assert reinterview_mock.mock_calls == [((ieee,),)]
     assert result == snapshot(name="reconfigured")
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_devices_in_parallel(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test each call only returns the progress of its own device."""
+    gateway = get_zha_gateway(hass)
+    plug_ieee = EUI64.convert(IEEE_PLUG)
+
+    with patch.object(gateway, "async_reinterview_device") as reinterview_mock:
+        plug_call, switch_call = (
+            hass.async_create_task(
+                _async_call_tool(
+                    hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": ieee}
+                )
+            )
+            for ieee in (IEEE_PLUG, IEEE_SWITCH)
+        )
+        async with asyncio.timeout(1):
+            while reinterview_mock.call_count < 2:
+                await asyncio.sleep(0)
+
+        _reinterview_answered(hass, IEEE_SWITCH)
+        switch = await switch_call
+        assert not plug_call.done()
+
+        get_zha_gateway_proxy(hass).device_proxies[
+            plug_ieee
+        ].handle_zha_device_configured(DeviceConfiguredEvent(device_ieee=plug_ieee))
+        plug = await plug_call
+
+    assert plug["completed"] is True
+    assert plug["bindings"] == []
+    assert plug["reporting"] == []
+    assert switch["completed"] is True
+    assert len(switch["bindings"]) == 1
+    assert len(switch["reporting"]) == 1
 
 
 @pytest.mark.usefixtures("zha_devices")

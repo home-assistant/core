@@ -82,8 +82,9 @@ MFG_CLUSTER_ID_START = 0xFC00
 ZHA_ALARM_OPTIONS = "zha_alarm_options"
 ZHA_OPTIONS = "zha_options"
 
-# Dispatcher signal carrying device reconfigure progress events (bind result,
-# attribute reporting result, configure complete) to the websocket subscriber.
+# Prefix of the dispatcher signal carrying device reconfigure progress events (bind
+# result, attribute reporting result, configure complete) to the websocket subscriber
+# and the LLM tool. The IEEE address of the device is appended.
 SIGNAL_DEVICE_RECONFIGURE_EVENT = "zha_device_reconfigure_event"
 
 RESPONSE = "response"
