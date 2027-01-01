@@ -34,7 +34,10 @@ from homeassistant.components.backup import BackupManagerError, ManagerBackup
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.backup.manager import AgentBackupStatus
 from homeassistant.components.hassio import DOMAIN
-from homeassistant.components.hassio.const import REQUEST_REFRESH_DELAY
+from homeassistant.components.hassio.const import (
+    REQUEST_REFRESH_DELAY,
+    SIGNAL_SUPERVISOR_RESTARTED,
+)
 from homeassistant.components.hassio.update import (
     SupervisorCoreUpdateEntity,
     SupervisorSupervisorUpdateEntity,
@@ -44,9 +47,10 @@ from homeassistant.components.hassio.update_helper import (
     update_core,
 )
 from homeassistant.const import __version__ as HAVERSION
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -753,10 +757,10 @@ async def test_update_core(hass: HomeAssistant, supervisor_client: AsyncMock) ->
 
 @pytest.mark.usefixtures("setup_core_update")
 @pytest.mark.parametrize(
-    ("mounts_error", "supervisor_info_calls"),
+    "mounts_error",
     [
-        pytest.param(None, 1, id="refreshed"),
-        pytest.param(SupervisorError("Unavailable"), 2, id="verify-version-directly"),
+        pytest.param(None, id="refreshed"),
+        pytest.param(SupervisorError("Unavailable"), id="refresh-failed"),
     ],
 )
 async def test_update_core_waits_for_supervisor(
@@ -765,7 +769,6 @@ async def test_update_core_waits_for_supervisor(
     supervisor_info: AsyncMock,
     jobs_info: AsyncMock,
     mounts_error: SupervisorError | None,
-    supervisor_info_calls: int,
 ) -> None:
     """Core waits for the restart and both refreshes before installing."""
     requested = asyncio.Event()
@@ -820,7 +823,6 @@ async def test_update_core_waits_for_supervisor(
     release_issues.set()
     await hass.async_block_till_done()
     supervisor_client.resolution.info.assert_awaited_once_with()
-    assert supervisor_info.await_count == supervisor_info_calls
     jobs_info.assert_awaited_once_with()
     supervisor_client.reload_updates.assert_not_awaited()
     supervisor_client.homeassistant.update.assert_awaited_once_with(
@@ -860,6 +862,42 @@ async def test_update_core_supervisor_error(
     assert not hass.states.get("update.home_assistant_core_update").attributes[
         "in_progress"
     ]
+
+
+@pytest.mark.usefixtures("setup_core_update")
+async def test_update_core_ignores_startup_of_old_supervisor(
+    hass: HomeAssistant, supervisor_client: AsyncMock, supervisor_info: AsyncMock
+) -> None:
+    """Core waits for the restart if the old Supervisor was still starting."""
+    requested = asyncio.Event()
+    downloaded = asyncio.Event()
+
+    async def update_supervisor() -> None:
+        requested.set()
+        await downloaded.wait()
+
+    supervisor_client.supervisor.update.side_effect = update_supervisor
+    install = hass.async_create_task(_install_core_update(hass))
+    await requested.wait()
+    signaled = asyncio.Event()
+
+    @callback
+    def handle_signal() -> None:
+        signaled.set()
+
+    async_dispatcher_connect(hass, SIGNAL_SUPERVISOR_RESTARTED, handle_signal)
+    supervisor_started(hass)
+    await signaled.wait()
+    downloaded.set()
+    done, _ = await asyncio.wait([install], timeout=0.05)
+    assert not done
+
+    supervisor_info.return_value = replace(
+        supervisor_info.return_value, version="1.0.1dev222", update_available=False
+    )
+    supervisor_started(hass)
+    await install
+    supervisor_client.homeassistant.update.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("setup_core_update")

@@ -567,6 +567,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
             and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
         ):
+            async_start_queued_core_update(hass)
             await asyncio.gather(
                 coordinator.async_refresh_after_supervisor_restart(),
                 jobs_coordinator.async_refresh(),
@@ -576,14 +577,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     entry.async_on_unload(
         async_dispatcher_connect(
             hass, EVENT_SUPERVISOR_EVENT, _async_handle_supervisor_event
-        )
-    )
-
-    entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            SIGNAL_SUPERVISOR_RESTARTED,
-            partial(async_start_queued_core_update, hass),
         )
     )
 

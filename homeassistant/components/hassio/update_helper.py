@@ -101,17 +101,14 @@ async def _async_update_supervisor(hass: HomeAssistant, current_version: str) ->
     )
     try:
         await client.supervisor.update()
+        # The old Supervisor can finish its own startup during the update
+        started.clear()
         async with asyncio.timeout(_SUPERVISOR_RESTART_TIMEOUT):
             await started.wait()
     finally:
         unsubscribe()
 
-    coordinator = hass.data[MAIN_COORDINATOR]
-    updated = (
-        coordinator.data.supervisor
-        if coordinator.last_update_success
-        else await client.supervisor.info()
-    )
+    updated = await client.supervisor.info()
     if updated.version == current_version or updated.update_available:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="supervisor_update_incomplete"
