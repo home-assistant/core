@@ -13,12 +13,15 @@ from homeassistant.helpers import config_validation as cv
 from .const import DEFAULT_PORT, DOMAIN, LOGGER
 
 CONNECT_TIMEOUT = 10
+# The name of the network, which entity names and IDs can start with
+DEFAULT_TITLE = "Dynalite"
 
 
 class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a Dynalite config flow."""
 
-    VERSION = 1
+    VERSION = 2
+    MINOR_VERSION = 1
 
     @override
     async def async_step_user(
@@ -33,7 +36,7 @@ class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
                 # A reconfigure flow can have taken the host while connecting
                 self._async_abort_entries_match({CONF_HOST: host})
                 LOGGER.debug("Creating entry for the bridge - %s", user_input)
-                return self.async_create_entry(title=host, data=user_input)
+                return self.async_create_entry(title=DEFAULT_TITLE, data=user_input)
             errors["base"] = "cannot_connect"
 
         schema = probatio.Schema(
@@ -60,7 +63,7 @@ class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
             if await _async_can_connect(host, port):
                 # Checked after connecting, so no other flow can take the host first
                 self._async_abort_entries_match({CONF_HOST: host})
-                # Keep a title the user chose, but follow the host if it is the default
+                # Older entries have the host as their title, which follows the host
                 title = host if entry.title == entry.data[CONF_HOST] else entry.title
                 data_updates = {CONF_HOST: host, CONF_PORT: port}
                 # The update listener is only registered after a successful setup

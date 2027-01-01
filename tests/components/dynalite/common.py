@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from dynalite_devices_lib.dynalitebase import DynaliteBaseDevice
+from dynalite_devices_lib.network import Area
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import dynalite
@@ -14,12 +15,22 @@ ATTR_ARGS = "args"
 ATTR_SERVICE = "service"
 
 
+def create_mock_area(number: int, name: str) -> Mock:
+    """Create the library's object for a Dynet area."""
+    area = Mock(spec=Area)
+    area.number = number
+    area.name = name
+    return area
+
+
 def create_mock_device(platform, spec):
     """Create a dynalite mock device for a platform according to a spec."""
     device = Mock(spec=spec)
     device.category = platform
-    device.unique_id = "UNIQUE"
+    device.unique_id = "dynalite_area_1_UNIQUE"
     device.name = "NAME"
+    device.item_name = None
+    device.parent = create_mock_area(1, "NAME")
     device.device_class = "Device Class"
     return device
 
@@ -34,7 +45,12 @@ async def get_entry_id_from_hass(hass: HomeAssistant) -> str:
 async def create_entity_from_device(hass: HomeAssistant, device: DynaliteBaseDevice):
     """Set up the component and platform and create a light based on the device."""
     host = "1.2.3.4"
-    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: host})
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN,
+        entry_id="network1",
+        version=2,
+        data={CONF_HOST: host},
+    )
     entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
@@ -54,7 +70,7 @@ async def run_service_tests(hass: HomeAssistant, device, domain, services):
     for cur_item in services:
         service = cur_item[ATTR_SERVICE]
         args = cur_item.get(ATTR_ARGS, {})
-        service_data = {"entity_id": f"{domain}.name", **args}
+        service_data = {"entity_id": f"{domain}.mock_title_name", **args}
         await hass.services.async_call(domain, service, service_data, blocking=True)
         await hass.async_block_till_done()
         for check_item in services:

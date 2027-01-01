@@ -91,7 +91,10 @@ async def test_cover_without_tilt(hass: HomeAssistant, mock_device: Mock) -> Non
     await create_entity_from_device(hass, mock_device)
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            "cover", "open_cover_tilt", {"entity_id": "cover.name"}, blocking=True
+            "cover",
+            "open_cover_tilt",
+            {"entity_id": "cover.mock_title_name"},
+            blocking=True,
         )
     await hass.async_block_till_done()
     mock_device.async_open_cover_tilt.assert_not_called()
@@ -112,7 +115,7 @@ async def check_cover_position(
     device.is_closed = closed
     update_func(device)
     await hass.async_block_till_done()
-    entity_state = hass.states.get("cover.name")
+    entity_state = hass.states.get("cover.mock_title_name")
     assert entity_state.state == expected
 
 
@@ -139,7 +142,7 @@ async def test_cover_restore_state(hass: HomeAssistant, mock_device: Mock) -> No
         hass,
         [
             State(
-                "cover.name",
+                "cover.mock_title_name",
                 CoverState.OPEN,
                 attributes={CoverEntityStateAttribute.CURRENT_POSITION: 77},
             )
@@ -147,7 +150,7 @@ async def test_cover_restore_state(hass: HomeAssistant, mock_device: Mock) -> No
     )
     await create_entity_from_device(hass, mock_device)
     mock_device.init_level.assert_called_once_with(77)
-    entity_state = hass.states.get("cover.name")
+    entity_state = hass.states.get("cover.mock_title_name")
     assert entity_state.state == CoverState.OPEN
 
 
@@ -157,9 +160,9 @@ async def test_cover_restore_state_bad_cache(
     """Test restore from a cache without the attribute."""
     mock_restore_cache(
         hass,
-        [State("cover.name", CoverState.OPEN, attributes={"bla bla": 77})],
+        [State("cover.mock_title_name", CoverState.OPEN, attributes={"bla bla": 77})],
     )
     await create_entity_from_device(hass, mock_device)
     mock_device.init_level.assert_not_called()
-    entity_state = hass.states.get("cover.name")
+    entity_state = hass.states.get("cover.mock_title_name")
     assert entity_state.state == CoverState.CLOSED

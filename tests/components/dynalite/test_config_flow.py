@@ -96,7 +96,7 @@ async def test_user_flow_cannot_connect(
         )
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "1.2.3.4"
+    assert result["title"] == "Dynalite"
     assert result["data"] == {CONF_HOST: "1.2.3.4", CONF_PORT: 1234}
     assert result["result"].state is ConfigEntryState.LOADED
 
@@ -131,6 +131,7 @@ async def test_existing_abort_update(hass: HomeAssistant) -> None:
     port2 = 8888
     entry = MockConfigEntry(
         domain=dynalite.DOMAIN,
+        version=2,
         data={CONF_HOST: host, CONF_PORT: port1},
     )
     entry.add_to_hass(hass)
@@ -214,7 +215,7 @@ async def test_setup_user(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].state is ConfigEntryState.LOADED
-    assert result["title"] == host
+    assert result["title"] == "Dynalite"
     assert result["data"] == {
         "host": host,
         "port": port,

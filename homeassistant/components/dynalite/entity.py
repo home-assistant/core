@@ -5,13 +5,15 @@ from collections.abc import Callable
 from typing import Any, override
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .bridge import DynaliteBridge, DynaliteConfigEntry
-from .const import DOMAIN, LOGGER
+from .const import LOGGER
+from .devices import NETWORK_IDENTIFIER, area_identifier
 
 
 def async_setup_entry_base(
@@ -38,19 +40,15 @@ class DynaliteBase(RestoreEntity, ABC):
     """Base class for the Dynalite entities."""
 
     _attr_has_entity_name = True
-    _attr_name = None
 
     def __init__(self, device: Any, bridge: DynaliteBridge) -> None:
         """Initialize the base class."""
         self._device = device
         self._bridge = bridge
         self._unsub_dispatchers: list[Callable[[], None]] = []
-
-    @property
-    @override
-    def unique_id(self) -> str:
-        """Return the unique ID of the entity."""
-        return self._device.unique_id
+        # None if the entity stands for its whole area, which names it
+        self._attr_name = device.item_name
+        self._attr_unique_id = bridge.entity_unique_id(device.unique_id)
 
     @property
     @override
@@ -60,12 +58,15 @@ class DynaliteBase(RestoreEntity, ABC):
 
     @property
     @override
-    def device_info(self) -> DeviceInfo:
-        """Device info for this entity."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._device.unique_id)},
-            manufacturer="Dynalite",
-            name=self._device.name,
+    def device_info(self) -> ChildDeviceInfo:
+        """Return the device of the entity's area, a part of the network."""
+        area = self._device.parent
+        return ChildDeviceInfo(
+            identifiers={area_identifier(area.number)},
+            name=area.name,
+            parent_device_id=dr.async_get_device_id_by_identifier(
+                self.hass, NETWORK_IDENTIFIER, config_entry_id=self._bridge.entry_id
+            ),
         )
 
     @override
@@ -84,7 +85,7 @@ class DynaliteBase(RestoreEntity, ABC):
             async_dispatcher_connect(
                 self.hass,
                 self._bridge.update_signal(self._device),
-                self.async_schedule_update_ha_state,
+                self._async_device_updated,
             )
         )
         # register for wide update
@@ -95,6 +96,16 @@ class DynaliteBase(RestoreEntity, ABC):
                 self.async_schedule_update_ha_state,
             )
         )
+
+    @callback
+    def _async_device_updated(self) -> None:
+        """Write the state, and the name if the config has another one."""
+        if self._attr_name != self._device.item_name:
+            self._attr_name = self._device.item_name
+            er.async_get(self.hass).async_update_entity(
+                self.entity_id, original_name=self._attr_name
+            )
+        self.async_schedule_update_ha_state()
 
     @abstractmethod
     def initialize_state(self, state):

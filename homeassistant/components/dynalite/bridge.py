@@ -16,6 +16,7 @@ from dynalite_devices_lib.dynalite_devices import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import (
@@ -24,6 +25,7 @@ from .const import (
     ATTR_PACKET,
     ATTR_PRESET,
     DEFAULT_PORT,
+    DOMAIN,
     LOGGER,
     PLATFORMS,
 )
@@ -35,20 +37,26 @@ type DynaliteConfigEntry = ConfigEntry[DynaliteBridge]
 class DynaliteBridge:
     """Manages a single Dynalite bridge."""
 
-    def __init__(self, hass: HomeAssistant, config: dict[str, Any]) -> None:
-        """Initialize the system based on host parameter."""
+    def __init__(self, hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
+        """Initialize the bridge for a config entry."""
+        config = convert_config(entry.data)
         self.hass = hass
+        self.entry_id = entry.entry_id
         self.async_add_devices: dict[str, Callable] = {}
         self.waiting_devices: dict[str, list[DynaliteBaseDevice]] = {}
         self.host = config[CONF_HOST]
         self.port = config.get(CONF_PORT, DEFAULT_PORT)
         # Config saved when a device was removed; the next change to it reloads
         self.config_at_device_removal: Mapping[str, Any] | None = None
+        # Platform and unique ID of what the config change being applied removes
+        self._removed_devices: set[tuple[str, str]] = set()
+        self._replaced_devices: set[tuple[str, str]] = set()
         # Configure the dynalite devices
         self.dynalite_devices = DynaliteDevices(
             new_device_func=self.add_devices_when_registered,
             update_device_func=self.update_device,
             notification_func=self.handle_notification,
+            remove_device_func=self.remove_devices,
         )
         self.dynalite_devices.configure(config)
 
@@ -63,17 +71,52 @@ class DynaliteBridge:
         LOGGER.debug("Resetting bridge - host %s", self.host)
         await self.dynalite_devices.async_reset()
 
+    @callback
     def reload_config(self, config: Mapping[str, Any]) -> None:
         """Reconfigure a bridge when config changes."""
         LOGGER.debug("Reloading bridge - host %s, config %s", self.host, config)
         self.dynalite_devices.configure(convert_config(config))
+        removed, self._removed_devices = self._removed_devices, set()
+        replaced, self._replaced_devices = self._replaced_devices, set()
+        self._async_remove_entities(removed - replaced)
+        if replaced:
+            # The old entity has to be gone before the new one can be added
+            self.hass.config_entries.async_schedule_reload(self.entry_id)
+
+    @callback
+    def remove_devices(self, devices: list[DynaliteBaseDevice]) -> None:
+        """Note the devices that a new config removes or replaces."""
+        self._removed_devices.update(
+            (device.category, device.unique_id) for device in devices
+        )
+
+    @callback
+    def _async_remove_entities(self, devices: set[tuple[str, str]]) -> None:
+        """Remove the entities of devices that are no longer in the config.
+
+        Home Assistant remembers what the user set on them, in case they return.
+        """
+        ent_reg = er.async_get(self.hass)
+        for platform, unique_id in devices:
+            if entity_id := ent_reg.async_get_entity_id(
+                platform, DOMAIN, self.entity_unique_id(unique_id)
+            ):
+                LOGGER.debug("Removing %s, which is not configured", entity_id)
+                ent_reg.async_remove(entity_id)
+
+    def entity_unique_id(self, unique_id: str) -> str:
+        """Return the entity's unique ID for a unique ID from the library.
+
+        The library's ID is only unique within one Dynet network.
+        """
+        return f"{self.entry_id}_{unique_id.removeprefix(f'{DOMAIN}_')}"
 
     def update_signal(self, device: DynaliteBaseDevice | None = None) -> str:
         """Create signal to use to trigger entity update."""
         if device:
-            signal = f"dynalite-update-{self.host}-{device.unique_id}"
+            signal = f"dynalite-update-{self.entry_id}-{device.unique_id}"
         else:
-            signal = f"dynalite-update-{self.host}"
+            signal = f"dynalite-update-{self.entry_id}"
         return signal
 
     @callback
@@ -122,8 +165,18 @@ class DynaliteBridge:
     def add_devices_when_registered(self, devices: list[DynaliteBaseDevice]) -> None:
         """Add the devices to HA if the add devices callback was registered.
 
-        Otherwise queue until it is.
+        Otherwise queue until it is. The reload adds the ones that replace another.
         """
+        self._replaced_devices.update(
+            key
+            for device in devices
+            if (key := (device.category, device.unique_id)) in self._removed_devices
+        )
+        devices = [
+            device
+            for device in devices
+            if (device.category, device.unique_id) not in self._replaced_devices
+        ]
         for platform in PLATFORMS:
             platform_devices = [
                 device for device in devices if device.category == platform
