@@ -216,14 +216,18 @@ async def test_litterhopper_switch(
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
 
-    for service, is_removed in (
-        (SwitchService.TURN_OFF, True),
-        (SwitchService.TURN_ON, False),
+    for service, is_removed, new_state in (
+        (SwitchService.TURN_OFF, True, STATE_OFF),
+        (SwitchService.TURN_ON, False, STATE_ON),
     ):
         await hass.services.async_call(
             SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
         )
         robot.toggle_hopper.assert_awaited_with(is_removed=is_removed)
+        robot._update_data({"isHopperRemoved": is_removed}, partial=True)
+
+        assert (state := hass.states.get(entity_id))
+        assert state.state == new_state
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
