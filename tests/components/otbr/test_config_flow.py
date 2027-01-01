@@ -236,6 +236,7 @@ async def test_user_flow_title(hass: HomeAssistant, url: str, title: str) -> Non
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == title
     assert result["data"] == {"url": url}
+    assert result["result"].unique_id == TEST_BORDER_AGENT_ID.hex()
 
 
 @pytest.mark.usefixtures(
