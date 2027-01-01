@@ -3155,6 +3155,104 @@ async def test_the_brightness_of_the_person_still_goes_out_when_the_transition_e
     assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
 
 
+def _run_the_curve_out(acc: Light) -> None:
+    """Evaluate the curve a day later, moving no timer of the queue."""
+    assert acc.adaptive_lighting is not None
+    tomorrow = time.time() + timedelta(hours=25).total_seconds()
+    with patch("pyhap.adaptive_lighting.time.time", return_value=tomorrow):
+        acc.adaptive_lighting.update_now()
+    assert acc.adaptive_lighting.transition is None
+
+
+async def test_a_curve_point_waiting_is_not_sent_once_the_curve_has_ended(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The point queued behind a call does not outlive the schedule."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_schedule_with_a_slow_write(
+        hass, acc, [curve_gate, next_gate]
+    )
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _curve_tick(hass, acc)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    _run_the_curve_out(acc)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 2
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
+
+
+async def test_a_curve_point_still_coalescing_is_not_sent_once_the_curve_has_ended(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The point written just before the schedule runs out does not go out."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    turn_ons_before = len(call_turn_on)
+
+    await _curve_tick(hass, acc)
+    _run_the_curve_out(acc)
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == turn_ons_before
+
+
+async def test_a_curve_point_waiting_is_replaced_by_the_one_of_a_new_schedule(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the point of the schedule that runs now reaches the light."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_schedule_with_a_slow_write(
+        hass, acc, [curve_gate, next_gate, next_gate]
+    )
+    await _curve_tick(hass, acc)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    # A dimmer light makes the new schedule compute another temperature. Written
+    # without waiting, as the call in flight is still held.
+    acc.char_brightness.set_value(1)
+    char_control = acc.get_service(SERV_LIGHTBULB).get_characteristic(
+        CHAR_TRANSITION_CONTROL
+    )
+    await acc.driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_control.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: TRANSITION_CONTROL_WRITE,
+                }
+            ]
+        },
+        "mock_addr",
+    )
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 2
+    assert (
+        landed[1].data[LightServiceArgument.COLOR_TEMP_KELVIN]
+        != landed[0].data[LightServiceArgument.COLOR_TEMP_KELVIN]
+    )
+
+
 async def test_a_reload_keeps_the_turn_on_the_entity_has_not_confirmed_yet(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
