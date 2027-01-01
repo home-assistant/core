@@ -523,10 +523,12 @@ async def async_get_integration_descriptions(
         if integration.integration_type in ("entity", "system"):
             continue
 
+        # Brands are kept complete, including their member with the same domain:
+        # consumers overlay custom integrations onto brand members
         for integration_type in ("integration", "helper"):
-            if integration.domain not in core_flows[integration_type]:
-                continue
-            del core_flows[integration_type][integration.domain]
+            flows = core_flows[integration_type]
+            if "integration_type" in flows.get(integration.domain, {}):
+                del flows[integration.domain]
         if integration.domain in core_flows["translated_name"]:
             core_flows["translated_name"].remove(integration.domain)
 

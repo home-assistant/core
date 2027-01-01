@@ -81,12 +81,7 @@ rules:
     status: todo
     comment: |
       Declare `PARALLEL_UPDATES` on each platform module.
-  reauthentication-flow:
-    status: todo
-    comment: |
-      `InvalidAuth` currently surfaces as `UpdateFailed`; should trigger
-      `async_step_reauth` instead so the user can re-enter credentials
-      without removing the entry.
+  reauthentication-flow: done
   test-coverage:
     status: todo
     comment: |

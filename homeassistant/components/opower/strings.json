@@ -124,8 +124,11 @@
     }
   },
   "exceptions": {
+    "api_error": {
+      "message": "Error communicating with Opower API"
+    },
     "login_error": {
-      "message": "Error during login: {error}"
+      "message": "Error during login"
     },
     "unsupported_utility": {
       "message": "The utility {utility} is no longer supported"

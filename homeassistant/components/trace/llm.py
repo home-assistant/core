@@ -138,6 +138,7 @@ class GetTraceTool(Tool):
     description = (
         "Get one run of an automation or script: each step in the order it ran, "
         "with its path in the configuration, result, error and changed variables. "
+        "'config' is the configuration at the time of the run. "
         "Use trace__list_traces to find the trace_id."
     )
     annotations = ToolAnnotations(
@@ -196,6 +197,7 @@ class GetTraceTool(Tool):
             "entity_id": er.async_get(hass).async_get_entity_id(
                 domain, domain, extended["item_id"]
             ),
+            "config": extended["config"],
             "steps": steps,
         }
         # Trace steps hold any variable. Each value that JSON cannot hold falls

@@ -72,6 +72,7 @@ class TractiveCoordinator(DataUpdateCoordinator[TractiveStatus]):
                 translation_key="communication_error",
                 translation_placeholders={"error": str(error)},
             ) from error
+        self._async_remove_stale_devices()
         self._async_register_devices(self.trackables)
         self._checked_tracker_ids = {t.tracker_id for t in self.trackables}
         self.client.subscribe_updates(self._async_handle_update)
@@ -128,6 +129,21 @@ class TractiveCoordinator(DataUpdateCoordinator[TractiveStatus]):
                 sw_version=trackable.tracker_details["fw_version"],
                 model_id=trackable.tracker_details["model_number"],
             )
+
+    @callback
+    def _async_remove_stale_devices(self) -> None:
+        """Remove the devices of pets and trackers that are gone from the account."""
+        device_registry = dr.async_get(self.hass)
+        current_identifiers = {
+            (DOMAIN, device_id)
+            for trackable in self.trackables
+            for device_id in (trackable.pet_id, trackable.tracker_id)
+        }
+        for device in dr.async_entries_for_config_entry(
+            device_registry, self.config_entry.entry_id
+        ):
+            if not device.identifiers & current_identifiers:
+                device_registry.async_remove_device(device.id)
 
     @callback
     def _async_recheck_trackables(self, now: datetime) -> None:

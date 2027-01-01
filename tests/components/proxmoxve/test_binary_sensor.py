@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioproxmox.exceptions import (
     ProxmoxAPIError,
@@ -13,7 +13,7 @@ from aioproxmox.exceptions import (
     ProxmoxTimeoutError,
 )
 from aioproxmox.model import PVEPermissions
-from aioproxmox.model.pve import QemuAgentStatus
+from aioproxmox.model.pve import QemuAgentStatus, QemuConfig
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -416,6 +416,7 @@ async def test_guest_agent_pings_limited_per_node(
     for vmid in vmids:
         guest = mock_proxmox_client._qemu_mocks[vmid] = MagicMock()
         guest.agent.ping = _silent_agent
+        guest.config = AsyncMock(return_value=QemuConfig())
     await setup_integration(hass, mock_config_entry)
 
     assert most_in_flight == AGENT_PINGS_PER_NODE

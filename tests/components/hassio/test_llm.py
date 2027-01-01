@@ -16,6 +16,7 @@ from homeassistant.components.hassio.const import DATA_ADDONS_LIST
 from homeassistant.components.hassio.llm import (
     SupervisorGetAppsTool,
     SupervisorGetLogsTool,
+    SupervisorGetResourceUsageTool,
     async_get_tools,
 )
 from homeassistant.core import HomeAssistant
@@ -112,6 +113,7 @@ async def test_async_get_tools(
     assert [tool.name for tool in tools.tools] == [
         "hassio__get_logs",
         "hassio__get_apps",
+        "hassio__get_resource_usage",
     ]
     assert probatio.to_openapi(tools.tools[0].parameters) == snapshot
     assert probatio.to_openapi(tools.tools[1].parameters) == snapshot
@@ -201,6 +203,102 @@ async def test_get_apps_error(
     tool = SupervisorGetAppsTool()
 
     with pytest.raises(HomeAssistantError, match="Could not list installed apps"):
+        await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
+
+
+@pytest.mark.usefixtures("host_info", "homeassistant_stats", "supervisor_stats")
+async def test_get_resource_usage(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    installed_apps: AsyncMock,
+    addon_stats: AsyncMock,
+) -> None:
+    """Test the resource usage of the containers and the host disk."""
+    installed_apps.return_value = [
+        replace(
+            installed_apps.return_value[0], name="Mosquitto", slug="core_mosquitto"
+        ),
+        # A stopped app has no statistics
+        installed_apps.return_value[1],
+        # An app that starts already uses resources
+        replace(
+            installed_apps.return_value[0],
+            name="File editor",
+            slug="core_configurator",
+            state=AddonState.STARTUP,
+        ),
+    ]
+    tool = SupervisorGetResourceUsageTool()
+    assert tool.annotations == llm.ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+
+    result = await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
+
+    usage = {
+        "cpu_percent": 0.99,
+        "memory_used_mb": 174.2,
+        "memory_limit_mb": 3792.9,
+        "memory_used_percent": 4.59,
+    }
+    assert result == llm.ToolResult(
+        data={
+            "disk": {
+                "total_gb": 100.0,
+                "used_gb": 98.4,
+                "free_gb": 1.6,
+                "life_time_percent": None,
+            },
+            "containers": [
+                {"kind": "core", "name": "Home Assistant Core", "slug": None, **usage},
+                {"kind": "supervisor", "name": "Supervisor", "slug": None, **usage},
+                {
+                    "kind": "app",
+                    "name": "File editor",
+                    "slug": "core_configurator",
+                    **usage,
+                },
+                {
+                    "kind": "app",
+                    "name": "Mosquitto",
+                    "slug": "core_mosquitto",
+                    **usage,
+                },
+            ],
+        }
+    )
+    assert addon_stats.mock_calls == [call("core_configurator"), call("core_mosquitto")]
+
+
+@pytest.mark.usefixtures("host_info", "homeassistant_stats", "supervisor_stats")
+async def test_get_resource_usage_app_error(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    installed_apps: AsyncMock,
+    addon_stats: AsyncMock,
+) -> None:
+    """Test an app whose statistics cannot be read is left out."""
+    addon_stats.side_effect = SupervisorError("stopped")
+    tool = SupervisorGetResourceUsageTool()
+
+    result = await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
+
+    assert [container["kind"] for container in result.data["containers"]] == [
+        "core",
+        "supervisor",
+    ]
+    addon_stats.assert_awaited_once_with("test")
+
+
+@pytest.mark.usefixtures("host_info", "supervisor_stats", "installed_apps")
+async def test_get_resource_usage_error(
+    hass: HomeAssistant, llm_context: llm.LLMContext, homeassistant_stats: AsyncMock
+) -> None:
+    """Test a Supervisor failure is reported."""
+    homeassistant_stats.side_effect = SupervisorError("unavailable")
+    tool = SupervisorGetResourceUsageTool()
+
+    with pytest.raises(HomeAssistantError, match="Could not read the resource usage"):
         await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
 
 

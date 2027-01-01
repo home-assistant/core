@@ -8,7 +8,7 @@ from homeassistant.components.device_tracker import (
     DeviceTrackerEntityStateAttribute,
     SourceType,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, STATE_NOT_HOME, EntityStateAttribute
+from homeassistant.const import STATE_NOT_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 
@@ -37,7 +37,7 @@ async def test_gps_sensor(
     )
     assert state.attributes[EntityStateAttribute.LATITUDE] == float(latitude)
     assert state.attributes[EntityStateAttribute.LONGITUDE] == float(longitude)
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     latitude = "40.782"
     longitude = "-73.965"

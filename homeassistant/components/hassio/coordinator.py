@@ -35,7 +35,6 @@ from aiohasupervisor.models import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_NAME, ATTR_STATE
 from homeassistant.core import (
     CALLBACK_TYPE,
     HomeAssistant,
@@ -59,14 +58,17 @@ from homeassistant.helpers.translation import (
     async_load_integrations,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.logging import async_create_catching_coro
 
 from .const import (
     ATTR_ADDONS,
     ATTR_DATA,
     ATTR_HEALTHY,
+    ATTR_NAME,
     ATTR_REPOSITORIES,
     ATTR_SLUG,
     ATTR_STARTUP,
+    ATTR_STATE,
     ATTR_SUPPORTED,
     ATTR_UNHEALTHY_REASONS,
     ATTR_UNSUPPORTED_REASONS,
@@ -84,6 +86,7 @@ from .const import (
     DATA_KEY_SUPERVISOR_ISSUES,
     DATA_NETWORK_INFO,
     DATA_OS_INFO,
+    DATA_QUEUED_CORE_UPDATE,
     DATA_STORE,
     DATA_SUPERVISOR_INFO,
     DATA_SUPERVISOR_STATS,
@@ -112,7 +115,6 @@ from .const import (
     ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST,
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
     ISSUE_KEY_SYSTEM_FREE_SPACE,
-    ISSUE_KEY_SYSTEM_REBOOT_REQUIRED,
     ISSUE_LEARN_MORE_URLS,
     ISSUE_MOUNT_MOUNT_FAILED,
     PLACEHOLDER_KEY_ADDON,
@@ -131,6 +133,7 @@ from .const import (
 from .exceptions import HassioNotReadyError
 from .handler import get_supervisor_client
 from .issues import Issue, IssueDataType, Suggestion
+from .update_helper import update_core
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -152,7 +155,6 @@ ISSUE_KEYS_FOR_REPAIRS = {
     ISSUE_KEY_ADDON_BOOT_FAIL,
     ISSUE_MOUNT_MOUNT_FAILED,
     "issue_system_multiple_data_disks",
-    ISSUE_KEY_SYSTEM_REBOOT_REQUIRED,
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
     ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING,
     ISSUE_KEY_ADDON_DETACHED_ADDON_REMOVED,
@@ -1665,18 +1667,25 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         self.is_hass_os = False
         self.supervisor_client = get_supervisor_client(hass)
         self._dispatcher_disconnect = async_dispatcher_connect(
-            hass, EVENT_SUPERVISOR_EVENT, self._supervisor_event
+            hass, EVENT_SUPERVISOR_EVENT, self._handle_supervisor_startup
         )
 
     @callback
-    def _supervisor_event(self, event: dict[str, Any]) -> None:
-        """Refresh coordinator data when Supervisor restarts after an update."""
+    def _handle_supervisor_startup(self, event: dict[str, Any]) -> None:
+        """Handle the Supervisor startup complete event."""
         if (
-            event.get(ATTR_WS_EVENT) == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
+            event.get(ATTR_WS_EVENT) != EVENT_SUPERVISOR_UPDATE
+            or event.get(ATTR_UPDATE_KEY) != UPDATE_KEY_SUPERVISOR
+            or event.get(ATTR_DATA, {}).get(ATTR_STARTUP) != STARTUP_COMPLETE
         ):
-            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+            return
+
+        self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+        if queued := self.hass.data.get(DATA_QUEUED_CORE_UPDATE):
+            self.hass.async_create_background_task(
+                async_create_catching_coro(update_core(self.hass, *queued[1:])),
+                "hassio_update_queued_core",
+            )
 
     @callback
     def async_push_panel(self, addon: str, panel: IngressPanel) -> None:

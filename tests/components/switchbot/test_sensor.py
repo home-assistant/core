@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import (
+    generate_advertisement_data,
+    generate_ble_device,
     inject_advertisement,
     inject_bluetooth_service_info,
 )
@@ -50,6 +52,8 @@ from . import (
     KEYPAD_VISION_INFO,
     KEYPAD_VISION_PRO_INFO,
     LEAK_SERVICE_INFO,
+    LOCK_ULTRA_SERVICE_INFO,
+    OUTDOOR_PLUG_EU_SERVICE_INFO,
     PLUG_MINI_EU_SERVICE_INFO,
     PLUG_MINI_IT_SERVICE_INFO,
     PRESENCE_SENSOR_SERVICE_INFO,
@@ -1027,6 +1031,56 @@ async def test_presence_sensor_battery_range_mapping(
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
+    ("raw_battery_status", "expected_state"),
+    [
+        (0, "primary"),
+        (2, "backup"),
+    ],
+)
+async def test_lock_ultra_battery_status(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+    raw_battery_status: int,
+    expected_state: str,
+) -> None:
+    """Test Lock Ultra battery_status value mapping."""
+    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
+
+    with patch(
+        "homeassistant.components.switchbot.sensor.switchbot.parse_advertisement_data",
+        return_value=SwitchBotAdvertisement(
+            address="AA:BB:CC:DD:EE:FF",
+            data={
+                "rawAdvData": b"\x00\x804\x00\x10\xa5\xb8",
+                "data": {
+                    "battery_status": raw_battery_status,
+                },
+                "model": b"\x00\x10\xa5\xb8",
+                "isEncrypted": False,
+                "modelFriendlyName": "Lock Ultra",
+                "modelName": SwitchbotModel.LOCK_ULTRA,
+            },
+            device=LOCK_ULTRA_SERVICE_INFO.device,
+            rssi=LOCK_ULTRA_SERVICE_INFO.rssi,
+            active=True,
+        ),
+    ):
+        entry = mock_entry_encrypted_factory(sensor_type="lock_ultra")
+        entry.add_to_hass(hass)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        battery_status_sensor = hass.states.get("sensor.test_name_battery_status")
+        assert battery_status_sensor is not None
+        assert battery_status_sensor.state == expected_state
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
     (
         "adv_info",
         "sensor_type",
@@ -1374,3 +1428,193 @@ async def test_weather_station_sensor(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_outdoor_plug_eu_sensor(hass: HomeAssistant) -> None:
+    """Test setting up creates the outdoor plug eu sensors."""
+    inject_bluetooth_service_info(hass, OUTDOOR_PLUG_EU_SERVICE_INFO)
+
+    with patch(
+        "homeassistant.components.switchbot.switch.switchbot.SwitchbotOutdoorPlug.get_basic_info",
+        new=AsyncMock(
+            return_value={
+                "power": 500,
+                "current": 0.5,
+                "voltage": 230,
+                "energy": 0.4,
+                "power_production": 100,
+                "energy_production": 0.2,
+                "current_production": 0.3,
+            }
+        ),
+    ):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_ADDRESS: "aa:bb:cc:dd:ee:ff",
+                CONF_NAME: "test-name",
+                CONF_SENSOR_TYPE: "outdoor_plug_eu",
+                CONF_KEY_ID: "ff",
+                CONF_ENCRYPTION_KEY: "ffffffffffffffffffffffffffffffff",
+            },
+            unique_id="aabbccddeeaa",
+        )
+        entry.add_to_hass(hass)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert len(hass.states.async_all("sensor")) == 8
+
+    power_sensor = hass.states.get("sensor.test_name_power")
+    power_sensor_attrs = power_sensor.attributes
+    assert power_sensor.state == "500"
+    assert power_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Power"
+    assert power_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "W"
+    assert (
+        power_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
+
+    voltage_sensor = hass.states.get("sensor.test_name_voltage")
+    voltage_sensor_attrs = voltage_sensor.attributes
+    assert voltage_sensor.state == "230"
+    assert (
+        voltage_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Voltage"
+    )
+    assert voltage_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "V"
+    assert (
+        voltage_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
+
+    current_sensor = hass.states.get("sensor.test_name_current")
+    current_sensor_attrs = current_sensor.attributes
+    assert current_sensor.state == "0.5"
+    assert (
+        current_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Current"
+    )
+    assert current_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "A"
+    assert (
+        current_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
+
+    energy_sensor = hass.states.get("sensor.test_name_energy")
+    energy_sensor_attrs = energy_sensor.attributes
+    assert energy_sensor.state == "0.4"
+    assert energy_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Energy"
+    assert energy_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "kWh"
+    assert (
+        energy_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "total_increasing"
+    )
+
+    rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
+    rssi_sensor_attrs = rssi_sensor.attributes
+    assert rssi_sensor.state == "-60"
+    assert (
+        rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Bluetooth signal"
+    )
+    assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
+    assert (
+        rssi_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
+
+    power_production = hass.states.get("sensor.test_name_power_production")
+    assert power_production.state == "100"
+    assert power_production.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "W"
+    energy_production = hass.states.get("sensor.test_name_energy_production")
+    assert energy_production.state == "0.2"
+    assert (
+        energy_production.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "kWh"
+    )
+    assert (
+        energy_production.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "total_increasing"
+    )
+    current_production = hass.states.get("sensor.test_name_current_production")
+    assert current_production.state == "0.3"
+    assert (
+        current_production.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "A"
+    )
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("sensor_type", "frame_class", "suffix"),
+    [
+        ("art_frame_luma", "SwitchbotArtFrame2", "11f1c0"),
+        ("ai_memory_frame", "SwitchbotEInkPhotoMagnet", "1295d0"),
+    ],
+)
+@pytest.mark.parametrize("charging", [False, True])
+async def test_frame_battery_and_charging_advertisements(
+    hass: HomeAssistant,
+    sensor_type: str,
+    frame_class: str,
+    suffix: str,
+    charging: bool,
+) -> None:
+    """Update battery and charging entities from subsequent advertisements."""
+    info = BluetoothServiceInfoBleak.from_device_and_advertisement_data(
+        generate_ble_device("AA:BB:CC:DD:EE:FF", "Frame"),
+        generate_advertisement_data(
+            service_data={
+                "0000fd3d-0000-1000-8000-00805f9b34fb": bytes.fromhex(
+                    f"00003600{suffix}"
+                )
+            },
+            manufacturer_data={
+                2409: bytes.fromhex("aabbccddeeff01")
+                + bytes([54 | (charging << 7)])
+                + bytes.fromhex("34125e")
+            },
+        ),
+        source="local",
+        connectable=True,
+        time=0,
+    )
+    inject_bluetooth_service_info(hass, info)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_ADDRESS: "AA:BB:CC:DD:EE:FF",
+            CONF_NAME: "Frame",
+            CONF_SENSOR_TYPE: sensor_type,
+            CONF_KEY_ID: "ff",
+            CONF_ENCRYPTION_KEY: "ff" * 16,
+        },
+        unique_id="aabbccddeeff",
+    )
+    entry.add_to_hass(hass)
+    with patch(f"switchbot.{frame_class}.update", return_value=None):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get("sensor.frame_battery").state == "54"
+        assert hass.states.get("binary_sensor.frame_charging").state == (
+            STATE_ON if charging else STATE_OFF
+        )
+        updated = BluetoothServiceInfoBleak.from_device_and_advertisement_data(
+            info.device,
+            generate_advertisement_data(
+                service_data=info.service_data,
+                manufacturer_data={
+                    2409: bytes.fromhex("aabbccddeeff02")
+                    + bytes([33 | ((not charging) << 7)])
+                    + bytes.fromhex("34125e")
+                },
+            ),
+            source="local",
+            connectable=True,
+            time=1,
+        )
+        inject_bluetooth_service_info(hass, updated)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get("sensor.frame_battery").state == "33"
+        assert hass.states.get("binary_sensor.frame_charging").state == (
+            STATE_OFF if charging else STATE_ON
+        )

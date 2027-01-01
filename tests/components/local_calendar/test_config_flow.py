@@ -3,6 +3,7 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+import textwrap
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -24,18 +25,21 @@ from homeassistant.data_entry_flow import FlowResultType
 
 
 @pytest.fixture
-def mock_ics_content():
+def mock_ics_content() -> bytes:
     """Mock ics file content."""
-    return b"""BEGIN:VCALENDAR
-                VERSION:2.0
-                PRODID:-//hacksw/handcal//NONSGML v1.0//EN
-                END:VCALENDAR
-            """
+    return textwrap.dedent(
+        """\
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        PRODID:-//hacksw/handcal//NONSGML v1.0//EN
+        END:VCALENDAR
+        """
+    ).encode()
 
 
 @pytest.fixture
 def mock_process_uploaded_file(
-    tmp_path: Path, mock_ics_content: str
+    tmp_path: Path, mock_ics_content: bytes
 ) -> Generator[MagicMock]:
     """Mock upload ics file."""
     file_id_ics = str(uuid4())
@@ -93,6 +97,56 @@ async def test_form(hass: HomeAssistant) -> None:
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize(
+    "mock_ics_content",
+    [
+        pytest.param(
+            textwrap.dedent(
+                """\
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                PRODID:-//hacksw/handcal//NONSGML v1.0//EN
+                END:VCALENDAR
+                """
+            ).encode(),
+            id="valid",
+        ),
+        pytest.param(
+            textwrap.dedent(
+                """\
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                PRODID:-//hacksw/handcal//NONSGML v1.0//EN
+                BEGIN:VEVENT
+                SUMMARY:Bastille Day Party
+                DTSTART:19970714
+                DTEND:19970710
+                END:VEVENT
+                END:VCALENDAR
+                """
+            ).encode(),
+            id="inverted_dtend",
+        ),
+        pytest.param(
+            textwrap.dedent(
+                """\
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                PRODID:-//hacksw/handcal//NONSGML v1.0//EN
+                METHOD:PUBLISH
+                BEGIN:VEVENT
+                SUMMARY:Team Sync
+                DTSTART:20261002T100000Z
+                DTEND:20261002T110000Z
+                ATTENDEE:mailto:user@example.com
+                END:VEVENT
+                END:VCALENDAR
+                """
+            ).encode(),
+            id="method_publish_attendee",
+        ),
+    ],
+)
 async def test_form_import_ics(
     hass: HomeAssistant,
     mock_process_uploaded_file: MagicMock,

@@ -987,7 +987,14 @@ class ChatLog:
 
         # Append current date and time to the prompt if the
         # corresponding tool is not provided
-        if not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
+        if time_tool_name := next(
+            (tool.name for tool in llm_tools if tool.name.endswith("GetDateTime")),
+            None,
+        ):
+            prompt_parts.append(
+                llm.GET_DATE_TIME_PROMPT.format(tool_name=time_tool_name)
+            )
+        else:
             prompt_parts.append(
                 await self._async_expand_prompt_template(
                     llm_context,

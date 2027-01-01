@@ -120,6 +120,8 @@ class LovelaceData:
     dashboards: dict[str | None, dashboard.LovelaceConfig]
     resources: resources.ResourceYAMLCollection | resources.ResourceStorageCollection
     yaml_dashboards: dict[str | None, ConfigType]
+    # None in recovery mode, where the stored dashboards are not loaded
+    dashboards_collection: dashboard.DashboardsCollection | None = None
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -241,6 +243,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     # Process storage dashboards
     dashboards_collection = dashboard.DashboardsCollection(hass)
+    hass.data[LOVELACE_DATA].dashboards_collection = dashboards_collection
 
     dashboards_collection.async_add_listener(storage_dashboard_changed)
     await dashboards_collection.async_load()
@@ -339,7 +342,10 @@ async def _async_migrate_default_config(
 
     # 2. Skip if old storage data does not exist
     old_store = Store[dict[str, Any]](
-        hass, dashboard.CONFIG_STORAGE_VERSION, dashboard.CONFIG_STORAGE_KEY_DEFAULT
+        hass,
+        dashboard.CONFIG_STORAGE_VERSION,
+        dashboard.CONFIG_STORAGE_KEY_DEFAULT,
+        owner=DOMAIN,
     )
     old_data = await old_store.async_load()
     if old_data is None or old_data.get("config") is None:
@@ -373,6 +379,7 @@ async def _async_migrate_default_config(
         hass,
         dashboard.CONFIG_STORAGE_VERSION,
         dashboard.CONFIG_STORAGE_KEY.format(DOMAIN),
+        owner=DOMAIN,
     )
     if await new_store.async_load() is None:
         await new_store.async_save(old_data)
