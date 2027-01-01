@@ -5,7 +5,9 @@ from collections.abc import Callable
 import copy
 from datetime import timedelta
 import gc
+import importlib
 import logging
+import threading
 from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -60,7 +62,9 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
+    selector,
 )
+from homeassistant.helpers.config_editor import ACTION_DELETE
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.script import (
     SCRIPT_MODE_CHOICES,
@@ -1046,6 +1050,9 @@ async def test_reload_unchanged_does_not_stop(
     config = {
         script.DOMAIN: {
             "test": {
+                "alias": "hello",
+                "description": "world",
+                "fields": {"variables": {"name": "field", "description": "text"}},
                 "sequence": [
                     {"event": "running"},
                     {"wait_template": "{{ is_state('test.entity', 'goodbye') }}"},
@@ -1074,10 +1081,17 @@ async def test_reload_unchanged_does_not_stop(
     await running.wait()
     assert len(calls) == 0
 
+    # A change of key order which can't affect execution is not a change
+    reordered = {
+        script.DOMAIN: {"test": dict(reversed(config[script.DOMAIN]["test"].items()))}
+    }
+    reordered[script.DOMAIN]["test"]["fields"] = {
+        "variables": {"description": "text", "name": "field"}
+    }
     with patch(
         "homeassistant.config.load_yaml_config_file",
         autospec=True,
-        return_value=config,
+        return_value=reordered,
     ):
         await hass.services.async_call(
             script.DOMAIN, ScriptService.RELOAD, blocking=True
@@ -1166,6 +1180,148 @@ async def test_reload_unchanged_script(
         await hass.services.async_call(DOMAIN, object_id)
         await hass.async_block_till_done()
         assert len(calls) == 2
+
+
+async def test_reload_script_after_removing_empty_fields(hass: HomeAssistant) -> None:
+    """Test a script which is invalid because of empty fields can be fixed."""
+    sequence = [{"action": "test.script"}]
+    assert await async_setup_component(
+        hass,
+        script.DOMAIN,
+        {script.DOMAIN: {"test": {"fields": None, "sequence": sequence}}},
+    )
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={script.DOMAIN: {"test": {"sequence": sequence}}},
+    ):
+        await hass.services.async_call(
+            script.DOMAIN, ScriptService.RELOAD, blocking=True
+        )
+
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+async def test_reload_script_with_reordered_variables(
+    hass: HomeAssistant, calls: list[ServiceCall]
+) -> None:
+    """Test a script is reloaded when only the order of its variables changes."""
+
+    def _config(variables: dict[str, Any]) -> dict[str, Any]:
+        return {
+            script.DOMAIN: {
+                "test": {
+                    "variables": variables,
+                    "sequence": [
+                        {"action": "test.script", "data": {"value": "{{ second }}"}}
+                    ],
+                }
+            }
+        }
+
+    first = {"first": 1}
+    second = {"second": "{{ first | default('undefined') }}"}
+    assert await async_setup_component(
+        hass, script.DOMAIN, _config({**second, **first})
+    )
+    await hass.services.async_call(DOMAIN, "test", blocking=True)
+    assert calls[-1].data == {"value": "undefined"}
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=_config({**first, **second}),
+    ):
+        await hass.services.async_call(
+            script.DOMAIN, ScriptService.RELOAD, blocking=True
+        )
+
+    await hass.services.async_call(DOMAIN, "test", blocking=True)
+    assert calls[-1].data == {"value": 1}
+
+
+@pytest.mark.parametrize(
+    ("domain", "feature", "feature_value"),
+    [
+        pytest.param("cover", "CoverEntityFeature.OPEN", 1, id="cover"),
+        pytest.param(
+            "assist_satellite",
+            "AssistSatelliteEntityFeature.START_CONVERSATION",
+            2,
+            id="assist-satellite",
+        ),
+    ],
+)
+async def test_field_selector_imports_run_in_executor(
+    hass: HomeAssistant,
+    calls: list[ServiceCall],
+    domain: str,
+    feature: str,
+    feature_value: int,
+) -> None:
+    """Import field selector feature enums without blocking the event loop."""
+    loop_thread = threading.get_ident()
+    import_threads: list[int] = []
+
+    def import_module(name: str) -> ModuleType:
+        import_threads.append(threading.get_ident())
+        return importlib.import_module(name)
+
+    selector._entity_feature_flag.cache_clear()
+    with patch(
+        "homeassistant.helpers.selector.importlib",
+        Mock(import_module=import_module),
+    ):
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                DOMAIN: {
+                    "test": {
+                        "fields": {
+                            "target": {
+                                "selector": {
+                                    "entity": {
+                                        "filter": [
+                                            {
+                                                "domain": domain,
+                                                "supported_features": [
+                                                    f"{domain}.{feature}"
+                                                ],
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        "variables": {"position": "{{ 42 }}"},
+                        "sequence": [
+                            {
+                                "action": "test.script",
+                                "data": {"position": "{{ position }}"},
+                            }
+                        ],
+                    }
+                }
+            },
+        )
+
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+    assert import_threads
+    assert loop_thread not in import_threads
+    await hass.services.async_call(DOMAIN, "test", blocking=True)
+    assert len(calls) == 1
+    assert calls[0].data == {"position": 42}
+    descriptions = await async_get_all_descriptions(hass)
+    assert descriptions[DOMAIN]["test"]["fields"]["target"]["selector"] == {
+        "entity": {
+            "filter": [{"domain": [domain], "supported_features": [feature_value]}],
+            "multiple": False,
+            "reorder": False,
+        }
+    }
 
 
 async def test_service_descriptions(hass: HomeAssistant) -> None:
@@ -3103,3 +3259,14 @@ def test_deprecated_constants(
         "ATTR_",
         "2028.2.0",
     )
+
+
+async def test_config_editor_delete_without_integration(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the delete hook removes the entity when script is not set up."""
+    entry = entity_registry.async_get_or_create(DOMAIN, DOMAIN, "moon")
+
+    await script.async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "moon")
+
+    assert entity_registry.async_get(entry.entity_id) is None

@@ -58,6 +58,49 @@ async def test_add_item_intent_keeps_existing_active_match(
     assert not events
 
 
+async def test_complete_after_reactivating_different_case(
+    hass: HomeAssistant, sl_setup: None
+) -> None:
+    """Voice completion should find an item reactivated with a different casing."""
+    shopping_data = _get_shopping_data(hass)
+    original = await shopping_data.async_add("Oat Milk", complete=True)
+    other = await shopping_data.async_add("Milk")
+    await intent.async_handle(
+        hass, "test", "HassShoppingListAddItem", {"item": {"value": "oat milk"}}
+    )
+    assert not original["complete"]
+    events = async_capture_events(hass, EVENT_SHOPPING_LIST_UPDATED)
+
+    response = await intent.async_handle(
+        hass, "test", "HassShoppingListCompleteItem", {"item": {"value": "oat milk"}}
+    )
+
+    assert response.speech_slots["completed_items"] == [original]
+    assert original["complete"]
+    assert original["name"] == "Oat Milk"
+    assert not other["complete"]
+    assert len(events) == 1
+    assert events[0].data["item"]["id"] == original["id"]
+
+
+async def test_complete_item_intent_casefold(
+    hass: HomeAssistant, sl_setup: None
+) -> None:
+    """Match active items by the same Unicode comparison as the add intent."""
+    shopping_data = _get_shopping_data(hass)
+    first = await shopping_data.async_add("Weißbrot")
+    second = await shopping_data.async_add("WEISSBROT")
+    await shopping_data.async_add("Weissbrot", complete=True)
+
+    response = await intent.async_handle(
+        hass, "test", "HassShoppingListCompleteItem", {"item": {"value": "weissbrot"}}
+    )
+
+    assert response.speech_slots["completed_items"] == [first, second]
+    assert first["complete"]
+    assert second["complete"]
+
+
 async def test_complete_item_intent(hass: HomeAssistant, sl_setup: None) -> None:
     """Test complete item."""
     shopping_data = _get_shopping_data(hass)

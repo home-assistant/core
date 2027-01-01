@@ -6,6 +6,8 @@ DOMAIN = "london_air"
 
 INTEGRATION_TITLE = "London Air"
 
+CONFIG_ENTRY_VERSION = 2
+
 CONF_LOCATIONS = "locations"
 
 SCAN_INTERVAL = timedelta(minutes=30)

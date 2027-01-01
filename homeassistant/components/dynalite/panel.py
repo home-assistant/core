@@ -87,9 +87,16 @@ def save_dynalite_config(
         connection.send_result(msg["id"], {"error": True})
         return
     message_conf = msg["config"]
+    # Keep settings the panel does not manage, such as polltimer. Only the
+    # reconfigure flow changes the address. The panel sends back the one it loaded,
+    # which is out of date if the entry was reconfigured since then.
+    panel_confs = set(RELEVANT_CONFS) - {CONF_HOST, CONF_PORT}
     message_data = {
-        conf: message_conf[conf] for conf in RELEVANT_CONFS if conf in message_conf
+        conf: value for conf, value in entry.data.items() if conf not in panel_confs
     }
+    message_data.update(
+        {conf: value for conf, value in message_conf.items() if conf in panel_confs}
+    )
     LOGGER.debug("Updating Dynalite config entry")
     hass.config_entries.async_update_entry(entry, data=message_data)
     connection.send_result(msg["id"], {})

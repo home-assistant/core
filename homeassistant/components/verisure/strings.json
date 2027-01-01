@@ -55,6 +55,9 @@
     "binary_sensor": {
       "ethernet": {
         "name": "Ethernet status"
+      },
+      "secure_mode": {
+        "name": "Secure mode"
       }
     }
   },

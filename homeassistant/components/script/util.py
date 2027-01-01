@@ -7,10 +7,11 @@ from typing import cast
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.issue_registry import async_refresh_issues
+from homeassistant.helpers.script import is_same_config
 from homeassistant.helpers.typing import ConfigType
 
 from .config import ScriptConfig, ValidationStatus
-from .const import DOMAIN
+from .const import CONF_FIELDS, DOMAIN
 from .entity import BaseScriptEntity, ScriptEntity, UnavailableScriptEntity
 
 
@@ -86,6 +87,20 @@ async def _create_script_entities(
     return entities
 
 
+def _is_same_script_config(old: ConfigType | None, new: ConfigType | None) -> bool:
+    """Return if two raw script configs are the same.
+
+    Fields are compared on their own, because a field can be named `variables`
+    and the order of the keys which describe a field can't affect execution.
+    """
+    if old is None or new is None:
+        return old == new
+    return bool(old.get(CONF_FIELDS) == new.get(CONF_FIELDS)) and is_same_config(
+        {key: None if key == CONF_FIELDS else value for key, value in old.items()},
+        {key: None if key == CONF_FIELDS else value for key, value in new.items()},
+    )
+
+
 async def async_process_config(
     hass: HomeAssistant,
     config: ConfigType,
@@ -97,7 +112,9 @@ async def async_process_config(
     def script_matches_config(
         script: BaseScriptEntity, config: ScriptEntityConfig
     ) -> bool:
-        return script.unique_id == config.key and script.raw_config == config.raw_config
+        return script.unique_id == config.key and _is_same_script_config(
+            script.raw_config, config.raw_config
+        )
 
     def find_matches(
         scripts: list[BaseScriptEntity],

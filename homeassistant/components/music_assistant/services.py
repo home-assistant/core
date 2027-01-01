@@ -50,6 +50,7 @@ from .helpers import (
 )
 from .schemas import (
     LIBRARY_RESULTS_SCHEMA,
+    MEDIA_ITEM_SCHEMA,
     RECOMMENDATION_ITEMS_SCHEMA,
     RECOMMENDATIONS_SCHEMA,
     SEARCH_RESULT_SCHEMA,
@@ -90,6 +91,7 @@ class MusicAssistantService(StrEnum):
     CLEAR_SLEEP_TIMER = "clear_sleep_timer"
     REMOVE_QUEUE_ITEM = "remove_queue_item"
     MOVE_QUEUE_ITEM = "move_queue_item"
+    CREATE_PLAYLIST = "create_playlist"
     GET_RECOMMENDATIONS = "get_recommendations"
     GET_RECOMMENDATION_ITEMS = "get_recommendation_items"
 
@@ -186,6 +188,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
             }
         ),
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        MusicAssistantService.CREATE_PLAYLIST,
+        handle_create_playlist,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
+                probatio.Required(MusicAssistantServiceArgument.NAME): cv.string,
+                probatio.Optional(MusicAssistantServiceArgument.PROVIDER): cv.string,
+                probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
@@ -554,6 +570,27 @@ async def handle_get_library(call: ServiceCall) -> ServiceResponse:
             ATTR_ORDER_BY: order_by,
             ATTR_MEDIA_TYPE: media_type,
         }
+    )
+    return response
+
+
+@catch_musicassistant_error
+async def handle_create_playlist(call: ServiceCall) -> ServiceResponse:
+    """Handle create_playlist action."""
+    mass = get_music_assistant_client(
+        call.hass, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+    )
+    username = call.data.get(MusicAssistantServiceArgument.USERNAME)
+    with catch_user_not_found(username):
+        playlist = await mass.music.create_playlist(
+            call.data[MusicAssistantServiceArgument.NAME],
+            call.data.get(MusicAssistantServiceArgument.PROVIDER),
+            user=(
+                username if username is not None else user_from_context(call.context)
+            ),
+        )
+    response: ServiceResponse = MEDIA_ITEM_SCHEMA(
+        media_item_dict_from_mass_item(mass, playlist)
     )
     return response
 

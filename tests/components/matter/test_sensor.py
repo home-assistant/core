@@ -752,6 +752,7 @@ async def test_evse_session_energy_discharged_null_at_startup(
     assert state.state == "unknown"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_sensor(
     hass: HomeAssistant,
@@ -818,6 +819,44 @@ async def test_evse_sensor(
     state = hass.states.get("sensor.evse_user_max_charge_current")
     assert state
     assert state.state == "63.0"
+
+    # EnergyEvseSessionDuration
+    state = hass.states.get("sensor.evse_session_duration")
+    assert state
+    assert state.state == "0.0"
+
+    set_node_attribute(matter_node, 1, 153, 65, 5400)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_duration")
+    assert state
+    assert state.state == "90.0"
+
+    set_node_attribute(matter_node, 1, 153, 65, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_duration")
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    # EnergyEvseSessionEnergyCharged
+    state = hass.states.get("sensor.evse_session_energy_charged")
+    assert state
+    assert state.state == "0.0"
+
+    set_node_attribute(matter_node, 1, 153, 66, 12345000)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_energy_charged")
+    assert state
+    assert state.state == "12.345"
+
+    set_node_attribute(matter_node, 1, 153, 66, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_energy_charged")
+    assert state
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_water_heater"])
@@ -1737,6 +1776,81 @@ async def test_commodity_price_sensor_real_device(
     assert state
     assert state.state == "0.1807"
     assert state.attributes["unit_of_measurement"] == "EUR/kWh"
+
+
+REQUIRED_AUXILIARY_LOAD_STATE = (
+    "sensor.mock_electrical_energy_tariff_required_auxiliary_load_state"
+)
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_energy_tariff"])
+@pytest.mark.parametrize(
+    ("components", "expected_state"),
+    [
+        pytest.param([{"0": 2, "3": {"0": 1, "1": 0}, "6": None}], "off", id="off"),
+        pytest.param(
+            [{"0": 2, "3": {"0": 1, "1": 2}, "6": None}],
+            "not_required",
+            id="not_required",
+        ),
+        pytest.param(
+            [
+                {"0": 2, "3": {"0": 2, "1": 1}, "6": None},
+                {"0": 3, "3": {"0": 1, "1": 0}, "6": None},
+            ],
+            "off",
+            id="ignores_other_switch",
+        ),
+        pytest.param(
+            [
+                {"0": 2, "3": {"0": 1, "1": 1}, "6": 0},
+                {"0": 3, "3": {"0": 1, "1": 0}, "6": 1000},
+            ],
+            STATE_UNKNOWN,
+            id="conflicting_components",
+        ),
+        pytest.param(
+            [{"0": 2, "3": {"0": 1, "1": 9}, "6": None}],
+            STATE_UNKNOWN,
+            id="unknown_enum_value",
+        ),
+        pytest.param(
+            [{"0": 2, "1": None, "6": None}], STATE_UNKNOWN, id="no_auxiliary_load"
+        ),
+        pytest.param([], STATE_UNKNOWN, id="no_components"),
+        pytest.param(None, STATE_UNKNOWN, id="null_components"),
+    ],
+)
+async def test_required_auxiliary_load_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    components: list[dict[str, Any]] | None,
+    expected_state: str,
+) -> None:
+    """Test the state the current tariff requires for the auxiliary load switch."""
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE).state == "on"
+
+    set_node_attribute(matter_node, 1, 1792, 15, components)
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE).state == expected_state
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_energy_tariff"])
+@pytest.mark.parametrize("attributes", [{"1/1792/15": None}])
+@pytest.mark.usefixtures("matter_node")
+async def test_auxiliary_load_null_at_startup(hass: HomeAssistant) -> None:
+    """Test the sensor is created before the device publishes a tariff."""
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE).state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_energy_tariff"])
+@pytest.mark.parametrize("attributes", [{"1/1792/65532": 1}])
+@pytest.mark.usefixtures("matter_node")
+async def test_auxiliary_load_feature_not_supported(hass: HomeAssistant) -> None:
+    """Test the sensor is not created without the AuxiliaryLoad feature."""
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE) is None
 
 
 GRID_CARBON_INTENSITY = "sensor.mock_electrical_grid_conditions_grid_carbon_intensity"

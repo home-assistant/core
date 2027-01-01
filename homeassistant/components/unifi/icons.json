@@ -45,6 +45,15 @@
       "device_uplink_mac": {
         "default": "mdi:ethernet"
       },
+      "device_uplink_mlo_links": {
+        "default": "mdi:wifi-plus"
+      },
+      "device_uplink_rx_rate": {
+        "default": "mdi:wifi-arrow-down"
+      },
+      "device_uplink_tx_rate": {
+        "default": "mdi:wifi-arrow-up"
+      },
       "firewall_policy_schedule_status": {
         "default": "mdi:shield-alert-outline",
         "state": {
@@ -114,6 +123,12 @@
       },
       "firewall_policy_schedule_day_wed": {
         "default": "mdi:calendar-week"
+      },
+      "network_internet_access": {
+        "default": "mdi:web",
+        "state": {
+          "off": "mdi:web-off"
+        }
       },
       "poe_port_control": {
         "default": "mdi:ethernet",
