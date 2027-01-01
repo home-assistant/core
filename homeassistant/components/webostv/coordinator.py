@@ -171,12 +171,15 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
             self._async_cancel_wake_check()
             ir.async_delete_issue(self.hass, DOMAIN, f"wake_timeout_{entry_id}")
 
-    @callback
-    def _async_check_wake(self, _now: datetime) -> None:
+    async def _async_check_wake(self, _now: datetime) -> None:
         """Check whether the TV woke up after sending the magic packet."""
         self._cancel_wake_check = None
-        if not self.turn_on and not (
-            self.client.is_connected() and self.client.tv_state.is_on
+        await self.async_refresh()
+        if (
+            self.config_entry.state is ConfigEntryState.LOADED
+            and self._turn_on_registered
+            and not self.turn_on
+            and not (self.client.is_connected() and self.client.tv_state.is_on)
         ):
             self._async_create_wake_issue("wake_timeout")
 

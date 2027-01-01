@@ -1,6 +1,8 @@
 """The tests for the LG webOS TV media player platform."""
 
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from functools import partial
 from http import HTTPStatus
 from typing import Any
 from unittest.mock import MagicMock
@@ -1908,3 +1910,55 @@ async def test_disable_media_player_clears_repair(
     assert entry.state is ConfigEntryState.LOADED
     assert hass.states.get(ENTITY_ID) is None
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def _reconnect_tv(
+    _hass: HomeAssistant, client: MagicMock, _entry_id: str
+) -> None:
+    client.is_connected.return_value = True
+    client.tv_state.is_on = True
+
+
+async def _unload_during_connect(
+    hass: HomeAssistant, _client: MagicMock, entry_id: str
+) -> None:
+    assert await hass.config_entries.async_unload(entry_id)
+    raise WebOsTvConnectionError
+
+
+@pytest.mark.parametrize(
+    ("on_connect", "expected_state"),
+    [
+        pytest.param(_reconnect_tv, ConfigEntryState.LOADED, id="tv-woke-up"),
+        pytest.param(
+            _unload_during_connect, ConfigEntryState.NOT_LOADED, id="unloaded"
+        ),
+    ],
+)
+async def test_wake_timeout_refresh(
+    hass: HomeAssistant,
+    client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+    on_connect: Callable[[HomeAssistant, MagicMock, str], Awaitable[None]],
+    expected_state: ConfigEntryState,
+) -> None:
+    """Skip the repair if the TV wakes or the entry unloads during the final refresh."""
+    client.tv_state.is_on = False
+    entry = await setup_webostv(hass, pref_disable_polling=True)
+    client.is_connected.return_value = False
+    client.connect.side_effect = partial(on_connect, hass, client, entry.entry_id)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    freezer.tick(30)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    client.connect.assert_awaited_once()
+    assert entry.state is expected_state
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"wake_timeout_{entry.entry_id}") is None
+    )
