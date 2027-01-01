@@ -51,6 +51,7 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfEnergyDistance,
     UnitOfRatio,
+    UnitOfSpeed,
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolumeFlowRate,
@@ -746,6 +747,14 @@ async def test_custom_unit(
             2,
             1.0,
             id="inverse_units",
+        ),
+        pytest.param(
+            NumberDeviceClass.WIND_SPEED,
+            UnitOfSpeed.METERS_PER_SECOND,
+            UnitOfSpeed.BEAUFORT,
+            0.1,
+            1.0,
+            id="beaufort",
         ),
     ],
 )

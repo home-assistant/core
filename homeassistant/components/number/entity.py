@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Self, final, override
 
 from propcache.api import cached_property
 
-from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfTemperature
+from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
@@ -241,7 +241,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Convert the step in the number's native unit to the configured unit.
 
         Returns None when the step cannot be converted, because one unit is the
-        inverse of the other.
+        inverse of the other or is Beaufort.
         """
         if not (step := self._convert_exact_step(native_step)):
             return step
@@ -263,7 +263,11 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             if device_class is NumberDeviceClass.TEMPERATURE
             else UNIT_CONVERTERS[device_class]
         )
-        if converter._are_unit_inverses(  # noqa: SLF001
+        # Beaufort is not linear, so it has no constant interval
+        if UnitOfSpeed.BEAUFORT in (
+            native_unit_of_measurement,
+            unit_of_measurement,
+        ) or converter._are_unit_inverses(  # noqa: SLF001
             native_unit_of_measurement, unit_of_measurement
         ):
             return None
