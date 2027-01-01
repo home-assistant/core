@@ -35,6 +35,7 @@ from homeassistant.components.humidifier import (
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    EVENT_HOMEASSISTANT_STOP,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -43,6 +44,7 @@ from homeassistant.const import (
 from homeassistant.core import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     CoreState,
+    Event,
     HomeAssistant,
     ServiceCall,
     State,
@@ -1427,6 +1429,268 @@ async def test_humidity_change_humidifier_trigger_off_long_enough_2(
     assert call.domain == HOMEASSISTANT_DOMAIN
     assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
+
+
+async def _setup_min_cycle_hygrostat(
+    hass: HomeAssistant, device_class: str
+) -> MockConfigEntry:
+    """Set up an enabled hygrostat with a minimum cycle duration of 10 minutes."""
+    mock_restore_cache(hass, (State(ENTITY, STATE_ON),))
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="test",
+        options={
+            "name": "test",
+            "device_class": device_class,
+            "humidifier": ENT_SWITCH,
+            "target_sensor": ENT_SENSOR,
+            "target_humidity": 40,
+            "dry_tolerance": 3,
+            "wet_tolerance": 3,
+            "min_cycle_duration": {"minutes": 10},
+        },
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    return config_entry
+
+
+@pytest.mark.parametrize(
+    ("device_class", "switch_on", "idle_humidity", "trigger_humidity", "service"),
+    [
+        pytest.param(
+            "dehumidifier",
+            True,
+            45,
+            35,
+            HomeAssistantService.TURN_OFF,
+            id="dehumidifier_off",
+        ),
+        pytest.param(
+            "dehumidifier",
+            False,
+            35,
+            45,
+            HomeAssistantService.TURN_ON,
+            id="dehumidifier_on",
+        ),
+        pytest.param(
+            "humidifier",
+            True,
+            35,
+            45,
+            HomeAssistantService.TURN_OFF,
+            id="humidifier_off",
+        ),
+        pytest.param(
+            "humidifier",
+            False,
+            45,
+            35,
+            HomeAssistantService.TURN_ON,
+            id="humidifier_on",
+        ),
+    ],
+)
+async def test_recheck_after_min_cycle_duration(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    device_class: str,
+    switch_on: bool,
+    idle_humidity: int,
+    trigger_humidity: int,
+    service: HomeAssistantService,
+) -> None:
+    """Test the switch toggles after the minimum cycle without a sensor update."""
+    calls = await _setup_switch(hass, switch_on)
+    _setup_sensor(hass, idle_humidity)
+    await _setup_min_cycle_hygrostat(hass, device_class)
+
+    freezer.tick(dt.timedelta(minutes=4))
+    _setup_sensor(hass, trigger_humidity)
+    await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    freezer.tick(dt.timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert calls[0].service == service
+    assert calls[0].data[TargetKey.ENTITY_ID] == ENT_SWITCH
+
+
+@pytest.mark.parametrize("humidity", [35, STATE_UNAVAILABLE])
+async def test_recheck_uses_latest_humidity(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, humidity: StateType
+) -> None:
+    """Test the switch does not toggle if the sensor no longer asks for it."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+    _setup_sensor(hass, humidity)
+    await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+
+async def test_no_recheck_when_turned_off(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the switch does not toggle if the hygrostat was turned off meanwhile."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        HUMIDIFIER_DOMAIN,
+        HumidifierService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY},
+        blocking=True,
+    )
+
+    freezer.tick(dt.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+
+async def test_recheck_restarts_when_switch_changes(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the minimum cycle restarts if the switch is toggled externally."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=5))
+    hass.states.async_set(ENT_SWITCH, STATE_ON)
+    hass.states.async_set(ENT_SWITCH, STATE_OFF)
+    await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    freezer.tick(dt.timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert calls[0].service == HomeAssistantService.TURN_ON
+
+
+async def test_recheck_when_switch_already_toggled(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test no action is sent if the switch was toggled externally meanwhile."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+    hass.states.async_set(ENT_SWITCH, STATE_ON)
+    await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+
+async def test_no_recheck_while_switch_unavailable(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test an unavailable switch is not toggled after the minimum cycle."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    hass.states.async_set(ENT_SWITCH, STATE_UNAVAILABLE)
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+
+async def test_no_recheck_after_sensor_removed(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the switch does not toggle on the last humidity of a removed sensor."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+    hass.states.async_remove(ENT_SENSOR)
+    await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+
+async def test_no_recheck_after_stop(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the switch does not toggle while Home Assistant is stopping."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+
+    @callback
+    def expire_min_cycle(event: Event) -> None:
+        """Let the minimum cycle duration expire."""
+        freezer.tick(dt.timedelta(minutes=10))
+        async_fire_time_changed(hass)
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, expire_min_cycle)
+    await hass.async_stop()
+    assert len(calls) == 0
+
+
+async def test_no_recheck_after_unload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the switch does not toggle once the hygrostat is unloaded."""
+    calls = await _setup_switch(hass, False)
+    _setup_sensor(hass, 35)
+    config_entry = await _setup_min_cycle_hygrostat(hass, "dehumidifier")
+
+    _setup_sensor(hass, 45)
+    await hass.async_block_till_done()
+    _setup_sensor(hass, 46)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    freezer.tick(dt.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
 
 
 async def test_float_tolerance_values(hass: HomeAssistant) -> None:
