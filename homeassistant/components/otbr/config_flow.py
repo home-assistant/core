@@ -175,7 +175,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(border_agent_id.hex())
                 return self.async_create_entry(
-                    title="OpenThread Border Router",
+                    title=f"OpenThread Border Router ({yarl.URL(url).host})",
                     data={CONF_URL: url},
                 )
 

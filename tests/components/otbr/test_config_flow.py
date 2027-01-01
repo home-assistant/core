@@ -194,7 +194,7 @@ async def _finish_user_flow(
             },
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "OpenThread Border Router"
+    assert result["title"] == "OpenThread Border Router (custom_url)"
     assert result["data"] == expected_data
     assert result["options"] == {}
     assert len(mock_setup_entry.mock_calls) == 1
@@ -202,8 +202,40 @@ async def _finish_user_flow(
     config_entry = result["result"]
     assert config_entry.data == expected_data
     assert config_entry.options == {}
-    assert config_entry.title == "OpenThread Border Router"
+    assert config_entry.title == "OpenThread Border Router (custom_url)"
     assert config_entry.unique_id == TEST_BORDER_AGENT_ID.hex()
+
+
+@pytest.mark.parametrize(
+    ("url", "title"),
+    [
+        pytest.param(
+            "http://192.0.2.10:8081",
+            "OpenThread Border Router (192.0.2.10)",
+            id="ip_address",
+        ),
+        pytest.param(
+            "http://user:secret@otbr.local",
+            "OpenThread Border Router (otbr.local)",
+            id="credentials",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("get_active_dataset_tlvs", "get_border_agent_id")
+async def test_user_flow_title(hass: HomeAssistant, url: str, title: str) -> None:
+    """Test the title has the host of the router, without port or credentials."""
+    result = await hass.config_entries.flow.async_init(
+        otbr.DOMAIN, context={"source": "user"}
+    )
+
+    with patch("homeassistant.components.otbr.async_setup_entry", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": url}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == title
+    assert result["data"] == {"url": url}
 
 
 @pytest.mark.usefixtures(
@@ -315,7 +347,7 @@ async def test_user_flow_router_not_setup(
     }
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "OpenThread Border Router"
+    assert result["title"] == "OpenThread Border Router (custom_url)"
     assert result["data"] == expected_data
     assert result["options"] == {}
     assert len(mock_setup_entry.mock_calls) == 1
@@ -323,7 +355,7 @@ async def test_user_flow_router_not_setup(
     config_entry = hass.config_entries.async_entries(otbr.DOMAIN)[0]
     assert config_entry.data == expected_data
     assert config_entry.options == {}
-    assert config_entry.title == "OpenThread Border Router"
+    assert config_entry.title == "OpenThread Border Router (custom_url)"
     assert config_entry.unique_id == TEST_BORDER_AGENT_ID.hex()
 
 
