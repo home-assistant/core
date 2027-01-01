@@ -59,7 +59,7 @@
         },
         "data_description": {
           "host": "The hostname or IP address of your ASUSWRT router.",
-          "password": "The password you use to log in to your router's web panel. Leave empty if you use an SSH key file.",
+          "password": "The password you use to log in to your router's web panel. Leave empty only if you connect over SSH with a key file.",
           "protocol": "The protocol used to connect to your router. It must be enabled on the router.",
           "username": "The username you use to log in to your router's web panel."
         },
