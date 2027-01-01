@@ -29,6 +29,8 @@ from .const import (
     ADDONS_COORDINATOR,
     ATTR_VERSION_LATEST,
     DATA_AUTO_UPDATE,
+    DATA_QUEUED_CORE_UPDATE,
+    DATA_RESUMED_CORE_UPDATE,
     DOMAIN,
     JOBS_COORDINATOR,
     MAIN_COORDINATOR,
@@ -165,9 +167,14 @@ class SupervisorAddonUpdateEntity(HassioAddonEntity, UpdateEntity):
     @override
     async def async_release_notes(self) -> str | None:
         """Return the release notes for the update."""
-        if (
-            changelog := await self.coordinator.get_changelog(self._addon_slug)
-        ) is None:
+        try:
+            changelog = await self.coordinator.get_changelog(self._addon_slug)
+        except SupervisorError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="release_notes_error",
+            ) from err
+        if changelog is None:
             return None
 
         if self.latest_version is None or self.installed_version is None:
@@ -467,6 +474,16 @@ class SupervisorCoreUpdateEntity(HassioCoreEntity, UpdateEntity):
             return "https://github.com/home-assistant/core/commits/dev"
         subdomain = "rc" if version.beta else "www"
         return f"https://{subdomain}.home-assistant.io/latest-release-notes/"
+
+    @property
+    @override
+    def in_progress(self) -> bool | None:
+        """Return if the update is in progress or waits in the queue."""
+        return (
+            self._attr_in_progress
+            or DATA_QUEUED_CORE_UPDATE in self.hass.data
+            or DATA_RESUMED_CORE_UPDATE in self.hass.data
+        )
 
     @override
     async def async_install(

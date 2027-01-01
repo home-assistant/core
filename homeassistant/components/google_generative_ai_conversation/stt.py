@@ -13,14 +13,13 @@ from google.genai.interactions import (
 from google.genai.types import Part
 
 from homeassistant.components import stt
-from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import GoogleGenerativeAIConfigEntry
 from .const import CONF_CHAT_MODEL, DEFAULT_STT_PROMPT, LOGGER, RECOMMENDED_STT_MODEL
-from .entity import GoogleGenerativeAILLMBaseEntity
+from .entity import GoogleGenerativeAILLMBaseEntity, TokenUsage
 from .helpers import convert_to_wav
 
 
@@ -55,12 +54,6 @@ class GoogleGenerativeAISttEntity(
     stt.SpeechToTextEntity, GoogleGenerativeAILLMBaseEntity
 ):
     """Google Generative AI speech-to-text entity."""
-
-    def __init__(
-        self, config_entry: GoogleGenerativeAIConfigEntry, subentry: ConfigSubentry
-    ) -> None:
-        """Initialize the STT entity."""
-        super().__init__(config_entry, subentry, RECOMMENDED_STT_MODEL)
 
     @property
     @override
@@ -288,6 +281,10 @@ class GoogleGenerativeAISttEntity(
         except (APIError, ClientError, ValueError) as err:
             LOGGER.error("Error during STT: %s", err)
         else:
+            if response.usage_metadata is not None:
+                self._async_report_usage(
+                    TokenUsage.from_generate_content_usage(response.usage_metadata)
+                )
             if response.text:
                 return stt.SpeechResult(
                     response.text,
@@ -352,6 +349,9 @@ class GoogleGenerativeAISttEntity(
 
         # mypy can't narrow create()'s return type here (an SDK typing gap);
         # the streaming variant can't happen since stream=False.
+        if (usage := interaction.usage) is not None:  # type: ignore[union-attr]
+            self._async_report_usage(TokenUsage.from_interaction_usage(usage))
+
         output_text = interaction.output_text  # type: ignore[union-attr]
         if output_text:
             return stt.SpeechResult(output_text, stt.SpeechResultState.SUCCESS)

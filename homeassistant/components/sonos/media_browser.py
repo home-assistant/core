@@ -8,7 +8,6 @@ from typing import cast
 import urllib.parse
 
 from soco.data_structures import DidlContainer, DidlObject
-from soco.ms_data_structures import MusicServiceItem
 from soco.music_library import MusicLibrary
 
 from homeassistant.components import media_source
@@ -84,7 +83,7 @@ def get_thumbnail_url_full(
     media_content_type: str,
     media_content_id: str,
     media_image_id: str | None = None,
-    item: MusicServiceItem | None = None,
+    item: DidlObject | None = None,
 ) -> str | None:
     """Get thumbnail URL."""
     if is_internal:
@@ -640,7 +639,7 @@ def get_content_id(item: DidlObject) -> str:
 
 def get_media(
     media_library: MusicLibrary, item_id: str, search_type: str
-) -> MusicServiceItem | None:
+) -> DidlObject | None:
     """Fetch a single media/album."""
     _LOGGER.debug("get_media item_id [%s], search_type [%s]", item_id, search_type)
     search_type = MEDIA_TYPES_TO_SONOS.get(search_type, search_type)
@@ -687,12 +686,11 @@ def get_media(
                 ):
                     matches = [result]
     elif search_type == SONOS_SHARE:
-        # In order to get the MusicServiceItem, we browse the parent folder
-        # and find one that matches on item_id.
+        # Browse the parent folder to find the item by ID.
         parts = item_id.rstrip("/").split("/")
         parent_folder = "/".join(parts[:-1])
         matches = media_library.browse_by_idstring(
-            search_type, parent_folder, full_album_art_uri=True
+            search_type, parent_folder, full_album_art_uri=True, max_items=0
         )
         result = next(
             (item for item in matches if (item_id == item.item_id)),
@@ -712,7 +710,7 @@ def get_media(
         title = urllib.parse.unquote(splits[2]) if len(splits) > 2 else None
         browse_id_string = splits[0] + "/" + splits[1]
         matches = media_library.browse_by_idstring(
-            search_type, browse_id_string, full_album_art_uri=True
+            search_type, browse_id_string, full_album_art_uri=True, max_items=0
         )
         if title:
             result = next(

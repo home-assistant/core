@@ -717,6 +717,37 @@ async def test_merge_once_only_lists(hass: HomeAssistant) -> None:
     }
 
 
+async def test_merge_keeps_falsy_list_items(hass: HomeAssistant) -> None:
+    """Test values are kept and empty entries, like an empty include, are dropped."""
+    packages = {
+        "pack_1": {
+            "script": {
+                "demo": {
+                    "variables": {
+                        "levels": [0, 0.0, 25],
+                        "flags": [True, False],
+                        "names": ["", "a", None],
+                    },
+                    "sequence": [{}, [], None, {"event": "test_event"}],
+                }
+            }
+        },
+        "pack_2": {"api": {"list_1": [0, 2]}},
+    }
+    config = {
+        HOMEASSISTANT_DOMAIN: {CONF_PACKAGES: packages},
+        "api": {"list_1": [0, 1]},
+    }
+    await config_util.merge_packages_config(hass, config, packages)
+    assert config["script"]["demo"]["variables"] == {
+        "levels": [0, 0.0, 25],
+        "flags": [True, False],
+        "names": ["", "a"],
+    }
+    assert config["script"]["demo"]["sequence"] == [{"event": "test_event"}]
+    assert config["api"] == {"list_1": [0, 1, 0, 2]}
+
+
 async def test_merge_once_only_dictionaries(hass: HomeAssistant) -> None:
     """Test if we have a merge for a comp that may occur only once. Dicts."""
     packages = {

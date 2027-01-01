@@ -28,13 +28,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import slugify
 
 from .connection import KodiConfigEntry
 from .const import DEFAULT_NOTIFY_DISPLAYTIME, DEFAULT_NOTIFY_ICON, DOMAIN
+from .entity import kodi_device_info
 from .issue import (
     DATA_YAML_NOTIFY,
     YAML_NOTIFY_SCHEMA,
@@ -99,9 +99,7 @@ async def async_setup_entry(
     ]:
         _async_link_yaml_notify(hass, entry, uid, yaml_configs)
 
-    async_add_entities(
-        [KodiNotifyEntity(entry.runtime_data.kodi, entry.data[CONF_NAME], uid)]
-    )
+    async_add_entities([KodiNotifyEntity(entry.runtime_data.kodi, entry, uid)])
 
 
 @callback
@@ -165,15 +163,11 @@ class KodiNotifyEntity(NotifyEntity):
     _attr_name = None
     _attr_supported_features = NotifyEntityFeature.TITLE
 
-    def __init__(self, kodi: Kodi, name: str, uid: str) -> None:
+    def __init__(self, kodi: Kodi, entry: KodiConfigEntry, uid: str) -> None:
         """Initialize the notify entity."""
         self._kodi = kodi
         self._attr_unique_id = uid
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, uid)},
-            manufacturer="Kodi",
-            name=name,
-        )
+        self._attr_device_info = kodi_device_info(entry)
 
     @override
     async def async_send_message(

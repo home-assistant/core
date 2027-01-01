@@ -30,6 +30,9 @@
       "black_pages_remaining": {
         "default": "mdi:file-document-outline"
       },
+      "black_tank_level": {
+        "default": "mdi:gauge"
+      },
       "color_pages": {
         "default": "mdi:file-document-multiple"
       },
@@ -63,6 +66,9 @@
       "cyan_pages_remaining": {
         "default": "mdi:file-document-outline"
       },
+      "cyan_tank_level": {
+        "default": "mdi:gauge"
+      },
       "duplex_sheets": {
         "default": "mdi:file-document-multiple"
       },
@@ -95,6 +101,9 @@
       },
       "magenta_pages_remaining": {
         "default": "mdi:file-document-outline"
+      },
+      "magenta_tank_level": {
+        "default": "mdi:gauge"
       },
       "mispicks": {
         "default": "mdi:alert-circle-outline"
@@ -158,6 +167,9 @@
       },
       "yellow_pages_remaining": {
         "default": "mdi:file-document-outline"
+      },
+      "yellow_tank_level": {
+        "default": "mdi:gauge"
       }
     }
   }

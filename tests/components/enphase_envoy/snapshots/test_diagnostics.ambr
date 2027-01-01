@@ -915,6 +915,27 @@
     }),
     'fixtures': dict({
     }),
+    'pyenphase_diagnostics': dict({
+      'update_failure_history': list([
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
+      'update_history': list([
+        dict({
+          'partial': False,
+          'started': 12345,
+          'success': True,
+        }),
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
+    }),
     'raw_data': dict({
       'varies_by': 'firmware_version',
     }),
@@ -1874,6 +1895,27 @@
         'mask_state': 'removed',
       }),
     }),
+    'pyenphase_diagnostics': dict({
+      'update_failure_history': list([
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
+      'update_history': list([
+        dict({
+          'partial': False,
+          'started': 12345,
+          'success': True,
+        }),
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
+    }),
     'raw_data': dict({
       'varies_by': 'firmware_version',
     }),
@@ -2796,6 +2838,27 @@
     }),
     'fixtures': dict({
       'collection_aborted_log': 'Error: EnvoyError',
+    }),
+    'pyenphase_diagnostics': dict({
+      'update_failure_history': list([
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
+      'update_history': list([
+        dict({
+          'partial': False,
+          'started': 12345,
+          'success': True,
+        }),
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
     }),
     'raw_data': dict({
       'varies_by': 'firmware_version',
@@ -3727,6 +3790,27 @@
       'token_lifetime': 200,
     }),
     'fixtures': dict({
+    }),
+    'pyenphase_diagnostics': dict({
+      'update_failure_history': list([
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
+      'update_history': list([
+        dict({
+          'partial': False,
+          'started': 12345,
+          'success': True,
+        }),
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
     }),
     'raw_data': dict({
       'varies_by': 'firmware_version',
@@ -21345,6 +21429,27 @@
       'token_lifetime': 200,
     }),
     'fixtures': dict({
+    }),
+    'pyenphase_diagnostics': dict({
+      'update_failure_history': list([
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
+      'update_history': list([
+        dict({
+          'partial': False,
+          'started': 12345,
+          'success': True,
+        }),
+        dict({
+          'partial': False,
+          'started': 12346,
+          'success': False,
+        }),
+      ]),
     }),
     'raw_data': dict({
       'varies_by': 'firmware_version',

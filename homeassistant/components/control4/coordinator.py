@@ -4,11 +4,13 @@ from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from pyControl4.error_handling import C4Exception
+from pyControl4.error_handling import BadCredentials, C4CorruptResponse, C4Exception
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .const import DOMAIN
 from .director_utils import update_variables_for_config_entry
 
 if TYPE_CHECKING:
@@ -48,5 +50,15 @@ class Control4DataUpdateCoordinator(DataUpdateCoordinator[dict[int, dict[str, An
             return await update_variables_for_config_entry(
                 self.hass, self.config_entry, self._variable_names
             )
+        except BadCredentials as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="invalid_credentials",
+            ) from err
+        except C4CorruptResponse as err:
+            # The message includes the full response body, so keep it out of the log
+            raise UpdateFailed(
+                "Could not parse the response from the Control4 director"
+            ) from err
         except C4Exception as err:
             raise UpdateFailed(f"Error communicating with API: {err}") from err

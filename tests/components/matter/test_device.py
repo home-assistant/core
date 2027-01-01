@@ -32,6 +32,8 @@ from .common import snapshot_matter_devices
         # Bridges: bridged devices are separate HA devices linked via via_device.
         "mock_composed_bridge",
         "fritz_bridge",
+        # A bridged 3-phase meter whose total and phases are split into child devices.
+        "shelly_pro_3em",
         # Nested composed devices (appliances): part endpoints collapse onto their
         # compose parent's device.
         "silabs_refrigerator",
