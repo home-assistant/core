@@ -29,6 +29,8 @@ from .const import (
     ADDONS_COORDINATOR,
     ATTR_VERSION_LATEST,
     DATA_AUTO_UPDATE,
+    DATA_QUEUED_CORE_UPDATE,
+    DATA_RESUMED_CORE_UPDATE,
     DOMAIN,
     JOBS_COORDINATOR,
     MAIN_COORDINATOR,
@@ -467,6 +469,16 @@ class SupervisorCoreUpdateEntity(HassioCoreEntity, UpdateEntity):
             return "https://github.com/home-assistant/core/commits/dev"
         subdomain = "rc" if version.beta else "www"
         return f"https://{subdomain}.home-assistant.io/latest-release-notes/"
+
+    @property
+    @override
+    def in_progress(self) -> bool | None:
+        """Return if the update is in progress or waits in the queue."""
+        return (
+            self._attr_in_progress
+            or DATA_QUEUED_CORE_UPDATE in self.hass.data
+            or DATA_RESUMED_CORE_UPDATE in self.hass.data
+        )
 
     @override
     async def async_install(

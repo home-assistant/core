@@ -28,6 +28,7 @@ from homeassistant.const import (
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
+    UnitOfFrequency,
     UnitOfMass,
     UnitOfPower,
     UnitOfPressure,
@@ -796,7 +797,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ),
     ViCareSensorEntityDescription(
         key="power consumption this month",
-        translation_key="power consumption this month",
+        translation_key="power_consumption_this_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: api.getPowerConsumptionThisMonth(),
         unit_getter=lambda api: api.getPowerConsumptionUnit(),
@@ -1732,6 +1733,15 @@ COMPRESSOR_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     ViCareSensorEntityDescription(
+        key="compressor_speed",
+        translation_key="compressor_speed",
+        # ViCare reports revolutions per second, i.e. the rotational frequency
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        device_class=SensorDeviceClass.FREQUENCY,
+        value_getter=lambda api: api.getSpeed(),
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    ViCareSensorEntityDescription(
         key="compressor_starts",
         translation_key="compressor_starts",
         value_getter=lambda api: api.getStarts(),
@@ -1907,6 +1917,30 @@ INVERTER_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 ROOM_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ROOM_TEMPERATURE_SENSOR,
     ROOM_HUMIDITY_SENSOR,
+    ViCareSensorEntityDescription(
+        key="room_comfort_heating_temperature",
+        translation_key="comfort_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointComfortHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_normal_heating_temperature",
+        translation_key="normal_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointNormalHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_reduced_heating_temperature",
+        translation_key="reduced_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointReducedHeating(api.id),
+    ),
 )
 
 

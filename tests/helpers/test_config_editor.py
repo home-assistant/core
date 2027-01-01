@@ -8,6 +8,7 @@ import probatio
 import pytest
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.config_editor import (
     ACTION_CREATE_UPDATE,
@@ -15,6 +16,7 @@ from homeassistant.helpers.config_editor import (
     IdBasedConfigEditor,
     InvalidConfigKey,
     KeyBasedConfigEditor,
+    config_hash,
 )
 from homeassistant.util import yaml as yaml_util
 from homeassistant.util.file import WriteError
@@ -155,3 +157,109 @@ async def test_concurrent_edits(
     config_file.write_text("sun: {}\n")
     await asyncio.gather(editor.async_save("moon", {}), editor.async_delete("sun"))
     assert yaml_util.parse_yaml(config_file.read_text()) == {"moon": {}}
+
+
+async def test_post_write_hooks_in_write_order(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a write waits for the hooks of the writes before it."""
+    release = asyncio.Event()
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {action} {key}")
+        if key == "sun":
+            await release.wait()
+        events.append(f"end {action} {key}")
+
+    post_write_hook.side_effect = _hook
+
+    await editor.async_save("sun", {})
+    await editor.async_save("moon", {})
+    await editor.async_delete("moon")
+    await asyncio.sleep(0)
+    assert events == ["start create_update sun"]
+
+    release.set()
+    await hass.async_block_till_done()
+    assert events == [
+        "start create_update sun",
+        "end create_update sun",
+        "start create_update moon",
+        "end create_update moon",
+        "start delete moon",
+        "end delete moon",
+    ]
+
+
+async def test_post_write_hooks_per_key(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a write waits only for the hooks of the same key."""
+    editor.hook_per_key = True
+    release = asyncio.Event()
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {action} {key}")
+        if key == "sun":
+            await release.wait()
+        events.append(f"end {action} {key}")
+
+    post_write_hook.side_effect = _hook
+
+    await editor.async_save("sun", {})
+    await editor.async_save("moon", {})
+    await editor.async_delete("sun")
+    await asyncio.sleep(0)
+    assert events == [
+        "start create_update sun",
+        "start create_update moon",
+        "end create_update moon",
+    ]
+
+    release.set()
+    await hass.async_block_till_done()
+    assert events[3:] == [
+        "end create_update sun",
+        "start delete sun",
+        "end delete sun",
+    ]
+    # The locks of the keys are not kept
+    assert not editor._hook_locks
+
+
+async def test_expected_hash(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Only change the version of an item that the caller read."""
+    await editor.async_save("sun", {"name": "Sun"})
+    await hass.async_block_till_done()
+    post_write_hook.reset_mock()
+    old_hash = config_hash({"name": "Sun"})
+
+    results = await asyncio.gather(
+        editor.async_save("sun", {"name": "Sunrise"}, expected_hash=old_hash),
+        editor.async_save("sun", {"name": "Sunset"}, expected_hash=old_hash),
+        return_exceptions=True,
+    )
+    assert isinstance(results[0], asyncio.Task)
+    assert isinstance(results[1], HomeAssistantError)
+    with pytest.raises(HomeAssistantError, match="changed or was deleted"):
+        await editor.async_delete("sun", expected_hash=old_hash)
+    assert await editor.async_get("sun") == {"name": "Sunrise"}
+    await hass.async_block_till_done()
+    post_write_hook.assert_awaited_once_with(ACTION_CREATE_UPDATE, "sun")
+
+    new_hash = config_hash({"name": "Sunrise"})
+    assert await editor.async_delete("sun", expected_hash=new_hash) == {
+        "name": "Sunrise"
+    }
+    with pytest.raises(HomeAssistantError, match="changed or was deleted"):
+        await editor.async_save("sun", {"name": "Sun"}, expected_hash=new_hash)
+    assert await editor.async_get("sun") is None
+
+
+def test_config_hash_key_type() -> None:
+    """Tell apart keys that are equal in JSON."""
+    assert config_hash({1: "a"}) != config_hash({"1": "a"})

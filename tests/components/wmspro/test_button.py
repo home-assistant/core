@@ -15,8 +15,9 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.components.wmspro.number import SCAN_INTERVAL
-from homeassistant.const import TargetKey
+from homeassistant.const import EntityCategory, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import setup_config_entry
 
@@ -33,6 +34,7 @@ async def test_button_update(
     mock_hub_configuration: AsyncMock,
     mock_hub_status: AsyncMock,
     snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test that a button entity is created and updated correctly."""
     assert await setup_config_entry(hass, mock_config_entry)
@@ -43,6 +45,10 @@ async def test_button_update(
     entity = hass.states.get("button.terrasse_markise_identify")
     assert entity is not None
     assert entity == snapshot
+
+    registry_entry = entity_registry.async_get(entity.entity_id)
+    assert registry_entry is not None
+    assert registry_entry.entity_category is EntityCategory.DIAGNOSTIC
 
 
 @pytest.mark.parametrize(

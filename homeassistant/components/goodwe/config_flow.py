@@ -65,6 +65,42 @@ class GoodweFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="user", data_schema=CONFIG_SCHEMA, errors=errors
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of an existing entry."""
+        errors = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            host = user_input[CONF_HOST]
+            try:
+                inverter, port = await self.async_detect_inverter_port(host=host)
+            except InverterError, OSError:
+                errors[CONF_HOST] = "connection_error"
+            else:
+                await self.async_set_unique_id(inverter.serial_number)
+                self._abort_if_unique_id_mismatch()
+                data_updates = {
+                    CONF_HOST: host,
+                    CONF_PORT: port,
+                    CONF_MODEL_FAMILY: type(inverter).__name__,
+                }
+                if reconfigure_entry.update_listeners:
+                    # A loaded entry reloads itself through its update listener.
+                    return self.async_update_and_abort(
+                        reconfigure_entry, data_updates=data_updates
+                    )
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry, data_updates=data_updates
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                CONFIG_SCHEMA, {CONF_HOST: reconfigure_entry.data[CONF_HOST]}
+            ),
+            errors=errors,
+        )
+
     @staticmethod
     async def async_detect_inverter_port(
         host: str,

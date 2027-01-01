@@ -1,8 +1,9 @@
-"""Support for SimpliSafe freeze sensor."""
+"""Support for SimpliSafe sensors."""
 
 from typing import TYPE_CHECKING, cast, override
 
 from simplipy.device import DeviceTypes
+from simplipy.device.camera import Camera
 from simplipy.device.sensor.v3 import SensorV3
 from simplipy.system.v3 import SystemV3
 
@@ -11,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -25,9 +26,9 @@ async def async_setup_entry(
     entry: SimpliSafeConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up SimpliSafe freeze sensors based on a config entry."""
+    """Set up SimpliSafe sensors based on a config entry."""
     simplisafe = entry.runtime_data
-    sensors: list[SimplisafeFreezeSensor] = []
+    sensors: list[SensorEntity] = []
 
     for system in simplisafe.systems.values():
         if system.version == 2:
@@ -40,6 +41,13 @@ async def async_setup_entry(
             SimplisafeFreezeSensor(simplisafe, system, cast(SensorV3, sensor))
             for sensor in system.sensors.values()
             if sensor.type is DeviceTypes.TEMPERATURE
+        )
+        # Battery-powered cameras (such as the outdoor camera) report a history
+        # of battery readings; mains-powered cameras report an empty list:
+        sensors.extend(
+            SimpliSafeCameraBatterySensor(simplisafe, system, camera)
+            for camera in system.cameras.values()
+            if _get_battery_readings(camera)
         )
 
     async_add_entities(sensors)
@@ -65,3 +73,36 @@ class SimplisafeFreezeSensor(SimpliSafeEntity, SensorEntity):
     def async_update_from_rest_api(self) -> None:
         """Update the entity with the provided REST API data."""
         self._attr_native_value = self._device.temperature
+
+
+def _get_battery_readings(camera: Camera) -> list[list[int]]:
+    """Return a camera's [timestamp, percent] battery readings."""
+    return camera.camera_settings.get("admin", {}).get("battery") or []
+
+
+class SimpliSafeCameraBatterySensor(SimpliSafeEntity, SensorEntity):
+    """Define a SimpliSafe camera battery level sensor entity."""
+
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self, simplisafe: SimpliSafe, system: SystemV3, camera: Camera
+    ) -> None:
+        """Initialize."""
+        super().__init__(simplisafe, system, device=camera)
+
+        self._attr_unique_id = f"{camera.serial}-battery_level"
+        self._device: Camera
+
+    @callback
+    @override
+    def async_update_from_rest_api(self) -> None:
+        """Update the entity with the provided REST API data."""
+        if readings := _get_battery_readings(self._device):
+            # The newest reading is the one with the latest timestamp:
+            self._attr_native_value = max(readings)[1]
+        else:
+            self._attr_native_value = None

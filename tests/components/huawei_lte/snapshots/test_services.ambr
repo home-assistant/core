@@ -8,6 +8,9 @@
         'phone': '+1234567890',
         'read': False,
         'sms_id': 40001,
+        'sms_ids': list([
+          40001,
+        ]),
       }),
       dict({
         'content': 'Read message',
@@ -15,6 +18,9 @@
         'phone': '+0987654321',
         'read': True,
         'sms_id': 40000,
+        'sms_ids': list([
+          40000,
+        ]),
       }),
     ]),
   })
@@ -28,6 +34,9 @@
         'phone': '+1234567890',
         'read': False,
         'sms_id': 40001,
+        'sms_ids': list([
+          40001,
+        ]),
       }),
       dict({
         'content': 'Read message',
@@ -35,6 +44,9 @@
         'phone': '+0987654321',
         'read': True,
         'sms_id': 40000,
+        'sms_ids': list([
+          40000,
+        ]),
       }),
     ]),
   })

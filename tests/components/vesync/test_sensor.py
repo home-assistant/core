@@ -99,6 +99,38 @@ async def test_cook_status(
     assert state.state == expected_state
 
 
+@pytest.mark.parametrize(
+    ("work_chamber", "expected_state"),
+    [
+        pytest.param(0, STATE_UNKNOWN, id="idle"),
+        pytest.param(1, "basket_1", id="basket_1"),
+        pytest.param(2, "basket_2", id="basket_2"),
+        pytest.param(3, "grandzone", id="grandzone"),
+        pytest.param(4, "both", id="both"),
+    ],
+)
+async def test_active_basket(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    work_chamber: int,
+    expected_state: str,
+) -> None:
+    """Test the basket reported as in use."""
+    mock_devices_response(
+        aioclient_mock,
+        "Dual Air Fryer",
+        details_override={"workChamber": work_chamber},
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.dual_air_fryer_active_basket")
+    assert state is not None
+    assert state.state == expected_state
+
+
 @pytest.mark.freeze_time("2026-11-16 12:00:00.400+00:00")
 @pytest.mark.parametrize(
     ("device_name", "entity_id", "expected_state"),

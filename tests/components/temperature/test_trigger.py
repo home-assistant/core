@@ -1,24 +1,15 @@
 """Test temperature trigger."""
 
-from typing import Any
-
 import pytest
 from pytest_homeassistant.components.common import (
     TargetSupport,
-    TriggerStateDescription,
     arm_trigger,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
-    assert_trigger_options_supported,
-    assert_triggers_target_support,
     parametrize_numerical_attribute_changed_trigger_states,
     parametrize_numerical_attribute_crossed_threshold_trigger_states,
     parametrize_numerical_state_value_changed_trigger_states,
     parametrize_numerical_state_value_crossed_threshold_trigger_states,
-    parametrize_target_entities,
-    target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components.climate import (
     ClimateEntityCapabilityAttribute,
@@ -52,30 +43,6 @@ _WEATHER_UNIT_ATTRIBUTES = {
 }
 
 
-@pytest.fixture
-async def target_sensors(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple sensor entities associated with different targets."""
-    return await target_entities(hass, "sensor")
-
-
-@pytest.fixture
-async def target_climates(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple climate entities associated with different targets."""
-    return await target_entities(hass, "climate")
-
-
-@pytest.fixture
-async def target_water_heaters(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple water_heater entities associated with different targets."""
-    return await target_entities(hass, "water_heater")
-
-
-@pytest.fixture
-async def target_weathers(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple weather entities associated with different targets."""
-    return await target_entities(hass, "weather")
-
-
 _CELSIUS_CROSSED_THRESHOLD = {
     "threshold": {
         "type": "above",
@@ -86,555 +53,88 @@ _CELSIUS_CROSSED_THRESHOLD = {
 _CHANGED_THRESHOLD = {"threshold": {"type": "any"}}
 
 
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "changed": TargetSupport.STANDARD,
-    "crossed_threshold": TargetSupport.STANDARD,
-}
+class TestTemperatureTriggers(EntityTriggerTests):
+    """Test the temperature triggers."""
 
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "changed": TargetSupport.STANDARD,
+        "crossed_threshold": TargetSupport.STANDARD,
+    }
+    TRIGGER_OPTIONS = [
         ("temperature.changed", _CHANGED_THRESHOLD, False, False),
         ("temperature.crossed_threshold", _CELSIUS_CROSSED_THRESHOLD, True, True),
-    ],
-)
-async def test_temperature_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that temperature triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
-
-
-# --- Sensor domain tests (value in state.state) ---
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("sensor"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_state_value_changed_trigger_states(
-            "temperature.changed",
-            device_class=SensorDeviceClass.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_SENSOR_UNIT_ATTRIBUTES,
-        ),
-        *parametrize_numerical_state_value_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            device_class=SensorDeviceClass.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_SENSOR_UNIT_ATTRIBUTES,
-        ),
-    ],
-)
-async def test_temperature_trigger_sensor_behavior_each(
-    hass: HomeAssistant,
-    target_sensors: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test trigger fires for sensor entities with device_class temperature."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_sensors,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("sensor"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_state_value_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            device_class=SensorDeviceClass.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_SENSOR_UNIT_ATTRIBUTES,
-        ),
-    ],
-)
-async def test_temperature_trigger_sensor_crossed_threshold_behavior_first(
-    hass: HomeAssistant,
-    target_sensors: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold trigger fires on first sensor state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_sensors,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("sensor"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_state_value_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            device_class=SensorDeviceClass.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_SENSOR_UNIT_ATTRIBUTES,
-        ),
-    ],
-)
-async def test_temperature_trigger_sensor_crossed_threshold_behavior_all(
-    hass: HomeAssistant,
-    target_sensors: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold trigger fires when all sensors have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_sensors,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-# --- Climate domain tests (value in current_temperature attribute) ---
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("climate"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_changed_trigger_states(
-            "temperature.changed",
-            HVACMode.AUTO,
-            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            HVACMode.AUTO,
-            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_climate_behavior_each(
-    hass: HomeAssistant,
-    target_climates: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test temperature trigger fires for climate entities."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_climates,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("climate"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            HVACMode.AUTO,
-            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_climate_crossed_threshold_behavior_first(
-    hass: HomeAssistant,
-    target_climates: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold trigger fires on first climate state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_climates,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("climate"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            HVACMode.AUTO,
-            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_climate_crossed_threshold_behavior_all(
-    hass: HomeAssistant,
-    target_climates: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold trigger fires when all climate entities have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_climates,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-# --- Water heater domain tests (value in current_temperature attribute) ---
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_changed_trigger_states(
-            "temperature.changed",
-            "eco",
-            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            "eco",
-            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_water_heater_behavior_each(
-    hass: HomeAssistant,
-    target_water_heaters: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test temperature trigger fires for water_heater entities."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            "eco",
-            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_water_heater_crossed_threshold_behavior_first(
-    hass: HomeAssistant,
-    target_water_heaters: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold fires on first water_heater state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            "eco",
-            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_water_heater_crossed_threshold_behavior_all(
-    hass: HomeAssistant,
-    target_water_heaters: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold fires when all water_heater entities have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-# --- Weather domain tests (value in temperature attribute) ---
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("weather"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_changed_trigger_states(
-            "temperature.changed",
-            "sunny",
-            WeatherEntityStateAttribute.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            "sunny",
-            WeatherEntityStateAttribute.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_weather_behavior_each(
-    hass: HomeAssistant,
-    target_weathers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test temperature trigger fires for weather entities."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_weathers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("weather"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            "sunny",
-            WeatherEntityStateAttribute.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_weather_crossed_threshold_behavior_first(
-    hass: HomeAssistant,
-    target_weathers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold trigger fires on first weather state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_weathers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("weather"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "temperature.crossed_threshold",
-            "sunny",
-            WeatherEntityStateAttribute.TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_temperature_trigger_weather_crossed_threshold_behavior_all(
-    hass: HomeAssistant,
-    target_weathers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test crossed_threshold fires when all weather entities have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_weathers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+    ]
+    TRIGGER_STATES = {
+        "sensor": [
+            *parametrize_numerical_state_value_changed_trigger_states(
+                "temperature.changed",
+                device_class=SensorDeviceClass.TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_SENSOR_UNIT_ATTRIBUTES,
+            ),
+            *parametrize_numerical_state_value_crossed_threshold_trigger_states(
+                "temperature.crossed_threshold",
+                device_class=SensorDeviceClass.TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_SENSOR_UNIT_ATTRIBUTES,
+            ),
+        ],
+        "climate": [
+            *parametrize_numerical_attribute_changed_trigger_states(
+                "temperature.changed",
+                HVACMode.AUTO,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+            *parametrize_numerical_attribute_crossed_threshold_trigger_states(
+                "temperature.crossed_threshold",
+                HVACMode.AUTO,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+        ],
+        "water_heater": [
+            *parametrize_numerical_attribute_changed_trigger_states(
+                "temperature.changed",
+                "eco",
+                WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+            *parametrize_numerical_attribute_crossed_threshold_trigger_states(
+                "temperature.crossed_threshold",
+                "eco",
+                WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+        ],
+        "weather": [
+            *parametrize_numerical_attribute_changed_trigger_states(
+                "temperature.changed",
+                "sunny",
+                WeatherEntityStateAttribute.TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+            *parametrize_numerical_attribute_crossed_threshold_trigger_states(
+                "temperature.crossed_threshold",
+                "sunny",
+                WeatherEntityStateAttribute.TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+        ],
+    }
 
 
 # --- Unit conversion tests ---
