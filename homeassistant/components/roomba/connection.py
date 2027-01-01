@@ -39,6 +39,7 @@ COMMAND_HOLD_SECONDS = 120
 MISSION_CHECK_SECONDS = 60
 # Retry an interrupted mission every minute for up to 30 minutes.
 RECOVERY_ATTEMPTS = 30
+# A stuck or paused robot is off its dock, so it is released to save its battery.
 ACTIVE_PHASES = frozenset(
     {"run", "hmMidMsn", "hmPostMsn", "hmUsrDock", "evac", "refill", "spot"}
 )
@@ -250,16 +251,15 @@ class RoombaConnection:
                 _LOGGER.debug("Refreshing state: connecting")
                 try:
                     await self._async_open()
-                except HomeAssistantError as err:
+                except HomeAssistantError:
                     if not self._unreachable:
                         self._unreachable = True
                         _LOGGER.info(
                             "Roomba at %s is unreachable, showing its last known"
                             " state until it responds again. It accepts one local"
                             " connection at a time, so another client such as the"
-                            " iRobot app on the home network can also block it: %s",
+                            " iRobot app on the home network can also block it",
                             self.host,
-                            err,
                         )
                     return
                 self._mark_reachable()

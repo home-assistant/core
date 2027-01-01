@@ -1409,6 +1409,26 @@ async def test_options_saved_before_migration_are_kept(
     assert not periodic_roomba.connected
 
 
+async def test_options_form_ignores_options_from_before_migration(
+    hass: HomeAssistant,
+) -> None:
+    """Test submitting the form unchanged does not keep a legacy option."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "192.168.0.30", CONF_BLID: "blid123", CONF_PASSWORD: "pw"},
+        options={CONF_CONTINUOUS: False, "delay": 1},
+        unique_id="blid123",
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(result["flow_id"], user_input={})
+
+    assert entry.options == {CONF_CONTINUOUS: True}
+
+
 async def test_start_waits_for_late_mission_state(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

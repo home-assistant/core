@@ -351,16 +351,16 @@ class RoombaOptionsFlowHandler(OptionsFlowWithReload):
                 )
             return self.async_create_entry(data=user_input)
 
+        continuous = DEFAULT_CONTINUOUS
+        # Options from before the migration belong to the removed connection mode.
+        if self.config_entry.minor_version >= 2:
+            continuous = self.config_entry.options.get(CONF_CONTINUOUS, continuous)
+
         return self.async_show_form(
             step_id="init",
             data_schema=probatio.Schema(
                 {
-                    probatio.Optional(
-                        CONF_CONTINUOUS,
-                        default=self.config_entry.options.get(
-                            CONF_CONTINUOUS, DEFAULT_CONTINUOUS
-                        ),
-                    ): bool,
+                    probatio.Optional(CONF_CONTINUOUS, default=continuous): bool,
                 }
             ),
         )
