@@ -7,7 +7,6 @@ DOMAIN: Final = "radarr"
 
 # Defaults
 DEFAULT_NAME = "Radarr"
-DEFAULT_PORT = 7878
 DEFAULT_URL = "http://127.0.0.1:7878"
 
 HEALTH_ISSUES = (

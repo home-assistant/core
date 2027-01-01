@@ -61,18 +61,23 @@ async def test_async_setup_entry_auth_failed(
     [
         pytest.param("http://media-pc:7878/", "http://media-pc:7878", id="hyphen"),
         pytest.param(
-            "https://radarr-se.example.com:443/radarr/",
-            "https://radarr-se.example.com:443/radarr",
+            "https://radarr-se.example.com:8443/radarr/",
+            "https://radarr-se.example.com:8443/radarr",
             id="hyphen_with_path",
         ),
         pytest.param("http://[fd00::1]:7878/", "http://[fd00::1]:7878", id="ipv6"),
         pytest.param(
-            "http://user:pass@radarr.local:80/",
-            "http://user:pass@radarr.local:80",
+            "http://user:pass@radarr.local:8080/",
+            "http://user:pass@radarr.local:8080",
             id="credentials",
         ),
         pytest.param(
             "http://192.168.1.189", "http://192.168.1.189:7878", id="without_port"
+        ),
+        pytest.param(
+            "http://user:pass@radarr.local",
+            "http://user:pass@radarr.local",
+            id="credentials_without_port",
         ),
     ],
 )
@@ -83,7 +88,7 @@ async def test_setup_url(
     entry_url: str,
     request_url: str,
 ) -> None:
-    """Test the configured URL reaches Radarr unchanged, except for a default port."""
+    """Test requests and the device link use the configured URL."""
     entry = MockConfigEntry(domain=DOMAIN, data=CONF_DATA | {CONF_URL: entry_url})
     entry.add_to_hass(hass)
     mock_connection(aioclient_mock, url=request_url)
@@ -96,7 +101,10 @@ async def test_setup_url(
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, entry.entry_id), entry.entry_id
     )
-    assert device.configuration_url == request_url
+    assert device.configuration_url == entry_url
+    assert {
+        str(call[1]).partition("/api/")[0] for call in aioclient_mock.mock_calls
+    } == {request_url}
 
 
 @pytest.mark.freeze_time("2021-12-03 00:00:00+00:00")

@@ -9,23 +9,27 @@ from yarl import URL
 
 from homeassistant.const import CONF_API_KEY, CONF_URL, CONF_VERIFY_SSL
 
-from .const import DEFAULT_PORT
-
 
 def create_host_configuration(data: Mapping[str, Any]) -> PyArrHostConfiguration:
     """Create the aiopyarr host configuration from config entry data.
 
-    The URL is passed in parts because aiopyarr corrupts a full URL when its
-    host is hyphenated or an IPv6 address.
+    aiopyarr corrupts URLs with a hyphenated or IPv6 host, so pass the URL in
+    parts. URLs without a port or with another scheme are left to aiopyarr.
     """
     url = URL(data[CONF_URL])
+    api_token = data.get(CONF_API_KEY, "")
+    verify_ssl = data[CONF_VERIFY_SSL]
+    if url.scheme not in ("http", "https") or url.explicit_port is None:
+        return PyArrHostConfiguration(
+            api_token=api_token, verify_ssl=verify_ssl, url=data[CONF_URL]
+        )
     return PyArrHostConfiguration(
-        api_token=data.get(CONF_API_KEY, ""),
+        api_token=api_token,
+        verify_ssl=verify_ssl,
         # Keeps any credentials and the brackets of an IPv6 address
         hostname=url.with_port(None).raw_authority,
-        port=url.explicit_port or DEFAULT_PORT,
+        port=url.explicit_port,
         ssl=url.scheme == "https",
-        verify_ssl=data[CONF_VERIFY_SSL],
         base_api_path=url.raw_path.rstrip("/"),
     )
 
