@@ -540,6 +540,14 @@ async def test_failed_device_tracker_update(
     mock_dwdwfsapi.update.assert_called_once()
     assert isinstance(coordinator.last_exception, UpdateFailedUnreachable)
     assert coordinator.last_exception.translation_key == "cannot_connect"
+    for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
 
 async def test_device_tracker_missing_during_update(
@@ -579,6 +587,14 @@ async def test_device_tracker_missing_during_update(
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == "position_error"
+    for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
 
 async def test_device_tracker_moved(

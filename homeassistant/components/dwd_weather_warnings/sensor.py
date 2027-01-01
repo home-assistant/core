@@ -164,4 +164,4 @@ class DwdWeatherWarningsSensor(
     @override
     def available(self) -> bool:
         """Could the device be accessed during the last update call."""
-        return self.coordinator.api.data_valid
+        return super().available and self.coordinator.api.data_valid

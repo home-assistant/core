@@ -40,7 +40,7 @@ rules:
     status: exempt
     comment: No options flow.
   docs-installation-parameters: done
-  entity-unavailable: todo
+  entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
