@@ -1,6 +1,6 @@
 """Class to hold all light accessories."""
 
-from asyncio import Task
+from asyncio import Task, current_task
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -43,6 +43,7 @@ from homeassistant.util.color import (
     color_temperature_to_hs,
     color_temperature_to_rgb,
     color_temperature_to_rgbww,
+    match_max_scale,
 )
 
 from .accessories import TYPES, HomeAccessory
@@ -82,6 +83,16 @@ COLOR_MODES_WITH_WHITES = {ColorMode.RGBW, ColorMode.RGBWW, ColorMode.WHITE}
 
 
 _GROUP_ATTRIBUTES = (ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES)
+_HUE_GROUP_ATTRIBUTE = "is_hue_group"
+_COLOR_ATTRIBUTES = (
+    LightEntityStateAttribute.COLOR_MODE,
+    LightEntityStateAttribute.COLOR_TEMP_KELVIN,
+    LightEntityStateAttribute.HS_COLOR,
+    LightEntityStateAttribute.RGB_COLOR,
+    LightEntityStateAttribute.RGBW_COLOR,
+    LightEntityStateAttribute.RGBWW_COLOR,
+    LightEntityStateAttribute.XY_COLOR,
+)
 
 
 class _LightServiceDelegate(ServiceDelegate):  # type: ignore[misc]
@@ -122,7 +133,9 @@ class Light(HomeAccessory):
             )
         )
         if self.config.get(CONF_ADAPTIVE_LIGHTING):
-            self._reload_on_change_attrs.extend(_GROUP_ATTRIBUTES)
+            self._reload_on_change_attrs.extend(
+                (*_GROUP_ATTRIBUTES, _HUE_GROUP_ATTRIBUTE)
+            )
         self.chars = []
         self._event_timer: CALLBACK_TYPE | None = None
         self._pending_events: dict[str, Any] = {}
@@ -153,7 +166,9 @@ class Light(HomeAccessory):
         ):
             self.chars.append(CHAR_COLOR_TEMPERATURE)
 
-        is_group = any(attributes.get(attr) is not None for attr in _GROUP_ATTRIBUTES)
+        is_group = attributes.get(_HUE_GROUP_ATTRIBUTE) or any(
+            attributes.get(attr) is not None for attr in _GROUP_ATTRIBUTES
+        )
         adaptive_requested = bool(self.config.get(CONF_ADAPTIVE_LIGHTING))
         if adaptive_requested and is_group:
             _LOGGER.warning(
@@ -284,6 +299,7 @@ class Light(HomeAccessory):
     def run(self) -> None:
         """Start the accessory and restore its schedule."""
         super().run()
+        self._async_drain_writes()
         if self.adaptive_lighting:
             self.adaptive_lighting.restore()
         elif not self.config.get(CONF_ADAPTIVE_LIGHTING):
@@ -291,15 +307,51 @@ class Light(HomeAccessory):
 
     @override
     @callback
-    def async_stop(self) -> None:
-        """Stop updates and discard unsent writes belonging to this accessory."""
+    def async_stop(self, *, keep_pending_writes: bool = False) -> None:
+        """Stop updates and retain pending writes only for accessory replacement."""
         super().async_stop()
         if self.adaptive_lighting:
             self.adaptive_lighting.stop()
         if self._event_timer is not None:
             self._event_timer()
             self._event_timer = None
-        self._pending_events.clear()
+        if not keep_pending_writes or not (self.adaptive_lighting or self._write_task):
+            self._pending_events.clear()
+
+    @callback
+    def async_take_over_writes(self, previous: Light) -> None:
+        """Inherit the prior accessory's pending batch and any in-flight call."""
+        self._pending_events = {
+            char: value
+            for char, value in previous._pending_events.items()
+            if char == CHAR_ON
+            or char in self.chars
+            or (char == CHAR_BRIGHTNESS and value == 0)
+        }
+        previous._pending_events.clear()
+        if CHAR_COLOR_TEMPERATURE in self._pending_events:
+            self._pending_events[CHAR_COLOR_TEMPERATURE] = (
+                self.char_color_temp.to_valid_value(
+                    self._pending_events[CHAR_COLOR_TEMPERATURE]
+                )
+            )
+        if (task := previous._write_task) is not None and not task.done():
+            self._write_task = task
+            task.add_done_callback(self._async_previous_write_finished)
+
+    @callback
+    def _async_previous_write_finished(self, _task: Task[None]) -> None:
+        self._write_task = None
+        self._async_drain_writes()
+
+    def _async_drain_writes(self) -> None:
+        if (
+            self._subscriptions
+            and self._pending_events
+            and self._write_task is None
+            and self._event_timer is None
+        ):
+            self._async_send_events(dt_util.utcnow())
 
     @override
     @callback
@@ -346,6 +398,12 @@ class Light(HomeAccessory):
             != new.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
         ):
             controller.update_now()
+        elif any(
+            old.attributes.get(key) != new.attributes.get(key)
+            for key in _COLOR_ATTRIBUTES
+        ):
+            # An unchanged curve point may no longer match the light.
+            controller.discard_applied()
 
     @callback
     def _apply_adaptive_temperature(self, mireds: int) -> None:
@@ -360,9 +418,11 @@ class Light(HomeAccessory):
             self.adaptive_lighting.discard_applied()
             return
 
-        params = self._temperature_params(mireds, None)
-        params[TargetKey.ENTITY_ID] = self.entity_id
-        self._send_write(LightService.TURN_ON, params, temperature=mireds)
+        self._send_write(
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: self.entity_id},
+            temperature=mireds,
+        )
 
     @callback
     def _set_chars(self, char_values: dict[str, Any]) -> None:
@@ -375,6 +435,20 @@ class Light(HomeAccessory):
             return
         if self.adaptive_lighting and char_values.keys() & {CHAR_HUE, CHAR_SATURATION}:
             self.adaptive_lighting.disable("manual colour change")
+        if self.adaptive_lighting or self._write_task is not None:
+            # Clear an Off from an earlier write while retaining same-write precedence.
+            if (
+                char_values.get(CHAR_ON)
+                and CHAR_BRIGHTNESS not in char_values
+                and self._pending_events.get(CHAR_BRIGHTNESS) == 0
+            ):
+                self._pending_events.pop(CHAR_BRIGHTNESS)
+            if (
+                char_values.get(CHAR_BRIGHTNESS)
+                and CHAR_ON not in char_values
+                and self._pending_events.get(CHAR_ON) == 0
+            ):
+                self._pending_events.pop(CHAR_ON)
         _LOGGER.debug("Light _set_chars: %s", char_values)
         # Newest change always wins
         if CHAR_COLOR_TEMPERATURE in self._pending_events and (
@@ -501,10 +575,25 @@ class Light(HomeAccessory):
         if self.adaptive_lighting is None:
             self.async_call_service(LIGHT_DOMAIN, service, params, description)
             return
-        self._write_task = self.hass.async_create_task(
+        self.hass.async_create_task(
             self._async_write(service, params, description, temperature),
-            eager_start=False,
+            eager_start=True,
         )
+
+    def _adaptive_temperature_params(
+        self, temperature: int, state: State
+    ) -> dict[str, Any]:
+        params = self._temperature_params(temperature, None)
+        if rgbww := params.get(LightServiceArgument.RGBWW_COLOR):
+            # RGBWW integrations that derive brightness from the highest channel
+            # apply brightness separately from the ratio of the white channels.
+            params[LightServiceArgument.RGBWW_COLOR] = match_max_scale((255,), rgbww)
+        if LightServiceArgument.BRIGHTNESS_PCT in params and (
+            brightness := state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        ):
+            params.pop(LightServiceArgument.BRIGHTNESS_PCT)
+            params[LightServiceArgument.BRIGHTNESS] = brightness
+        return params
 
     async def _async_write(
         self,
@@ -516,37 +605,42 @@ class Light(HomeAccessory):
         """Serialize writes for an adaptive accessory and drain its manual batch."""
         if TYPE_CHECKING:
             assert self.adaptive_lighting is not None
+        if not self._subscriptions:
+            return
         old_state = self.hass.states.get(self.entity_id)
-        try:
-            if temperature is not None and (
+        if temperature is not None:
+            if (
                 old_state is None
                 or old_state.state != STATE_ON
-                or not self._subscriptions
                 or not self.adaptive_lighting.transition
             ):
-                succeeded = False
-            else:
-                succeeded = await self.async_call_service_and_wait(
-                    LIGHT_DOMAIN,
-                    service,
-                    params,
-                    description,
-                    fire_event=temperature is None,
-                )
+                self.adaptive_lighting.discard_applied()
+                return
+            params.update(self._adaptive_temperature_params(temperature, old_state))
+
+        self._write_task = current_task()
+        try:
+            succeeded = await self.async_call_service_and_wait(
+                LIGHT_DOMAIN,
+                service,
+                params,
+                description,
+                fire_event=temperature is None,
+            )
         finally:
             self._write_task = None
+        if not self._subscriptions:
+            return
         if temperature is not None and not succeeded:
             self.adaptive_lighting.discard_applied()
         if self._pending_events:
-            if self._event_timer is None:
-                self._async_send_events(dt_util.utcnow())
+            self._async_drain_writes()
             return
 
         new_state = self.hass.states.get(self.entity_id)
         if temperature is not None:
             if (
                 succeeded
-                and self._subscriptions
                 and self.adaptive_lighting.transition
                 and new_state
                 and new_state.state == STATE_ON

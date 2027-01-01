@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from datetime import timedelta
+import json
 from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -25,13 +26,16 @@ from pyhap.const import (
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_fire_mqtt_message,
     async_fire_time_changed,
     async_mock_service,
     setup_test_component_platform,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator
 
-from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED
-from homeassistant.components.homekit.accessories import HomeDriver
+from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED, HomeKit
+from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
+from homeassistant.components.homekit.aidmanager import AccessoryAidStorage
 from homeassistant.components.homekit.const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
@@ -39,6 +43,7 @@ from homeassistant.components.homekit.const import (
     CHAR_ON,
     CONF_ADAPTIVE_LIGHTING,
     DOMAIN,
+    HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
     SERV_LIGHTBULB,
 )
@@ -67,6 +72,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.entityfilter import generate_filter
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.color import color_temperature_to_rgbww
@@ -349,12 +355,19 @@ async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
     assert _active_transitions(re_enabled) == 0
 
 
-@pytest.mark.parametrize("members_attribute", [ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES])
+@pytest.mark.parametrize(
+    "group_attribute",
+    [
+        pytest.param({ATTR_ENTITY_ID: ["light.kitchen"]}, id="entity-members"),
+        pytest.param({ATTR_GROUP_ENTITIES: ["light.kitchen"]}, id="group-members"),
+        pytest.param({"is_hue_group": True}, id="hue-v1"),
+    ],
+)
 async def test_adaptive_lighting_is_not_offered_on_a_group(
     hass: HomeAssistant,
     hk_driver: HomeDriver,
     caplog: pytest.LogCaptureFixture,
-    members_attribute: str,
+    group_attribute: dict[str, Any],
 ) -> None:
     """The group stays an ordinary light, and the log says what to do instead."""
     await _setup_light(hass, hk_driver)
@@ -364,7 +377,7 @@ async def test_adaptive_lighting_is_not_offered_on_a_group(
         STATE_ON,
         {
             **hass.states.get("light.demo").attributes,
-            members_attribute: ["light.kitchen"],
+            **group_attribute,
         },
     )
 
@@ -532,8 +545,9 @@ async def test_driver_unpair_disarms_adaptive_lighting(
     assert STATE_KEY not in hk_driver.accessory_state(1)
 
 
+@pytest.mark.usefixtures("freezer")
 async def test_a_point_the_light_rejected_is_sent_again_by_the_next_update(
-    hass: HomeAssistant, hk_driver: HomeDriver, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """The retry reaches the light as a service call, whatever the controller keeps."""
     acc = await _setup_light(hass, hk_driver)
@@ -738,3 +752,237 @@ async def test_manual_write_follows_in_flight_adaptive_write(
     await hass.async_block_till_done()
 
     assert completed == [("turn_on", 2314), expected]
+
+
+@pytest.mark.parametrize(
+    ("first", "latest", "brightness"),
+    [
+        pytest.param({"brightness": 0}, {"on": 1}, None, id="on-after-zero"),
+        pytest.param({"on": 0}, {"brightness": 37}, 37, id="brightness-after-off"),
+    ],
+)
+async def test_latest_power_write_wins_across_batches(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    first: dict[str, int],
+    latest: dict[str, int],
+    brightness: int | None,
+) -> None:
+    """A queued Off from an earlier batch cannot override a newer On."""
+    acc = await _setup_light(hass, hk_driver)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        calls.append(call)
+        entered.set()
+        await release.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(acc, TRANSITION_CONTROL_WRITE)
+    await asyncio.sleep(0)
+    try:
+        assert entered.is_set()
+        await _send_chars(hk_driver, acc, first)
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+        await _send_chars(hk_driver, acc, latest)
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+        assert len(calls) == 1
+        assert not off_calls
+    finally:
+        release.set()
+    await hass.async_block_till_done()
+
+    _, manual = calls
+    assert manual.data.get(LightServiceArgument.BRIGHTNESS_PCT) == brightness
+    assert not off_calls
+
+
+@pytest.mark.parametrize(
+    ("homekit_mode", "off", "new_mode"),
+    [
+        pytest.param(HOMEKIT_MODE_BRIDGE, {"on": 0}, ColorMode.COLOR_TEMP, id="bridge"),
+        pytest.param(
+            HOMEKIT_MODE_ACCESSORY,
+            {"brightness": 0},
+            ColorMode.ONOFF,
+            id="accessory-loses-dimming",
+        ),
+    ],
+)
+async def test_accessory_reload_preserves_write_order(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    homekit_mode: str,
+    off: dict[str, int],
+    new_mode: ColorMode,
+) -> None:
+    """Same-bridge replacement waits for an in-flight write and keeps an accepted Off."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    entity_id = "light.demo"
+    config = {CONF_ADAPTIVE_LIGHTING: True}
+    homekit = HomeKit(
+        hass,
+        name="Test HomeKit",
+        port=12345,
+        ip_address=None,
+        entity_filter=generate_filter([], [], [entity_id], []),
+        exclude_accessory_mode=False,
+        entity_config={entity_id: config},
+        homekit_mode=homekit_mode,
+        advertise_ips=[],
+        entry_id=entry.entry_id,
+        entry_title=entry.title,
+    )
+    homekit.driver = hk_driver
+    homekit.aid_storage = AccessoryAidStorage(hass, entry)
+    await homekit.aid_storage.async_initialize()
+    hass.states.async_set(
+        entity_id,
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    state = hass.states.get(entity_id)
+    assert state is not None
+    if homekit_mode == HOMEKIT_MODE_BRIDGE:
+        homekit.bridge = HomeBridge(hass, hk_driver, "Test HomeKit")
+        hk_driver.add_accessory(homekit.bridge)
+        acc = homekit.add_bridge_accessory(state)
+    else:
+        acc = Light(hass, hk_driver, "Light", entity_id, 1, config)
+        hk_driver.add_accessory(acc)
+    assert isinstance(acc, Light)
+    acc.run()
+    release = asyncio.Event()
+    started = asyncio.Event()
+    completed: list[str] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        started.set()
+        await release.wait()
+        completed.append(call.service)
+
+    async def turn_off(call: ServiceCall) -> None:
+        hass.states.async_set(entity_id, STATE_OFF)
+        completed.append(call.service)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _write_control(acc, TRANSITION_CONTROL_WRITE)
+    await asyncio.sleep(0)
+    try:
+        assert started.is_set()
+        await _send_chars(hk_driver, acc, off)
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+        hass.states.async_set(
+            entity_id,
+            STATE_ON,
+            {
+                **state.attributes,
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [new_mode],
+            },
+        )
+        with patch.object(hk_driver, "async_update_advertisement"):
+            await homekit.async_reload_accessories([entity_id])
+        replacement = (
+            homekit.bridge.accessories[acc.aid]
+            if homekit.bridge
+            else hk_driver.accessory
+        )
+        assert replacement is not acc
+        await asyncio.sleep(0)
+        assert not completed
+    finally:
+        release.set()
+    await hass.async_block_till_done()
+    assert completed == ["turn_on", "turn_off"]
+
+
+@pytest.mark.usefixtures("mock_hass_config")
+@pytest.mark.parametrize("brightness", [1, 255])
+async def test_mqtt_rgbww_schedule_preserves_brightness(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    brightness: int,
+) -> None:
+    """Echo an RGBWW update on a light that reports brightness in its channels."""
+    mqtt = await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/light/adaptive/config",
+        json.dumps(
+            {
+                "name": "Adaptive MQTT",
+                "state_topic": "test/rgbww/power",
+                "command_topic": "test/rgbww/set",
+                "rgbww_state_topic": "test/rgbww/colour",
+                "rgbww_command_topic": "test/rgbww/colour/set",
+                "min_kelvin": 1500,
+            }
+        ),
+    )
+    await hass.async_block_till_done()
+    entity_id = "light.adaptive_mqtt"
+    async_fire_mqtt_message(hass, "test/rgbww/power", "ON")
+    async_fire_mqtt_message(hass, "test/rgbww/colour", f"0,0,0,0,{brightness}")
+    acc = Light(hass, hk_driver, "Light", entity_id, 1, {CONF_ADAPTIVE_LIGHTING: True})
+    hk_driver.add_accessory(acc)
+    acc.run()
+    mqtt.async_publish.reset_mock()
+
+    await _write_control(acc, TRANSITION_CONTROL_WRITE)
+    await hass.async_block_till_done()
+    (mix,) = [
+        sent.args[1]
+        for sent in mqtt.async_publish.call_args_list
+        if sent.args[0] == "test/rgbww/colour/set"
+    ]
+    async_fire_mqtt_message(hass, "test/rgbww/colour", mix)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get(entity_id).attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == brightness
+    )
+
+
+@pytest.mark.usefixtures("freezer")
+async def test_external_color_change_allows_same_schedule_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A changed entity colour invalidates the schedule's previous applied value."""
+    acc = await _setup_light(hass, hk_driver)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(acc, TRANSITION_CONTROL_WRITE)
+    await hass.async_block_till_done()
+    (scheduled,) = calls
+
+    state = hass.states.get(acc.entity_id)
+    assert state is not None
+    hass.states.async_set(
+        acc.entity_id,
+        STATE_ON,
+        {
+            **state.attributes,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 3000,
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    _let_time_pass(hass, 60)
+    await hass.async_block_till_done()
+
+    _, reapplied = calls
+    assert reapplied.data == scheduled.data

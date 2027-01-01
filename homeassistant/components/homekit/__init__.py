@@ -416,7 +416,10 @@ class HomeKit:
     def _async_shutdown_accessory(self, accessory: HomeAccessory) -> None:
         """Shutdown an accessory."""
         assert self.driver is not None
-        accessory.async_stop()
+        if isinstance(accessory, type_lights.Light):
+            accessory.async_stop(keep_pending_writes=True)
+        else:
+            accessory.async_stop()
         # Deallocate the IIDs for the accessory
         iid_manager = accessory.iid_manager
         services: list[Service] = accessory.services
@@ -443,16 +446,16 @@ class HomeKit:
         self._async_shutdown_accessory(acc)
         if new_acc := self._async_create_single_accessory([state]):
             self.driver.accessory = new_acc
-            new_acc.run()
+            self._async_run_replacement(acc, new_acc)
             self._async_update_accessories_hash()
 
     def _async_remove_accessories_by_entity_id(
         self, entity_ids: Iterable[str]
-    ) -> list[str]:
+    ) -> list[HomeAccessory]:
         """Remove accessories by entity id."""
         assert self.aid_storage is not None
         assert self.bridge is not None
-        removed: list[str] = []
+        removed: list[HomeAccessory] = []
         acc: HomeAccessory | None
         for entity_id in entity_ids:
             # A lookup must not allocate; an allocation marks the entity as
@@ -462,7 +465,7 @@ class HomeKit:
                 continue
             if acc := self.async_remove_bridge_accessory(aid):
                 self._async_shutdown_accessory(acc)
-                removed.append(entity_id)
+                removed.append(acc)
         return removed
 
     async def _async_reset_accessories_in_bridge_mode(
@@ -488,18 +491,29 @@ class HomeKit:
         await self._async_recreate_removed_accessories_in_bridge_mode(removed)
 
     async def _async_recreate_removed_accessories_in_bridge_mode(
-        self, removed: list[str]
+        self, removed: list[HomeAccessory]
     ) -> None:
         """Recreate removed accessories in bridge mode."""
-        for entity_id in removed:
+        for previous in removed:
+            entity_id = previous.entity_id
             if not (state := self.hass.states.get(entity_id)):
                 _LOGGER.warning(
                     "The underlying entity %s disappeared during reload", entity_id
                 )
                 continue
             if acc := self.add_bridge_accessory(state):
-                acc.run()
+                self._async_run_replacement(previous, acc)
         self._async_update_accessories_hash()
+
+    @staticmethod
+    @callback
+    def _async_run_replacement(previous: HomeAccessory, new: HomeAccessory) -> None:
+        """Start the replacement with any outstanding light writes."""
+        if isinstance(previous, type_lights.Light) and isinstance(
+            new, type_lights.Light
+        ):
+            new.async_take_over_writes(previous)
+        new.run()
 
     @callback
     def _async_update_accessories_hash(self) -> bool:
