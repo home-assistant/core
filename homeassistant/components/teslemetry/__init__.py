@@ -1646,6 +1646,7 @@ def _setup_energy_site_retries(
     hass: HomeAssistant, entry: TeslemetryConfigEntry, failed_sites: _FailedSites
 ) -> None:
     """Retry each site that setup could not read, and reload once one can be."""
+    reloading = False
 
     def _setup_retry(site: EnergySite, err: ConfigEntryNotReady) -> None:
         coordinator = TeslemetryEnergySiteRetryCoordinator(hass, entry, site)
@@ -1653,12 +1654,13 @@ def _setup_energy_site_retries(
         cancel_retry: CALLBACK_TYPE | None = None
 
         async def _async_retry(_now: datetime) -> None:
-            nonlocal delay
+            nonlocal delay, reloading
             await coordinator.async_refresh()
-            # Unloading does not stop a read already in flight.
-            if cancel_retry is None:
+            # Neither unloading nor another site's reload stops a read in flight.
+            if cancel_retry is None or reloading:
                 return
             if coordinator.last_update_success:
+                reloading = True
                 LOGGER.info(
                     "Energy site %s can be read again, reloading integration",
                     site.energy_site_id,

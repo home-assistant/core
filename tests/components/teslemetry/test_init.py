@@ -525,6 +525,73 @@ async def test_energy_site_retry_stops_on_unload(
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
+async def test_energy_sites_recovering_together_reload_once(
+    hass: HomeAssistant,
+    mock_products: AsyncMock,
+    mock_metadata: AsyncMock,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a site read again while another's recovery reloads adds no reload."""
+    products = deepcopy(PRODUCTS)
+    second_site = deepcopy(PRODUCTS_ENERGY["response"][0])
+    second_site["energy_site_id"] = 654321
+    products["response"].append(second_site)
+    metadata = deepcopy(METADATA)
+    metadata["energy_sites"]["654321"] = {"access": True, "name": "Second Site"}
+    mock_products.return_value = products
+    mock_metadata.return_value = metadata
+    mock_site_info.side_effect = BadGateway
+
+    disconnecting = asyncio.Event()
+    second_site_read = asyncio.Event()
+
+    async def disconnect() -> None:
+        disconnecting.set()
+        await second_site_read.wait()
+
+    async def site_info(site: EnergySite) -> JsonObjectType:
+        if site.energy_site_id != SITE_ID:
+            await disconnecting.wait()
+            second_site_read.set()
+        return deepcopy(SITE_INFO)
+
+    entry = mock_ble_config_entry()
+    entry.add_to_hass(hass)
+    bluetooth_vehicle = AsyncMock(spec=VehicleBluetooth)
+    bluetooth_vehicle.disconnect = disconnect
+    with (
+        patch(
+            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
+        ) as mock_parent,
+        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+    ):
+        mock_parent.return_value.get_private_key = AsyncMock()
+        mock_parent.return_value.vehicles.createBluetooth.return_value = (
+            bluetooth_vehicle
+        )
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+
+        mock_products.reset_mock()
+        with patch(
+            "tesla_fleet_api.tesla.energysite.EnergySite.site_info", new=site_info
+        ):
+            freezer.tick(ENERGY_SITE_RETRY_MIN)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert second_site_read.is_set()
+    assert entry.state is ConfigEntryState.LOADED
+    # Setup reads the product list once, so one call is one reload.
+    mock_products.assert_called_once()
+
+
 @pytest.mark.parametrize(
     ("failing_read", "side_effect", "reauth", "later_reads"),
     [
