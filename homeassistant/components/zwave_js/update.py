@@ -191,6 +191,8 @@ async def async_setup_entry(
         delay = timedelta(seconds=(cnt[UPDATE_DELAY_STRING] * UPDATE_DELAY_INTERVAL))
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
+        # The entity class is not taken from the discovery info, since the firmware
+        # update entity needs extra arguments.
         async_add_entities(
             [
                 ZWaveFirmwareUpdateEntity(

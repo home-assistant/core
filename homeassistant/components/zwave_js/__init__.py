@@ -146,6 +146,7 @@ from .const import (
     ZWAVE_JS_VALUE_UPDATED_EVENT,
 )
 from .discovery import (
+    NODE_DISCOVERY_SCHEMAS,
     async_discover_node_entities,
     async_discover_node_values,
     async_discover_single_value,
@@ -1026,12 +1027,12 @@ class ControllerEvents:
         driver = self.driver_events.driver
         ent_reg = er.async_get(self.hass)
         node_unique_id_prefix = f"{get_valueless_base_unique_id(driver, node)}."
-        # The firmware update entity and the beta firmware switch are not moved: they
-        # are only created again when the new hardware supports firmware updates, and
-        # then restored by the entity registry.
-        firmware_unique_ids = {
-            f"{node_unique_id_prefix}firmware_update",
-            f"{node_unique_id_prefix}beta_firmware",
+        # Entities discovered on ready are not moved: they are only created again when
+        # the new hardware supports them, and then restored by the entity registry.
+        on_ready_unique_ids = {
+            f"{node_unique_id_prefix}{schema.unique_id_suffix}"
+            for schema in NODE_DISCOVERY_SCHEMAS
+            if schema.discover_on_ready
         }
         for entity_entry in er.async_entries_for_device(
             ent_reg, old_device.id, include_disabled_entities=True
@@ -1039,7 +1040,7 @@ class ControllerEvents:
             unique_id = entity_entry.unique_id
             if (
                 unique_id.startswith(node_unique_id_prefix)
-                and unique_id not in firmware_unique_ids
+                and unique_id not in on_ready_unique_ids
             ) or _is_rediscovered(entity_entry, rediscovered_values):
                 ent_reg.async_update_entity(entity_entry.entity_id, device_id=device.id)
         self.remove_device(old_device)

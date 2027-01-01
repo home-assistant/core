@@ -235,7 +235,8 @@ class ZWaveNodeDiscoverySchema:
     # that the other fields can't express
     node_filter: Callable[[Driver, ZwaveNode], bool] | None = None
     # [optional] False: discovered once when the node is added, also when the
-    # node is not ready. True: discovered each time the node is ready.
+    # node is not ready. True: discovered each time the node is ready, so the
+    # entity class must set _remove_on_reinterview to True.
     discover_on_ready: bool = False
 
 
