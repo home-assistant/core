@@ -344,6 +344,37 @@ async def test_replaced_channel_entity(hass: HomeAssistant) -> None:
     assert switch.labels == {"bedtime"}
 
 
+async def test_settings_of_removed_entity(hass: HomeAssistant) -> None:
+    """Test a removed channel gets back what was set on its old device."""
+    area = {"name": "Den", "channel": {"1": {"name": "Lamp"}}}
+    entry = create_entry(hass, area={"5": area})
+    old = OldLayout(hass, entry)
+    old.add("light", "area_5_channel_1", "Den Lamp")
+    old.add(
+        "light",
+        "area_5_channel_2",
+        "Den Spots",
+        name_by_user="Stars",
+        area_id="bedroom",
+        labels={"bedtime"},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    await setup_entry(hass, entry)
+    assert old.ent_reg.async_get(old.entity_ids["area_5_channel_2"]) is None
+
+    channels = {"1": {"name": "Lamp"}, "2": {"name": "Spots"}}
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "area": {"5": {**area, "channel": channels}}}
+    )
+    await hass.async_block_till_done()
+    channel = old.entity("area_5_channel_2")
+    assert channel.device_id == old.area_device(5).id
+    assert channel.name == "Stars"
+    assert channel.area_id == "bedroom"
+    assert channel.labels == {"bedtime"}
+    assert channel.disabled_by is er.RegistryEntryDisabler.USER
+
+
 async def test_device_and_entity_named(hass: HomeAssistant) -> None:
     """Test an entity keeps its own custom name and the one of its device."""
     old = OldLayout(hass, create_entry(hass))
@@ -458,12 +489,18 @@ async def test_interrupted_migration(
 
 
 @pytest.mark.parametrize(
+    ("entity_name", "migrated_name"),
+    [(None, "Volume up"), ("Fast", "Volume up Fast")],
+)
+@pytest.mark.parametrize(
     "failure", [fail_moving_entities, fail_reusing_devices, fail_adding_area_devices]
 )
 async def test_interrupted_migration_without_room_switch(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     failure: Callable[[], Any],
+    entity_name: str | None,
+    migrated_name: str,
 ) -> None:
     """Test a preset whose device the area took over keeps its name and labels."""
     entry = create_entry(hass)
@@ -475,7 +512,9 @@ async def test_interrupted_migration_without_room_switch(
         name_by_user="Volume up",
         labels={"bedtime"},
     )
-    old.ent_reg.async_update_entity(old.entity_ids["area_93_preset_1"], name="Fast")
+    old.ent_reg.async_update_entity(
+        old.entity_ids["area_93_preset_1"], name=entity_name
+    )
     old.add("switch", "area_93_preset_4", "TV volume Null")
     # Like after a restart, as devices that are in use can't become child devices
     old.dev_reg.async_config_entry_unloaded(entry.entry_id)
@@ -491,7 +530,7 @@ async def test_interrupted_migration_without_room_switch(
     assert device.name_by_user is None
     assert device.labels == set()
     preset = old.entity("area_93_preset_1")
-    assert preset.name == "Volume up Fast"
+    assert preset.name == migrated_name
     assert preset.labels == {"bedtime"}
     assert old.entity("area_93_preset_4").device_id == device.id
 

@@ -87,13 +87,12 @@ def is_removable_device(entry: DynaliteConfigEntry, device: dr.AnyDeviceEntry) -
 
 
 @callback
-def async_remove_unconfigured_entities(
+def async_get_unconfigured_entities(
     hass: HomeAssistant, entry: DynaliteConfigEntry, bridge: DynaliteBridge
-) -> None:
-    """Remove entities that the config no longer has, before the platforms load.
+) -> list[er.RegistryEntry]:
+    """Return the entities that the config no longer has.
 
-    The bridge removes them when a config is applied in place. This is for
-    changes that were not, such as ones saved while the gateway was unreachable.
+    The bridge must not have its platforms yet, as it gives them its devices.
     """
     configured = {
         (platform, bridge.entity_unique_id(device.unique_id))
@@ -102,8 +101,8 @@ def async_remove_unconfigured_entities(
     }
     configured_ids = {unique_id for _, unique_id in configured}
     areas = area_configs(entry)
-    ent_reg = er.async_get(hass)
-    for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+    unconfigured: list[er.RegistryEntry] = []
+    for entity in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
         if (entity.domain, entity.unique_id) in configured:
             continue
         if (
@@ -120,8 +119,22 @@ def async_remove_unconfigured_entities(
         ):
             # It was found on the bus, and may be found again
             continue
+        unconfigured.append(entity)
+    return unconfigured
+
+
+@callback
+def async_remove_unconfigured_entities(
+    hass: HomeAssistant, entry: DynaliteConfigEntry, bridge: DynaliteBridge
+) -> None:
+    """Remove entities that the config no longer has, before the platforms load.
+
+    The bridge removes them when a config is applied in place. This is for
+    changes that were not, such as ones saved while the gateway was unreachable.
+    """
+    for entity in async_get_unconfigured_entities(hass, entry, bridge):
         LOGGER.debug("Removing %s, which is not configured", entity.entity_id)
-        ent_reg.async_remove(entity.entity_id)
+        er.async_get(hass).async_remove(entity.entity_id)
 
 
 @callback
