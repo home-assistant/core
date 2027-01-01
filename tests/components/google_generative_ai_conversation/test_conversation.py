@@ -725,6 +725,22 @@ async def test_conversation_agent(
             {"type": "STRING", "enum": ["1", "2", "3"]},
         ),
         (
+            {
+                "type": "string",
+                "enum": ["user", "integration", None],
+                "nullable": True,
+            },
+            {
+                "type": "STRING",
+                "enum": ["user", "integration"],
+                "nullable": True,
+            },
+        ),
+        (
+            {"type": "string", "enum": [None], "nullable": True},
+            {"type": "STRING", "nullable": True},
+        ),
+        (
             {"anyOf": [{"type": "integer"}, {"type": "number"}]},
             {},
         ),
