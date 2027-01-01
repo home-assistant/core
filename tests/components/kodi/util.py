@@ -88,6 +88,9 @@ class MockConnection:
     async def close(self):
         """Mock close."""
 
+    def thumbnail_url(self, thumbnail):
+        """Mock thumbnail_url."""
+
     @property
     def server(self):
         """Mock server."""

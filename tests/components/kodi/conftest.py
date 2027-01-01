@@ -30,6 +30,13 @@ APPLICATION_PROPERTIES: dict[str, Any] = {
 }
 
 
+def thumbnail_url(thumbnail: str | None) -> str | None:
+    """Return the URL of a Kodi image, like pykodi does."""
+    if thumbnail is None or not thumbnail.startswith("image://"):
+        return None
+    return f"http://1.1.1.1:8080/image/{thumbnail}"
+
+
 @pytest.fixture
 def unique_id() -> str | None:
     """Return the unique ID of the config entry."""
@@ -131,5 +138,5 @@ def mock_kodi(mock_connection: MagicMock) -> Generator[MagicMock]:
         kodi = kodi_class.return_value
         kodi.get_application_properties.side_effect = get_application_properties
         kodi.get_players.return_value = []
-        kodi.thumbnail_url.return_value = "http://1.1.1.1:8080/image/thumbnail"
+        kodi.thumbnail_url.side_effect = thumbnail_url
         yield kodi
