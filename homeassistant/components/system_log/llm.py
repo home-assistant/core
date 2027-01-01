@@ -231,8 +231,9 @@ def _read_log_file(
     that have at least this number of lines together.
     """
     result: list[str] = []
-    # Whole records are dropped, so a long record keeps its first line
-    records: deque[list[str]] = deque()
+    # Whole records are dropped, so a long record keeps its first line.
+    # A record keeps its last lines when it has more lines than this number.
+    records: deque[tuple[str, deque[str]]] = deque()
     count = 0
     # Records written after the end time can be older than it
     last_time = end_time + _LOG_QUERY_ORDER_MARGIN
@@ -256,21 +257,28 @@ def _read_log_file(
                 if not keep:
                     continue
                 line = line.rstrip("\n")
-                count += 1
                 if not newest:
                     result.append(line)
+                    count += 1
                     if count >= lines:
                         break
                     continue
                 if is_record:
-                    records.append([line])
+                    records.append((line, deque(maxlen=lines - 1)))
+                    count += 1
                 else:
-                    records[-1].append(line)
-                while count - len(records[0]) >= lines:
-                    count -= len(records.popleft())
+                    more_lines = records[-1][1]
+                    if len(more_lines) < lines - 1:
+                        count += 1
+                    more_lines.append(line)
+                while count - 1 - len(records[0][1]) >= lines:
+                    count -= 1 + len(records.popleft()[1])
     except OSError as err:
         raise HomeAssistantError("Could not read the log file") from err
-    return [*result, *chain.from_iterable(records)]
+    return [
+        *result,
+        *chain.from_iterable((line, *more_lines) for line, more_lines in records),
+    ]
 
 
 def _shorten(message: str) -> str:

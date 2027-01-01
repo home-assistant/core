@@ -821,7 +821,7 @@ async def test_get_logs_newest_first_long_record(
     logs_tool: llm.Tool,
     tmp_path: Path,
 ) -> None:
-    """Test a record with more lines than one read is returned."""
+    """Test a record with more lines than one read keeps its first and last lines."""
     (tmp_path / "home-assistant.log").write_text(
         "2026-10-20 13:50:00.000+02:00 INFO (MainThread) [core] First\n"
         "2026-10-20 13:55:00.000+02:00 ERROR (MainThread) [core] Deep\n"
@@ -842,8 +842,7 @@ async def test_get_logs_newest_first_long_record(
         )
 
     assert [record["message"] for record in first.data["records"]] == [
-        "ERROR (MainThread) [core] Deep\n"
-        "  File one\n  File two\n  File three\n  File four"
+        "ERROR (MainThread) [core] Deep\n  File three\n  File four"
     ]
     assert first.data["next_end_time"] == "2026-10-20T04:54:59.999-07:00"
     assert [record["message"] for record in second.data["records"]] == [
