@@ -1,6 +1,8 @@
 """Tests for code mode."""
 
 import asyncio
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any, override
 from unittest.mock import patch
@@ -9,9 +11,11 @@ import probatio
 import psutil
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
+from yarl import URL
 
 from homeassistant.components.llm import code_mode as code_mode_api
 from homeassistant.components.llm.llm import GetDateTimeTool
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, config_validation as cv, llm
@@ -51,7 +55,10 @@ class GetStateTool(llm.Tool):
         if entity_id == "light.broken":
             raise HomeAssistantError("Light is broken")
         if entity_id == "light.failed":
-            return llm.ToolResult(data={"reason": "No power"}, error=True)
+            return llm.ToolResult(
+                data={"reason": "No power", "url": URL("http://example.com")},
+                error=True,
+            )
         if entity_id == "light.slow":
             await asyncio.sleep(10)
         self.calls.append(entity_id)
@@ -156,8 +163,8 @@ async def test_search(api_instance: llm.APIInstance) -> None:
         """async def test__get_state(
     *,
     entity_id: str,  # The entity
-    attributes: list[Literal['brightness', 'color']] = None,
-    retries: int | None = None,
+    attributes: list[Literal['brightness', 'color']] = ...,
+    retries: int | None = ...,
 ) -> dict:
     \"\"\"Read a light. Get the state of an entity\"\"\""""
     )
@@ -301,7 +308,7 @@ async def test_non_identifier_parameters(
     (declaration,) = await _search(api_instance, "echo_args")
     assert declaration.startswith("async def echo_args(**kwargs) -> dict:")
     assert '# "from": str,' in declaration
-    assert '# "entity-id": str = None,' in declaration
+    assert '# "entity-id": str = ...,' in declaration
     result = await _execute(
         api_instance, 'await echo_args(**{"from": "office", "entity-id": "light.desk"})'
     )
@@ -381,7 +388,7 @@ async def test_nested_parameters(
         """async def save_memory(
     *,
     context: {"fact": str, "tags"?: list[str], "source"?: {"url": str, "meta"?: {"deep"?: {"deeper"?: str}}}},
-    items: list[{"id": int}] = None,
+    items: list[{"id": int}] = ...,
 ) -> dict:"""
     )
 
@@ -389,6 +396,65 @@ async def test_nested_parameters(
         api_instance, 'await save_memory(context={"fact": "Likes tea"})'
     )
     assert result.data["result"] == {"saved": {"fact": "Likes tea"}}
+
+
+@pytest.mark.parametrize(
+    ("schema", "python_type"),
+    [
+        (
+            {
+                "type": "array",
+                "prefixItems": [{"type": "integer"}, {"type": "string"}],
+                "items": False,
+            },
+            "tuple[int, str]",
+        ),
+        (
+            {"type": "array", "prefixItems": [{"type": "integer"}]},
+            "tuple[int, ...]",
+        ),
+        ({"type": "array", "items": True}, "list[Any]"),
+    ],
+)
+def test_array_types(schema: dict[str, Any], python_type: str) -> None:
+    """Test the types of arrays with fixed items or items of any type."""
+    assert code_mode_api._python_type(schema) == python_type
+
+
+async def test_fixed_length_parameter(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test a tool can have a parameter with a fixed number of items."""
+
+    class ColorTool(llm.Tool):
+        """Tool with a color parameter."""
+
+        name = "set_color"
+        description = "Set a color"
+        integration = "test"
+        parameters = probatio.Schema(
+            {probatio.Required("rgb"): probatio.ExactSequence([int, int, int])}
+        )
+
+        @override
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: llm.ToolInput,
+            llm_context: llm.LLMContext,
+        ) -> llm.ToolResult:
+            """Return the color."""
+            return llm.ToolResult(data=self.parameters(tool_input.tool_args))
+
+    api_instance = code_mode_api.async_create_api_instance(
+        await TestAPI(hass, ColorTool()).async_get_api_instance(llm_context),
+        conversation_id,
+    )
+
+    assert "rgb: tuple[int, int, int]," in (await _search(api_instance, "color"))[0]
+    for color in ("(1, 2, 3)", "[1, 2, 3]"):
+        result = await _execute(api_instance, f"await set_color(rgb={color})")
+        assert result.data["result"] == {"rgb": [1, 2, 3]}
 
 
 async def test_execute_calls_tools(
@@ -441,7 +507,7 @@ states = await asyncio.gather(
     [
         ("light.broken", "HomeAssistantError: Light is broken"),
         # A tool result with the error flag.
-        ("light.failed", '{"reason": "No power"}'),
+        ("light.failed", "{'reason': 'No power', 'url': URL('http://example.com')}"),
     ],
 )
 async def test_tool_error_raises_in_code(
@@ -603,6 +669,64 @@ async def test_sandbox_stops_with_home_assistant(
 
     await hass.async_stop()
 
+    assert _sandbox_count() == 0
+
+
+def _end_chat_session(hass: HomeAssistant) -> None:
+    """End the chat session of the conversation."""
+    async_fire_time_changed(
+        hass,
+        dt_util.utcnow() + chat_session.CONVERSATION_TIMEOUT + timedelta(seconds=2),
+    )
+
+
+def _close(hass: HomeAssistant) -> None:
+    """Send the event of Home Assistant that stops the sandboxes."""
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_CLOSE)
+
+
+@pytest.mark.parametrize("stop", [_end_chat_session, _close])
+async def test_sandbox_stops_when_it_was_starting(
+    hass: HomeAssistant,
+    api_instance: llm.APIInstance,
+    stop: Callable[[HomeAssistant], None],
+) -> None:
+    """Test no sandbox stays when its reason to run ends while the pool starts."""
+    async_monty = code_mode_api.AsyncMonty
+    starting = asyncio.Event()
+    can_start = asyncio.Event()
+
+    @asynccontextmanager
+    async def slow_pool(**kwargs: Any) -> AsyncGenerator[Any]:
+        starting.set()
+        await can_start.wait()
+        async with async_monty(**kwargs) as pool:
+            yield pool
+
+    with patch.object(code_mode_api, "AsyncMonty", slow_pool):
+        task = hass.async_create_task(_execute(api_instance, "1"))
+        await starting.wait()
+        stop(hass)
+        await asyncio.sleep(0)
+        can_start.set()
+        await task
+    await hass.async_block_till_done()
+
+    assert _sandbox_count() == 0
+    assert hass.data[code_mode_api.DATA_SANDBOXES].pool is None
+
+
+async def test_execute_after_chat_session(
+    hass: HomeAssistant, api_instance: llm.APIInstance
+) -> None:
+    """Test no sandbox stays when code runs after the chat session ended."""
+    _end_chat_session(hass)
+    await hass.async_block_till_done()
+
+    result = await _execute(api_instance, "1")
+    await hass.async_block_till_done()
+
+    assert result.data["result"] == 1
     assert _sandbox_count() == 0
 
 

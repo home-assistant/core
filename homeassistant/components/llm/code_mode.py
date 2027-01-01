@@ -72,6 +72,7 @@ PROMPT = (
     "`result = await name(param=value)`. The result is a dict.\n"
     '- A parameter type like `{"key": str, "other"?: int}` is a dict with '
     "those keys. A key with `?` is optional.\n"
+    "- A parameter with `= ...` is optional. Leave it out when you do not need it.\n"
     "- The modules `asyncio`, `datetime`, `json`, `math` and `re` are already "
     "imported. Do not import them.\n"
     "- Run independent calls in parallel with `asyncio.gather`.\n"
@@ -198,7 +199,8 @@ class ToolFunction:
         for param, prop in sorted(
             properties.items(), key=lambda item: item[0] not in required
         ):
-            default = "" if param in required else " = None"
+            # Not None, because most optional parameters do not accept None.
+            default = "" if param in required else " = ..."
             comment = (
                 f"  # {' '.join(description.split())}"
                 if (description := prop.get("description"))
@@ -244,17 +246,20 @@ class ToolFunction:
             finally:
                 tasks.discard(task)
             if result.error:
-                raise ToolError(json.dumps(result.data))
+                # The data can have values that are not JSON, such as a URL object.
+                raise ToolError(str(result.data))
             return result.data
 
         return call_tool
 
 
-def _python_type(schema: dict[str, Any]) -> str:
+def _python_type(schema: dict[str, Any] | bool) -> str:
     """Return the Python type hint for a JSON schema.
 
     A dict with known keys is written as `{"key": type, "optional_key"?: type}`.
     """
+    if isinstance(schema, bool):
+        return "Any"
     if "enum" in schema:
         return f"Literal[{', '.join(repr(value) for value in schema['enum'])}]"
     if variants := schema.get("anyOf") or schema.get("oneOf"):
@@ -263,6 +268,11 @@ def _python_type(schema: dict[str, Any]) -> str:
     if isinstance(json_type, list):
         return " | ".join(_python_type({**schema, "type": item}) for item in json_type)
     if json_type == "array":
+        if prefix_items := schema.get("prefixItems"):
+            types = [_python_type(item) for item in prefix_items]
+            if schema.get("items") is not False:
+                types.append("...")
+            return f"tuple[{', '.join(types)}]"
         return f"list[{_python_type(schema.get('items', {}))}]"
     if json_type == "object" and (properties := schema.get("properties")):
         required = set(schema.get("required", []))
@@ -281,17 +291,23 @@ async def _async_get_pool(hass: HomeAssistant) -> AsyncMonty:
         if sandboxes.pool is not None:
             return sandboxes.pool
         stack = AsyncExitStack()
-        pool = await stack.enter_async_context(
-            AsyncMonty(min_processes=0, max_processes=MAX_SANDBOXES)
-        )
 
         async def _async_stop_on_close(_: Event) -> None:
-            sandboxes.pool = sandboxes.async_stop = None
-            await stack.aclose()
+            # The lock waits for a pool that is still starting.
+            async with sandboxes.lock:
+                sandboxes.pool = sandboxes.async_stop = None
+                await stack.aclose()
 
         unsub = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_CLOSE, _async_stop_on_close
         )
+        try:
+            pool = await stack.enter_async_context(
+                AsyncMonty(min_processes=0, max_processes=MAX_SANDBOXES)
+            )
+        except BaseException:
+            unsub()
+            raise
 
         @callback
         def _async_stop() -> None:
@@ -308,6 +324,12 @@ def _async_release_pool(hass: HomeAssistant, conversation_id: str) -> None:
     """Remove a chat session, and stop the sandbox pool after the last one."""
     sandboxes = hass.data[DATA_SANDBOXES]
     sandboxes.conversation_ids.discard(conversation_id)
+    _async_stop_unused_pool(sandboxes)
+
+
+@callback
+def _async_stop_unused_pool(sandboxes: Sandboxes) -> None:
+    """Stop the sandbox pool when no chat session uses it."""
     if not sandboxes.conversation_ids and sandboxes.async_stop is not None:
         sandboxes.async_stop()
         sandboxes.pool = sandboxes.async_stop = None
@@ -414,6 +436,9 @@ class ExecuteTool(Tool):
             return ToolResult(
                 data={"error": str(err)[:MAX_ERROR_SIZE], "output": ""}, error=True
             )
+        finally:
+            # The chat session can end before this call or while the pool starts.
+            _async_stop_unused_pool(hass.data[DATA_SANDBOXES])
 
     async def _async_run(self, pool: AsyncMonty, code: str) -> ToolResult:
         """Run the code in a sandbox of the pool."""
