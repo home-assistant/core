@@ -36,7 +36,7 @@
     'suggested_object_id': None,
     'supported_features': <MediaPlayerEntityFeature: 23949>,
     'translation_key': None,
-    'unique_id': '1',
+    'unique_id': 'control4_model_00AA00AA00AA_1',
     'unit_of_measurement': None,
   })
 # ---

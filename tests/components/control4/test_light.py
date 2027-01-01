@@ -88,6 +88,8 @@ async def test_light_created_when_other_light_type_missing(
     """Test lights are created when the system has only one type of light."""
     await setup_integration(hass, mock_config_entry)
 
-    entity_id = entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, "345")
+    entity_id = entity_registry.async_get_entity_id(
+        LIGHT_DOMAIN, DOMAIN, "control4_model_00AA00AA00AA_345"
+    )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_ON

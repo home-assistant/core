@@ -32,7 +32,7 @@
     'suggested_object_id': None,
     'supported_features': <CoverEntityFeature: 15>,
     'translation_key': 'blind',
-    'unique_id': '234',
+    'unique_id': 'control4_model_00AA00AA00AA_234',
     'unit_of_measurement': None,
   })
 # ---

@@ -29,7 +29,7 @@ class Control4Entity(CoordinatorEntity[Control4DataUpdateCoordinator]):
         super().__init__(coordinator)
         self.runtime_data = runtime_data
         self._attr_name = name
-        self._attr_unique_id = str(idx)
+        self._attr_unique_id = f"{runtime_data.controller_unique_id}_{idx}"
         self._idx = idx
         self._controller_unique_id = runtime_data.controller_unique_id
         self._device_name = device_name

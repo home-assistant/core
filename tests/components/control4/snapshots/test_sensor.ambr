@@ -34,7 +34,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': 'control4_test_123_123_humidity',
+    'unique_id': 'control4_model_00AA00AA00AA_123_humidity',
     'unit_of_measurement': '%',
   })
 # ---
@@ -92,7 +92,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': 'control4_test_123_123_temperature',
+    'unique_id': 'control4_model_00AA00AA00AA_123_temperature',
     'unit_of_measurement': <UnitOfTemperature.FAHRENHEIT: '°F'>,
   })
 # ---
