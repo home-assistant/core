@@ -1,5 +1,6 @@
 """Test for Home Connect coordinator."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
@@ -377,6 +378,36 @@ async def test_failed_refresh_retry_stops_when_disconnected(
     await _async_tick(hass, freezer, timedelta(hours=1))
 
     get_specific_appliance.assert_not_awaited()
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_failed_refresh_retry_cancelled_on_unload(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+) -> None:
+    """Test that a running retry is cancelled when the config entry unloads."""
+    client.get_specific_appliance = AsyncMock(side_effect=HomeConnectRequestError())
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done()
+
+    response: asyncio.Future[HomeAppliance] = hass.loop.create_future()
+
+    async def wait_for_response(ha_id: str) -> HomeAppliance:
+        return await response
+
+    client.get_specific_appliance = AsyncMock(side_effect=wait_for_response)
+    await _async_tick(hass, freezer, timedelta(minutes=5, seconds=1))
+
+    client.get_specific_appliance.assert_awaited_once()
+    assert not response.done()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    assert response.cancelled()
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)

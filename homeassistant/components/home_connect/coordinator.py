@@ -3,6 +3,7 @@
 from asyncio import Future, sleep as asyncio_sleep
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 from typing import override
 
@@ -414,9 +415,9 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         appliance: HomeAppliance,
     ) -> None:
         """Initialize."""
-        # Don't set config_entry attribute to avoid default behavior.
-        # HomeConnectApplianceCoordinator doesn't follow the
-        # config entry lifecycle so we can't use the default behavior.
+        # Don't pass the config entry to the base class. It would register the
+        # shutdown of this coordinator on the config entry, which would then keep
+        # the coordinator of a removed appliance in memory until the entry unloads.
         self._config_entry = config_entry
         super().__init__(
             hass,
@@ -752,6 +753,19 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         """Call all listeners."""
         for listener, _ in self._listeners.values():
             listener()
+
+    @override
+    async def _handle_refresh_interval(self, _now: datetime | None = None) -> None:
+        """Refresh in a task that is cancelled when the config entry unloads.
+
+        The base class uses a task that isn't tied to the config entry,
+        as it doesn't get the config entry.
+        """
+        self._config_entry.async_create_background_task(
+            self.hass,
+            super()._handle_refresh_interval(_now),
+            name=f"{self.name} - refresh",
+        )
 
     @override
     @callback
