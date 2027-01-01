@@ -5,7 +5,7 @@ from typing import Any
 from aiohttp import ClientConnectorError, ServerDisconnectedError
 from pyoverkiz.enums import OverkizCommand, OverkizState
 from pyoverkiz.exceptions import BaseOverkizError
-from pyoverkiz.models import Action, Command, Device, StateDefinition
+from pyoverkiz.models import Command, Device, StateDefinition
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -60,34 +60,26 @@ class OverkizExecutor:
         if not commands:
             return
 
-        actions = [Action(device_url=self.device.device_url, commands=commands)]
         # A new command, including stop, always replaces one waiting to be retried
         device_url = self.device.device_url
-        pending = self.coordinator.async_sending(device_url)
+        self.coordinator.async_drop_retry(device_url)
 
         try:
-            exec_id = await self.coordinator.client.execute_action_group(
-                label="Home Assistant", actions=actions
+            await self.coordinator.async_send_commands(
+                device_url,
+                commands,
+                retry=self.retry_commands,
+                position_states=self.position_states,
             )
         # Catch Overkiz exceptions to support `continue_on_error` functionality
         except BaseOverkizError as exception:
-            self.coordinator.async_send_failed(device_url, pending)
             raise HomeAssistantError(exception) from exception
         except (
             TimeoutError,
             ClientConnectorError,
             ServerDisconnectedError,
         ) as exception:
-            self.coordinator.async_send_failed(device_url, pending)
             raise HomeAssistantError("Failed to connect") from exception
-
-        self.coordinator.async_execution_started(
-            exec_id,
-            actions,
-            pending,
-            retry=self.retry_commands,
-            position_states=self.position_states,
-        )
 
     async def async_cancel_command(
         self, commands_to_cancel: list[OverkizCommand]

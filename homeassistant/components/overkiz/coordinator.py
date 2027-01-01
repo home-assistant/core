@@ -107,6 +107,8 @@ class OverkizDeviceCommand:
 class OverkizPendingSend:
     """Commands on their way to the API, which has not yet returned an id."""
 
+    # Loop time of the original command, which retries inherit
+    started: float
     # Executions registered for the device in the meantime, which may be ours
     registered: set[str] = field(default_factory=set)
 
@@ -162,6 +164,11 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.command_failures: dict[str, int] = {}
         # The latest send in flight, and the latest commands which may be retried
         self.pending_sends: dict[str, OverkizPendingSend] = {}
+        # Every send in flight, replaced ones included. Results which arrive in
+        # the meantime are held, as they may be for an id not yet returned
+        self.sends_in_flight = 0
+        self.sent_exec_ids: set[str] = set()
+        self.held_results: dict[str, ExecutionStateChangedEvent] = {}
         self.sent_commands: dict[str, OverkizSentCommands] = {}
         config_entry.async_on_unload(self.async_drop_all_retries)
         # A gateway reports its devices' states from cache while it is
@@ -221,6 +228,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             raise UpdateFailedUnreachable("Failed to connect.") from exception
         except ServerDisconnectedError:
             self.executions = {}
+            self.sent_exec_ids.clear()
 
             # During the relogin, similar exceptions can be thrown.
             try:
@@ -274,60 +282,96 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         return areas
 
-    @callback
-    def async_sending(self, device_url: str) -> OverkizPendingSend:
-        """Replace what was last sent to a device with commands about to be sent."""
-        self.async_drop_retry(device_url)
-        pending = self.pending_sends[device_url] = OverkizPendingSend()
-        return pending
-
-    @callback
-    def async_send_failed(self, device_url: str, pending: OverkizPendingSend) -> None:
-        """Forget commands the API did not accept."""
-        if self.pending_sends.get(device_url) is pending:
-            del self.pending_sends[device_url]
-
-    @callback
-    def async_execution_started(
+    async def async_send_commands(
         self,
-        exec_id: str,
-        actions: list[Action],
-        pending: OverkizPendingSend,
+        device_url: str,
+        commands: list[Command],
         *,
         retry: bool,
         position_states: tuple[OverkizState, ...],
         attempt: int = 1,
         started: float | None = None,
     ) -> None:
-        """Track a new execution, show its in-progress state and poll fast."""
-        for action in actions:
-            # A slow response must not replace what was sent to the device since
-            if self.pending_sends.get(action.device_url) is not pending:
-                continue
-            del self.pending_sends[action.device_url]
-            self.async_drop_retry(action.device_url)
-            if not retry or self.client.server_config.api_type != APIType.LOCAL:
-                continue
-            # A new command gets its full set of attempts
-            if attempt == 1:
-                self.command_failures.pop(action.device_url, None)
-            # Something else was sent to the device while waiting for the response
-            if pending.registered - {exec_id}:
-                continue
-            self.sent_commands[action.device_url] = OverkizSentCommands(
-                exec_id,
-                action.commands,
-                attempt,
-                self.hass.loop.time() if started is None else started,
-                position_states,
+        """Send commands to a device and track their execution."""
+        actions = [Action(device_url=device_url, commands=commands)]
+        pending = self.pending_sends[device_url] = OverkizPendingSend(
+            self.hass.loop.time() if started is None else started
+        )
+        self.sends_in_flight += 1
+        try:
+            exec_id = await self.client.execute_action_group(
+                label="Home Assistant", actions=actions
             )
+            # A slow response must not replace what was sent to the device since
+            if self.pending_sends.get(device_url) is pending:
+                self._async_track_commands(
+                    device_url,
+                    exec_id,
+                    commands,
+                    pending,
+                    retry=retry,
+                    position_states=position_states,
+                    attempt=attempt,
+                )
+            self._async_execution_started(exec_id, actions)
+        finally:
+            if self.pending_sends.get(device_url) is pending:
+                del self.pending_sends[device_url]
+            self.sends_in_flight -= 1
+            if not self.sends_in_flight and self.held_results:
+                # What is left was not started by Home Assistant
+                held, self.held_results = self.held_results, {}
+                for event in held.values():
+                    self.async_handle_result(event)
+                self.async_update_listeners()
+
+    @callback
+    def _async_track_commands(
+        self,
+        device_url: str,
+        exec_id: str,
+        commands: list[Command],
+        pending: OverkizPendingSend,
+        *,
+        retry: bool,
+        position_states: tuple[OverkizState, ...],
+        attempt: int,
+    ) -> None:
+        """Remember the latest commands of a device if they may be retried."""
+        self.async_drop_retry(device_url)
+        if not retry or self.client.server_config.api_type != APIType.LOCAL:
+            return
+        # A new command gets its full set of attempts
+        if attempt == 1:
+            self.command_failures.pop(device_url, None)
+        # Something else was sent to the device while waiting for the response
+        if pending.registered - {exec_id}:
+            return
+        self.sent_commands[device_url] = OverkizSentCommands(
+            exec_id, commands, attempt, pending.started, position_states
+        )
+
+    @callback
+    def _async_execution_started(self, exec_id: str, actions: list[Action]) -> None:
+        """Track a new execution, show its in-progress state and poll fast."""
         # ExecutionRegisteredEvent only arrives with the next event poll, so
         # track the execution now for entities to reflect it straight away.
         self.register_execution(exec_id, actions)
+        if event := self.held_results.pop(exec_id, None):
+            self.async_handle_result(event)
+        else:
+            self.sent_exec_ids.add(exec_id)
         self.async_update_listeners()
         if not self.is_stateless and self.update_interval != UPDATE_INTERVAL_EXECUTION:
             self.update_interval = UPDATE_INTERVAL_EXECUTION
             self._schedule_refresh()
+
+    @callback
+    def async_handle_result(self, event: ExecutionStateChangedEvent) -> None:
+        """Handle an execution which completed or failed."""
+        _count_command_failures(self, event)
+        self.executions.pop(event.exec_id, None)
+        self.sent_exec_ids.discard(event.exec_id)
 
     def async_drop_retry(self, device_url: str) -> None:
         """Forget what was sent to a device, cancelling any pending retry."""
@@ -420,11 +464,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             return
 
         LOGGER.debug("Retrying command, attempt %s", sent.attempt + 1)
-        actions = [Action(device_url=device_url, commands=sent.commands)]
-        pending = self.pending_sends[device_url] = OverkizPendingSend()
         try:
-            exec_id = await self.client.execute_action_group(
-                label="Home Assistant", actions=actions
+            await self.async_send_commands(
+                device_url,
+                sent.commands,
+                retry=True,
+                position_states=sent.position_states,
+                attempt=sent.attempt + 1,
+                started=sent.started,
             )
         except (
             BaseOverkizError,
@@ -433,18 +480,6 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             ServerDisconnectedError,
         ) as exception:
             LOGGER.warning("Failed to retry command: %s", exception)
-            self.async_send_failed(device_url, pending)
-            return
-
-        self.async_execution_started(
-            exec_id,
-            actions,
-            pending,
-            retry=True,
-            position_states=sent.position_states,
-            attempt=sent.attempt + 1,
-            started=sent.started,
-        )
 
     def set_update_interval(self, update_interval: timedelta) -> None:
         """Set the update interval and store this value."""
@@ -638,10 +673,11 @@ async def on_execution_state_changed(
     coordinator: OverkizDataUpdateCoordinator, event: ExecutionStateChangedEvent
 ) -> None:
     """Handle execution changed event."""
-    _count_command_failures(coordinator, event)
+    if event.new_state not in (ExecutionState.COMPLETED, ExecutionState.FAILED):
+        return
 
-    if event.exec_id in coordinator.executions and event.new_state in [
-        ExecutionState.COMPLETED,
-        ExecutionState.FAILED,
-    ]:
-        del coordinator.executions[event.exec_id]
+    if coordinator.sends_in_flight and event.exec_id not in coordinator.sent_exec_ids:
+        coordinator.held_results[event.exec_id] = event
+        return
+
+    coordinator.async_handle_result(event)
