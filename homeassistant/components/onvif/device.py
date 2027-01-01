@@ -722,19 +722,20 @@ def async_get_registered_macs(hass: HomeAssistant, config_entry_id: str) -> list
             device.id,
         ),
     )
-    macs: list[str] = []
+    identifier_macs: list[str] = []
+    connection_macs: list[str] = []
     for device in devices:
-        macs.extend(
+        identifier_macs.extend(
             identifier[1]
             for identifier in sorted(device.identifiers)
             if identifier[0] == DOMAIN
         )
-        macs.extend(
+        connection_macs.extend(
             conn_id
             for conn_type, conn_id in sorted(device.connections)
             if conn_type == dr.CONNECTION_NETWORK_MAC
         )
-    return macs
+    return [*identifier_macs, *connection_macs]
 
 
 def get_mac_address(

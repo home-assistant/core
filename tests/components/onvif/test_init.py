@@ -584,3 +584,66 @@ async def test_setup_entry_handles_three_part_other_domain_identifier(
     devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
     assert len(devices) == 1
     assert (DOMAIN, MAC) in devices[0].identifiers
+
+
+async def test_setup_entry_prefers_onvif_identifier_over_other_device_connection(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test setup prefers any ONVIF identifier over a connection-only MAC."""
+    disabled_mac = "c6:e8:35:04:05:06"
+    conn_mac = "c6:e8:35:07:08:09"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        unique_id=MAC,
+        data={
+            CONF_NAME: NAME,
+            CONF_HOST: HOST,
+            CONF_PORT: PORT,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        identifiers={(DOMAIN, MAC)},
+    )
+    freezer.tick(timedelta(seconds=10))
+    newer_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={
+            (dr.CONNECTION_NETWORK_MAC, disabled_mac),
+            (dr.CONNECTION_NETWORK_MAC, conn_mac),
+        },
+        identifiers={(DOMAIN, disabled_mac)},
+    )
+    entity_registry.async_get_or_create(
+        domain="camera",
+        platform=DOMAIN,
+        unique_id=f"{disabled_mac}_existing",
+        config_entry=entry,
+        device_id=newer_device.id,
+    )
+
+    interfaces = [
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=conn_mac)),
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=MAC)),
+    ]
+
+    with patch(
+        "homeassistant.components.onvif.device.ONVIFCamera"
+    ) as mock_onvif_camera_cls:
+        setup_mock_onvif_camera(mock_onvif_camera_cls, with_full_setup=True)
+        devicemgmt = mock_onvif_camera_cls.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(return_value=interfaces)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.info.mac == MAC
