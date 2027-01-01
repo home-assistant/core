@@ -10,6 +10,8 @@ from pyControl4.error_handling import (
     BadToken,
     C4CorruptResponse,
     C4Exception,
+    NotFound,
+    Unauthorized,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -28,15 +30,18 @@ def platforms() -> list[Platform]:
     return [Platform.CLIMATE, Platform.COVER, Platform.LIGHT, Platform.MEDIA_PLAYER]
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [BadCredentials("Invalid credentials"), Unauthorized("Permission denied")],
+)
 async def test_setup_bad_credentials(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_c4_account: MagicMock,
+    exception: Exception,
 ) -> None:
     """Test setup fails with invalid credentials and starts a reauth flow."""
-    mock_c4_account.get_account_bearer_token.side_effect = BadCredentials(
-        "Invalid credentials"
-    )
+    mock_c4_account.get_account_bearer_token.side_effect = exception
 
     await setup_integration(hass, mock_config_entry)
 
@@ -50,6 +55,20 @@ async def test_setup_bad_credentials(
     assert flows[0]["step_id"] == "reauth_confirm"
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+
+
+async def test_setup_controller_not_found(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_account: MagicMock,
+) -> None:
+    """Test setup is not retried when the controller is not on the account."""
+    mock_c4_account.get_director_bearer_token.side_effect = NotFound("Not found")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.reason == "No Control4 controller found on this account"
 
 
 @pytest.mark.usefixtures("mock_climate_update_variables")

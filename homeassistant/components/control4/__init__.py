@@ -6,7 +6,7 @@ from typing import Any
 from aiohttp import client_exceptions
 from pyControl4.account import C4Account
 from pyControl4.director import C4Director
-from pyControl4.error_handling import BadCredentials, C4Exception
+from pyControl4.error_handling import C4Exception, NotFound, Unauthorized
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -17,7 +17,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import aiohttp_client, device_registry as dr
 
 from .const import (
@@ -77,10 +81,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
         director_sw_version = await account.get_controller_os_version(
             controller["href"]
         )
-    except BadCredentials as exception:
+    except Unauthorized as exception:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="invalid_credentials",
+        ) from exception
+    except NotFound as exception:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="controller_not_found",
         ) from exception
     except (TimeoutError, client_exceptions.ClientError, C4Exception) as exception:
         raise ConfigEntryNotReady(
