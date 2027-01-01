@@ -5,6 +5,15 @@ import datetime as dt
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from mcp.types import (
+    Implementation,
+    InitializeResult,
+    ListToolsResult,
+    ServerCapabilities,
+    Tool,
+    ToolAnnotations,
+    ToolsCapability,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -77,6 +86,39 @@ def mock_mcp_client(
         patch("homeassistant.components.mcp.coordinator.TIMEOUT", 1),
     ):
         yield mock_session.return_value.__aenter__
+
+
+@pytest.fixture(name="mcp_session")
+def mock_mcp_session(mock_mcp_client: AsyncMock) -> AsyncMock:
+    """Fixture for a session with an MCP server that has two tools."""
+    session: AsyncMock = mock_mcp_client.return_value
+    session.initialize.return_value = InitializeResult(
+        protocolVersion="2025-03-26",
+        capabilities=ServerCapabilities(tools=ToolsCapability(listChanged=True)),
+        serverInfo=Implementation(name=TEST_API_NAME, version="1.0.0"),
+    )
+    session.list_tools.return_value = ListToolsResult(
+        tools=[
+            Tool(
+                name="search_memory",
+                title="Search memory",
+                description="Search memory for relevant context based on a query.",
+                inputSchema={
+                    "type": "object",
+                    "required": ["query"],
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "A free text query to search context for.",
+                        }
+                    },
+                },
+                annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+            ),
+            Tool(name="save_memory", inputSchema={"type": "object"}),
+        ]
+    )
+    return session
 
 
 @pytest.fixture(name="config_entry")

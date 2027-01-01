@@ -36,7 +36,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util.ssl import SSL_ALPN_HTTP11, SSLCipherList, client_context
 
 from .auth import AuthenticateHeader
-from .const import DOMAIN
+from .const import CONF_DISABLED_TOOLS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -203,6 +203,11 @@ class ModelContextProtocolTool(llm.Tool):
         self.config_entry = config_entry
         self.token_manager = token_manager
 
+    @property
+    def enabled(self) -> bool:
+        """Return whether the tool is enabled in the config entry options."""
+        return self.name not in self.config_entry.options.get(CONF_DISABLED_TOOLS, [])
+
     @override
     async def async_call(
         self,
@@ -211,6 +216,13 @@ class ModelContextProtocolTool(llm.Tool):
         llm_context: llm.LLMContext,
     ) -> llm.ToolResult:
         """Call the tool."""
+        if not self.enabled:
+            # Ongoing conversations keep the tools they started with
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="tool_disabled",
+                translation_placeholders={"tool_name": self.name},
+            )
         meta: RequestParamsMeta | None = None
         # Remote servers added by the user must not get a stable user identifier
         if (
@@ -267,7 +279,9 @@ class ModelContextProtocolTool(llm.Tool):
         return llm.ToolResult(data=data, error=bool(result.is_error))
 
 
-class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):
+class ModelContextProtocolCoordinator(
+    DataUpdateCoordinator[list[ModelContextProtocolTool]]
+):
     """Define an object to hold MCP data."""
 
     config_entry: ModelContextProtocolConfigEntry
@@ -290,7 +304,7 @@ class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):
         self.server_info: InitializeResult | None = None
 
     @override
-    async def _async_update_data(self) -> list[llm.Tool]:
+    async def _async_update_data(self) -> list[ModelContextProtocolTool]:
         """Fetch data from API endpoint.
 
         This is the place to pre-process the data to lookup tables
@@ -327,7 +341,7 @@ class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):
 
         _LOGGER.debug("Received tools: %s", result.tools)
         self.server_info = server_info
-        tools: list[llm.Tool] = []
+        tools: list[ModelContextProtocolTool] = []
         for tool in result.tools:
             try:
                 parameters = from_openapi(tool.input_schema)

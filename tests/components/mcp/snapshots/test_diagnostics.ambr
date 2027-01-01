@@ -23,6 +23,7 @@
           'read_only': True,
         }),
         'description': 'Search memory for relevant context based on a query.',
+        'enabled': True,
         'input_schema': dict({
           'additionalProperties': False,
           'properties': dict({
@@ -38,6 +39,82 @@
         }),
         'name': 'search_memory',
         'title': 'Search memory',
+      }),
+      dict({
+        'annotations': dict({
+          'destructive': True,
+          'idempotent': False,
+          'open_world': True,
+          'read_only': False,
+        }),
+        'description': None,
+        'enabled': True,
+        'input_schema': dict({
+          'additionalProperties': True,
+          'type': 'object',
+        }),
+        'name': 'save_memory',
+        'title': None,
+      }),
+    ]),
+  })
+# ---
+# name: test_diagnostics[disabled_tool]
+  dict({
+    'authentication': False,
+    'server': dict({
+      'capabilities': dict({
+        'tools': dict({
+          'listChanged': True,
+        }),
+      }),
+      'protocolVersion': '2025-03-26',
+      'serverInfo': dict({
+        'name': 'Memory Server',
+        'version': '1.0.0',
+      }),
+    }),
+    'tools': list([
+      dict({
+        'annotations': dict({
+          'destructive': True,
+          'idempotent': False,
+          'open_world': False,
+          'read_only': True,
+        }),
+        'description': 'Search memory for relevant context based on a query.',
+        'enabled': False,
+        'input_schema': dict({
+          'additionalProperties': False,
+          'properties': dict({
+            'query': dict({
+              'description': 'A free text query to search context for.',
+              'type': 'string',
+            }),
+          }),
+          'required': list([
+            'query',
+          ]),
+          'type': 'object',
+        }),
+        'name': 'search_memory',
+        'title': 'Search memory',
+      }),
+      dict({
+        'annotations': dict({
+          'destructive': True,
+          'idempotent': False,
+          'open_world': True,
+          'read_only': False,
+        }),
+        'description': None,
+        'enabled': True,
+        'input_schema': dict({
+          'additionalProperties': True,
+          'type': 'object',
+        }),
+        'name': 'save_memory',
+        'title': None,
       }),
     ]),
   })
@@ -66,6 +143,7 @@
           'read_only': True,
         }),
         'description': 'Search memory for relevant context based on a query.',
+        'enabled': True,
         'input_schema': dict({
           'additionalProperties': False,
           'properties': dict({
@@ -81,6 +159,22 @@
         }),
         'name': 'search_memory',
         'title': 'Search memory',
+      }),
+      dict({
+        'annotations': dict({
+          'destructive': True,
+          'idempotent': False,
+          'open_world': True,
+          'read_only': False,
+        }),
+        'description': None,
+        'enabled': True,
+        'input_schema': dict({
+          'additionalProperties': True,
+          'type': 'object',
+        }),
+        'name': 'save_memory',
+        'title': None,
       }),
     ]),
   })

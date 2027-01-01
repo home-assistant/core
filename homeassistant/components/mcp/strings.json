@@ -52,5 +52,26 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "tool_disabled": {
+      "message": "The tool {tool_name} is disabled"
+    }
+  },
+  "options": {
+    "abort": {
+      "entry_not_loaded": "The tools can be selected once Home Assistant is connected to the MCP server."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "enabled_tools": "Enabled tools"
+        },
+        "data_description": {
+          "enabled_tools": "Tools that the server adds later are enabled automatically."
+        },
+        "description": "Select which tools of this MCP server are available. Your selection applies to every conversation agent that uses the server."
+      }
+    }
   }
 }

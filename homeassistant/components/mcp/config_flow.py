@@ -16,23 +16,38 @@ from homeassistant.config_entries import (
     SOURCE_REAUTH,
     ConfigEntryState,
     ConfigFlowResult,
+    OptionsFlow,
 )
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_API_TOKEN, CONF_TOKEN, CONF_URL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, UnknownImplementationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.config_entry_oauth2_flow import (
     AbstractOAuth2FlowHandler,
     async_get_implementations,
 )
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from . import async_get_config_entry_implementation
 from .application_credentials import authorization_server_context
 from .auth import AuthenticateHeader, canonical_resource_uri
-from .const import CONF_AUTHORIZATION_URL, CONF_SCOPE, CONF_SLUG, CONF_TOKEN_URL, DOMAIN
+from .const import (
+    CONF_AUTHORIZATION_URL,
+    CONF_DISABLED_TOOLS,
+    CONF_SCOPE,
+    CONF_SLUG,
+    CONF_TOKEN_URL,
+    DOMAIN,
+)
 from .coordinator import (
     TIMEOUT,
+    ModelContextProtocolConfigEntry,
     TokenManager,
     create_mcp_httpx_client,
     mcp_client,
@@ -40,6 +55,8 @@ from .coordinator import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+CONF_ENABLED_TOOLS = "enabled_tools"
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -169,6 +186,15 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self.oauth_config: OAuthConfig | None = None
         self.auth_header: AuthenticateHeader | None = None
         self.addon_name: str = ""
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(
+        config_entry: ModelContextProtocolConfigEntry,
+    ) -> ModelContextProtocolOptionsFlow:
+        """Create the options flow."""
+        return ModelContextProtocolOptionsFlow()
 
     @override
     async def async_step_user(
@@ -471,6 +497,59 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
             # The credentials were removed, let the user pick or create new ones
             return await self.async_step_auth_discovery()
         return await self.async_step_auth()
+
+
+class ModelContextProtocolOptionsFlow(OptionsFlow):
+    """Handle an options flow to select the enabled tools."""
+
+    config_entry: ModelContextProtocolConfigEntry
+
+    def __init__(self) -> None:
+        """Initialize the options flow."""
+        self.offered_tools: set[str] = set()
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the options step."""
+        if user_input is not None:
+            # Tools that were not in the form keep their state
+            disabled_tools = self.offered_tools.union(
+                self.config_entry.options.get(CONF_DISABLED_TOOLS, [])
+            ).difference(user_input[CONF_ENABLED_TOOLS])
+            # A reload would remove the LLM API until the server answers
+            return self.async_create_entry(
+                data={CONF_DISABLED_TOOLS: sorted(disabled_tools)}
+            )
+
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        tools = self.config_entry.runtime_data.data
+        self.offered_tools = {tool.name for tool in tools}
+        return self.async_show_form(
+            step_id="init",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_ENABLED_TOOLS,
+                        default=[tool.name for tool in tools if tool.enabled],
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    label=tool.title or tool.name,
+                                    value=tool.name,
+                                )
+                                for tool in tools
+                            ],
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
 
 
 async def _async_fetch_any(

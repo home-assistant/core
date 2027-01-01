@@ -29,7 +29,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import respx
 
-from homeassistant.components.mcp.const import CONF_SERVER_NAME, CONF_SLUG, DOMAIN
+from homeassistant.components.mcp.const import (
+    CONF_DISABLED_TOOLS,
+    CONF_SERVER_NAME,
+    CONF_SLUG,
+    DOMAIN,
+)
 from homeassistant.components.mcp.coordinator import (
     META_USER_ID,
     create_mcp_httpx_client,
@@ -662,6 +667,95 @@ async def test_llm_get_api_tools(
     assert tool.parameters({"context": {"fact": "User was born in February"}}) == {
         "context": {"fact": "User was born in February"}
     }
+
+
+async def test_disabled_tools(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_mcp_server: FakeMcpServer,
+) -> None:
+    """Test a disabled tool is not exposed, but a tool the server adds later is."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_DISABLED_TOOLS: ["search_memory"]}
+    )
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    api = next(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
+    api_instance = await api.async_get_api_instance(create_llm_context())
+    assert api_instance.tools == []
+
+    fake_mcp_server.tools = [SEARCH_MEMORY_TOOL, SAVE_MEMORY_TOOL]
+    await hass.config_entries.async_reload(config_entry.entry_id)
+
+    api = next(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
+    api_instance = await api.async_get_api_instance(create_llm_context())
+    assert [tool.name for tool in api_instance.tools] == [
+        f"{TEST_SERVER_NAME}__save_memory"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("disabled_tools", "expected_tools", "has_prompt"),
+    [
+        pytest.param([], ["search_memory", "save_memory"], True, id="none"),
+        pytest.param(["search_memory"], ["save_memory"], True, id="some"),
+        pytest.param(["search_memory", "save_memory"], [], False, id="all"),
+    ],
+)
+async def test_disable_tools_without_reload(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_mcp_server: FakeMcpServer,
+    disabled_tools: list[str],
+    expected_tools: list[str],
+    has_prompt: bool,
+) -> None:
+    """Test a new conversation follows the selection without a reload.
+
+    The prompt announces tools, so it is left out when none are enabled.
+    """
+    fake_mcp_server.tools = [SEARCH_MEMORY_TOOL, SAVE_MEMORY_TOOL]
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_DISABLED_TOOLS: disabled_tools}
+    )
+
+    api_instance = await llm.async_get_api(
+        hass, f"{DOMAIN}-{config_entry.entry_id}", create_llm_context()
+    )
+    assert [tool.name for tool in api_instance.tools] == [
+        f"{TEST_SERVER_NAME}__{name}" for name in expected_tools
+    ]
+    assert bool(api_instance.api_prompt) is has_prompt
+
+
+async def test_tool_disabled_during_conversation(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_mcp_server: FakeMcpServer,
+) -> None:
+    """Test a tool held by an ongoing conversation cannot be called once disabled."""
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    api = next(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
+    api_instance = await api.async_get_api_instance(create_llm_context())
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_DISABLED_TOOLS: ["search_memory"]}
+    )
+
+    with pytest.raises(HomeAssistantError, match="The tool search_memory is disabled"):
+        await api_instance.async_call_tool(
+            llm.ToolInput(
+                tool_name=f"{TEST_SERVER_NAME}__search_memory",
+                tool_args={"query": "frogs"},
+            )
+        )
+
+    assert fake_mcp_server.call_tool_params is None
 
 
 @pytest.mark.parametrize(

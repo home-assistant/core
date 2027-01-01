@@ -29,6 +29,7 @@ async def async_get_config_entry_diagnostics(
                 "name": tool.name,
                 "title": tool.title,
                 "description": tool.description,
+                "enabled": tool.enabled,
                 "annotations": asdict(tool.annotations),
                 "input_schema": probatio.to_openapi(tool.parameters),
             }

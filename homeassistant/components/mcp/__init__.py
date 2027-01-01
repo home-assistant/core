@@ -141,11 +141,16 @@ class ModelContextProtocolAPI(llm.API):
     ) -> llm.APIInstance:
         """Return the instance of the API."""
         namespace = self._namespace()
+        tools = [
+            _namespaced_tool(namespace, tool)
+            for tool in self.coordinator.data
+            if tool.enabled
+        ]
         return llm.APIInstance(
             self,
-            API_PROMPT.format(name=self.name),
+            API_PROMPT.format(name=self.name) if tools else "",
             llm_context,
-            tools=[_namespaced_tool(namespace, tool) for tool in self.coordinator.data],
+            tools=tools,
         )
 
     def _namespace(self) -> str:
