@@ -11,6 +11,7 @@ from PyViCare.PyViCareHeatingDevice import (
     HeatingCircuit as PyViCareHeatingCircuit,
     HeatingDeviceWithComponent as PyViCareHeatingDeviceComponent,
 )
+from PyViCare.PyViCareHeatPump import Compressor as PyViCareCompressor
 from PyViCare.PyViCareRoomControl import Room as PyViCareRoom
 from PyViCare.PyViCareUtils import (
     PyViCareDeviceCommunicationError,
@@ -84,6 +85,13 @@ class ViCareEntity(Entity):
                     translation_key="heating_circuit",
                     translation_placeholders={"circuit": component.id},
                 )
+        elif isinstance(component, PyViCareCompressor):
+            self._child_device_info = partial(
+                ChildDeviceInfo,
+                identifiers={(DOMAIN, f"{identifier}_compressor_{component.id}")},
+                translation_key="compressor",
+                translation_placeholders={"compressor": component.id},
+            )
 
     @contextmanager
     def vicare_api_handler(self) -> Generator[None]:
