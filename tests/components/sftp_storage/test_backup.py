@@ -1,6 +1,7 @@
 """Test the Backup SFTP Location platform."""
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 from io import BytesIO, StringIO
 import json
@@ -759,6 +760,39 @@ async def test_agents_upload_cancelled_deletes_files(
     with pytest.raises(asyncio.CancelledError):
         await upload
 
+    sftp._mock_unlink.assert_awaited_once_with(ARCHIVE_PATH)
+
+
+async def test_agents_upload_fail_cleanup_uses_same_account(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ssh_connection: SSHClientConnectionMock,
+) -> None:
+    """Test the cleanup uses the account of the upload if the entry changes."""
+    sftp = mock_ssh_connection._sftp
+    sftp._mock_open._mock_write.side_effect = SFTPError(4, "Failure")
+    usernames: list[str] = []
+
+    @async_context_manager
+    async def connect(**kwargs: Any) -> SSHClientConnectionMock:
+        usernames.append(kwargs["options"].username)
+        config_entry.runtime_data = replace(
+            config_entry.runtime_data, username="other", backup_location="/other"
+        )
+        return mock_ssh_connection
+
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+    with (
+        patch.object(sftp_client, "connect", side_effect=connect),
+        pytest.raises(BackupAgentError),
+    ):
+        await agent.async_upload_backup(
+            open_stream=AsyncMock(return_value=aiter_from_iter([b"test"])),
+            backup=TEST_AGENT_BACKUP,
+            on_progress=Mock(),
+        )
+
+    assert usernames == ["username", "username"]
     sftp._mock_unlink.assert_awaited_once_with(ARCHIVE_PATH)
 
 

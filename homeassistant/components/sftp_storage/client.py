@@ -133,15 +133,20 @@ class BackupMetadata:
 class BackupAgentClient:
     """Helper class that manages SSH and SFTP Server connections."""
 
-    def __init__(self, config: SFTPConfigEntry, hass: HomeAssistant) -> None:
+    def __init__(
+        self,
+        config: SFTPConfigEntry,
+        hass: HomeAssistant,
+        data: SFTPConfigEntryData | None = None,
+    ) -> None:
         """Initialize `BackupAgentClient`."""
         self.cfg: SFTPConfigEntry = config
-        # Kept to connect after the config entry was unloaded
-        self._data: SFTPConfigEntryData = config.runtime_data
+        # Kept, as the config entry may be changed or unloaded during an upload
+        self._data: SFTPConfigEntryData = data or config.runtime_data
         self.hass: HomeAssistant = hass
         self._ssh: SSHClientConnection | None = None
         self._sftp: SFTPClient | None = None
-        LOGGER.debug("Initialized with config: %s", self.cfg.runtime_data)
+        LOGGER.debug("Initialized with config: %s", self._data)
 
     @property
     def sftp(self) -> SFTPClient:
@@ -258,14 +263,14 @@ class BackupAgentClient:
     ) -> None:
         """Accept `iterator` as bytes iterator and write backup archive."""
 
-        location = self.cfg.runtime_data.backup_location
+        location = self._data.backup_location
         file_path = f"{location}/{suggested_filename(backup)}"
         metadata_path = f"{location}/.{backup.backup_id}.metadata.json"
         bytes_uploaded = 0
         # Only files this upload opened, and so truncated, may be deleted if it fails
         written_files: list[str] = []
         # The upload may fail because its own connection was lost
-        cleanup_client = BackupAgentClient(self.cfg, self.hass)
+        cleanup_client = BackupAgentClient(self.cfg, self.hass, self._data)
         try:
             async with self.sftp.open(file_path, "wb") as f:
                 written_files.append(file_path)
