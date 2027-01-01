@@ -66,7 +66,7 @@ async def async_setup_entry(
     entry: ValloxConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the sensors."""
+    """Set up the binary sensors."""
     async_add_entities(
         ValloxBinarySensorEntity(entry.data[CONF_NAME], entry.runtime_data, description)
         for description in BINARY_SENSOR_ENTITIES

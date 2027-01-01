@@ -142,7 +142,7 @@ async def async_setup_entry(
     entry: ValloxConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the sensors."""
+    """Set up the numbers."""
     coordinator = entry.runtime_data
 
     async_add_entities(
