@@ -25,24 +25,24 @@ async def test_locks(
 
     # Test lock set value functions
     entity_id = "lock.test_lock"
-    with patch("homeassistant.components.tessie.lock.lock") as mock_run:
+    with patch("tesla_fleet_api.tessie.Vehicle.lock") as mock_run:
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.LOCK,
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-        mock_run.assert_called_once()
+        mock_run.assert_awaited_once_with()
     assert hass.states.get(entity_id).state == LockState.LOCKED
 
-    with patch("homeassistant.components.tessie.lock.unlock") as mock_run:
+    with patch("tesla_fleet_api.tessie.Vehicle.unlock") as mock_run:
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-        mock_run.assert_called_once()
+        mock_run.assert_awaited_once_with()
     assert hass.states.get(entity_id).state == LockState.UNLOCKED
 
     # Test charge cable lock set value functions
@@ -55,9 +55,7 @@ async def test_locks(
             blocking=True,
         )
 
-    with patch(
-        "homeassistant.components.tessie.lock.open_unlock_charge_port"
-    ) as mock_run:
+    with patch("tesla_fleet_api.tessie.Vehicle.open_charge_port") as mock_run:
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
@@ -65,4 +63,4 @@ async def test_locks(
             blocking=True,
         )
         assert hass.states.get(entity_id).state == LockState.UNLOCKED
-        mock_run.assert_called_once()
+        mock_run.assert_awaited_once_with()

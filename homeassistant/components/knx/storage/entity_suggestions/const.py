@@ -51,11 +51,21 @@ class SuggestedGroupAddress(TypedDict):
     name: str
 
 
+class SuggestedRegistryOptions(TypedDict, total=False):
+    """One-time registry options suggested for a new entity of one platform."""
+
+    # only for platforms taking a device class as registry option
+    device_class: str
+
+
 class PlatformSuggestion(TypedDict):
     """Suggested entity configuration for one platform."""
 
     # `knx` options of EntityData
     knx: dict[str, Any]
+    # `registry` options to create the entity with - only what the source tells;
+    # the area is the same for all platforms, see `EntitySuggestion`
+    registry: SuggestedRegistryOptions
     # group addresses used in `knx` - for duplicate detection and display
     matched_group_addresses: list[SuggestedGroupAddress]
     # informative: references of the source that could not be assigned to a
@@ -121,6 +131,13 @@ class EntitySuggestion(ProviderSuggestion):
     # area of `space_id`; None if it isn't within a room or is within a
     # distribution board
     suggested_area: SuggestedArea | None
+    # ids of other suggestions of the result that may control the same channel:
+    # a main command of one - eg. a switch, up/down or a setpoint - is a channel
+    # address of the other (state addresses for suggestions that don't write). A
+    # heuristic, in the order of the result; of related suggestions the one coming
+    # first in the result is preferred. Not transitive: A overlapping B and B
+    # overlapping C doesn't relate A and C.
+    overlapping_suggestion_ids: list[str]
 
 
 class ProviderResult(TypedDict):

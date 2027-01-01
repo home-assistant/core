@@ -5,6 +5,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, override
 
 from boschshcpy import (
+    AlarmService,
     BypassService,
     CameraAmbientLightService,
     CameraFrontLightService,
@@ -15,6 +16,7 @@ from boschshcpy import (
     SHCShutterContact2,
     SHCShutterContact2Plus,
     SHCSmartPlug,
+    SHCSmokeDetector,
     SilentModeService,
     ThermostatService,
 )
@@ -191,14 +193,6 @@ SWITCH_TYPES: dict[str, SHCSwitchEntityDescription] = {
         device_class=SwitchDeviceClass.SWITCH,
         entity_category=EntityCategory.CONFIG,
         on_key="humidity_warning_enabled",
-        on_value=True,
-        should_poll=False,
-    ),
-    "intrusion_alarm": SHCSwitchEntityDescription(
-        key="intrusion_alarm",
-        translation_key="intrusion_alarm",
-        device_class=SwitchDeviceClass.SWITCH,
-        on_key="intrusion_alarm",
         on_value=True,
         should_poll=False,
     ),
@@ -554,12 +548,11 @@ async def async_setup_entry(
     )
 
     entities.extend(
-        SHCSwitch(
+        SHCIntrusionAlarmSwitch(
             hass=hass,
             device=switch,
             parent_id=shc_info.unique_id,
             entry_id=config_entry.entry_id,
-            description=SWITCH_TYPES["intrusion_alarm"],
         )
         for switch in session.device_helper.smoke_detectors
         if switch.supports_intrusion_alarm
@@ -846,3 +839,27 @@ class SHCBypassInfiniteSwitch(SHCEntity, SwitchEntity):
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         self._device.set_bypass_configuration(infinite=False)
+
+
+class SHCIntrusionAlarmSwitch(SHCEntity, SwitchEntity):
+    """Representation of a SHC Smoke Detector II intrusion-alarm switch."""
+
+    _attr_translation_key = "intrusion_alarm"
+    _attr_device_class = SwitchDeviceClass.SWITCH
+    _device: SHCSmokeDetector
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return the state of the switch."""
+        return self._device.intrusion_alarm
+
+    @override
+    def turn_on(self, **kwargs: Any) -> None:
+        """Turn the switch on."""
+        self._device.alarmstate = AlarmService.State.INTRUSION_ALARM_ON_REQUESTED.name
+
+    @override
+    def turn_off(self, **kwargs: Any) -> None:
+        """Turn the switch off."""
+        self._device.alarmstate = AlarmService.State.INTRUSION_ALARM_OFF_REQUESTED.name

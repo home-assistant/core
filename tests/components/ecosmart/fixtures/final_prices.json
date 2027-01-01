@@ -1,0 +1,31 @@
+{
+  "poc": "BOB1101",
+  "from": "2026-08-20",
+  "to": "2026-08-22",
+  "dayCount": 3,
+  "count": 2,
+  "gstRatePercent": 15.0,
+  "source": "EMI FinalEnergyPrices",
+  "points": [
+    {
+      "tradingDate": "2026-08-20",
+      "tradingPeriod": 1,
+      "startsAt": "2026-08-19T12:00:00Z",
+      "priceDollarsPerMwh": 108.92,
+      "priceCentsPerKwh": 10.892,
+      "priceCentsPerKwhInclGst": 12.5258,
+      "priceType": "FINAL",
+      "computed": false
+    },
+    {
+      "tradingDate": "2026-08-21",
+      "tradingPeriod": 1,
+      "startsAt": "2026-08-20T12:00:00Z",
+      "priceDollarsPerMwh": 145.71,
+      "priceCentsPerKwh": 14.571,
+      "priceCentsPerKwhInclGst": 16.7567,
+      "priceType": "INTERIM",
+      "computed": false
+    }
+  ]
+}

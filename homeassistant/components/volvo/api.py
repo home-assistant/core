@@ -1,12 +1,14 @@
 """API for Volvo bound to Home Assistant OAuth."""
 
+from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
 import logging
 import time
 from typing import cast, override
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, RequestInfo
+from multidict import MultiMapping
 from volvocarsapi.auth import AccessTokenManager
 from volvocarsapi.models import VolvoApiException
 
@@ -23,12 +25,28 @@ from homeassistant.helpers.redact import async_redact_data
 
 from .const import DATA_REFRESH_FORBIDDEN
 
-# Volvo sometimes rejects a valid refresh token with 403 Forbidden for a short
-# while. Only ask for reauthentication when it keeps doing so.
-TOKEN_REFRESH_FORBIDDEN_GRACE = timedelta(minutes=10)
+# Volvo sometimes rejects a valid refresh token with 403 Forbidden for a while.
+# Retry with a doubling delay, scheduled from the first 403 so a late retry
+# doesn't push back the next ones, and only ask for reauthentication when the
+# next retry would fall outside the grace period.
+TOKEN_REFRESH_FORBIDDEN_FIRST_RETRY = timedelta(minutes=2)
+TOKEN_REFRESH_FORBIDDEN_GRACE = timedelta(minutes=65)
 
 _LOGGER = logging.getLogger(__name__)
 _TO_REDACT = ["access_token", "id_token", "refresh_token"]
+
+
+@dataclass
+class ForbiddenRefresh:
+    """A refresh token Volvo keeps rejecting with 403 Forbidden."""
+
+    refresh_token: str
+    first_forbidden: float
+    next_attempt: float
+    retry_delay: float
+    request_info: RequestInfo
+    headers: MultiMapping[str] | None
+    message: str
 
 
 class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
@@ -43,7 +61,7 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
         """Initialize the wrapper."""
         self._implementation = implementation
         self._entry_id = entry_id
-        self._forbidden_since = hass.data.setdefault(DATA_REFRESH_FORBIDDEN, {})
+        self._forbidden = hass.data.setdefault(DATA_REFRESH_FORBIDDEN, {})
 
     @property
     @override
@@ -65,37 +83,78 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
 
     @override
     async def _async_refresh_token(self, token: dict) -> dict:
-        """Refresh a token, treating a recent 403 as a transient error."""
+        """Refresh a token, retrying a 403 with backoff before asking to reauth."""
+        refresh_token = token["refresh_token"]
+        forbidden = self._forbidden.get(self._entry_id)
+        now = time.monotonic()
+
+        if forbidden is not None and forbidden.refresh_token != refresh_token:
+            forbidden = None
+
+        if forbidden is not None and now < forbidden.next_attempt:
+            raise self._transient_error(forbidden, forbidden.next_attempt - now)
+
         try:
             new_token = await self._implementation.async_refresh_token(token)
         except OAuth2TokenRequestReauthError as err:
             if err.status != HTTPStatus.FORBIDDEN:
                 raise
 
-            now = time.time()
-            refresh_token = token["refresh_token"]
-            forbidden = self._forbidden_since.get(self._entry_id)
-            if forbidden is None or forbidden[0] != refresh_token:
-                forbidden = (refresh_token, now)
-                self._forbidden_since[self._entry_id] = forbidden
+            now = time.monotonic()
 
-            if now - forbidden[1] >= TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds():
+            if forbidden is None:
+                forbidden = ForbiddenRefresh(
+                    refresh_token=refresh_token,
+                    first_forbidden=now,
+                    next_attempt=now,
+                    retry_delay=TOKEN_REFRESH_FORBIDDEN_FIRST_RETRY.total_seconds(),
+                    request_info=err.request_info,
+                    headers=err.headers,
+                    message=err.message,
+                )
+                self._forbidden[self._entry_id] = forbidden
+            else:
+                forbidden.retry_delay *= 2
+
+            next_attempt = forbidden.next_attempt + forbidden.retry_delay
+
+            # Skip retries that were missed, e.g. while the entry was not loaded
+            while next_attempt <= now:
+                forbidden.retry_delay *= 2
+                next_attempt += forbidden.retry_delay
+
+            if (
+                next_attempt - forbidden.first_forbidden
+                > TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds()
+            ):
                 raise
 
-            _LOGGER.debug("Token refresh forbidden, retrying on the next update")
-            # pylint: disable-next=home-assistant-exception-not-translated
-            raise OAuth2TokenRequestTransientError(
-                request_info=err.request_info,
-                history=err.history,
-                status=err.status,
-                message=err.message,
-                headers=err.headers,
-                domain=self.service_domain,
-            ) from err
+            forbidden.next_attempt = next_attempt
+            retry_after = next_attempt - now
+            _LOGGER.debug(
+                "Token refresh forbidden, retrying in %.0f seconds", retry_after
+            )
+            raise self._transient_error(forbidden, retry_after) from err
 
-        self._forbidden_since.pop(self._entry_id, None)
+        self._forbidden.pop(self._entry_id, None)
         _LOGGER.debug("Token refreshed: %s", async_redact_data(new_token, _TO_REDACT))
+
         return new_token
+
+    def _transient_error(
+        self, forbidden: ForbiddenRefresh, retry_after: float
+    ) -> OAuth2TokenRequestTransientError:
+        # pylint: disable-next=home-assistant-exception-not-translated
+        transient = OAuth2TokenRequestTransientError(
+            request_info=forbidden.request_info,
+            status=HTTPStatus.FORBIDDEN,
+            message=forbidden.message,
+            headers=forbidden.headers,
+            domain=self.service_domain,
+        )
+        # Keeps setup retries in line with the backoff
+        transient.retry_after = retry_after
+        return transient
 
 
 class VolvoAuth(AccessTokenManager):

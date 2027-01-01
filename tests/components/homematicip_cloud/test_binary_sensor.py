@@ -341,7 +341,12 @@ async def test_hmip_temperature_tilt_vibration_sensor(
     assert entity.unique_id == "3014F711000000000000TACO_2_tilt_vibration"
 
     await async_manipulate_test_data(
-        hass, hmip_device, "accelerationSensorTriggered", False
+        hass,
+        hmip_device,
+        "accelerationSensorTriggered",
+        False,
+        channel=2,
+        channel_real_index=2,
     )
     assert hass.states.get(entity_id).state == STATE_OFF
 
@@ -603,6 +608,33 @@ async def test_hmip_water_detector(
     await async_manipulate_test_data(hass, hmip_device, "moistureDetected", False)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
+
+
+async def test_hmip_base_water_sensor(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a water sensor that reports only the water level."""
+    entity_id = "binary_sensor.wassermelder_moisture"
+    with patch(
+        "homeassistant.components.homematicip_cloud.hap.PLATFORMS",
+        [Platform.BINARY_SENSOR],
+    ):
+        mock_hap = await default_mock_hap_factory.async_get_mock_hap(
+            test_devices=["Wassermelder"], test_groups=[]
+        )
+
+    await snapshot_platform(
+        hass, entity_registry, snapshot, mock_hap.config_entry.entry_id
+    )
+
+    hmip_device = mock_hap.hmip_device_by_entity_id[entity_id]
+    await async_manipulate_test_data(
+        hass, hmip_device, "waterlevelDetected", True, channel_real_index=1
+    )
+    assert hass.states.get(entity_id).state == STATE_ON
 
 
 async def test_hmip_storm_sensor(
@@ -1015,6 +1047,64 @@ async def test_hmip_binary_sensor_unknown_device_type(
     assert hass.states.get(entity_id).state == STATE_ON
 
 
+@pytest.mark.parametrize(
+    ("device_id", "unique_ids"),
+    [
+        ("3014F7110000000000000000", ["1_shutter_contact"]),
+        ("3014F711AAAA000000000004", ["1_shutter_contact"]),
+        ("3014F7110000000000000064", ["1_contact"]),
+        ("3014F7110000000000000031", ["1_acceleration"]),
+        ("3014F7110TILTVIBRATIONSENSOR", ["1_tilt_vibration"]),
+        ("3014F711AAAA000000000003", ["1_storm", "1_sunshine"]),
+    ],
+)
+async def test_hmip_binary_sensor_class_unknown_device_type(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+    device_id: str,
+    unique_ids: list[str],
+) -> None:
+    """Test a device type the library does not know gets its channel sensors."""
+    device_data = json.loads(FIXTURE_DATA)["devices"][device_id]
+    device_data.update(id="3014F711000000000000UNKN", label="Unknown", type="NEW")
+    await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Unknown"], extra_devices=[device_data]
+    )
+
+    assert sorted(
+        entry.unique_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == "binary_sensor"
+        and entry.unique_id.startswith("3014F711000000000000UNKN")
+        and not entry.unique_id.endswith("_battery")
+    ) == [f"3014F711000000000000UNKN_{unique_id}" for unique_id in unique_ids]
+
+
+async def test_hmip_contact_input_unknown_device_type(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an unknown device gets a contact only for inputs set up as one."""
+    device_data = json.loads(FIXTURE_DATA)["devices"]["3014F7110000000000056775"]
+    device_data.update(id="3014F711000000000000UNKN", label="Unknown", type="NEW")
+    channels = device_data["functionalChannels"]
+    channels["2"]["multiModeInputMode"] = "BINARY_BEHAVIOR"
+    channels["3"]["channelRole"] = "WINDOW_SENSOR"
+    channels["3"]["windowState"] = "OPEN"
+    await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Unknown"], extra_devices=[device_data]
+    )
+
+    assert sorted(
+        entry.unique_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == "binary_sensor" and entry.unique_id.endswith("_contact")
+    ) == ["3014F711000000000000UNKN_2_contact", "3014F711000000000000UNKN_3_contact"]
+    assert hass.states.get("binary_sensor.unknown_tur").state == STATE_ON
+
+
 async def test_hmip_binary_sensor_second_channel(
     hass: HomeAssistant,
     default_mock_hap_factory: HomeFactory,
@@ -1137,6 +1227,8 @@ async def test_hmip_binary_sensor_unique_ids(
         "binary_sensor.elv_smart_home_spannungsversorgung_schaltbar_battery": "3014F7110000000000ELVSPS25_0_battery",
         "binary_sensor.elvshctv_battery": "3014F71100000000000SVCTH_0_battery",
         "binary_sensor.esi_gas_battery": "3014F7110000000000ESIGAS_0_battery",
+        "binary_sensor.esi_i_gas_battery": "3014F7110000000000ESIIGA_0_battery",
+        "binary_sensor.esi_i_water_battery": "3014F7110000000000ESIIWA_0_battery",
         "binary_sensor.esi_iec2_battery": "3014F711000000000ESIIEC2_0_battery",
         "binary_sensor.esi_iec_battery": "3014F7110000000000ESIIEC_0_battery",
         "binary_sensor.esi_led_battery": "3014F7110000000000ESIIE3_0_battery",
@@ -1229,6 +1321,8 @@ async def test_hmip_binary_sensor_unique_ids(
         "binary_sensor.wandthermostat3_battery": "3014F7110000000000000025_0_battery",
         "binary_sensor.wandthermostat4_battery": "3014F7110000000000000023_0_battery",
         "binary_sensor.wandthermostat_battery": "3014F7110000000000000022_0_battery",
+        "binary_sensor.wassermelder_battery": "3014F7110000000000000CWD_0_battery",
+        "binary_sensor.wassermelder_moisture": "3014F7110000000000000CWD_1_water",
         "binary_sensor.wassersensor_battery": "3014F7110000000000000050_0_battery",
         "binary_sensor.wassersensor_moisture": "3014F7110000000000000050_1_water",
         "binary_sensor.wasserstopp_battery": "3014F7110000000000000WSS_0_battery",

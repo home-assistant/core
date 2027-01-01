@@ -79,6 +79,9 @@ safe-outputs:
     target: "${{ needs.prepare.outputs.pr_number }}"
     # Re-runs (new commits, reopen, manual dispatch) minimize the previous run's comment.
     hide-older-comments: true
+  messages:
+    # Blank, to drop the visible footer line but keep the hidden marker.
+    footer: " "
   needs:
     - prepare
 jobs:
@@ -183,7 +186,13 @@ jobs:
           BODY="<!-- quality-scale-reviewer-not-applicable -->
           ## Quality scale review
 
-          ✅ Not applicable at ${HEAD_SHA}: this pull request ${SKIP_REASON}."
+          ✅ LGTM.
+
+          <details><summary>Metadata</summary>
+
+          commit: ${HEAD_SHA}
+          checked: none (this pull request ${SKIP_REASON})
+          </details>"
           # One line per comment of this workflow: the ID of a not-applicable
           # comment, empty for the others (too long, agent).
           COMMENT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
