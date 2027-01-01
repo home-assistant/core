@@ -272,6 +272,19 @@ async def test_microwave_time_sensor(
     first_end = now + timedelta(seconds=30)
     assert state.state == first_end.isoformat()
 
+    # Unrelated attribute updates must not re-anchor a stale remaining time.
+    freezer.tick(timedelta(seconds=5))
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == first_end.isoformat()
+
+    mock_microwave_api.get_cook_time_remaining.return_value = 25
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == first_end.isoformat()
+
     mock_microwave_api.get_cook_timer_state.return_value = (
         MicrowaveCookTimerState.Paused
     )
@@ -280,13 +293,23 @@ async def test_microwave_time_sensor(
     assert state is not None
     assert state.state == first_end.isoformat()
 
+    freezer.tick(timedelta(seconds=10))
+    mock_microwave_api.get_cook_timer_state.return_value = (
+        MicrowaveCookTimerState.Running
+    )
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    resumed_end = utcnow() + timedelta(seconds=25)
+    assert state.state == resumed_end.isoformat()
+
     mock_microwave_api.get_cook_timer_state.return_value = (
         MicrowaveCookTimerState.Completed
     )
     await trigger_attr_callback(hass, mock_microwave_api)
     state = hass.states.get("sensor.microwave_end_time")
     assert state is not None
-    assert state.state == now.isoformat()
+    assert state.state == utcnow().isoformat()
 
     # A new short cook must replace the previous completion timestamp.
     freezer.tick(timedelta(seconds=5))

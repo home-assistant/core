@@ -536,6 +536,8 @@ class MicrowaveTimeSensor(WhirlpoolTimeSensorBase):
         """Initialize the microwave end time sensor."""
         super().__init__(appliance, unique_id_suffix=f"-{description.key}")
         self.entity_description = description
+        self._last_remaining: int | None = None
+        self._was_paused = False
 
     @override
     def _is_finished(self) -> bool:
@@ -552,39 +554,46 @@ class MicrowaveTimeSensor(WhirlpoolTimeSensorBase):
     def _get_seconds_remaining(self) -> int | None:
         return self._appliance.get_cook_time_remaining()
 
-    def _get_completion_timestamp(self) -> datetime | None:
-        """Return the cook completion time from the appliance or remaining seconds."""
-        if (complete := self._appliance.get_cook_timer_time_complete()) is not None:
-            if complete > 0:
-                return utc_from_timestamp(complete)
-        if (seconds_remaining := self._get_seconds_remaining()) is None:
-            return None
-        return utcnow() + timedelta(seconds=seconds_remaining)
-
     @property
     @override
     def native_value(self) -> datetime | None:
         """Calculate the microwave completion timestamp."""
         now = utcnow()
+        timer_state = self._appliance.get_cook_timer_state()
 
         if self._is_finished() and self._running:
             self._running = False
+            self._was_paused = False
+            self._last_remaining = None
             self._value = now
 
+        if timer_state is MicrowaveCookTimerState.Paused:
+            self._was_paused = True
+            return self._value
+
         if self._is_running():
-            started = not self._running
+            started = not self._running or self._was_paused
             self._running = True
-            if (new_timestamp := self._get_completion_timestamp()) is None:
+            self._was_paused = False
+
+            # AWS IoT reports an absolute completion time. HTTP reports
+            # remaining seconds, which must stay anchored to the last timer
+            # sample so unrelated attribute updates cannot shift the end time.
+            if (
+                complete := self._appliance.get_cook_timer_time_complete()
+            ) is not None and complete > 0:
+                self._value = utc_from_timestamp(complete)
                 return self._value
-            # Microwaves often run for less than a minute, so refresh on a new
-            # cook and on small remaining-time changes. Washers and dryers keep
-            # the inherited 60-second threshold.
+
+            if (seconds_remaining := self._get_seconds_remaining()) is None:
+                return self._value
             if (
                 started
                 or self._value is None
-                or abs(new_timestamp - self._value) > timedelta(seconds=2)
+                or seconds_remaining != self._last_remaining
             ):
-                self._value = new_timestamp
+                self._value = now + timedelta(seconds=seconds_remaining)
+            self._last_remaining = seconds_remaining
         return self._value
 
 
