@@ -932,6 +932,45 @@ def _send_around(
     )
 
 
+async def test_calls_over_the_limit_are_still_waited_for(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A batch sent around the queue is not given up on past the limit."""
+    for brightness in range(MAX_ABANDONED_CALLS + 1):
+        _send_around(hass, light, slot, brightness)
+    slot.submit(_brightness(50))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    assert len(light.sent) == MAX_ABANDONED_CALLS + 1
+
+    await light.finish(MAX_ABANDONED_CALLS)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    assert light.sent[-1] == _brightness(50)
+    await light.finish_all()
+
+
+async def test_a_call_over_the_limit_is_given_up_on_once_there_is_room(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A batch that never returns does not hold the queue for good."""
+    for brightness in range(MAX_ABANDONED_CALLS + 1):
+        _send_around(hass, light, slot, brightness)
+    slot.submit(_brightness(50))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    await _pass_time(hass, freezer, ABANDONED_CALL_LIFETIME)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    assert light.sent[-1] == _brightness(50)
+    await light.finish_all()
+
+
 async def test_a_call_that_returned_in_time_is_not_corrected(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

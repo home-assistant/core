@@ -500,6 +500,8 @@ class LightCommandSlot:
         """Stop expecting a call that may never return."""
         del self._forget_timers[call]
         del self._abandoned[call]
+        # Not to be given up on again if the slot still waits for its batch.
+        self._active_calls.pop(call, None)
         if not self._abandoned:
             self.forget_repeat()
             self._discard_curve()
@@ -529,14 +531,14 @@ class LightCommandSlot:
     def _async_abandon_call(self, _now: datetime) -> None:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
-        if len(self._abandoned) >= MAX_ABANDONED_CALLS:
-            # What is asked from now on merges into the command that waits.
-            self._arm_abandon()
-            return
         if self._active is not None:
-            for call, sent in self._active_calls.items():
-                if call.done():
-                    continue
+            running = [
+                (call, sent)
+                for call, sent in self._active_calls.items()
+                if not call.done() and call not in self._abandoned
+            ]
+            room = MAX_ABANDONED_CALLS - len(self._abandoned)
+            for call, sent in running[:room]:
                 # Each may land, and need correcting, long before the others.
                 self._abandoned[call] = sent.request
                 self._forget_timers[call] = async_call_later(
@@ -548,6 +550,11 @@ class LightCommandSlot:
                 )
                 if call is not self._active:
                     call.add_done_callback(self._async_done)
+            if running[room:]:
+                # Those over the limit are still waited for, and what is asked
+                # from now on merges into the command that waits.
+                self._arm_abandon()
+                return
         self._release()
 
     def _send_again(self, *, overwrote_newer: bool) -> None:
