@@ -717,6 +717,22 @@ async def test_custom_unit(
         pytest.param(
             NumberDeviceClass.TEMPERATURE,
             UnitOfTemperature.CELSIUS,
+            UnitOfTemperature.FAHRENHEIT,
+            0.000015,
+            0.000027,
+            id="temperature_scientific_notation",
+        ),
+        pytest.param(
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            0,
+            0,
+            id="zero_step",
+        ),
+        pytest.param(
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
             "my_temperature_unit",
             0.1,
             0.1,

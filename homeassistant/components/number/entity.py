@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from contextlib import suppress
 import dataclasses
+from decimal import Decimal
 import logging
 from math import ceil, floor, log10
 from typing import TYPE_CHECKING, Any, Self, final, override
@@ -241,15 +242,12 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         step = converter.convert(
             native_step, native_unit_of_measurement, unit_of_measurement
         )
+        if not step:
+            return step
         # Round to the decimals of the native step, so 5 °F becomes 3 °C and not
         # 2.7777777777777777, but keep one significant digit, so 1 Wh becomes
         # 0.001 kWh and not 0
-        native_step_s = str(native_step)
-        native_decimals = (
-            len(native_step_s) - native_step_s.index(".") - 1
-            if "." in native_step_s
-            else 0
-        )
+        native_decimals = max(0, -int(Decimal(str(native_step)).as_tuple().exponent))
         return round(step, max(native_decimals, -floor(log10(abs(step)))))
 
     @cached_property
