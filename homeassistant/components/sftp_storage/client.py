@@ -1,6 +1,8 @@
 """Client for SFTP Storage integration."""
 
+import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass
 import json
 from types import TracebackType
@@ -29,6 +31,8 @@ from .const import BUF_SIZE, DOMAIN, LOGGER
 
 if TYPE_CHECKING:
     from . import SFTPConfigEntry, SFTPConfigEntryData
+
+CLEANUP_TIMEOUT = 60
 
 
 class SFTPConnectionError(BackupAgentError):
@@ -252,26 +256,53 @@ class BackupAgentClient:
     ) -> None:
         """Accept `iterator` as bytes iterator and write backup archive."""
 
-        file_path = (
-            f"{self.cfg.runtime_data.backup_location}/{suggested_filename(backup)}"
-        )
+        location = self.cfg.runtime_data.backup_location
+        file_path = f"{location}/{suggested_filename(backup)}"
+        metadata_path = f"{location}/.{backup.backup_id}.metadata.json"
         bytes_uploaded = 0
-        async with self.sftp.open(file_path, "wb") as f:
-            async for b in iterator:
-                await f.write(b)
-                bytes_uploaded += len(b)
-                on_progress(bytes_uploaded=bytes_uploaded)
+        # Only files this upload opened, and so truncated, may be deleted if it fails
+        written_files: list[str] = []
+        try:
+            async with self.sftp.open(file_path, "wb") as f:
+                written_files.append(file_path)
+                async for b in iterator:
+                    await f.write(b)
+                    bytes_uploaded += len(b)
+                    on_progress(bytes_uploaded=bytes_uploaded)
 
-        LOGGER.debug("Writing backup metadata")
-        metadata: dict[str, str | dict[str, list[str]]] = {
-            "file_path": file_path,
-            "metadata": backup.as_dict(),
-        }
-        async with self.sftp.open(
-            f"{self.cfg.runtime_data.backup_location}/.{backup.backup_id}.metadata.json",
-            "w",
-        ) as f:
-            await f.write(json.dumps(metadata))
+            LOGGER.debug("Writing backup metadata")
+            metadata: dict[str, str | dict[str, list[str]]] = {
+                "file_path": file_path,
+                "metadata": backup.as_dict(),
+            }
+            async with self.sftp.open(metadata_path, "w") as f:
+                written_files.append(metadata_path)
+                await f.write(json.dumps(metadata))
+        except BaseException:
+            if written_files:
+                await self._async_delete_failed_upload(written_files)
+            raise
+
+    async def _async_delete_failed_upload(self, files: list[str]) -> None:
+        """Delete the files of a failed upload, as they are never listed as a backup."""
+        # The upload may have failed because its own connection was lost
+        client = BackupAgentClient(self.cfg, self.hass)
+        try:
+            async with asyncio.timeout(CLEANUP_TIMEOUT):
+                await client.open()
+                for file in files:
+                    with suppress(SFTPNoSuchFile):
+                        await client.sftp.unlink(file)
+        except BackupAgentError, OSError, SSHError:
+            LOGGER.warning(
+                "Failed to delete a partially uploaded backup, manual deletion from"
+                " the SFTP server may be required: %s",
+                ", ".join(files),
+                exc_info=True,
+            )
+        finally:
+            # Closing gracefully could wait forever for a server which stopped responding
+            client.abort()
 
     async def close(self) -> None:
         """Close the `BackupAgentClient` context manager."""
