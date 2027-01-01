@@ -124,43 +124,6 @@ async def test_existing(hass: HomeAssistant) -> None:
     assert result["reason"] == "already_configured"
 
 
-async def test_existing_abort_update(hass: HomeAssistant) -> None:
-    """Test when the entry exists with a different config."""
-    host = "1.2.3.4"
-    port1 = 7777
-    port2 = 8888
-    entry = MockConfigEntry(
-        domain=dynalite.DOMAIN,
-        data={CONF_HOST: host, CONF_PORT: port1},
-    )
-    entry.add_to_hass(hass)
-    with patch(
-        "homeassistant.components.dynalite.bridge.DynaliteDevices"
-    ) as mock_dyn_dev:
-        mock_dyn_dev().async_setup = AsyncMock(return_value=True)
-        mock_dyn_dev.return_value.async_reset = AsyncMock()
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        mock_dyn_dev().configure.assert_called_once()
-        assert mock_dyn_dev().configure.mock_calls[0][1][0]["port"] == port1
-        result = await hass.config_entries.flow.async_init(
-            dynalite.DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "user"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={CONF_HOST: host, CONF_PORT: port2},
-        )
-        await hass.async_block_till_done()
-        assert mock_dyn_dev().configure.call_count == 1
-        assert mock_dyn_dev().configure.mock_calls[0][1][0]["port"] == port1
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-
-
 async def test_two_entries(hass: HomeAssistant) -> None:
     """Test when two different entries exist with different hosts."""
     host1 = "1.2.3.4"
@@ -221,24 +184,40 @@ async def test_setup_user(hass: HomeAssistant) -> None:
     }
 
 
-async def test_setup_user_existing_host(hass: HomeAssistant) -> None:
-    """Test that when we setup a host that is defined, we get an error."""
+@pytest.mark.parametrize(
+    ("configured", "port", "result_type"),
+    [
+        pytest.param({CONF_PORT: 1234}, 1234, FlowResultType.ABORT, id="same_port"),
+        pytest.param({}, 12345, FlowResultType.ABORT, id="default_port"),
+        pytest.param({}, 1234, FlowResultType.CREATE_ENTRY, id="other_port"),
+    ],
+)
+async def test_setup_user_existing_host(
+    hass: HomeAssistant,
+    configured: dict[str, int],
+    port: int,
+    result_type: FlowResultType,
+) -> None:
+    """Test a gateway can only be added once, but another port is another gateway."""
     host = "3.4.5.6"
-    MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: host}).add_to_hass(hass)
+    MockConfigEntry(
+        domain=dynalite.DOMAIN, data={CONF_HOST: host, **configured}
+    ).add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
         dynalite.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    with patch(
-        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
-        return_value=True,
+    with (
+        _gateway(),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {"host": host, "port": 1234},
+            result["flow_id"], {CONF_HOST: host, CONF_PORT: port}
         )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+        await hass.async_block_till_done()
+    assert result["type"] is result_type
 
 
 @pytest.mark.parametrize("port", [-1, 65536])
@@ -410,6 +389,31 @@ async def test_reconfigure_host_of_other_entry(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert entry.data == {CONF_HOST: "1.2.3.4"}
+
+
+async def test_reconfigure_to_other_port_of_same_host(hass: HomeAssistant) -> None:
+    """Test moving to another port of a host that another entry uses."""
+    MockConfigEntry(
+        domain=dynalite.DOMAIN, data={CONF_HOST: "5.6.7.8", CONF_PORT: 1111}
+    ).add_to_hass(hass)
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    await _setup_entry(hass, entry)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with (
+        _gateway(),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
+        patch("homeassistant.components.dynalite.bridge.DynaliteDevices.async_reset"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "5.6.7.8", CONF_PORT: 2222}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_HOST: "5.6.7.8", CONF_PORT: 2222}
 
 
 async def test_reconfigure_host_taken_while_connecting(hass: HomeAssistant) -> None:
