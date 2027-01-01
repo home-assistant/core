@@ -712,10 +712,8 @@ def _unique_points(
         if address not in untyped
         for role in points
     }
-    linked_any = any(
-        view.linked.senders.get(address) or view.linked.receivers.get(address)
-        for address in view.addresses
-    )
+    # any object linked, also one only updated by it
+    linked_any = any(address in view.linked.receives for address in view.addresses)
     fitted_by = Counter(
         role
         for address, points in fitting.items()

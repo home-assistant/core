@@ -300,19 +300,51 @@ def test_lock_object_without_a_subtype(
 
 
 # a status of 1.011 takes InfoOnOff first, which leaves the lock no command
-@pytest.mark.parametrize("feedback", ["1/0/2", "4/0/2"])
-def test_lock_object_beside_a_feedback_only_sent(feedback: str) -> None:
+@pytest.mark.parametrize(
+    ("feedback", "transmit", "role"),
+    [
+        ("1/0/2", True, ""),
+        ("4/0/2", True, ""),
+        # an object only updated by a stored status is a link as well
+        ("4/0/2", False, "InfoOnOff"),
+    ],
+)
+def test_lock_object_beside_a_feedback_only_sent(
+    feedback: str, transmit: bool, role: str
+) -> None:
     """Test a lock object of a bare DPT 1 takes no command a feedback leaves."""
     project = {
         **TEST_PROJECT,
         "communication_objects": {
             # the actuator sends its feedback, nothing receives it or the lock
-            "O-1": _com_object(feedback, write=False, read=False, device="1.1.1"),
+            "O-1": _com_object(
+                feedback, write=False, read=False, transmit=transmit, device="1.1.1"
+            ),
         },
     }
-    function = _function("Light", "FT-1", "P-2", (feedback, ""), ("2/0/4", ""))
+    function = _function("Light", "FT-1", "P-2", (feedback, role), ("2/0/4", ""))
     assert "SwitchOnOff" not in _function_roles(project, function).addresses
     assert _build_platform_suggestion(project, function) is None
+
+
+@pytest.mark.parametrize(
+    "objects",
+    [
+        # an actuator receives the address of 1.x as a command
+        {"O-1": _com_object("2/0/4", write=True, device="1.1.1")},
+        # nothing in the function is linked
+        {},
+    ],
+)
+def test_address_without_a_subtype_as_a_command(objects: dict[str, Any]) -> None:
+    """Test an address of a bare DPT 1 beside a stored status is the command."""
+    project = {**TEST_PROJECT, "communication_objects": objects}
+    function = _function("Light", "FT-1", "P-2", ("4/0/2", "InfoOnOff"), ("2/0/4", ""))
+    assert _function_roles(project, function).addresses == {
+        "InfoOnOff": "4/0/2",
+        "SwitchOnOff": "2/0/4",
+    }
+    assert _build_platform_suggestion(project, function) is not None
 
 
 def test_status_address_of_a_push_button_feedback() -> None:
