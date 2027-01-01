@@ -32,7 +32,6 @@ DATA_LIGHT_COMMANDS: HassKey[dict[str, LightCommandSlot]] = HassKey(
 MAX_ABANDONED_CALLS = 4
 CURVE_RETRY_DELAY = 300
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
-
 LIGHT_CALL_ABANDON_TIMEOUT = 30
 POWER_CONFIRM_TIMEOUT = 15
 CURVE_HOLD_AFTER_OFF = 60
@@ -174,8 +173,9 @@ class _GroupWrite:
         ):
             return
         self.remove()
-        for slot, member in self.command.members.items():
-            slot.record(member)
+        if not self.command.repeat:
+            for slot, member in self.command.members.items():
+                slot.start_group_member(member)
         task = self.owner.start_call(self.command)
         if task is not None and not task.done():
             for slot in self.command.members:
@@ -188,12 +188,14 @@ class _GroupWrite:
 class LightCommandSlot:
     """Share one pending command per light and reserve group writes in order."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, entity_id: str) -> None:
         """Create the slot of a light."""
         self._hass = hass
+        self.entity_id = entity_id
         self._senders: dict[str, _Sender] = {}
         self.unloaded_entry_id: str | None = None
         self._cancel_forget: CALLBACK_TYPE | None = None
+        self._cancel_recovery: CALLBACK_TYPE | None = None
         self.reservations: list[_GroupWrite] = []
         # Tokens keep a late response from confirming a newer power request.
         self.pending_turn_on = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
@@ -202,7 +204,7 @@ class LightCommandSlot:
         self.pending_turn_off = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
         self.awaiting_off = False
         self._curve_backoff = _ExpiringFlag(hass, CURVE_RETRY_DELAY)
-        self.reports = LightReports()
+        self.reports = LightReports(self.stop_curves)
         self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
         self._active_calls: dict[asyncio.Task[bool], _SentCall] = {}
@@ -245,7 +247,14 @@ class LightCommandSlot:
     @property
     def turn_off_blocks_curve(self) -> bool:
         """Whether a turn-off still holds back the points of the curve."""
-        return bool(self.awaiting_off or self.off_in_flight)
+        return bool(
+            self.awaiting_off
+            or self.off_in_flight
+            or (
+                self.reservations
+                and self.reservations[-1].command.service == LightService.TURN_OFF
+            )
+        )
 
     @property
     def holds_unsent_turn_off_only(self) -> bool:
@@ -406,11 +415,14 @@ class LightCommandSlot:
             self._hass.loop.call_soon(self.release)
 
     def detach_sender(
-        self, entry_id: str, run: Callable[[LightCommand], Coroutine[Any, Any, bool]]
+        self,
+        entry_id: str,
+        run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
     ) -> None:
         """A replacement may already own this entry when the old accessory stops."""
         if (sender := self._senders.get(entry_id)) and sender.run == run:
-            self.detach(entry_id)
+            if not self.detach(entry_id):
+                self.forget_later()
 
     def is_attached(self, entry_id: str) -> bool:
         """Whether the bridge exposes the light."""
@@ -427,7 +439,7 @@ class LightCommandSlot:
         return False
 
     @callback
-    def forget_later(self, forget: Callable[[], None]) -> None:
+    def forget_later(self) -> None:
         """Give a replacement some time to take over."""
         if self._cancel_forget:
             return
@@ -437,9 +449,9 @@ class LightCommandSlot:
             self.close()
             if self._active_calls or self._abandoned or self.reservations:
                 # A bridge that is back by then has to know of these calls.
-                self.forget_later(forget)
+                self.forget_later()
             else:
-                forget()
+                self._hass.data[DATA_LIGHT_COMMANDS].pop(self.entity_id)
 
         self._cancel_forget = async_call_later(
             self._hass,
@@ -544,47 +556,64 @@ class LightCommandSlot:
         waiting.sets_colour = False
 
     def submit_group(
-        self, command: LightCommand, members: dict[LightCommandSlot, bool]
+        self, command: LightCommand, members: set[LightCommandSlot]
     ) -> None:
         """Coalesce a waiting group before reserving its new position."""
         previous = next(
             (item for item in self.reservations if item.owner is self), None
         )
+        # Only new fields may override an intervening member write.
+        updates = command
         if previous:
             previous.remove()
             command = self._merge(previous.command, command)
         command.members = {
-            slot: slot.reserve_member(command, entity_on=on)
-            for slot, on in members.items()
+            slot: replace(command, turn_on_token=None, turn_off_token=None, members={})
+            for slot in members
         }
-        group = _GroupWrite(self, command)
-        for slot in (self, *members):
-            slot.reservations.append(group)
+        self._reserve_group(command, updates)
         if previous:
             for slot in previous.command.members:
                 slot.release()
         self.release()
 
-    def reserve_member(self, command: LightCommand, *, entity_on: bool) -> LightCommand:
-        """Keep unsent member fields that the group does not replace."""
-        member = replace(command, turn_on_token=None, turn_off_token=None, members={})
-        if (
-            not command.repeat
-            and not command.curve
-            and command.char_values.keys() & COLOR_ONLY_CHARS
-        ):
+    def _reserve_group(self, command: LightCommand, updates: LightCommand) -> None:
+        group = _GroupWrite(self, command)
+        self.reservations.append(group)
+        for slot in command.members:
+            slot.reserve_member(group, updates)
+
+    def reserve_member(self, group: _GroupWrite, command: LightCommand) -> None:
+        """Only supersede queued fields changed by this group request."""
+        self.reservations.append(group)
+        if group.command.repeat:
+            # A replay covers matching corrections but must preserve overrides.
+            if self._sent_since_abandon == group.command.members[self]:
+                self._sent_since_abandon = None
+            return
+        if not command.curve and command.char_values.keys() & COLOR_ONLY_CHARS:
             self.stop_curves()
         self.drop_curve()
         if command.service == LightService.TURN_OFF:
             self._waiting = None
-            member.turn_off_token = self.request_turn_off(
-                confirmable=entity_on or self.turn_on_unconfirmed
-            )
-        else:
-            member.turn_on_token = self.request_turn_on(entity_on=entity_on)
-            if self._waiting:
-                self._waiting = self._after_group(self._waiting, member)
-        return member
+        elif self._waiting:
+            self._waiting = self._after_group(self._waiting, command)
+
+    def start_group_member(self, member: LightCommand) -> None:
+        """Start power confirmation only when the group actually sends the request."""
+        if not self._waiting:
+            if member.service == LightService.TURN_OFF:
+                member.turn_off_token = self.request_turn_off(
+                    confirmable=not self._hass.states.is_state(
+                        self.entity_id, STATE_OFF
+                    )
+                    or self.turn_on_unconfirmed
+                )
+            else:
+                member.turn_on_token = self.request_turn_on(
+                    entity_on=self._hass.states.is_state(self.entity_id, STATE_ON)
+                )
+        self._record(member)
 
     def _after_group(
         self, earlier: LightCommand, member: LightCommand
@@ -611,7 +640,7 @@ class LightCommandSlot:
                 self.forget_turn_on()
 
     @callback
-    def record(self, command: LightCommand) -> None:
+    def _record(self, command: LightCommand) -> None:
         """Remember what is sent while an abandoned call may still land."""
         if (intent := command.without_curve()) is None:
             return
@@ -619,6 +648,7 @@ class LightCommandSlot:
             self._requests += 1
         if self._abandoned:
             self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
+            self._sent_since_abandon.members = command.members
 
     def start_call(
         self, command: LightCommand, *, parallel: bool = False
@@ -633,9 +663,7 @@ class LightCommandSlot:
         if command.turn_on_token == self.turn_on_token:
             self.pending_turn_on.restart()
             self.on_in_flight.restart()
-        # Each member corrects its own late writes, including newer individual overrides.
-        if not command.members:
-            self.record(command)
+        self._record(command)
         task = self._hass.async_create_task(self._run(command), eager_start=True)
         if not task.done():
             self.track(task, command.service, ordered=not parallel)
@@ -646,7 +674,12 @@ class LightCommandSlot:
         if sent := self._active_calls.pop(task, None):
             sent.cancel()
         elif sent := self._abandoned.pop(task, None):
-            self._send_again(overwrote_newer=sent.request < self._requests)
+            if self._cancel_recovery:
+                self._cancel_recovery()
+                self._cancel_recovery = None
+            self._send_again(
+                overwrote_newer=not task.cancelled() and sent.request < self._requests
+            )
         self.release()
 
     @callback
@@ -656,7 +689,17 @@ class LightCommandSlot:
             return
         self._curve_backoff.set()
         self._abandoned[task] = self._active_calls.pop(task)
+        if len(self._abandoned) == MAX_ABANDONED_CALLS:
+            self._cancel_recovery = async_call_later(
+                self._hass, CURVE_RETRY_DELAY, self._recover_capacity
+            )
         self.release()
+
+    @callback
+    def _recover_capacity(self, _now: datetime) -> None:
+        """Cancel the oldest stalled call and wait for its task to release capacity."""
+        self._cancel_recovery = None
+        next(iter(self._abandoned)).cancel()
 
     def _send_again(self, *, overwrote_newer: bool) -> None:
         """Correct a stale completion without overriding later queued requests."""
@@ -668,10 +711,16 @@ class LightCommandSlot:
         if intent is None or not overwrote_newer:
             return
         intent = replace(intent, char_values=dict(intent.char_values), repeat=True)
+        if intent.members:
+            if not any(group.owner is self for group in self.reservations):
+                # Replay the whole group first, then any newer individual overrides.
+                self._reserve_group(intent, intent)
+            return
         for group in self.reservations:
-            if (member := group.command.members.get(self)) is not None:
-                if (intent := self._after_group(intent, member)) is None:
-                    return
+            if group.command.repeat or group.owner is self:
+                continue
+            if (intent := self._after_group(intent, group.command)) is None:
+                return
         if (waiting := self._waiting) is not None:
             # Only a new manual request should emit a HomeKit event.
             intent = replace(
@@ -773,7 +822,7 @@ def async_get_light_command_slot(
     # the replacement is created.
     slots = hass.data.setdefault(DATA_LIGHT_COMMANDS, {})
     if (slot := slots.get(entity_id)) is None:
-        slot = slots[entity_id] = LightCommandSlot(hass)
+        slot = slots[entity_id] = LightCommandSlot(hass, entity_id)
     if not adaptive:
         # No curve runs here, so its point left behind is not sent.
         slot.drop_curve(entry_id)
@@ -792,10 +841,6 @@ def async_drop_light_commands(
     """
     slots = hass.data.get(DATA_LIGHT_COMMANDS, {})
 
-    @callback
-    def async_forget(entity_id: str) -> None:
-        slots.pop(entity_id).close()
-
     for entity_id, slot in list(slots.items()):
         if slot.is_attached(entry_id):
             if slot.detach(entry_id):
@@ -805,6 +850,6 @@ def async_drop_light_commands(
         if not keep_in_use and slot.group_calls:
             slot.close()
         if (keep_in_use and slot.in_use) or slot.group_calls:
-            slot.forget_later(partial(async_forget, entity_id))
+            slot.forget_later()
         else:
-            async_forget(entity_id)
+            slots.pop(entity_id).close()

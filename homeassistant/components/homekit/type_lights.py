@@ -750,10 +750,10 @@ class Light(HomeAccessory):
 
         return params, events
 
-    def _group_members(self) -> dict[LightCommandSlot, bool]:
+    def _group_members(self) -> set[LightCommandSlot]:
         """Return exposed members, including lights in nested groups."""
         slots = self.hass.data[DATA_LIGHT_COMMANDS]
-        members: dict[LightCommandSlot, bool] = {}
+        members: set[LightCommandSlot] = set()
         todo = [self.entity_id]
         seen = set(todo)
         while todo:
@@ -770,9 +770,7 @@ class Light(HomeAccessory):
                     seen.add(entity_id)
                     todo.append(entity_id)
                     if slot := slots.get(entity_id):
-                        members[slot] = not self.hass.states.is_state(
-                            entity_id, STATE_OFF
-                        )
+                        members.add(slot)
         return members
 
     async def _async_call_light_service(

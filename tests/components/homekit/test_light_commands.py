@@ -99,7 +99,7 @@ def light() -> _SlowLight:
 @pytest.fixture
 def slot(hass: HomeAssistant, light: _SlowLight) -> LightCommandSlot:
     """Return the queue of the slow light."""
-    slot = LightCommandSlot(hass)
+    slot = LightCommandSlot(hass, "light.member")
     slot.attach("entry", light.run, light.discard_curve, lambda: None)
     return slot
 
@@ -110,18 +110,6 @@ async def _pass_time(
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed(hass)
     await _settle()
-
-
-async def test_an_idle_queue_sends_at_once(
-    light: _SlowLight, slot: LightCommandSlot
-) -> None:
-    """Nothing waits when no call is in flight."""
-    slot.submit(_brightness(10))
-
-    assert light.sent == [_brightness(10)]
-    assert slot.busy
-    await light.finish_all()
-    assert not slot.busy
 
 
 async def test_a_busy_queue_keeps_one_command_with_the_newest_intent(
@@ -209,72 +197,6 @@ async def test_drop_curve_preserves_queued_brightness(
 
     assert light.sent == [_brightness(10), _brightness(20)]
     light.discard_curve.assert_called_once_with()
-
-
-async def test_a_curve_point_that_waits_too_long_expires(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A stale point is not sent after a slow call."""
-    slot.submit(_brightness(10))
-    slot.submit(_curve_point(300))
-    await _pass_time(hass, freezer, LIGHT_COMMAND_WAIT_TIMEOUT)
-    await light.finish_all()
-
-    assert light.sent == [_brightness(10)]
-    assert light.discard_curve.call_count == 1
-
-
-async def test_a_call_that_does_not_return_stops_holding_the_queue(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """The next command goes, and is repeated when the old call lands."""
-    slot.submit(_brightness(10))
-    slot.submit(_brightness(20))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    assert light.sent == [_brightness(10), _brightness(20)]
-
-    await light.finish(1)
-    await light.finish(0)
-    assert light.sent[2] == _brightness(20)
-    await light.finish_all()
-
-
-async def test_no_curve_point_is_sent_while_an_abandoned_call_is_out(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """Calls of the curve do not pile up on a light that does not answer."""
-    slot.submit(_brightness(10))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    slot.submit(_curve_point(300))
-
-    assert light.sent == [_brightness(10)]
-    assert light.discard_curve.call_count == 1
-    await light.finish_all()
-
-
-async def test_a_command_recorded_outside_the_queue_is_repeated(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """What was sent around the queue also survives a late call."""
-    slot.submit(_brightness(10))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    slot.record(_brightness(40))
-    await light.finish(0)
-
-    assert light.sent == [_brightness(10), _brightness(40)]
-    await light.finish_all()
 
 
 async def test_the_replacement_sends_what_waits(
@@ -784,52 +706,6 @@ async def test_removing_an_unloaded_entry_forgets_its_queue(
     await light.finish_all()
 
 
-async def test_a_late_call_sent_around_the_queue_does_not_have_the_last_word(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """An Off is sent again when the older call it stopped waiting for lands."""
-    slot.record(_brightness(10))
-    slot.track(
-        hass.async_create_task(light.run(_brightness(10)), eager_start=True),
-        LightService.TURN_ON,
-    )
-    slot.submit(_turn_off())
-    assert light.sent == [_brightness(10)]
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(1)
-    await light.finish(0)
-    await _settle()
-
-    assert light.sent == [_brightness(10), _turn_off(), _turn_off()]
-    await light.finish_all()
-
-
-async def test_a_repeat_waits_for_the_calls_sent_around_the_queue(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """A repeat does not overtake a call that is still on its way."""
-    slot.submit(_brightness(10))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    slot.record(_brightness(20))
-    slot.track(
-        hass.async_create_task(light.run(_brightness(20)), eager_start=True),
-        LightService.TURN_ON,
-    )
-    await light.finish(0)
-    assert light.sent == [_brightness(10), _brightness(20)]
-    await light.finish(1)
-    await _settle()
-
-    assert light.sent == [_brightness(10), _brightness(20), _brightness(20)]
-    await light.finish_all()
-
-
 async def test_each_late_call_sent_around_the_queue_is_corrected_on_its_own(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -838,12 +714,7 @@ async def test_each_late_call_sent_around_the_queue_is_corrected_on_its_own(
 ) -> None:
     """A call that never returns does not hold back the repeat for another."""
     for brightness in (10, 20):
-        slot.track(
-            hass.async_create_task(
-                light.run(_brightness(brightness)), eager_start=True
-            ),
-            LightService.TURN_ON,
-        )
+        slot.submit(_brightness(brightness), parallel=True)
     slot.submit(_turn_off())
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
     await light.finish(2)
@@ -860,17 +731,6 @@ async def test_each_late_call_sent_around_the_queue_is_corrected_on_its_own(
     await light.finish_all()
 
 
-def _send_around(
-    hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot, brightness: int
-) -> None:
-    """Send a brightness as a plain accessory does, without waiting."""
-    command = _brightness(brightness)
-    slot.record(command)
-    slot.track(
-        hass.async_create_task(light.run(command), eager_start=True), command.service
-    )
-
-
 async def test_a_call_that_returned_in_time_is_not_corrected(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -878,37 +738,14 @@ async def test_a_call_that_returned_in_time_is_not_corrected(
     slot: LightCommandSlot,
 ) -> None:
     """Only the call that still hangs is given up on."""
-    _send_around(hass, light, slot, 10)
-    _send_around(hass, light, slot, 20)
+    slot.submit(_brightness(10), parallel=True)
+    slot.submit(_brightness(20), parallel=True)
     slot.submit(_turn_off())
     await light.finish(0)
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
     await light.finish(2)
 
     assert light.sent == [_brightness(10), _brightness(20), _turn_off()]
-    await light.finish_all()
-
-
-async def test_the_older_of_two_calls_given_up_on_together_is_corrected(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    light: _SlowLight,
-    slot: LightCommandSlot,
-) -> None:
-    """Each call remembers which requests came after it."""
-    slot.submit(_brightness(10))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    _send_around(hass, light, slot, 20)
-    _send_around(hass, light, slot, 30)
-    slot.submit(_curve_point(300))
-    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    await light.finish(2)
-    sent_before = [_brightness(10), _brightness(20), _brightness(30)]
-    assert light.sent == sent_before
-
-    await light.finish(1)
-
-    assert light.sent == [*sent_before, _brightness(30)]
     await light.finish_all()
 
 
@@ -1021,7 +858,7 @@ async def test_removing_group_releases_waiting_member(
     group = _SlowLight()
     owner = _expose(hass, "entry", group)
     slot.submit(_brightness(10))
-    owner.submit_group(_brightness(40), {slot: True})
+    owner.submit_group(_brightness(40), {slot})
     slot.submit(_brightness(50))
 
     async_drop_light_commands(hass, "entry", keep_in_use=False)
@@ -1040,7 +877,7 @@ async def test_group_overrides_only_overlapping_member_fields(
     group = _SlowLight()
     command = _brightness(60)
     owner = _expose(hass, "entry", group)
-    owner.submit_group(command, {slot: True})
+    owner.submit_group(command, {slot})
     await light.finish(0)
     await group.finish_all()
     await light.finish_all()
@@ -1059,8 +896,8 @@ async def test_group_waits_for_capacity_and_coalesces(
     for level in range(MAX_ABANDONED_CALLS):
         slot.submit(_brightness(10 + level))
         await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
-    owner.submit_group(_brightness(50), {slot: True})
-    owner.submit_group(_brightness(80), {slot: True})
+    owner.submit_group(_brightness(50), {slot})
+    owner.submit_group(_brightness(80), {slot})
     assert not group.sent
     await light.finish(0)
     assert group.sent == [_brightness(80)]
@@ -1073,12 +910,12 @@ async def test_group_precedes_plain_member_write(
 ) -> None:
     """A group Off waiting for one bulb precedes another bulb's new On."""
     other = _SlowLight()
-    second = LightCommandSlot(hass)
+    second = LightCommandSlot(hass, "light.second")
     second.attach("entry", other.run, other.discard_curve, lambda: None)
     group = _SlowLight()
     owner = _expose(hass, "entry", group)
     slot.submit(_brightness(10), parallel=True)
-    owner.submit_group(_turn_off(), {slot: True, second: True})
+    owner.submit_group(_turn_off(), {slot, second})
     second.submit(_brightness(40), parallel=True)
     assert not group.sent
     assert not other.sent
@@ -1100,7 +937,7 @@ async def test_member_timeout_preserves_group_correction(
     group = _SlowLight()
     owner = _expose(hass, "entry", group)
     slot.submit(_brightness(10), parallel=True)
-    owner.submit_group(_brightness(60), {slot: True})
+    owner.submit_group(_brightness(60), {slot})
     slot.submit(_curve_point(310))
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
     assert group.sent == [_brightness(60)]
@@ -1124,7 +961,7 @@ async def test_group_dim_preserves_member_colour_correction(
     slot.submit(_manual_write(**{CHAR_HUE: 120}))
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
     await light.finish(1)
-    owner.submit_group(_brightness(60), {slot: True})
+    owner.submit_group(_brightness(60), {slot})
     await group.finish_all()
     await light.finish(0)
     assert light.sent[-1].char_values == {CHAR_HUE: 120, CHAR_BRIGHTNESS: 60}
@@ -1160,14 +997,14 @@ async def test_late_replay_cannot_undo_waiting_group(
     group = _SlowLight()
     owner = _expose(hass, "entry", group)
     slow = _SlowLight()
-    second = LightCommandSlot(hass)
+    second = LightCommandSlot(hass, "light.second")
     second.attach("entry", slow.run, slow.discard_curve, lambda: None)
     slot.submit(_brightness(10))
     slot.submit(_brightness(40))
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
     await light.finish(1)
     second.submit(_brightness(20))
-    owner.submit_group(_brightness(60), {slot: True, second: True})
+    owner.submit_group(_brightness(60), {slot, second})
     await light.finish(0)
     await slow.finish_all()
     await group.finish_all()

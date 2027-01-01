@@ -1,7 +1,7 @@
 """Distinguish HomeKit light reports from manual colour selections."""
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import Enum, auto
 from typing import Any
 
@@ -12,7 +12,12 @@ from homeassistant.components.light import (
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, EVENT_CALL_SERVICE, STATE_ON
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ENTITY_MATCH_ALL,
+    EVENT_CALL_SERVICE,
+    STATE_ON,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Context,
@@ -22,6 +27,8 @@ from homeassistant.core import (
     State,
     callback,
 )
+from homeassistant.helpers import target as target_helpers
+from homeassistant.util import color as color_util
 from homeassistant.util.hass_dict import HassKey
 
 _COLOURS = {
@@ -32,7 +39,11 @@ _COLOURS = {
     ColorMode.HS: LightEntityStateAttribute.HS_COLOR,
     ColorMode.XY: LightEntityStateAttribute.XY_COLOR,
 }
-_COLOUR_KEYS = {*_COLOURS.values(), LightServiceArgument.COLOR_NAME}
+_COLOUR_KEYS = {
+    *_COLOURS.values(),
+    LightServiceArgument.COLOR_NAME,
+    LightServiceArgument.WHITE,
+}
 type _Colour = tuple[LightEntityStateAttribute, Any]
 
 
@@ -52,9 +63,23 @@ def _colour(attrs: Mapping[str, Any]) -> _Colour | None:
 def _matches(first: _Colour | None, second: _Colour) -> bool:
     """Allow one mired or a channel rounding step when comparing colours."""
     key, value = second
-    if first is None or first[0] != key:
+    if first is None:
         return False
-    old = first[1]
+    previous_key, old = first
+    if previous_key != key:
+        # The light service converts warm RGB targets to the bulb's native mode.
+        if previous_key != LightEntityStateAttribute.RGB_COLOR:
+            return False
+        if key == LightEntityStateAttribute.HS_COLOR:
+            hue, saturation = color_util.color_RGB_to_hs(*old)
+            return bool(
+                abs((value[0] - hue + 180) % 360 - 180) <= 1
+                and abs(value[1] - saturation) <= 1
+            )
+        if key == LightEntityStateAttribute.XY_COLOR:
+            x, y = color_util.color_RGB_to_xy(*old)
+            return bool(abs(value[0] - x) <= 0.001 and abs(value[1] - y) <= 0.001)
+        return False
     if key == LightEntityStateAttribute.COLOR_TEMP_KELVIN:
         return bool(
             old == value
@@ -87,11 +112,11 @@ class ReportSource(Enum):
 class LightReports:
     """Correlate service requests and device reports across bridges and reloads."""
 
-    def __init__(self) -> None:
+    def __init__(self, stop_curves: Callable[[], None]) -> None:
         """Keep active calls and a bounded history of delayed reports."""
         self._active: dict[str, _Colour | None] = {}
         self._recent: deque[tuple[str, _Colour | None]] = deque(maxlen=16)
-        self._manual: deque[str] = deque(maxlen=16)
+        self._stop_curves = stop_curves
         self._expected: _Colour | None = None
 
     def begin(self, context: Context, params: Mapping[str, Any]) -> None:
@@ -110,9 +135,10 @@ class LightReports:
             self._expected = None
 
     def manual(self, context: Context) -> None:
-        """Remember explicit colour intent even if the light was off."""
+        """A colour request can leave the reported state unchanged."""
         if not self._is_bridge_context(context):
-            self._manual.append(context.id)
+            self._expected = None
+            self._stop_curves()
 
     def _is_bridge_context(self, context: Context) -> bool:
         ids = (context.id, context.parent_id)
@@ -123,10 +149,6 @@ class LightReports:
     def classify(self, old: State, new: State) -> ReportSource:
         """Identify explicit colour requests before interpreting device reports."""
         ids = (new.context.id, new.context.parent_id)
-        if new.state == STATE_ON and any(key in self._manual for key in ids):
-            self._expected = None
-            return ReportSource.MANUAL_COLOUR
-
         current = _colour(new.attributes)
         if (
             old.state == new.state == STATE_ON
@@ -162,18 +184,30 @@ def async_track_colour_requests(
     def is_colour_request(data: EventCallServiceData) -> bool:
         return (
             data["domain"] == LIGHT_DOMAIN
-            and data["service"] == LightService.TURN_ON
+            and data["service"] in (LightService.TURN_ON, LightService.TOGGLE)
             and not _COLOUR_KEYS.isdisjoint(data["service_data"])
         )
 
     @callback
     def handle(event: Event[EventCallServiceData]) -> None:
-        targets = event.data["service_data"].get(ATTR_ENTITY_ID) or ()
-        if isinstance(targets, str):
-            targets = (targets,)
-        for target in targets:
-            if registered := listeners.get(target):
-                registered[0].manual(event.context)
+        data = event.data["service_data"]
+        selection = target_helpers.TargetSelection(data)
+        if data.get(ATTR_ENTITY_ID) == ENTITY_MATCH_ALL:
+            targets = (
+                listeners.keys()
+                - target_helpers.async_extract_excluded_entity_ids(hass, selection)
+            )
+        else:
+            selected = target_helpers.async_extract_referenced_entity_ids(
+                hass, selection
+            )
+            targets = selected.referenced | selected.indirectly_referenced
+        for target in targets & listeners.keys():
+            if event.data["service"] == LightService.TOGGLE and hass.states.is_state(
+                target, STATE_ON
+            ):
+                continue
+            listeners[target][0].manual(event.context)
 
     if not listeners:
         hass.data[_CANCEL] = hass.bus.async_listen(
