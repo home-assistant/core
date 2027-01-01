@@ -4,12 +4,19 @@ from unittest.mock import Mock, patch
 
 from aioshelly.ble.backend.scanner import ShellyBLEScanner
 from aioshelly.ble.const import BLE_SCAN_RESULT_EVENT
+from aioshelly.exceptions import DeviceConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothScanningMode
-from homeassistant.components.shelly.const import CONF_BLE_SCANNER_MODE, BLEScannerMode
+from homeassistant.components.shelly.const import (
+    CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
+    CONF_BLE_MIN_RSSI,
+    CONF_BLE_SCANNER_MODE,
+    BLEScannerMode,
+)
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
@@ -210,6 +217,51 @@ async def test_scanner_auto_mode_starts_passive_and_binds_provider(
     mock_set_provider.assert_called_once_with(scanner, mock_rpc_device)
 
 
+@pytest.mark.parametrize(
+    ("filter_options", "expected"),
+    [
+        pytest.param(
+            {},
+            {"allowed_addresses": None, "min_rssi": None},
+            id="no_filter",
+        ),
+        pytest.param(
+            {
+                CONF_BLE_FILTER: {
+                    CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
+                    CONF_BLE_MIN_RSSI: -85.0,
+                }
+            },
+            {
+                "allowed_addresses": ["AA:BB:CC:DD:EE:FF"],
+                "min_rssi": -85,
+            },
+            id="all_filters",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_scanner_advertisement_filter(
+    hass: HomeAssistant,
+    filter_options: dict[str, object],
+    expected: dict[str, object],
+) -> None:
+    """Test the advertisement filter options are passed to the BLE script."""
+    with patch(
+        "homeassistant.components.shelly.bluetooth.async_start_scanner"
+    ) as mock_start_scanner:
+        await init_integration(
+            hass,
+            2,
+            options={CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE, **filter_options},
+        )
+
+    mock_start_scanner.assert_called_once()
+    kwargs = mock_start_scanner.call_args.kwargs
+    assert {key: kwargs[key] for key in expected} == expected
+    assert kwargs["active"] is False
+
+
 async def test_scanner_skipped_when_bluetooth_entry_disabled(
     hass: HomeAssistant, mock_rpc_device: Mock
 ) -> None:
@@ -224,4 +276,19 @@ async def test_scanner_skipped_when_bluetooth_entry_disabled(
     )
     assert entry.state is ConfigEntryState.LOADED
     assert mock_rpc_device.initialized is True
+    assert bluetooth.async_scanner_by_source(hass, "12:34:56:78:9A:BE") is None
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_scanner_not_registered_when_start_fails(hass: HomeAssistant) -> None:
+    """Test the scanner is not registered when starting it fails."""
+    with patch(
+        "homeassistant.components.shelly.bluetooth.async_start_scanner",
+        side_effect=DeviceConnectionError,
+    ) as mock_start_scanner:
+        await init_integration(
+            hass, 2, options={CONF_BLE_SCANNER_MODE: BLEScannerMode.ACTIVE}
+        )
+
+    mock_start_scanner.assert_called_once()
     assert bluetooth.async_scanner_by_source(hass, "12:34:56:78:9A:BE") is None

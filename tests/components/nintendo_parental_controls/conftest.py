@@ -94,6 +94,47 @@ def mock_nintendo_device(
 
 
 @pytest.fixture
+def mock_new_nintendo_player() -> Player:
+    """Return a mocked player that is not known at setup."""
+    mock = MagicMock(spec=Player)
+    mock.player_id = "newplayerid"
+    mock.nickname = "Sam"
+    mock.apps = []
+    mock.playing_time = 0
+    mock.player_image = None
+    return mock
+
+
+@pytest.fixture
+def mock_new_nintendo_device(mock_new_nintendo_player: Player) -> Device:
+    """Return a mocked device that is not known at setup."""
+    players = PlayerRegistry()
+    players.add_player(mock_new_nintendo_player)
+    mock = AsyncMock(spec=Device)
+    mock.device_id = "newdevid"
+    mock.name = "Second Switch"
+    mock.extra = {
+        "firmwareVersion": {"displayedVersion": "20.0.0"},
+        "serialNumber": "SN00000002",
+    }
+    mock.limit_time = 60
+    mock.today_playing_time = 0
+    mock.today_time_remaining = 60
+    mock.bedtime_end = time(hour=7)
+    mock.bedtime_alarm = time(hour=20)
+    mock.timer_mode = DeviceTimerMode.DAILY
+    mock.extra_playing_time = None
+    mock.last_sync = None
+    mock.forced_termination_mode = False
+    mock.model = "Switch 2"
+    mock.generation = "P01"
+    mock.applications = ApplicationRegistry()
+    mock.players = players
+    mock.get_player = MagicMock(side_effect=players.get_player)
+    return mock
+
+
+@pytest.fixture
 def mock_nintendo_authenticator() -> Generator[MagicMock]:
     """Mock Nintendo Authenticator."""
     with (

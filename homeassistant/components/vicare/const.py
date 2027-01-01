@@ -29,6 +29,9 @@ VICARE_NAME = "ViCare"
 VICARE_TOKEN_FILENAME = "vicare_token.save"
 
 VIESSMANN_DEVELOPER_PORTAL = "https://app.developer.viessmann-climatesolutions.com"
+TROUBLESHOOTING_URL = (
+    "https://www.home-assistant.io/integrations/vicare#troubleshooting"
+)
 
 CONF_CIRCUIT = "circuit"
 

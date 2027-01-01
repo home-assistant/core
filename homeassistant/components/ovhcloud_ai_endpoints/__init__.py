@@ -1,5 +1,6 @@
 """The OVHcloud AI Endpoints integration."""
 
+import httpx2
 from openai import (
     AsyncOpenAI,
     AuthenticationError,
@@ -25,6 +26,11 @@ PLATFORMS = [Platform.CONVERSATION]
 
 type OVHcloudAIEndpointsConfigEntry = ConfigEntry[AsyncOpenAI]
 
+# The client defaults to waiting 600 s and retrying twice, which could hold an
+# Assist request for half an hour when the endpoint stalls
+REQUEST_TIMEOUT = httpx2.Timeout(60.0, connect=5.0)
+MAX_RETRIES = 1
+
 
 def _create_client(hass: HomeAssistant, api_key: str) -> AsyncOpenAI:
     """Create the AsyncOpenAI client used by this integration."""
@@ -32,6 +38,8 @@ def _create_client(hass: HomeAssistant, api_key: str) -> AsyncOpenAI:
         base_url=BASE_URL,
         api_key=api_key,
         http_client=get_async_client(hass),
+        timeout=REQUEST_TIMEOUT,
+        max_retries=MAX_RETRIES,
     )
 
 

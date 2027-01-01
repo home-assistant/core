@@ -21,10 +21,13 @@ async def setup_integration(hass: HomeAssistant, config_entry: MockConfigEntry) 
 
 
 async def call_webhook(
-    hass: HomeAssistant, data: dict[str, Any], client: TestClient
+    hass: HomeAssistant,
+    data: dict[str, Any],
+    client: TestClient,
+    webhook_id: str = WEBHOOK_ID,
 ) -> None:
     """Call the webhook."""
-    webhook_url = async_generate_url(hass, WEBHOOK_ID)
+    webhook_url = async_generate_url(hass, webhook_id)
 
     resp = await client.post(
         urlparse(webhook_url).path,

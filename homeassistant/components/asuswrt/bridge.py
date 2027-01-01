@@ -36,11 +36,9 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
     CONF_DNSMASQ,
-    CONF_INTERFACE,
     CONF_REQUIRE_IP,
     CONF_SSH_KEY,
     DEFAULT_DNSMASQ,
-    DEFAULT_INTERFACE,
     KEY_METHOD,
     KEY_SENSORS,
     PROTOCOL_HTTP,
@@ -243,7 +241,6 @@ class AsusWrtLegacyBridge(AsusWrtBridge):
             conf.get(CONF_SSH_KEY, ""),
             conf[CONF_MODE],
             opt.get(CONF_REQUIRE_IP, True),
-            interface=opt.get(CONF_INTERFACE, DEFAULT_INTERFACE),
             dnsmasq=opt.get(CONF_DNSMASQ, DEFAULT_DNSMASQ),
         )
 
@@ -461,9 +458,12 @@ class AsusWrtHttpBridge(AsusWrtBridge):
     async def async_get_connected_devices(self) -> dict[str, WrtDevice]:
         """Get list of connected devices."""
         data = await self._api.async_fetch_data(ARClientsSourceUniversal)
-        clients: dict[MacAddress, ARClient] = (data or {}).get(
+        clients: dict[MacAddress, ARClient] | None = (data or {}).get(
             ARClientsSourceUniversal
-        ) or {}
+        )
+        # None -> no data fetched in backend, empty dict -> no clients
+        if clients is None:
+            raise AsusRouterError("No client data received")
         return {
             format_mac(str(mac)): WrtDevice(
                 str(client.connection.ip),

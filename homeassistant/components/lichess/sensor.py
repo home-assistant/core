@@ -18,6 +18,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import LichessConfigEntry, LichessCoordinator
 from .entity import LichessEntity
 
+PARALLEL_UPDATES = 0
+
 
 @dataclass(kw_only=True, frozen=True)
 class LichessEntityDescription(SensorEntityDescription):

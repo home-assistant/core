@@ -1,0 +1,200 @@
+# serializer version: 1
+# name: test_home_assistant_api_tools
+  dict({
+    'calendar__delete_event': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'description': "Delete an event of a calendar. Use calendar__list_events first to get the 'uid' of the event. Not all calendars support this. A deleted event cannot be restored, so only delete an event when the user asks for it.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'entity_id': dict({
+            'description': 'The entity ID of the calendar.',
+            'type': 'string',
+          }),
+          'recurrence_id': dict({
+            'description': 'The recurrence_id of one occurrence of a recurring event. Without it, the tool changes the whole series.',
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'recurrence_range': dict({
+            'description': "Use 'THISANDFUTURE' with recurrence_id to also change all later occurrences.",
+            'enum': list([
+              'THISANDFUTURE',
+            ]),
+            'type': 'string',
+          }),
+          'uid': dict({
+            'description': 'The uid of the event, from calendar__list_events.',
+            'format': 'strip',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+          'uid',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Delete calendar event',
+    }),
+    'calendar__list_events': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': True,
+        'read_only': True,
+      }),
+      'description': "List the events of a calendar in a time span, with the 'uid' that calendar__update_event and calendar__delete_event need. 'can_update_events' and 'can_delete_events' tell if the calendar supports these tools. Each occurrence of a recurring event has the same 'uid' and its own 'recurrence_id'. 'end' is exclusive: an all-day event ends on the day after its last day. Returns at most 100 events. When truncated is set, use a shorter time span.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'end_time': dict({
+            'description': 'End of the time span as ISO 8601 datetime. Local time is used when no UTC offset is given (default: 7 days after start_time).',
+            'type': 'string',
+          }),
+          'entity_id': dict({
+            'description': 'The entity ID of the calendar.',
+            'type': 'string',
+          }),
+          'start_time': dict({
+            'description': 'Start of the time span as ISO 8601 datetime. Local time is used when no UTC offset is given (default: now).',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'List calendar events',
+    }),
+    'calendar__update_event': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'description': "Update an event of a calendar. Use calendar__list_events first to get the event. Give the summary, start and end also when they stay the same. A description, location or rrule that you leave out stays the same, and an empty string removes the description or location. For a recurring event without recurrence_id, start and end set the first occurrence of the whole series: give the times of the first occurrence, or use recurrence_id with 'THISANDFUTURE' to keep the earlier occurrences. Not all calendars support this. Only change an event when the user asks for it.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'description': dict({
+            'type': 'string',
+          }),
+          'end': dict({
+            'description': 'The exclusive end, of the same type as start. An all-day event ends on the day after its last day.',
+            'type': 'string',
+          }),
+          'entity_id': dict({
+            'description': 'The entity ID of the calendar.',
+            'type': 'string',
+          }),
+          'location': dict({
+            'type': 'string',
+          }),
+          'recurrence_id': dict({
+            'description': 'The recurrence_id of one occurrence of a recurring event. Without it, the tool changes the whole series.',
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'recurrence_range': dict({
+            'description': "Use 'THISANDFUTURE' with recurrence_id to also change all later occurrences.",
+            'enum': list([
+              'THISANDFUTURE',
+            ]),
+            'type': 'string',
+          }),
+          'rrule': dict({
+            'description': "RFC 5545 recurrence rule, like 'FREQ=WEEKLY;COUNT=3'.",
+            'type': 'string',
+          }),
+          'start': dict({
+            'description': 'ISO 8601 date for an all-day event, or date and time. Local time is used when no UTC offset is given.',
+            'type': 'string',
+          }),
+          'summary': dict({
+            'type': 'string',
+          }),
+          'uid': dict({
+            'description': 'The uid of the event, from calendar__list_events.',
+            'format': 'strip',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+          'uid',
+          'summary',
+          'start',
+          'end',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Update calendar event',
+    }),
+  })
+# ---
+# name: test_list_events[default_span]
+  dict({
+    'data': dict({
+      'can_delete_events': True,
+      'can_update_events': True,
+      'events': list([
+        dict({
+          'all_day': False,
+          'description': 'Future Description',
+          'end': '2026-12-30T07:30:00-06:00',
+          'location': 'Future Location',
+          'recurrence_id': '20260415',
+          'rrule': 'FREQ=WEEKLY;COUNT=3',
+          'start': '2026-12-30T06:30:00-06:00',
+          'summary': 'Future Event',
+          'uid': 'calendar-event-uid-1',
+        }),
+        dict({
+          'all_day': True,
+          'end': '2027-01-07',
+          'start': '2027-01-05',
+          'summary': 'Trip',
+          'uid': 'all-day-uid',
+        }),
+      ]),
+    }),
+    'error': False,
+  })
+# ---
+# name: test_list_events[no_events]
+  dict({
+    'data': dict({
+      'can_delete_events': True,
+      'can_update_events': True,
+      'events': list([
+      ]),
+    }),
+    'error': False,
+  })
+# ---
+# name: test_list_events[span]
+  dict({
+    'data': dict({
+      'can_delete_events': True,
+      'can_update_events': True,
+      'events': list([
+        dict({
+          'all_day': True,
+          'end': '2027-01-07',
+          'start': '2027-01-05',
+          'summary': 'Trip',
+          'uid': 'all-day-uid',
+        }),
+      ]),
+    }),
+    'error': False,
+  })
+# ---

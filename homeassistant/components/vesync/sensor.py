@@ -10,6 +10,7 @@ from pyvesync.base_devices.fryer_base import FryerState
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import (
     RUNNING_STATUSES,
+    AirFryerChamber,
     AirFryerFeatures,
     AirQualityLevel,
     DryingModes,
@@ -18,6 +19,7 @@ from pyvesync.const import (
     TimeUnits,
 )
 from pyvesync.device_container import DeviceContainer
+from pyvesync.devices.vesyncpurifier import VeSyncAirEleva, VeSyncAirSprout
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -84,6 +86,21 @@ def _get_cook_status(state: FryerState) -> str | None:
     return AIR_FRYER_MODE_MAP.get(cook_status, cook_status)
 
 
+ACTIVE_BASKETS = {
+    AirFryerChamber.CHAMBER_1: "basket_1",
+    AirFryerChamber.CHAMBER_2: "basket_2",
+    AirFryerChamber.WHOLE: "grandzone",
+    AirFryerChamber.BOTH: "both",
+}
+
+
+def _get_active_basket(device: VeSyncBaseDevice[Any]) -> str | None:
+    """Return the basket in use, None when idle."""
+    if not is_air_fryer(device) or device.work_chamber is None:
+        return None
+    return ACTIVE_BASKETS[device.work_chamber]
+
+
 def _get_cook_time_remaining(state: FryerState) -> int | None:
     """Return the seconds until the cook finishes, while they count down.
 
@@ -127,6 +144,48 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: device.state.filter_life,
         exists_fn=lambda device: rgetattr(device, "state.filter_life") is not None,
+    ),
+    VeSyncSensorEntityDescription(
+        key="aqi",
+        device_class=SensorDeviceClass.AQI,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: device.state.aq_percent,
+        exists_fn=lambda device: (
+            isinstance(device, (VeSyncAirEleva, VeSyncAirSprout))
+            and rgetattr(device, "state.aq_percent") is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
+        key="carbon-filter-life",
+        translation_key="carbon_filter_life",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.carbon_filter_life,
+        exists_fn=lambda device: (
+            rgetattr(device, "state.carbon_filter_life") is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
+        key="pre-filter-life",
+        translation_key="pre_filter_life",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.pre_filter_life,
+        exists_fn=lambda device: rgetattr(device, "state.pre_filter_life") is not None,
+    ),
+    VeSyncSensorEntityDescription(
+        key="filter-remaining-days",
+        translation_key="filter_remaining_days",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.filter_remain_day,
+        exists_fn=lambda device: (
+            rgetattr(device, "state.filter_remain_day") is not None
+        ),
     ),
     VeSyncSensorEntityDescription(
         key="hepa_filter_life",
@@ -211,7 +270,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         translation_key="energy_week",
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # No state class: a rolling window on some plugs, so it can drop without a reset
         value_fn=lambda device: getattr(
             device.state.weekly_history, "totalEnergy", None
         ),
@@ -222,7 +281,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         translation_key="energy_month",
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # No state class: a rolling window on some plugs, so it can drop without a reset
         value_fn=lambda device: getattr(
             device.state.monthly_history, "totalEnergy", None
         ),
@@ -303,6 +362,14 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
             "pull_out",
             "standby",
         ],
+    ),
+    VeSyncSensorEntityDescription(
+        key="active_basket",
+        translation_key="active_basket",
+        device_class=SensorDeviceClass.ENUM,
+        value_fn=_get_active_basket,
+        exists_fn=lambda device: is_air_fryer(device) and device.is_dual_chamber,
+        options=list(ACTIVE_BASKETS.values()),
     ),
     VeSyncSensorEntityDescription(
         key="current_temp",

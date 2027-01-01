@@ -9,6 +9,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    async_mock_restore_state_shutdown_restart,
     mock_restore_cache_with_extra_data,
 )
 from syrupy.assertion import SnapshotAssertion
@@ -41,6 +42,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -212,7 +214,57 @@ async def test_state(hass: HomeAssistant, method) -> None:
     )
 
 
-async def test_restore_state(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("round_options", "first", "second", "display_precision"),
+    [
+        pytest.param({"round": 0.0}, "1", "1", 0, id="zero"),
+        pytest.param({"round": 2.0}, "0.62", "1.25", 2, id="two-decimals"),
+        pytest.param({}, "0.624", "1.248", 2, id="omitted"),
+    ],
+)
+async def test_rounding_precision(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    round_options: dict[str, float],
+    first: str,
+    second: str,
+    display_precision: int,
+) -> None:
+    """Test that rounding the reported value preserves the accumulated integral."""
+    options: dict[str, Any] = {
+        "source": "sensor.power",
+        "method": "left",
+        "unit_time": "h",
+        **round_options,
+    }
+    entry = MockConfigEntry(domain=DOMAIN, title="Integration", options=options)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    with freeze_time(dt_util.utcnow()) as freezer:
+        await _update_source_sensor(hass, "0.624")
+        freezer.tick(3600)
+        await _update_source_sensor(hass, "0.624")
+        assert hass.states.is_state("sensor.integration", first)
+
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.is_state("sensor.integration", first)
+
+        freezer.tick(3600)
+        await _update_source_sensor(hass, "0.624")
+        assert hass.states.is_state("sensor.integration", second)
+
+    sensor = entity_registry.async_get("sensor.integration")
+    assert sensor is not None
+    assert sensor.options["sensor"]["suggested_display_precision"] == display_precision
+
+
+@pytest.mark.parametrize(("precision", "expected"), [(2, "100.62"), (0, "101")])
+async def test_restore_state(
+    hass: HomeAssistant, precision: int, expected: str
+) -> None:
     """Test integration sensor state is restored correctly."""
     mock_restore_cache_with_extra_data(
         hass,
@@ -230,7 +282,7 @@ async def test_restore_state(hass: HomeAssistant) -> None:
                     "native_value": None,
                     "native_unit_of_measurement": "kWh",
                     "source_entity": "sensor.power",
-                    "last_valid_state": "100.00",
+                    "last_valid_state": "100.62",
                 },
             ),
         ],
@@ -240,7 +292,7 @@ async def test_restore_state(hass: HomeAssistant) -> None:
             "platform": "integration",
             "name": "integration",
             "source": "sensor.power",
-            "round": 2,
+            "round": precision,
         }
     }
 
@@ -249,7 +301,7 @@ async def test_restore_state(hass: HomeAssistant) -> None:
 
     state = hass.states.get("sensor.integration")
     assert state
-    assert state.state == "100.00"
+    assert state.state == expected
 
 
 @pytest.mark.parametrize(
@@ -1360,3 +1412,108 @@ async def test_no_integration_while_stopping(
         state_after_timer = hass.states.get("sensor.integration")
         assert state_after_timer is not None
         assert state_after_timer.state == state_before_stop.state
+
+
+@pytest.mark.parametrize(
+    "source_state",
+    [
+        pytest.param(
+            ("100", {"device_class": "power", "unit_of_measurement": "W"}),
+            id="available",
+        ),
+        pytest.param((STATE_UNKNOWN, {}), id="unknown"),
+        pytest.param(None, id="missing"),
+    ],
+)
+@pytest.mark.freeze_time("2026-01-01 00:00:00+00:00")
+async def test_restore_state_keeps_selected_unit(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    source_state: tuple[str, dict[str, str]] | None,
+) -> None:
+    """Test the first state after a restart is in the unit selected by the user."""
+    entry = entity_registry.async_get_or_create(
+        "sensor", "integration", "very_unique", suggested_object_id="integration"
+    )
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "sensor", {"unit_of_measurement": "kWh"}
+    )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    "sensor.integration",
+                    "734.213",
+                    # The published device class can differ from the sensor's own
+                    {"device_class": "energy_storage", "unit_of_measurement": "kWh"},
+                ),
+                {
+                    "native_value": {
+                        "__type": "<class 'decimal.Decimal'>",
+                        "decimal_str": "734213",
+                    },
+                    "native_unit_of_measurement": "Wh",
+                    "source_entity": "sensor.power",
+                    "last_valid_state": "734213",
+                    "device_class": "energy",
+                },
+            )
+        ],
+    )
+    if source_state is not None:
+        hass.states.async_set("sensor.power", *source_state)
+    states: list[tuple[str, str | None]] = []
+
+    @callback
+    def record(event: Event[EventStateChangedData]) -> None:
+        if (new_state := event.data["new_state"]) is not None:
+            states.append(
+                (new_state.state, new_state.attributes.get("unit_of_measurement"))
+            )
+
+    async_track_state_change_event(hass, "sensor.integration", record)
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": {
+                "platform": "integration",
+                "name": "integration",
+                "unique_id": "very_unique",
+                "source": "sensor.power",
+                "round": 3,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    # The unit is kept while the source has no value
+    hass.states.async_set("sensor.power", STATE_UNKNOWN, {})
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "sensor.power",
+        "100",
+        {"device_class": "power", "unit_of_measurement": "W"},
+    )
+    await hass.async_block_till_done()
+    assert states
+    assert {(round(float(state), 3), unit) for state, unit in states} == {
+        (734.213, "kWh")
+    }
+
+    await async_mock_restore_state_shutdown_restart(hass)
+    restored = IntegrationSensorExtraStoredData.from_dict(
+        hass_storage[RESTORE_STATE_KEY]["data"][0]["extra_data"]
+    )
+    assert restored is not None
+    assert restored.device_class is SensorDeviceClass.ENERGY
+
+    # The selected unit is not used if the source has a value without a unit
+    states.clear()
+    hass.states.async_set("sensor.power", "100", {})
+    await hass.async_block_till_done()
+    assert {(round(float(state), 3), unit) for state, unit in states} == {
+        (734213, None)
+    }

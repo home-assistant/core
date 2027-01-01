@@ -14,9 +14,14 @@ navigation_gps_request:
           radius: false
     order:
       required: false
-      default: 1
+      default: replace
       selector:
-        number:
+        select:
+          options:
+            - replace
+            - prepend
+            - append
+          translation_key: navigation_order
 
 time_of_use:
   fields:
@@ -106,10 +111,8 @@ valet_mode:
     pin:
       required: true
       selector:
-        number:
-          min: 1000
-          max: 9999
-          mode: box
+        text:
+          type: password
 
 speed_limit:
   fields:
@@ -126,10 +129,8 @@ speed_limit:
     pin:
       required: true
       selector:
-        number:
-          min: 1000
-          max: 9999
-          mode: box
+        text:
+          type: password
 
 add_charge_schedule:
   fields:
