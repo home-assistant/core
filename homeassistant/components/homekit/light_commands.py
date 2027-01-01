@@ -487,6 +487,11 @@ class LightCommandSlot:
         task.add_done_callback(self._async_done)
 
     @callback
+    def forget_repeat(self) -> None:
+        """Drop what would be sent again once a late call lands."""
+        self._sent_since_abandon = None
+
+    @callback
     def _async_done(self, task: asyncio.Task[bool]) -> None:
         if task in self._abandoned:
             # Whatever came after it owns the slot now.

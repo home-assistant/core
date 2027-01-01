@@ -245,6 +245,34 @@ async def test_a_call_that_does_not_return_stops_holding_the_queue(
     await light.finish_all()
 
 
+async def _abandon_calls(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    slot: LightCommandSlot,
+    brightnesses: tuple[int, ...],
+) -> None:
+    """Send one command after another, each given up on before the next."""
+    for brightness in brightnesses:
+        slot.submit(_brightness(brightness))
+        await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+
+async def test_a_superseded_request_is_not_sent_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A change made elsewhere is newer than what would be repeated."""
+    await _abandon_calls(hass, freezer, slot, (10, 20))
+    await light.finish(1)
+
+    slot.forget_repeat()
+    await light.finish(0)
+
+    assert light.sent == [_brightness(10), _brightness(20)]
+
+
 async def test_no_curve_point_is_sent_while_an_abandoned_call_is_out(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

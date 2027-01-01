@@ -98,7 +98,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     CommonServiceArgument,
 )
-from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.core import Context, Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -3941,6 +3941,30 @@ async def test_a_brightness_is_sent_again_when_the_abandoned_call_ends_after_it(
 
     assert landed[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
     assert len(landed) == 3
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        pytest.param(Context(user_id="someone"), id="a user"),
+        pytest.param(Context(parent_id="trigger"), id="an automation"),
+    ],
+)
+async def test_a_request_superseded_elsewhere_is_not_sent_again(
+    hass: HomeAssistant, hk_driver: HomeDriver, context: Context
+) -> None:
+    """A late call does not undo what was done outside HomeKit since."""
+    acc = await _setup_light(hass, hk_driver)
+    landed, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"brightness": 50})
+    state = hass.states.get("light.demo")
+    hass.states.async_set("light.demo", STATE_OFF, state.attributes, context=context)
+    await asyncio.sleep(0)
+
+    hung_call.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 2
 
 
 async def test_an_abandoned_call_with_nothing_newer_sends_nothing_again(

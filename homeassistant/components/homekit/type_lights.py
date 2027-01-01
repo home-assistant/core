@@ -358,6 +358,9 @@ class Light(HomeAccessory):
                 self._light_commands.curve_hold.clear()
             else:
                 self._light_commands.forget_turn_on()
+        if new_state and (new_state.context.user_id or new_state.context.parent_id):
+            # A user or an automation has acted since, our own calls have neither.
+            self._light_commands.forget_repeat()
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             # The base class does not compare across an unavailable spell. A light
             # unavailable at startup had no colour modes, and one that comes back
