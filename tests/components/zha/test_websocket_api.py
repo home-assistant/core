@@ -1808,6 +1808,9 @@ async def test_websocket_reconfigure(
                 success=True,
             )
         )
+        other_device_proxy.handle_zha_device_configured(
+            DeviceConfiguredEvent(device_ieee=other_ieee)
+        )
 
         zha_device_proxy.handle_zha_cluster_configure_reporting(
             ClusterConfigureReportingEvent(
@@ -1877,11 +1880,11 @@ async def test_websocket_reconfigure(
     assert messages[0]["success"]
 
     # Ensure the frontend receives progress events
-    assert {m["event"]["type"] for m in messages[1:]} == {
+    assert [m["event"]["type"] for m in messages[1:]] == [
         "zha_channel_configure_reporting",
         "zha_channel_bind",
         "zha_channel_cfg_done",
-    }
+    ]
 
 
 async def test_websocket_reconfigure_device_not_found(

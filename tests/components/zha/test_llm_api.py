@@ -478,30 +478,33 @@ async def test_reconfigure_devices_in_parallel(
 ) -> None:
     """Test each call only returns the progress of its own device."""
     gateway = get_zha_gateway(hass)
-    switch_configured = asyncio.Event()
+    plug_ieee = EUI64.convert(IEEE_PLUG)
 
-    async def reinterview(ieee: EUI64) -> None:
-        if ieee == EUI64.convert(IEEE_SWITCH):
-            _reinterview_answered(hass, IEEE_SWITCH)
-            switch_configured.set()
-            return
-        await switch_configured.wait()
-        get_zha_gateway_proxy(hass).device_proxies[ieee].handle_zha_device_configured(
-            DeviceConfiguredEvent(device_ieee=ieee)
-        )
-
-    with patch.object(gateway, "async_reinterview_device", side_effect=reinterview):
-        plug, switch = await asyncio.gather(
-            *(
+    with patch.object(gateway, "async_reinterview_device") as reinterview_mock:
+        plug_call, switch_call = (
+            hass.async_create_task(
                 _async_call_tool(
                     hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": ieee}
                 )
-                for ieee in (IEEE_PLUG, IEEE_SWITCH)
             )
+            for ieee in (IEEE_PLUG, IEEE_SWITCH)
         )
+        while reinterview_mock.call_count < 2:
+            await asyncio.sleep(0)
 
+        _reinterview_answered(hass, IEEE_SWITCH)
+        switch = await switch_call
+        assert not plug_call.done()
+
+        get_zha_gateway_proxy(hass).device_proxies[
+            plug_ieee
+        ].handle_zha_device_configured(DeviceConfiguredEvent(device_ieee=plug_ieee))
+        plug = await plug_call
+
+    assert plug["completed"] is True
     assert plug["bindings"] == []
     assert plug["reporting"] == []
+    assert switch["completed"] is True
     assert len(switch["bindings"]) == 1
     assert len(switch["reporting"]) == 1
 
