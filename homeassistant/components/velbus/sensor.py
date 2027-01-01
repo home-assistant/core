@@ -127,7 +127,6 @@ SENSOR_DESCRIPTIONS: dict[str, VelbusSensorEntityDescription] = {
     "energy": VelbusSensorEntityDescription(
         key="energy",
         device_class=SensorDeviceClass.ENERGY,
-        icon="mdi:counter",
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_fn=lambda channel: (
@@ -140,7 +139,6 @@ SENSOR_DESCRIPTIONS: dict[str, VelbusSensorEntityDescription] = {
     "gas": VelbusSensorEntityDescription(
         key="gas",
         device_class=SensorDeviceClass.GAS,
-        icon="mdi:counter",
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         value_fn=lambda channel: (
@@ -154,7 +152,6 @@ SENSOR_DESCRIPTIONS: dict[str, VelbusSensorEntityDescription] = {
     "water": VelbusSensorEntityDescription(
         key="water",
         device_class=SensorDeviceClass.WATER,
-        icon="mdi:counter",
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfVolume.LITERS,
         value_fn=lambda channel: (

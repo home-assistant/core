@@ -2,10 +2,11 @@
 
 from typing import TYPE_CHECKING
 
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from xknxproject.models import Space
 
-from ...const import DOMAIN
+from homeassistant.core import HomeAssistant
+
+from .areas import async_suggested_areas
 from .base import SuggestionProvider
 from .const import (
     EntitySuggestion,
@@ -29,21 +30,13 @@ SUGGESTION_PROVIDERS: list[SuggestionProvider] = [
 ]
 
 
-def _entity_ids_by_group_address(
-    hass: HomeAssistant, knx: KNXModule
-) -> dict[str, list[str]]:
+def _entity_ids_by_group_address(knx: KNXModule) -> dict[str, list[str]]:
     """Map group addresses to the ids of entities using them, disabled ones included."""
-    entity_registry = er.async_get(hass)
     return {
         group_address: [
             entity_id
             for entity in entities
-            if (
-                entity_id := entity_registry.async_get_entity_id(
-                    entity["platform"], DOMAIN, entity["unique_id"]
-                )
-            )
-            is not None
+            if (entity_id := entity["entity_id"]) is not None
         ]
         for group_address, entities in knx.get_group_address_entities().items()
     }
@@ -80,6 +73,14 @@ def _matches(suggestion: EntitySuggestion, suggestion_filter: SuggestionFilter) 
     return suggestion_filter.include_configured or not suggestion["existing_entity_ids"]
 
 
+async def async_get_project_locations(knx: KNXModule) -> dict[str, Space]:
+    """The building structure of the project; empty without a project."""
+    project = await knx.project.get_knxproject()
+    if project is None:
+        return {}
+    return project.get("locations") or {}
+
+
 async def async_get_entity_suggestions(
     hass: HomeAssistant,
     knx: KNXModule,
@@ -93,7 +94,10 @@ async def async_get_entity_suggestions(
     applies its own limit.
     """
     suggestion_filter = suggestion_filter or SuggestionFilter()
-    entity_ids_by_group_address = _entity_ids_by_group_address(hass, knx)
+    entity_ids_by_group_address = _entity_ids_by_group_address(knx)
+    suggested_areas = async_suggested_areas(
+        hass, await async_get_project_locations(knx)
+    )
     result = EntitySuggestionsResult(suggestions=[], providers={})
     for provider in SUGGESTION_PROVIDERS:
         provider_result = await provider.async_get_suggestions(hass, knx)
@@ -106,6 +110,9 @@ async def async_get_entity_suggestions(
                 "existing_entity_ids": _existing_entity_ids(
                     provider_suggestion, entity_ids_by_group_address
                 ),
+                "suggested_area": suggested_areas.get(space_id)
+                if (space_id := provider_suggestion["space_id"]) is not None
+                else None,
             }
             if _matches(suggestion, suggestion_filter):
                 result["suggestions"].append(suggestion)

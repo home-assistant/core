@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any, override
 
 from tellduslive import BATTERY_LOW, BATTERY_OK, BATTERY_UNKNOWN
 
-from homeassistant.const import ATTR_BATTERY_LEVEL
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -15,8 +14,6 @@ from homeassistant.helpers.entity import Entity
 from .const import DOMAIN, SIGNAL_UPDATE_ENTITY
 
 _LOGGER = logging.getLogger(__name__)
-
-ATTR_LAST_UPDATED = "time_last_updated"
 
 
 class TelldusLiveEntity(Entity):
@@ -73,9 +70,9 @@ class TelldusLiveEntity(Entity):
         """Return the state attributes."""
         attrs = {}
         if self._battery_level:
-            attrs[ATTR_BATTERY_LEVEL] = self._battery_level
+            attrs["battery_level"] = self._battery_level
         if self._last_updated:
-            attrs[ATTR_LAST_UPDATED] = self._last_updated
+            attrs["time_last_updated"] = self._last_updated
         return attrs
 
     @property

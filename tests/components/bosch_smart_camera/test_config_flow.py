@@ -1,6 +1,7 @@
 """Test the Bosch Smart Camera config flow."""
 
 import base64
+from copy import deepcopy
 from http import HTTPStatus
 import json
 from unittest.mock import AsyncMock
@@ -286,3 +287,90 @@ async def test_reauth(
     assert result["reason"] == reason
     expected = new_token if reason == "reauth_successful" else "fake-access-token"
     assert mock_config_entry.data["token"]["access_token"] == expected
+
+
+@pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (BoschCameraAuthError, "invalid_auth"),
+        (BoschCameraConnectionError, "cannot_connect"),
+        (BoschCameraInvalidResponseError, "cannot_connect"),
+    ],
+)
+async def test_reauth_api_errors(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    error: type[Exception],
+    reason: str,
+) -> None:
+    """Test reauthentication aborts and keeps the token when the API check fails."""
+    mock_config_entry.add_to_hass(hass)
+    token_before = deepcopy(dict(mock_config_entry.data["token"]))
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT_URI}
+    )
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+
+    aioclient_mock.post(
+        OAUTH2_TOKEN,
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": _fake_access_token({"sub": ACCOUNT_ID}),
+            "token_type": "Bearer",
+            "expires_in": 60,
+        },
+    )
+    mock_list_cameras.side_effect = error
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert mock_config_entry.data["token"] == token_before
+
+
+async def test_camera_list_failure_is_logged(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_list_cameras: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the reason of a failed camera list request is logged."""
+    mock_list_cameras.side_effect = BoschCameraConnectionError(
+        "Camera list returned HTTP 503", status=503, body="maintenance"
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT_URI}
+    )
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+
+    aioclient_mock.post(
+        OAUTH2_TOKEN,
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": _fake_access_token({"sub": ACCOUNT_ID}),
+            "token_type": "Bearer",
+            "expires_in": 60,
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["reason"] == "cannot_connect"
+    assert "Camera list returned HTTP 503" in caplog.text
+    assert "HTTP status: 503" in caplog.text
+    assert "body: maintenance" in caplog.text

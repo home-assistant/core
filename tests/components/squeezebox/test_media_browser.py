@@ -1,28 +1,27 @@
 """Test the media browser interface."""
 
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.typing import WebSocketGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     BrowseError,
+    BrowseMedia,
     MediaClass,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
 )
-from homeassistant.components.squeezebox.browse_media import (
-    LIBRARY,
-    MEDIA_TYPE_TO_SQUEEZEBOX,
-)
+from homeassistant.components.squeezebox.browse_media import MEDIA_TYPE_TO_SQUEEZEBOX
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 
-from .conftest import FAKE_VALID_ITEM_ID
+from .conftest import FAKE_VALID_ITEM_ID, mock_async_browse
 
 
 @pytest.fixture(autouse=True)
@@ -49,23 +48,195 @@ async def test_async_browse_media_root(
     config_entry: MockConfigEntry,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test the async_browse_media function at the root level."""
+    """Test root and My Music navigation, preserving category references."""
 
+    source = BrowseMedia(
+        title="Local media",
+        media_class=MediaClass.DIRECTORY,
+        media_content_id="media-source://media_source",
+        media_content_type="music",
+        can_play=False,
+        can_expand=True,
+    )
+    with patch(
+        "homeassistant.components.squeezebox.browse_media.media_source.async_browse_media",
+        return_value=MagicMock(domain=None, children=[source]),
+    ) as browse_source:
+        client = await hass_ws_client()
+        await client.send_json(
+            {
+                "id": 1,
+                "type": "media_player/browse_media",
+                "entity_id": "media_player.test_player",
+                "media_content_id": "",
+                "media_content_type": "library",
+            }
+        )
+        response = await client.receive_json()
+        assert response["success"]
+        result = response["result"]
+        assert result["can_search"] is True
+        children = result["children"]
+        assert [
+            (item["title"], item["media_content_id"], item["media_content_type"])
+            for item in children
+        ] == [
+            ("Favorites", "favorites", "favorites"),
+            ("My Music", "my music", "my music"),
+            ("Apps", "apps", "apps"),
+            ("Radios", "radios", "radios"),
+            ("Local media", "media-source://media_source", "music"),
+        ]
+        assert children[1]["can_expand"]
+        assert children[1]["can_search"]
+        assert not children[1]["can_play"]
+        assert all(
+            item["thumbnail"] == "/api/brands/integration/squeezebox/logo.png"
+            for item in children[:4]
+        )
+
+        await client.send_json(
+            {
+                "id": 2,
+                "type": "media_player/browse_media",
+                "entity_id": "media_player.test_player",
+                "media_content_id": children[1]["media_content_id"],
+                "media_content_type": children[1]["media_content_type"],
+            }
+        )
+        response = await client.receive_json()
+        assert response["success"]
+        result = response["result"]
+        assert result["title"] == "My Music"
+        assert result["can_search"]
+        assert [
+            (
+                item["title"],
+                item["media_content_id"],
+                item["media_content_type"],
+                item["media_class"],
+                item["can_play"],
+                item["can_expand"],
+                item["thumbnail"],
+            )
+            for item in result["children"]
+        ] == [
+            (
+                title,
+                identifier,
+                identifier,
+                media_class,
+                True,
+                True,
+                None,
+            )
+            for title, identifier, media_class in (
+                ("Artists", "artists", MediaClass.ARTIST),
+                ("Albums", "albums", MediaClass.ALBUM),
+                ("Tracks", "tracks", MediaClass.TRACK),
+                ("Playlists", "playlists", MediaClass.PLAYLIST),
+                ("Genres", "genres", MediaClass.GENRE),
+                ("New Music", "new music", MediaClass.ALBUM),
+                ("Album Artists", "album artists", MediaClass.ARTIST),
+            )
+        ]
+        browse_source.assert_awaited_once()
+
+
+async def test_async_search_my_music(
+    hass: HomeAssistant,
+    lms: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Search My Music without passing its synthetic ID to LMS."""
+    player = (await lms.async_get_players())[0]
+    client = await hass_ws_client()
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/search_media",
+            "entity_id": "media_player.test_player",
+            "media_content_id": "my music",
+            "media_content_type": "my music",
+            "search_query": "Fake Item 1",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"]["result"][0]["title"] == "Fake Item 1"
+    assert player.async_browse.call_args_list == [
+        call(category, limit=ANY, browse_id=None, search_query="Fake Item 1")
+        for category in ("albums", "titles", "artists", "genres", "playlists")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("category", "expected"),
+    [
+        pytest.param("library", ["Favorites", "My Music", "Radios"], id="root"),
+        pytest.param(
+            "my music",
+            ["Artists", "Tracks", "Playlists", "Genres", "New Music", "Album Artists"],
+            id="my_music",
+        ),
+    ],
+)
+async def test_async_browse_unavailable_categories(
+    hass: HomeAssistant,
+    lms: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    category: str,
+    expected: list[str],
+) -> None:
+    """Keep availability checks for root and music categories."""
+
+    async def mock_browse(media_type: MediaType, limit: int) -> dict | None:
+        if media_type in ("apps", "albums"):
+            return None
+        if media_type == "titles":
+            return {"items": []}
+        return await mock_async_browse(media_type, limit)
+
+    player = (await lms.async_get_players())[0]
+    player.async_browse.side_effect = mock_browse
     client = await hass_ws_client()
     await client.send_json(
         {
             "id": 1,
             "type": "media_player/browse_media",
             "entity_id": "media_player.test_player",
-            "media_content_id": "",
-            "media_content_type": "library",
+            "media_content_id": category,
+            "media_content_type": category,
         }
     )
     response = await client.receive_json()
     assert response["success"]
-    result = response["result"]
-    for idx, item in enumerate(result["children"]):
-        assert item["title"].lower() == LIBRARY[idx]
+    assert [item["title"] for item in response["result"]["children"]] == expected
+
+
+async def test_async_search_media_root(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test searching from the root the way the media browser does."""
+    with patch(
+        "homeassistant.components.squeezebox.browse_media.is_internal_request",
+        return_value=False,
+    ):
+        client = await hass_ws_client()
+        # the media browser leaves out the content id and type at the root
+        await client.send_json(
+            {
+                "id": 1,
+                "type": "media_player/search_media",
+                "entity_id": "media_player.test_player",
+                "search_query": "Fake Item 1",
+            }
+        )
+        response = await client.receive_json()
+        assert response["success"]
+        assert response["result"]["result"][0]["title"] == "Fake Item 1"
 
 
 @pytest.mark.parametrize(
@@ -591,3 +762,55 @@ async def test_synthetic_thumbnail_item_ids(
             if thumbnail := child.get("thumbnail"):
                 assert not thumbnail.startswith("http://lms.internal")
                 assert thumbnail.startswith("/api/media_player_proxy/")
+
+
+@pytest.mark.parametrize(
+    ("child_index", "image_url"),
+    [
+        pytest.param(
+            0,
+            "http://lms.internal:9000/music/b35bb9e9/cover.jpg",
+            id="track_artwork",
+        ),
+        pytest.param(
+            1,
+            "http://lms.internal:9000/html/images/favorites.png",
+            id="synthetic_id",
+        ),
+    ],
+)
+async def test_browse_image_proxy(
+    hass_client_no_auth: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    child_index: int,
+    image_url: str,
+) -> None:
+    """Test the thumbnail of a browsed item is served through the image proxy."""
+    with patch(
+        "homeassistant.components.squeezebox.browse_media.is_internal_request",
+        return_value=False,
+    ):
+        ws_client = await hass_ws_client()
+        await ws_client.send_json_auto_id(
+            {
+                "type": "media_player/browse_media",
+                "entity_id": "media_player.test_player",
+                "media_content_id": "",
+                "media_content_type": "albums",
+            }
+        )
+        response = await ws_client.receive_json()
+    assert response["success"]
+
+    client = await hass_client_no_auth()
+    with patch(
+        "homeassistant.components.media_player.entity.async_fetch_image",
+        return_value=(b"image", "image/jpeg"),
+    ) as mock_fetch_image:
+        image = await client.get(
+            response["result"]["children"][child_index]["thumbnail"]
+        )
+
+    assert image.status == HTTPStatus.OK
+    assert await image.read() == b"image"
+    mock_fetch_image.assert_awaited_once_with(ANY, ANY, image_url)

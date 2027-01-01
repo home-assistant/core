@@ -147,7 +147,12 @@ async def test_infrared_receiver_signal(
     await init_integration(hass, 4)
 
     received_signals: list[InfraredReceivedSignal] = []
-    async_subscribe_receiver(hass, ENTITY_ID_RECEIVER, received_signals.append)
+
+    def signal_callback(signal: InfraredReceivedSignal) -> bool:
+        received_signals.append(signal)
+        return True
+
+    async_subscribe_receiver(hass, ENTITY_ID_RECEIVER, signal_callback)
 
     assert (state := hass.states.get(ENTITY_ID_RECEIVER))
     assert state.state == STATE_UNKNOWN

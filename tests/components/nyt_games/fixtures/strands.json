@@ -1,0 +1,23 @@
+{
+  "states": [],
+  "user_id": 218886794,
+  "player": {
+    "user_id": 218886794,
+    "last_updated": 1796365088,
+    "stats": {
+      "strands": {
+        "puzzles_started": 515,
+        "puzzles_completed": 315,
+        "last_played_print_date": "2026-12-04",
+        "current_streak": 215,
+        "max_streak": 115,
+        "spangram_first": 73,
+        "no_hints": 173,
+        "generation": 2
+      },
+      "strands_found_theme_words": {
+        "found_theme_words": 3563
+      }
+    }
+  }
+}

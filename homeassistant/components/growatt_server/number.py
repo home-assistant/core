@@ -4,12 +4,9 @@ from dataclasses import dataclass
 import logging
 from typing import override
 
-from growattServer import GrowattV1ApiError
-
 from homeassistant.components.number import NumberEntity, NumberEntityDescription
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -176,23 +173,12 @@ class GrowattNumber(CoordinatorEntity[GrowattCoordinator], NumberEntity):
         )
         int_value = int(value)
 
-        try:
-            # Use V1 API to write parameter
-            await self.hass.async_add_executor_job(
-                self.coordinator.api.min_write_parameter,
-                self.coordinator.device_id,
-                parameter_id,
-                int_value,
-            )
-        except GrowattV1ApiError as e:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error_with_code",
-                translation_placeholders={
-                    "error": e.error_msg or str(e),
-                    "code": str(e.error_code),
-                },
-            ) from e
+        await self.coordinator.async_write(
+            self.coordinator.api.min_write_parameter,
+            self.coordinator.device_id,
+            parameter_id,
+            int_value,
+        )
 
         # If no exception was raised, the write was successful
         _LOGGER.debug(

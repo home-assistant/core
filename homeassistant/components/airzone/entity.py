@@ -161,10 +161,14 @@ class AirzoneWebServerEntity(AirzoneEntity):
         """Initialize."""
         super().__init__(coordinator)
 
+        connections = set()
+
         mac = self.get_airzone_value(AZD_MAC)
+        if mac is not None:
+            connections.add((dr.CONNECTION_NETWORK_MAC, mac))
 
         self._attr_device_info = DeviceInfo(
-            connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+            connections=connections,
             identifiers={(DOMAIN, f"{entry.entry_id}_ws")},
             manufacturer=MANUFACTURER,
             model=self.get_airzone_value(AZD_MODEL),

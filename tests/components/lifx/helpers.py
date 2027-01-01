@@ -23,6 +23,7 @@ from lifx import (
     LightLastHevCycleResult,
     LightState,
     LightWaveform,
+    MatrixEffect,
     MatrixLight,
     MatrixLightState,
     MirrorLight,
@@ -31,6 +32,7 @@ from lifx import (
     MultiZoneLightState,
     ThreadInfo,
     ThreadRoutingRole,
+    TileEffectSkyType,
     TileInfo,
     WifiInfo,
     mac_candidates_for_serial,
@@ -152,6 +154,18 @@ def assert_color_written(
     )
 
 
+def written_brightness(device: MockDevice) -> set[float]:
+    """Return every brightness the only color write left on a device's zones."""
+    if isinstance(device, MultiZoneLight):
+        device.set_all_color_zones.assert_awaited_once()
+        return {
+            color.brightness for color in device.set_all_color_zones.await_args.args[0]
+        }
+    device.set_waveform_optional.assert_awaited_once()
+    assert device.set_waveform_optional.await_args.kwargs["set_brightness"]
+    return {device.set_waveform_optional.await_args.args[0].brightness}
+
+
 def set_connectivity(device: MockDevice, connectivity: Connectivity) -> None:
     """Report the radio as discovery metadata would."""
     device._set_connectivity(connectivity)
@@ -162,6 +176,14 @@ def record_paint(
 ) -> None:
     """Leave the record the library keeps after painting a theme or Mood."""
     device._paint_record = PaintRecord(kind=kind, slug=slug)
+
+
+def run_sky_effect(device: MatrixLight, sky_type: TileEffectSkyType) -> None:
+    """Leave the Sky effect the library reads back from a device running it."""
+    device.state.effect = FirmwareEffect.SKY
+    device._tile_effect = MatrixEffect(
+        effect_type=FirmwareEffect.SKY, speed=0, sky_type=sky_type, from_device=True
+    )
 
 
 def clear_paint_record(device: MultiZoneLight | MatrixLight) -> None:

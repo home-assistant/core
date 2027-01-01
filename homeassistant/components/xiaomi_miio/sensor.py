@@ -22,8 +22,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_TEMPERATURE,
     CONF_DEVICE,
     CONF_HOST,
     CONF_MODEL,
@@ -101,6 +99,7 @@ ATTR_AIR_QUALITY = "air_quality"
 ATTR_TVOC = "tvoc"
 ATTR_AQI = "aqi"
 ATTR_BATTERY = "battery"
+ATTR_BATTERY_LEVEL = "battery_level"
 ATTR_CARBON_DIOXIDE = "co2"
 ATTR_CHARGING = "charging"
 ATTR_CONTROL_SPEED = "control_speed"
@@ -129,6 +128,7 @@ ATTR_POWER = "power"
 ATTR_PRESSURE = "pressure"
 ATTR_PURIFY_VOLUME = "purify_volume"
 ATTR_SENSOR_STATE = "sensor_state"
+ATTR_TEMPERATURE = "temperature"
 ATTR_USE_TIME = "use_time"
 ATTR_WATER_LEVEL = "water_level"
 ATTR_DND_START = "start"

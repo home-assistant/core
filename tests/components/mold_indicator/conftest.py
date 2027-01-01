@@ -17,9 +17,9 @@ from homeassistant.components.mold_indicator.const import (
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     PERCENTAGE,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -72,15 +72,17 @@ async def load_integration(
     hass.states.async_set(
         "sensor.indoor_temp",
         "10",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "sensor.outdoor_temp",
         "10",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "sensor.indoor_humidity", "0", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "sensor.indoor_humidity",
+        "0",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
 

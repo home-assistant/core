@@ -1,10 +1,14 @@
 """Test waze_travel_time services."""
 
+from unittest.mock import MagicMock
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pywaze.route_calculator import CalcRoutesResponse
 
 from homeassistant.components.waze_travel_time.const import (
     CONF_AVOID_FERRIES,
+    CONF_AVOID_HIGHWAYS,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
     CONF_BASE_COORDINATES,
@@ -15,6 +19,7 @@ from homeassistant.components.waze_travel_time.const import (
     CONF_UNITS,
     CONF_VEHICLE_TYPE,
     DEFAULT_AVOID_FERRIES,
+    DEFAULT_AVOID_HIGHWAYS,
     DEFAULT_AVOID_SUBSCRIPTION_ROADS,
     DEFAULT_AVOID_TOLL_ROADS,
     DEFAULT_FILTER,
@@ -29,6 +34,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_REGION
 from homeassistant.core import HomeAssistant, ServiceResponse
 
+from . import get_default_options
 from .const import MOCK_CONFIG
 
 
@@ -42,6 +48,7 @@ async def call_service_get_travel_times(
     incl_filter: list[str] | None = None,
     time_delta: dict[str, int] | None = None,
     base_coordinates: dict[str, float] | None = None,
+    avoid_highways: bool = False,
 ) -> ServiceResponse:
     """Call the get_travel_times service."""
     params = {
@@ -52,6 +59,7 @@ async def call_service_get_travel_times(
         "units": units,
         "incl_filter": incl_filter or [],
         "time_delta": time_delta or {},
+        "avoid_highways": avoid_highways,
     }
     if base_coordinates is not None:
         params["base_coordinates"] = base_coordinates
@@ -69,9 +77,15 @@ async def call_service_get_travel_times(
     [(MOCK_CONFIG, DEFAULT_OPTIONS)],
 )
 @pytest.mark.parametrize(
-    ("time_delta", "expected_time_delta", "base_coordinates", "expected_base_coords"),
+    (
+        "time_delta",
+        "expected_time_delta",
+        "base_coordinates",
+        "expected_base_coords",
+        "avoid_highways",
+    ),
     [
-        pytest.param({"hours": 1, "minutes": 30}, 90, None, None, id="positive"),
+        pytest.param({"hours": 1, "minutes": 30}, 90, None, None, False, id="positive"),
         pytest.param(
             {"hours": -1, "minutes": -30},
             -90,
@@ -80,7 +94,8 @@ async def call_service_get_travel_times(
                 40.7128,
                 -74.0060,
             ),
-            id="negative_with_base_coordinates",
+            True,
+            id="negative_with_base_coordinates_avoiding_highways",
         ),
     ],
 )
@@ -92,6 +107,7 @@ async def test_service_get_travel_times(
     expected_time_delta: int,
     base_coordinates: dict[str, float] | None,
     expected_base_coords: tuple[float, float] | None,
+    avoid_highways: bool,
 ) -> None:
     """Test service get_travel_times."""
     response_data = await call_service_get_travel_times(
@@ -104,6 +120,7 @@ async def test_service_get_travel_times(
         incl_filter=["IncludeThis"],
         time_delta=time_delta,
         base_coordinates=base_coordinates,
+        avoid_highways=avoid_highways,
     )
     assert response_data == {
         "routes": [
@@ -117,6 +134,7 @@ async def test_service_get_travel_times(
     }
     assert mock_update.call_args_list[-1].kwargs["time_delta"] == expected_time_delta
     assert mock_update.call_args_list[-1].kwargs["base_coords"] == expected_base_coords
+    assert mock_update.call_args_list[-1].kwargs["avoid_highways"] is avoid_highways
 
 
 @pytest.mark.parametrize(
@@ -147,8 +165,8 @@ async def test_service_get_travel_times_empty_response(
 
 
 @pytest.mark.usefixtures("mock_update")
-async def test_migrate_entry_v1_to_v2_3(hass: HomeAssistant) -> None:
-    """Test successful migration of entry data from v1 to v2.3."""
+async def test_migrate_entry_v1_to_v2_5(hass: HomeAssistant) -> None:
+    """Test successful migration of entry data from v1 to v2.5."""
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         version=1,
@@ -171,7 +189,7 @@ async def test_migrate_entry_v1_to_v2_3(hass: HomeAssistant) -> None:
 
     assert updated_entry.state is ConfigEntryState.LOADED
     assert updated_entry.version == 2
-    assert updated_entry.minor_version == 3
+    assert updated_entry.minor_version == 5
     assert updated_entry.options[CONF_INCL_FILTER] == DEFAULT_FILTER
     assert updated_entry.options[CONF_EXCL_FILTER] == DEFAULT_FILTER
     assert updated_entry.options[CONF_TIME_DELTA] == DEFAULT_TIME_DELTA
@@ -179,6 +197,7 @@ async def test_migrate_entry_v1_to_v2_3(hass: HomeAssistant) -> None:
         CONF_LATITUDE: 40.713,
         CONF_LONGITUDE: -74.006,
     }
+    assert updated_entry.options[CONF_AVOID_HIGHWAYS] == DEFAULT_AVOID_HIGHWAYS
 
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -204,7 +223,7 @@ async def test_migrate_entry_v1_to_v2_3(hass: HomeAssistant) -> None:
 
     assert updated_entry.state is ConfigEntryState.LOADED
     assert updated_entry.version == 2
-    assert updated_entry.minor_version == 3
+    assert updated_entry.minor_version == 5
     assert updated_entry.options[CONF_INCL_FILTER] == ["IncludeThis"]
     assert updated_entry.options[CONF_EXCL_FILTER] == ["ExcludeThis"]
     assert updated_entry.options[CONF_TIME_DELTA] == DEFAULT_TIME_DELTA
@@ -215,8 +234,8 @@ async def test_migrate_entry_v1_to_v2_3(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_update")
-async def test_migrate_entry_v2_1_to_v2_3(hass: HomeAssistant) -> None:
-    """Test successful migration of entry from version 2.1 to 2.3."""
+async def test_migrate_entry_v2_1_to_v2_5(hass: HomeAssistant) -> None:
+    """Test successful migration of entry from version 2.1 to 2.5."""
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         version=2,
@@ -242,7 +261,7 @@ async def test_migrate_entry_v2_1_to_v2_3(hass: HomeAssistant) -> None:
 
     assert updated_entry.state is ConfigEntryState.LOADED
     assert updated_entry.version == 2
-    assert updated_entry.minor_version == 3
+    assert updated_entry.minor_version == 5
     assert updated_entry.options[CONF_TIME_DELTA] == DEFAULT_TIME_DELTA
     assert updated_entry.options[CONF_BASE_COORDINATES] == {
         CONF_LATITUDE: 40.713,
@@ -281,7 +300,7 @@ async def test_migrate_entry_v2_1_to_v2_3(hass: HomeAssistant) -> None:
     ],
 )
 @pytest.mark.usefixtures("mock_update")
-async def test_migrate_entry_v2_2_to_v2_3_adds_region_base_coordinates(
+async def test_migrate_entry_v2_2_to_v2_5_adds_region_base_coordinates(
     hass: HomeAssistant,
     region: str,
     expected_base_coordinates: dict[str, float],
@@ -313,12 +332,12 @@ async def test_migrate_entry_v2_2_to_v2_3_adds_region_base_coordinates(
 
     assert updated_entry.state is ConfigEntryState.LOADED
     assert updated_entry.version == 2
-    assert updated_entry.minor_version == 3
+    assert updated_entry.minor_version == 5
     assert updated_entry.options[CONF_BASE_COORDINATES] == expected_base_coordinates
 
 
 @pytest.mark.usefixtures("mock_update")
-async def test_migrate_entry_v2_2_to_v2_3_preserves_existing_base_coordinates(
+async def test_migrate_entry_v2_2_to_v2_5_preserves_existing_base_coordinates(
     hass: HomeAssistant,
 ) -> None:
     """Test migration preserves configured base coordinates."""
@@ -352,8 +371,93 @@ async def test_migrate_entry_v2_2_to_v2_3_preserves_existing_base_coordinates(
 
     assert updated_entry.state is ConfigEntryState.LOADED
     assert updated_entry.version == 2
-    assert updated_entry.minor_version == 3
+    assert updated_entry.minor_version == 5
     assert updated_entry.options[CONF_BASE_COORDINATES] == {
         CONF_LATITUDE: 1.23,
         CONF_LONGITUDE: 4.56,
     }
+
+
+@pytest.mark.parametrize(
+    ("stored_filter", "expected_filter"),
+    [([""], []), (["", "KeepThis"], ["KeepThis"]), (["KeepThis"], ["KeepThis"])],
+)
+async def test_migrate_entry_v2_3_to_v2_5_removes_empty_filters(
+    hass: HomeAssistant,
+    mock_update: MagicMock,
+    stored_filter: list[str],
+    expected_filter: list[str],
+) -> None:
+    """Test migration removes empty street names from both filters."""
+    mock_update.return_value = [
+        CalcRoutesResponse(
+            distance=1,
+            duration=2,
+            name="Unnamed parking lot",
+            street_names=["", "Teststreet"],
+        )
+    ]
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=3,
+        data=MOCK_CONFIG,
+        options={
+            **get_default_options(hass),
+            CONF_INCL_FILTER: [""],
+            CONF_EXCL_FILTER: stored_filter,
+        },
+    )
+
+    mock_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (updated_entry := hass.config_entries.async_get_entry(mock_entry.entry_id))
+
+    assert (state := hass.states.get("sensor.waze_travel_time"))
+    assert state.state == "2"
+    assert updated_entry.state is ConfigEntryState.LOADED
+    assert updated_entry.version == 2
+    assert updated_entry.minor_version == 5
+    assert updated_entry.options[CONF_INCL_FILTER] == []
+    assert updated_entry.options[CONF_EXCL_FILTER] == expected_filter
+
+
+@pytest.mark.usefixtures("mock_update")
+async def test_migrate_entry_v2_4_to_v2_5_adds_avoid_highways(
+    hass: HomeAssistant,
+) -> None:
+    """Test migration adds the avoid highways option, disabled."""
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=4,
+        data=MOCK_CONFIG,
+        options={
+            CONF_REALTIME: DEFAULT_REALTIME,
+            CONF_VEHICLE_TYPE: DEFAULT_VEHICLE_TYPE,
+            CONF_UNITS: METRIC_UNITS,
+            CONF_AVOID_FERRIES: DEFAULT_AVOID_FERRIES,
+            CONF_AVOID_SUBSCRIPTION_ROADS: DEFAULT_AVOID_SUBSCRIPTION_ROADS,
+            CONF_AVOID_TOLL_ROADS: DEFAULT_AVOID_TOLL_ROADS,
+            CONF_INCL_FILTER: DEFAULT_FILTER,
+            CONF_EXCL_FILTER: DEFAULT_FILTER,
+            CONF_TIME_DELTA: DEFAULT_TIME_DELTA,
+            CONF_BASE_COORDINATES: {
+                CONF_LATITUDE: 40.713,
+                CONF_LONGITUDE: -74.006,
+            },
+        },
+    )
+
+    mock_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (updated_entry := hass.config_entries.async_get_entry(mock_entry.entry_id))
+
+    assert updated_entry.state is ConfigEntryState.LOADED
+    assert updated_entry.version == 2
+    assert updated_entry.minor_version == 5
+    assert updated_entry.options[CONF_AVOID_HIGHWAYS] is False

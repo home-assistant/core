@@ -388,6 +388,99 @@ async def test_discovery_flow_updates_new_ip(
     assert mock_config_entry.data[CONF_IP_ADDRESS] == "1.0.0.127"
 
 
+@pytest.mark.parametrize(
+    ("current_ip_address", "discovered_ip_addresses", "expected_ip_address"),
+    [
+        # Keep the configured IPv4 address while it's still advertised
+        ("127.0.0.1", ["2001:db8::1", "127.0.0.1"], "127.0.0.1"),
+        # Keep a configured IPv6 address while it's still advertised
+        ("2001:db8::1", ["127.0.0.1", "2001:db8::1"], "2001:db8::1"),
+        # Prefer IPv4 when the configured address isn't advertised anymore
+        (
+            "127.0.0.1",
+            ["2001:db8::1", "fe80::1", "169.254.1.1", "1.0.0.127"],
+            "1.0.0.127",
+        ),
+        ("2001:db8::1", ["2001:db8::2", "1.0.0.127"], "1.0.0.127"),
+        ("p1meter.local", ["2001:db8::1", "1.0.0.127"], "1.0.0.127"),
+        # Use IPv6 when the device doesn't advertise an IPv4 address
+        ("127.0.0.1", ["2001:db8::1", "fe80::1"], "2001:db8::1"),
+    ],
+)
+async def test_discovery_flow_selects_ip_address(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    current_ip_address: str,
+    discovered_ip_addresses: list[str],
+    expected_ip_address: str,
+) -> None:
+    """Test discovery keeps the configured address or prefers IPv4."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_IP_ADDRESS: current_ip_address},
+    )
+    ip_addresses = [ip_address(address) for address in discovered_ip_addresses]
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_addresses[0],
+            ip_addresses=ip_addresses,
+            port=80,
+            hostname="p1meter-ddeeff.local.",
+            type="",
+            name="",
+            properties={
+                "api_enabled": "1",
+                "path": "/api/v1",
+                "product_name": "P1 Meter",
+                "product_type": "HWE-P1",
+                "serial": "5c2fafabcdef",
+            },
+        ),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    assert mock_config_entry.data[CONF_IP_ADDRESS] == expected_ip_address
+
+
+@pytest.mark.usefixtures("mock_homewizardenergy", "mock_setup_entry")
+async def test_discovery_flow_new_device_prefers_ipv4(hass: HomeAssistant) -> None:
+    """Test discovery of a new device uses its IPv4 address."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address("2001:db8::1"),
+            ip_addresses=[ip_address("2001:db8::1"), ip_address("127.0.0.1")],
+            port=80,
+            hostname="p1meter-ddeeff.local.",
+            type="",
+            name="",
+            properties={
+                "api_enabled": "1",
+                "path": "/api/v1",
+                "product_name": "P1 meter",
+                "product_type": "HWE-P1",
+                "serial": "5c2fafabcdef",
+            },
+        ),
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "HWE-P1_5c2fafabcdef"
+    assert result["data"][CONF_IP_ADDRESS] == "127.0.0.1"
+
+
 @pytest.mark.usefixtures("mock_homewizardenergy", "mock_setup_entry")
 async def test_manual_flow_ignores_pending_discovery_for_same_device(
     hass: HomeAssistant,

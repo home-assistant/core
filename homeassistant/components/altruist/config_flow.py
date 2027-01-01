@@ -59,9 +59,6 @@ class AltruistConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=data_schema,
             errors=errors,
-            description_placeholders={
-                "ip_address": ip_address,
-            },
         )
 
     @override

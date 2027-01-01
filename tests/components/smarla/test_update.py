@@ -8,10 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
@@ -51,8 +49,8 @@ async def test_update_available(
     state = hass.states.get(UPDATE_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.0"
 
     mock_federwiege.check_firmware_update.return_value = ("1.1.0", "")
     await async_update_entity(hass, UPDATE_ENTITY_ID)
@@ -61,7 +59,7 @@ async def test_update_available(
     state = hass.states.get(UPDATE_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.1.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.1.0"
 
 
 async def test_update_install(
@@ -101,7 +99,7 @@ async def test_update_in_progress(
 
     state = hass.states.get(UPDATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
     mock_update_status_property.get.return_value = status
     await update_property_listeners(mock_update_status_property)
@@ -109,7 +107,7 @@ async def test_update_in_progress(
 
     state = hass.states.get(UPDATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
 
 async def test_update_unknown(

@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any, cast, override
 
 from zwave_js_server.const import (
+    CURRENT_VALUE_PROPERTY,
     TARGET_VALUE_PROPERTY,
     TRANSITION_DURATION_OPTION,
     CommandClass,
@@ -25,24 +26,33 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightEntity,
+    LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
-from .const import DOMAIN
-from .entity import ZWaveBaseEntity
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .const import (
+    BASIC_TARGET_VALUE_SCHEMA,
+    COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+    DOMAIN,
+    SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+)
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
+from .models import (
+    ValueType,
+    ZWaveDiscoverySchema,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -74,14 +84,7 @@ async def async_setup_entry(
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
 
-        if info.platform_hint == "zwa2_led_color":
-            async_add_entities([ZWA2LEDColorLight(config_entry, driver, info)])
-        elif info.platform_hint == "zwa2_led_onoff":
-            async_add_entities([ZWA2LEDOnOffLight(config_entry, driver, info)])
-        elif info.platform_hint == "color_onoff":
-            async_add_entities([ZwaveColorOnOffLight(config_entry, driver, info)])
-        else:
-            async_add_entities([ZwaveLight(config_entry, driver, info)])
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -109,7 +112,10 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
     _attr_max_color_temp_kelvin = 6500  # 153 mireds as a safe default
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the light."""
         super().__init__(config_entry, driver, info)
@@ -148,11 +154,6 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
             )
             self._supports_dimming = True
         elif self.info.primary_value.command_class == CommandClass.BASIC:
-            # If the command class is Basic, we must generate a name that includes
-            # the command class name to avoid ambiguity
-            self._attr_name = self.generate_name(
-                include_value_name=True, alternate_value_name="Basic"
-            )
             self._target_brightness = self.get_zwave_value(
                 TARGET_VALUE_PROPERTY,
                 CommandClass.BASIC,
@@ -234,12 +235,12 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
 
-        transition = kwargs.get(ATTR_TRANSITION)
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        transition = kwargs.get(LightServiceArgument.TRANSITION)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
 
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        color_temp_k = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        rgbw = kwargs.get(ATTR_RGBW_COLOR)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        color_temp_k = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        rgbw = kwargs.get(LightServiceArgument.RGBW_COLOR)
 
         new_colors = self._get_new_colors(hs_color, color_temp_k, rgbw)
         if new_colors is not None:
@@ -251,7 +252,7 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        await self._async_set_brightness(0, kwargs.get(ATTR_TRANSITION))
+        await self._async_set_brightness(0, kwargs.get(LightServiceArgument.TRANSITION))
 
     def _get_new_colors(
         self,
@@ -520,7 +521,10 @@ class ZwaveColorOnOffLight(ZwaveLight):
     """
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the light."""
         super().__init__(config_entry, driver, info)
@@ -554,17 +558,17 @@ class ZwaveColorOnOffLight(ZwaveLight):
         """Turn the device on."""
 
         if (
-            kwargs.get(ATTR_RGBW_COLOR) is not None
-            or kwargs.get(ATTR_COLOR_TEMP_KELVIN) is not None
+            kwargs.get(LightServiceArgument.RGBW_COLOR) is not None
+            or kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN) is not None
         ):
             # RGBW and color temp are not supported in this mode,
             # delegate to the parent class
             await super().async_turn_on(**kwargs)
             return
 
-        transition = kwargs.get(ATTR_TRANSITION)
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
+        transition = kwargs.get(LightServiceArgument.TRANSITION)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
         new_colors: dict[ColorComponent, int] | None = None
         scale: float | None = None
 
@@ -651,7 +655,9 @@ class ZwaveColorOnOffLight(ZwaveLight):
 
         if self._target_brightness:
             # Turn off the binary switch only
-            await self._async_set_brightness(0, kwargs.get(ATTR_TRANSITION))
+            await self._async_set_brightness(
+                0, kwargs.get(LightServiceArgument.TRANSITION)
+            )
         else:
             # turn off all color channels
             colors = {
@@ -662,31 +668,96 @@ class ZwaveColorOnOffLight(ZwaveLight):
 
             await self._async_set_colors(
                 colors,
-                kwargs.get(ATTR_TRANSITION),
+                kwargs.get(LightServiceArgument.TRANSITION),
             )
 
 
-class ZWA2LEDColorLight(ZwaveColorOnOffLight):
-    """LED entity specific to the ZWA-2 (legacy firmware)."""
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
+    # ZWA-2, discover LED control as configuration, enabled by default
+    ## Production firmware (1.0) -> Color Switch CC
+    ZWaveDiscoverySchema(
+        platform=Platform.LIGHT,
+        manufacturer_id={0x0466},
+        product_id={0x0001},
+        product_type={0x0001},
+        primary_value=COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+        absent_values=[
+            SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        ],
+        entity_description=LightEntityDescription(
+            key="zwa2_led_color",
+            name="LED",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=ZwaveColorOnOffLight,
+    ),
+    ## Day-1 firmware update (1.1) -> Binary Switch CC
+    ZWaveDiscoverySchema(
+        platform=Platform.LIGHT,
+        manufacturer_id={0x0466},
+        product_id={0x0001},
+        product_type={0x0001},
+        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+        absent_values=[
+            COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        ],
+        entity_description=LightEntityDescription(
+            key="zwa2_led_onoff",
+            name="LED",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=ZwaveLight,
+    ),
+]
 
-    _attr_has_entity_name = True
-
-    def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
-    ) -> None:
-        """Initialize the ZWA-2 LED entity."""
-        super().__init__(config_entry, driver, info)
-        self._attr_name = "LED"
-
-
-class ZWA2LEDOnOffLight(ZwaveLight):
-    """LED entity specific to the ZWA-2."""
-
-    _attr_has_entity_name = True
-
-    def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
-    ) -> None:
-        """Initialize the ZWA-2 LED entity."""
-        super().__init__(config_entry, driver, info)
-        self._attr_name = "LED"
+# Tried after the schemas of all platforms.
+# The Binary Switch CC, Multilevel Switch CC and Color Switch CC combinations
+# become switches (see switch.py) and/or (colored) lights. The goal is to:
+# - couple Color Switch CC with Multilevel Switch CC if possible
+# - couple Color Switch CC with Binary Switch CC as the first fallback
+# - use Color Switch CC standalone as the last fallback
+GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
+    # Multilevel Switch CC (+ Color Switch CC) ->
+    # Dimmable light with or without color support.
+    ZWaveDiscoverySchema(
+        platform=Platform.LIGHT,
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=LightEntityDescription(key="multilevel_switch"),
+        entity_class=ZwaveLight,
+    ),
+    # Binary Switch CC and Color Switch CC ->
+    # Colored light that uses Binary Switch CC for turning on/off.
+    ZWaveDiscoverySchema(
+        platform=Platform.LIGHT,
+        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+        required_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
+        entity_description=LightEntityDescription(key="binary_switch_color"),
+        entity_class=ZwaveColorOnOffLight,
+    ),
+    # Colored light (legacy device) that can only be controlled through Color Switch CC.
+    ZWaveDiscoverySchema(
+        platform=Platform.LIGHT,
+        primary_value=COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+        absent_values=[
+            SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        ],
+        entity_description=LightEntityDescription(key="color_switch"),
+        entity_class=ZwaveColorOnOffLight,
+    ),
+    # Basic CC with target value
+    ZWaveDiscoverySchema(
+        platform=Platform.LIGHT,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BASIC},
+            type={ValueType.NUMBER},
+            property={CURRENT_VALUE_PROPERTY},
+        ),
+        required_values=[BASIC_TARGET_VALUE_SCHEMA],
+        # Named Basic to avoid ambiguity with other lights of the device.
+        entity_description=LightEntityDescription(key="basic", name="Basic"),
+        entity_class=ZwaveLight,
+    ),
+]
