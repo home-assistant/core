@@ -758,6 +758,27 @@ async def test_result_is_not_json(api_instance: llm.APIInstance, code: str) -> N
     assert result.data["output"] == "ran\n"
 
 
+@pytest.mark.parametrize("item", ["[]", "'x' * 1024"])
+async def test_result_is_too_large(api_instance: llm.APIInstance, item: str) -> None:
+    """Test a small result that is huge as JSON gives an error."""
+    result = await _execute(
+        api_instance,
+        f"""
+print('ran')
+result = {item}
+for _ in range(60):
+    result = [result, result]
+result
+""",
+    )
+
+    assert result.error is True
+    assert "MemoryError" in result.data["error"]
+    assert result.data["output"] == "ran\n"
+    # The next call gets a working sandbox.
+    assert (await _execute(api_instance, "1")).data["result"] == 1
+
+
 async def test_python_names_are_unique(
     hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
 ) -> None:
@@ -800,6 +821,10 @@ async def test_python_names_are_unique(
         conversation_id,
     )
 
+    assert (
+        "The functions are: foo_bar, foo_bar_2, foo_bar_3, tool_class, "
+        "tool_123status, tool_len, tool_asyncio\n"
+    ) in api_instance.api_prompt
     names = (
         "foo_bar",
         "foo_bar_2",

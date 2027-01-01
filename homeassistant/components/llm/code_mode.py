@@ -41,6 +41,8 @@ LIMITS = ResourceLimits(
     max_memory=64 * 1024 * 1024,
     max_suspensions=200,
 )
+# For writing out the result of the code.
+RESULT_LIMITS = ResourceLimits(max_feed_duration_secs=10, max_memory=16 * 1024 * 1024)
 MAX_OUTPUT_BYTES = 64 * 1024
 # Code can raise an error with a message of any size.
 MAX_ERROR_SIZE = 4096
@@ -138,7 +140,7 @@ def async_create_api_instance(
             )
 
     functions: list[ToolFunction] = []
-    names: set[str] = set()
+    names: dict[str, None] = {}
     for tool in code_tools:
         base = re.sub(r"\W", "_", tool.name)
         # A name of a builtin or of an imported module would hide the function.
@@ -155,10 +157,13 @@ def async_create_api_instance(
         while name in names:
             suffix += 1
             name = f"{base}_{suffix}"
-        names.add(name)
+        names[name] = None
         functions.append(ToolFunction(api_instance, tool, name))
 
     prompt = PROMPT
+    # The prompt of a merged API already has the names of the tools.
+    if not api_instance.tool_names_by_api:
+        prompt += f"- The functions are: {', '.join(names)}\n"
     if not any(tool.name.endswith("GetDateTime") for tool in direct_tools) and (
         time_function_name := next(
             (
@@ -453,7 +458,8 @@ class ExecuteTool(Tool):
         self._api_instance.llm_context = llm_context
         try:
             return await self._async_run(await _async_get_pool(hass), code)
-        except (MontyError, OSError) as err:
+        # RuntimeError: the pool stopped during the run.
+        except (MontyError, OSError, RuntimeError) as err:
             return ToolResult(
                 data={"error": str(err)[:MAX_ERROR_SIZE], "output": ""}, error=True
             )
@@ -479,6 +485,14 @@ class ExecuteTool(Tool):
                     },
                     print_callback=output,
                 )
+            # The result can contain the same list many times, and JSON writes
+            # out each one. That could fill the memory of Home Assistant, so a
+            # sandbox writes out the result first.
+            async with (
+                asyncio.timeout(TIMEOUT),
+                pool.checkout(limits=RESULT_LIMITS) as session,
+            ):
+                await session.feed_run("len(repr(result))", inputs={"result": result})
         except (MontyError, TimeoutError) as err:
             return ToolResult(
                 data={

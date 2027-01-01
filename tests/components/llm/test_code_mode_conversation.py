@@ -121,6 +121,8 @@ async def test_many_tools(hass: HomeAssistant, api_ids: str | list[str]) -> None
 
     assert [tool.name for tool in api_instance.tools] == ["search", "execute"]
     assert "`execute` tool" in prompt
+    # The model can see which functions exist, also when it has one API
+    assert prompt.count("test__tool_0,") == 1
 
 
 @pytest.mark.parametrize(
