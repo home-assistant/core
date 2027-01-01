@@ -9,12 +9,13 @@ from matter_server.common.models import EventType
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.matter import DOMAIN
 from homeassistant.components.matter.binary_sensor import (
     DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS,
 )
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 from .common import (
     EVSE_V2X_ATTRIBUTES,
@@ -23,6 +24,13 @@ from .common import (
     snapshot_matter_entities,
     trigger_subscription_callback,
 )
+
+BATTERY_ALERT_ENTITY_ID = "binary_sensor.smoke_sensor_battery_alert"
+BATTERY_ALERT_UNIQUE_ID = (
+    "00000000000004D2-000000000000000B-MatterNodeDevice-1-"
+    "SmokeCoAlarmBatteryAlertSensor-92-3"
+)
+BATTERY_ALERT_ISSUE_ID = f"deprecated_battery_alert_{BATTERY_ALERT_UNIQUE_ID}"
 
 
 @pytest.fixture(autouse=True)
@@ -875,6 +883,129 @@ async def test_battery_binary_sensor_with_percent_attribute(
     binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery")
     assert binary_state
     assert binary_state.state == "off"  # BatChargeLevel = Ok
+
+
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+@pytest.mark.parametrize(
+    ("charge_level", "battery_alert", "expected_state"),
+    [
+        pytest.param(0, 0, STATE_OFF, id="both-normal"),
+        pytest.param(1, 0, STATE_ON, id="charge-level-warning"),
+        pytest.param(0, 1, STATE_ON, id="battery-alert-warning"),
+        pytest.param(0, 2, STATE_ON, id="battery-alert-critical"),
+        pytest.param(2, 2, STATE_ON, id="both-critical"),
+        pytest.param(0, None, STATE_OFF, id="battery-alert-unknown"),
+    ],
+)
+async def test_battery_sensor_combines_battery_alert(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    charge_level: int,
+    battery_alert: int | None,
+    expected_state: str,
+) -> None:
+    """Test the battery sensor turns on for a low charge level or a battery alert."""
+    set_node_attribute(matter_node, 1, 47, 14, charge_level)
+    set_node_attribute(matter_node, 1, 92, 3, battery_alert)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("binary_sensor.smoke_sensor_battery")
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_battery_sensor_subscribes_to_battery_alert(
+    matter_client: MagicMock,
+) -> None:
+    """Test the battery sensor is updated when only the battery alert changes."""
+    assert "1/92/3" in {
+        call.kwargs.get("attr_path_filter")
+        for call in matter_client.subscribe_events.call_args_list
+    }
+
+
+@pytest.fixture
+def battery_alert_disabled_by() -> er.RegistryEntryDisabler | None:
+    """Return what disabled the existing battery alert sensor."""
+    return None
+
+
+@pytest.fixture
+def existing_battery_alert(
+    entity_registry: er.EntityRegistry,
+    battery_alert_disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Register the battery alert sensor as an existing installation would have."""
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        BATTERY_ALERT_UNIQUE_ID,
+        suggested_object_id="smoke_sensor_battery_alert",
+        disabled_by=battery_alert_disabled_by,
+    )
+
+
+@pytest.mark.usefixtures("matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_deprecated_battery_alert_not_created_for_new_devices(
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the deprecated battery alert sensor is not created for new devices."""
+    assert entity_registry.async_get(BATTERY_ALERT_ENTITY_ID) is None
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("existing_battery_alert", "matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_deprecated_battery_alert_kept_for_existing_devices(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an existing battery alert sensor has an issue until it is disabled."""
+    state = hass.states.get(BATTERY_ALERT_ENTITY_ID)
+    assert state
+    assert state.state == STATE_OFF
+    issue = issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID)
+    assert issue
+    assert issue.translation_placeholders == {"entity_id": BATTERY_ALERT_ENTITY_ID}
+
+    entity_registry.async_update_entity(
+        BATTERY_ALERT_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(BATTERY_ALERT_ENTITY_ID) is None
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("existing_battery_alert", "matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+@pytest.mark.parametrize("battery_alert_disabled_by", [er.RegistryEntryDisabler.USER])
+async def test_deprecated_battery_alert_removed_when_disabled(
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a battery alert sensor disabled by the user is removed on setup."""
+    assert entity_registry.async_get(BATTERY_ALERT_ENTITY_ID) is None
+    assert issue_registry.async_get_issue(DOMAIN, BATTERY_ALERT_ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("matter_node")
+@pytest.mark.parametrize("node_fixture", ["mock_temperature_sensor"])
+@pytest.mark.parametrize("attributes", [{"1/92/3": 1}])
+async def test_battery_alert_without_charge_level(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test the battery alert sensor is kept if it is the only battery information."""
+    state = hass.states.get("binary_sensor.mock_temperature_sensor_battery_alert")
+    assert state
+    assert state.state == STATE_ON
+    assert not issue_registry.issues
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

@@ -822,6 +822,13 @@ class MatterAdapter:
                 self._migrate_legacy_unique_id(
                     endpoint, entity_info, legacy_device_id, device_id
                 )
+            if (
+                entity_info.discovery_schema.deprecated
+                and not self._should_keep_deprecated_entity(
+                    endpoint, entity_info, device_id
+                )
+            ):
+                continue
             LOGGER.debug(
                 "Creating %s entity for %s",
                 entity_info.platform,
@@ -835,6 +842,26 @@ class MatterAdapter:
                 self.matter_client, endpoint, entity_info
             )
             self.platform_handlers[entity_info.platform]([new_entity])
+
+    def _should_keep_deprecated_entity(
+        self, endpoint: MatterEndpoint, entity_info: MatterEntityInfo, device_id: str
+    ) -> bool:
+        """Return if a deprecated entity is still in use, remove it if disabled."""
+        entity_registry = er.async_get(self.hass)
+        entity_id = entity_registry.async_get_entity_id(
+            entity_info.platform,
+            DOMAIN,
+            get_entity_unique_id(device_id, endpoint, entity_info),
+        )
+        if entity_id is None:
+            return False
+        if (
+            entity_registry.entities[entity_id].disabled_by
+            is er.RegistryEntryDisabler.USER
+        ):
+            entity_registry.async_remove(entity_id)
+            return False
+        return True
 
     def _migrate_legacy_unique_id(
         self,
