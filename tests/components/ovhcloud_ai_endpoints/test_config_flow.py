@@ -7,9 +7,9 @@ from openai import AuthenticationError, OpenAIError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components import ai_task, conversation
+from homeassistant.components import conversation
 from homeassistant.components.ovhcloud_ai_endpoints.const import DOMAIN
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL, CONF_PROMPT
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -214,6 +214,11 @@ async def test_create_ai_task_agent(
 ) -> None:
     """Test creating an AI task with its own model."""
     await setup_integration(hass, mock_config_entry, mock_openai_client)
+
+    assert mock_config_entry.supported_subentry_types == {
+        "ai_task_data": {"supports_reconfigure": False},
+        "conversation": {"supports_reconfigure": True},
+    }
 
     result = await hass.config_entries.subentries.async_init(
         (mock_config_entry.entry_id, "ai_task_data"),
@@ -523,6 +528,36 @@ async def test_reconfigure_conversation_agent_without_model_list(
     mock_openai_client.models.list.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "optional_data",
+    [
+        pytest.param({}, id="missing"),
+        pytest.param({CONF_LLM_HASS_API: None}, id="null"),
+    ],
+)
+async def test_reconfigure_conversation_agent_with_initial_data_without_tools(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    optional_data: dict[str, None],
+) -> None:
+    """Test starting reconfiguration with no tools in its initial data."""
+    await setup_integration(hass, mock_config_entry, mock_openai_client)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": "AI_COMPLETION"},
+        data={CONF_PROMPT: "updated prompt", **optional_data},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.subentries["AI_COMPLETION"].data == {
+        CONF_MODEL: "Meta-Llama-3_3-70B-Instruct",
+        CONF_PROMPT: "updated prompt",
+    }
+
+
 async def test_reconfigure_conversation_agent(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
@@ -576,90 +611,6 @@ async def test_reconfigure_conversation_agent(
     assert mock_openai_client.chat.completions.create.call_args.kwargs["model"] == (
         "Meta-Llama-3_3-70B-Instruct"
     )
-
-
-async def test_reconfigure_ai_task_agent(
-    hass: HomeAssistant,
-    mock_openai_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test changing the model for an AI task independently."""
-    await setup_integration(hass, mock_config_entry, mock_openai_client)
-
-    conversation_subentry = mock_config_entry.subentries["AI_COMPLETION"]
-    hass.config_entries.async_update_subentry(
-        mock_config_entry,
-        conversation_subentry,
-        data={
-            **conversation_subentry.data,
-            CONF_MODEL: "Mistral-Nemo-Instruct-2407",
-        },
-    )
-    await hass.async_block_till_done()
-    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, "AI_TASK")
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
-    assert set(result["data_schema"].schema) == {CONF_MODEL}
-    model_key = next(k for k in result["data_schema"].schema if k == CONF_MODEL)
-    assert model_key.description["suggested_value"] == "Mistral-Nemo-Instruct-2407"
-
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_MODEL: "Meta-Llama-3_3-70B-Instruct"}
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.subentries["AI_TASK"].data == {
-        CONF_MODEL: "Meta-Llama-3_3-70B-Instruct"
-    }
-    assert mock_config_entry.subentries["AI_COMPLETION"].data[CONF_MODEL] == (
-        "Mistral-Nemo-Instruct-2407"
-    )
-
-    await hass.async_block_till_done()
-    mock_openai_client.chat.completions.create.reset_mock()
-    await ai_task.async_generate_data(
-        hass,
-        task_name="Test task",
-        entity_id="ai_task.mistral_nemo_instruct_2407",
-        instructions="Generate test data",
-    )
-    assert mock_openai_client.chat.completions.create.call_args.kwargs["model"] == (
-        "Meta-Llama-3_3-70B-Instruct"
-    )
-
-
-async def test_reconfigure_agent_entry_not_loaded(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test AI task reconfiguration aborts when the parent entry is not loaded."""
-    mock_config_entry.add_to_hass(hass)
-
-    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, "AI_TASK")
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "entry_not_loaded"
-
-
-@pytest.mark.parametrize(
-    ("exception", "reason"),
-    [(OpenAIError("boom"), "cannot_connect"), (Exception("boom"), "unknown")],
-)
-async def test_reconfigure_model_list_errors(
-    hass: HomeAssistant,
-    mock_openai_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    exception: Exception,
-    reason: str,
-) -> None:
-    """Test model-list errors during AI task reconfiguration."""
-    await setup_integration(hass, mock_config_entry, mock_openai_client)
-    mock_openai_client.models.list.side_effect = exception
-
-    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, "AI_TASK")
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == reason
 
 
 @pytest.mark.parametrize(

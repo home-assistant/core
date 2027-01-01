@@ -242,8 +242,6 @@ class ConversationFlowHandler(OVHcloudAIEndpointsSubentryFlowHandler):
             return self.async_abort(reason="entry_not_loaded")
 
         if user_input is not None:
-            if user_input.get(CONF_LLM_HASS_API) is None:
-                user_input.pop(CONF_LLM_HASS_API, None)
             return self.async_create_entry(
                 title=user_input[CONF_MODEL], data=user_input
             )
@@ -327,27 +325,6 @@ class AITaskFlowHandler(OVHcloudAIEndpointsSubentryFlowHandler):
                 title=user_input[CONF_MODEL], data=user_input
             )
 
-        return await self._async_model_form("init", None)
-
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Reconfigure an AI task model."""
-        if self._get_entry().state is not ConfigEntryState.LOADED:
-            return self.async_abort(reason="entry_not_loaded")
-
-        subentry = self._get_reconfigure_subentry()
-        if user_input is not None:
-            return self.async_update_and_abort(
-                self._get_entry(), subentry, data=user_input
-            )
-
-        return await self._async_model_form("reconfigure", subentry.data)
-
-    async def _async_model_form(
-        self, step_id: str, existing: Mapping[str, Any] | None
-    ) -> SubentryFlowResult:
-        """Show AI task model selection."""
         try:
             await self._get_models()
         except OpenAIError:
@@ -360,17 +337,10 @@ class AITaskFlowHandler(OVHcloudAIEndpointsSubentryFlowHandler):
             SelectOptionDict(value=model_id, label=model_id) for model_id in self.models
         ]
         return self.async_show_form(
-            step_id=step_id,
+            step_id="init",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(
-                        CONF_MODEL,
-                        description=(
-                            {"suggested_value": existing[CONF_MODEL]}
-                            if existing
-                            else None
-                        ),
-                    ): SelectSelector(
+                    probatio.Required(CONF_MODEL): SelectSelector(
                         SelectSelectorConfig(
                             options=options,
                             mode=SelectSelectorMode.DROPDOWN,

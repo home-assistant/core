@@ -46,7 +46,6 @@
       },
       "entry_type": "AI task",
       "initiate_flow": {
-        "reconfigure": "Reconfigure AI task",
         "user": "Add AI task"
       },
       "step": {
@@ -58,15 +57,6 @@
             "model": "The model to use for the AI task"
           },
           "description": "Configure the AI task"
-        },
-        "reconfigure": {
-          "data": {
-            "model": "[%key:common::generic::model%]"
-          },
-          "data_description": {
-            "model": "[%key:component::ovhcloud_ai_endpoints::config_subentries::ai_task_data::step::init::data_description::model%]"
-          },
-          "description": "Update the model for this AI task."
         }
       }
     },
