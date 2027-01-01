@@ -338,22 +338,29 @@ async def test_reauth_flow_wrong_account(
     assert mock_config_entry.data[CONF_PASSWORD] == MOCK_PASSWORD
 
 
+@pytest.mark.parametrize(
+    ("macaddress", "host"),
+    [
+        pytest.param("00aa00aa00aa", "192.168.1.200", id="same_controller"),
+        pytest.param("00bb00bb00bb", MOCK_HOST, id="other_device"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_dhcp_updates_host(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    macaddress: str,
+    host: str,
 ) -> None:
-    """Test a new address seen over DHCP is saved."""
+    """Test only the configured controller's new address is saved."""
     await setup_integration(hass, mock_config_entry)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_DHCP},
-        data=DhcpServiceInfo(
-            ip="192.168.1.200", hostname="", macaddress="00aa00aa00aa"
-        ),
+        data=DhcpServiceInfo(ip="192.168.1.200", hostname="", macaddress=macaddress),
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert mock_config_entry.data[CONF_HOST] == "192.168.1.200"
+    assert mock_config_entry.data[CONF_HOST] == host
