@@ -845,6 +845,18 @@ async def test_custom_unit_step(
             "69.8",
             id="grid_from_min_value",
         ),
+        pytest.param(
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            -25,
+            66,
+            5,
+            19,
+            66,
+            "19.0",
+            id="max_value_off_grid",
+        ),
     ],
 )
 async def test_custom_unit_set_value_native_step(
@@ -894,6 +906,115 @@ async def test_custom_unit_set_value_native_step(
 
     assert entity0._values["native_value"] == native_value
     assert hass.states.get(entity0.entity_id).state == state_value
+
+
+@pytest.mark.parametrize(
+    (
+        "device_class",
+        "native_unit",
+        "custom_unit",
+        "native_min_value",
+        "native_max_value",
+        "native_step",
+        "native_value",
+        "min_value",
+        "max_value",
+        "next_native_value",
+    ),
+    [
+        pytest.param(
+            NumberDeviceClass.ENERGY,
+            UnitOfEnergy.WATT_HOUR,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            10,
+            30,
+            1,
+            20,
+            0.01,
+            0.03,
+            21,
+            id="energy",
+        ),
+        pytest.param(
+            NumberDeviceClass.DURATION,
+            UnitOfTime.SECONDS,
+            UnitOfTime.HOURS,
+            0,
+            3600,
+            5,
+            5,
+            0,
+            1,
+            10,
+            id="rounded_down_step",
+        ),
+        pytest.param(
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            -10,
+            50,
+            1,
+            0,
+            -23.4,
+            10,
+            1,
+            id="temperature",
+        ),
+    ],
+)
+async def test_custom_unit_step_from_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_class: NumberDeviceClass,
+    native_unit: str,
+    custom_unit: str,
+    native_min_value: float,
+    native_max_value: float,
+    native_step: float,
+    native_value: float,
+    min_value: float,
+    max_value: float,
+    next_native_value: float,
+) -> None:
+    """Test one step from the shown value in a custom unit sets the next native step."""
+    entry = entity_registry.async_get_or_create("number", "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "number", {"unit_of_measurement": custom_unit}
+    )
+    await hass.async_block_till_done()
+
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_max_value=native_max_value,
+        native_min_value=native_min_value,
+        native_step=native_step,
+        native_value=native_value,
+        native_unit_of_measurement=native_unit,
+        device_class=device_class,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"number": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == min_value
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == max_value
+
+    await hass.services.async_call(
+        DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            NumberServiceArgument.VALUE: float(state.state)
+            + state.attributes[NumberEntityCapabilityAttribute.STEP],
+            TargetKey.ENTITY_ID: entity0.entity_id,
+        },
+        blocking=True,
+    )
+
+    assert entity0._values["native_value"] == next_native_value
 
 
 @pytest.mark.parametrize(

@@ -67,6 +67,16 @@ def _decimals(value: float) -> int:
     return max(0, -int(Decimal(str(value)).normalize().as_tuple().exponent))
 
 
+def _round_step(native_step: float, step: float) -> float:
+    """Round a converted step.
+
+    Round to the decimals of the native step, so 5 °F becomes 3 °C and not
+    2.7777777777777777, but keep one significant digit, so 1 Wh becomes
+    0.001 kWh and not 0.
+    """
+    return round(step, max(_decimals(native_step), -floor(log10(abs(step)))))
+
+
 CACHED_PROPERTIES_WITH_ATTR_ = {
     "device_class",
     "native_max_value",
@@ -116,11 +126,12 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     def capability_attributes(self) -> dict[str, Any]:
         """Return capability attributes."""
         device_class = self.device_class
+        precision = self._state_precision()
         min_value = self._convert_to_state_value(
-            self.native_min_value, floor_decimal, device_class
+            self.native_min_value, floor_decimal, device_class, precision
         )
         max_value = self._convert_to_state_value(
-            self.native_max_value, ceil_decimal, device_class
+            self.native_max_value, ceil_decimal, device_class, precision
         )
         return {
             NumberEntityCapabilityAttribute.MIN: min_value,
@@ -166,7 +177,10 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     def min_value(self) -> float:
         """Return the minimum value."""
         return self._convert_to_state_value(
-            self.native_min_value, floor_decimal, self.device_class
+            self.native_min_value,
+            floor_decimal,
+            self.device_class,
+            self._state_precision(),
         )
 
     @cached_property
@@ -186,7 +200,10 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     def max_value(self) -> float:
         """Return the maximum value."""
         return self._convert_to_state_value(
-            self.native_max_value, ceil_decimal, self.device_class
+            self.native_max_value,
+            ceil_decimal,
+            self.device_class,
+            self._state_precision(),
         )
 
     @cached_property
@@ -226,6 +243,12 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         Returns None when the step cannot be converted, because one unit is the
         inverse of the other.
         """
+        if not (step := self._convert_exact_step(native_step)):
+            return step
+        return _round_step(native_step, step)
+
+    def _convert_exact_step(self, native_step: float) -> float | None:
+        """Convert the step to the configured unit without rounding."""
         if (device_class := self.device_class) not in UNIT_CONVERTERS:
             return native_step
 
@@ -244,15 +267,28 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             native_unit_of_measurement, unit_of_measurement
         ):
             return None
-        step = converter.convert(
+        return converter.convert(
             native_step, native_unit_of_measurement, unit_of_measurement
         )
-        if not step:
-            return step
-        # Round to the decimals of the native step, so 5 °F becomes 3 °C and not
-        # 2.7777777777777777, but keep one significant digit, so 1 Wh becomes
-        # 0.001 kWh and not 0
-        return round(step, max(_decimals(native_step), -floor(log10(abs(step)))))
+
+    def _state_precision(self) -> int:
+        """Return the decimals that converted values need for the step.
+
+        One step from a shown value must reach the next native step, so 20 Wh
+        shows as 0.020 kWh with a step of 0.001 kWh and not as 0 kWh.
+        """
+        if not (native_step := self.native_step) or not (
+            exact_step := self._convert_exact_step(native_step)
+        ):
+            return 0
+        step = _round_step(native_step, exact_step)
+        precision = _decimals(step)
+        # A shown value is off by up to half its last decimal. Show one more
+        # decimal when that and the rounded step can fall short of half a
+        # native step, which snaps back to the same value
+        if step - 10**-precision / 2 < abs(exact_step) / 2:
+            precision += 1
+        return precision
 
     @cached_property
     def mode(self) -> NumberMode:
@@ -390,16 +426,8 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the entity value to represent the entity state."""
         if (native_value := self.native_value) is None:
             return native_value
-        # Show enough decimals to step from the value, so 20 Wh becomes
-        # 0.020 kWh with a step of 0.001 kWh and not 0 kWh
-        step_decimals = (
-            _decimals(step)
-            if (native_step := self.native_step)
-            and (step := self._convert_step(native_step))
-            else 0
-        )
         return self._convert_to_state_value(
-            native_value, round, self.device_class, step_decimals
+            native_value, round, self.device_class, self._state_precision()
         )
 
     def set_native_value(self, value: float) -> None:
@@ -470,10 +498,15 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             # native step grid that the device accepts
             native_min_value = self.native_min_value
             steps = round((native_value - native_min_value) / native_step)
-            return round(
+            snapped_value = round(
                 native_min_value + steps * native_step,
                 max(_decimals(native_step), _decimals(native_min_value)),
             )
+            # The native maximum can be off the grid, but is a valid value too
+            native_max_value = self.native_max_value
+            if abs(native_value - native_max_value) < abs(native_value - snapped_value):
+                return native_max_value
+            return snapped_value
 
         return value
 
