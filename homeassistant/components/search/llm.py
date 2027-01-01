@@ -39,7 +39,7 @@ from homeassistant.util.json import JsonObjectType
 
 from . import DOMAIN, ItemType, Searcher
 
-_LIMIT = 5
+_LIMIT = 25
 _OWN_TYPE_DOMAINS = {AUTOMATION_DOMAIN, SCRIPT_DOMAIN, SCENE_DOMAIN}
 _INSTRUCTIONS = (
     f"Each type shows at most {_LIMIT} results. To get the next results of one "

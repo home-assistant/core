@@ -249,6 +249,40 @@ async def test_search(
     assert _ordered(result.data, setup_items) == snapshot
 
 
+async def test_search_pages(hass: HomeAssistant, llm_context: llm.LLMContext) -> None:
+    """Test searching in pages."""
+    for index in range(30):
+        hass.states.async_set(f"sensor.pump_{index:02}", "on")
+    tool = SearchTool()
+
+    result = await tool.async_call(
+        hass, llm.ToolInput(tool.name, {"query": "pump"}), llm_context
+    )
+    assert result.error is False
+    assert result.data["entity"]["total"] == 30
+    assert list(result.data["entity"]["results"]) == [
+        f"sensor.pump_{index:02}" for index in range(25)
+    ]
+    assert result.data["entity"]["next_offset"] == 25
+    assert result.data["instructions"] == (
+        "Each type shows at most 25 results. To get the next results of one type, "
+        "call this tool again with the same query, set type to that type, and set "
+        "offset to its next_offset."
+    )
+
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"query": "pump", "type": "entity", "offset": 25}),
+        llm_context,
+    )
+    assert result.error is False
+    assert result.data["entity"]["total"] == 30
+    assert list(result.data["entity"]["results"]) == [
+        f"sensor.pump_{index:02}" for index in range(25, 30)
+    ]
+    assert "next_offset" not in result.data["entity"]
+
+
 async def test_offset_without_type(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:

@@ -144,7 +144,6 @@
       'total': 3,
     }),
     'entity': dict({
-      'next_offset': 5,
       'results': list([
         list([
           'sensor.kitchen',
@@ -166,10 +165,17 @@
           'light.kitchen_4',
           'Kitchen 4',
         ]),
+        list([
+          'light.kitchen_5',
+          'Kitchen 5',
+        ]),
+        list([
+          'light.kitchen_6',
+          'Kitchen 6',
+        ]),
       ]),
       'total': 7,
     }),
-    'instructions': 'Each type shows at most 5 results. To get the next results of one type, call this tool again with the same query, set type to that type, and set offset to its next_offset.',
     'label': dict({
       'results': list([
         list([
@@ -360,7 +366,6 @@
 # name: test_search[one_type]
   dict({
     'entity': dict({
-      'next_offset': 5,
       'results': list([
         list([
           'sensor.kitchen',
@@ -381,6 +386,14 @@
         list([
           'light.kitchen_4',
           'Kitchen 4',
+        ]),
+        list([
+          'light.kitchen_5',
+          'Kitchen 5',
+        ]),
+        list([
+          'light.kitchen_6',
+          'Kitchen 6',
         ]),
       ]),
       'total': 7,
