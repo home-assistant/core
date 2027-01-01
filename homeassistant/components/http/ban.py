@@ -104,10 +104,7 @@ async def ban_middleware(
 
 def _has_credentials(request: Request) -> bool:
     """Return if the request has credentials the auth middleware checks."""
-    return (
-        hdrs.AUTHORIZATION in request.headers
-        or SIGN_QUERY_PARAM in request.query_string
-    )
+    return hdrs.AUTHORIZATION in request.headers or SIGN_QUERY_PARAM in request.query
 
 
 def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](

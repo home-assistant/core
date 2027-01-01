@@ -471,6 +471,9 @@ async def test_failed_login_attempts_counter(
     [
         pytest.param("/api/", {}, HTTPStatus.UNAUTHORIZED, id="no_credentials"),
         pytest.param(
+            "/api/?next=authSig", {}, HTTPStatus.UNAUTHORIZED, id="authsig_as_value"
+        ),
+        pytest.param(
             "/api/",
             {"Authorization": "Bearer invalid"},
             HTTPStatus.FORBIDDEN,
