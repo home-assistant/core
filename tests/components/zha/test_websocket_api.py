@@ -1794,8 +1794,21 @@ async def test_websocket_reconfigure(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     zha_device_proxy = get_zha_gateway_proxy(hass).get_device_proxy(zha_device.ieee)
+    other_ieee = EUI64.convert(IEEE_SWITCH_DEVICE)
+    other_device_proxy = get_zha_gateway_proxy(hass).get_device_proxy(other_ieee)
 
     async def mock_reinterview(ieee: EUI64) -> None:
+        # The frontend must not receive the progress of another device
+        other_device_proxy.handle_zha_cluster_bind(
+            ClusterBindEvent(
+                device_ieee=other_ieee,
+                endpoint_id=1,
+                cluster_id=6,
+                cluster_name="On/Off",
+                success=True,
+            )
+        )
+
         zha_device_proxy.handle_zha_cluster_configure_reporting(
             ClusterConfigureReportingEvent(
                 device_ieee=zha_device_proxy.device.ieee,
