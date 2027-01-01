@@ -30,10 +30,13 @@ async def test_state(
     state = hass.states.get("button.wake_on_lan_00_01_02_03_04_05")
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    assert state.name == "Wake on LAN 00:01:02:03:04:05"
 
     entry = entity_registry.async_get("button.wake_on_lan_00_01_02_03_04_05")
     assert entry
     assert entry.unique_id == "00:01:02:03:04:05"
+    assert entry.has_entity_name
+    assert entry.original_name is None
 
 
 @pytest.mark.parametrize(
