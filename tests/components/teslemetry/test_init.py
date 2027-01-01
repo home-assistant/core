@@ -525,11 +525,71 @@ async def test_energy_site_retry_stops_on_unload(
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
+@pytest.fixture
+def bluetooth_vehicle() -> Generator[AsyncMock]:
+    """Return the Bluetooth backend of a paired vehicle, loaded without platforms."""
+    vehicle = AsyncMock(spec=VehicleBluetooth)
+    with (
+        patch(
+            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
+        ) as mock_parent,
+        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+    ):
+        mock_parent.return_value.get_private_key = AsyncMock()
+        mock_parent.return_value.vehicles.createBluetooth.return_value = vehicle
+        yield vehicle
+
+
+async def test_energy_site_retry_during_unload(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    bluetooth_vehicle: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a read that succeeds while the entry unloads does not load it again."""
+    mock_site_info.side_effect = BadGateway
+    reading = asyncio.Event()
+    disconnecting = asyncio.Event()
+    site_read = asyncio.Event()
+
+    async def disconnect() -> None:
+        disconnecting.set()
+        await site_read.wait()
+
+    async def site_info() -> JsonObjectType:
+        reading.set()
+        await disconnecting.wait()
+        site_read.set()
+        return deepcopy(SITE_INFO)
+
+    bluetooth_vehicle.disconnect = disconnect
+    entry = mock_ble_config_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    mock_site_info.side_effect = site_info
+    freezer.tick(ENERGY_SITE_RETRY_MIN)
+    async_fire_time_changed(hass)
+    await reading.wait()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert site_read.is_set()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
 async def test_energy_sites_recovering_together_reload_once(
     hass: HomeAssistant,
     mock_products: AsyncMock,
     mock_metadata: AsyncMock,
     mock_site_info: AsyncMock,
+    bluetooth_vehicle: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a site read again while another's recovery reloads adds no reload."""
@@ -556,35 +616,18 @@ async def test_energy_sites_recovering_together_reload_once(
             second_site_read.set()
         return deepcopy(SITE_INFO)
 
+    bluetooth_vehicle.disconnect = disconnect
     entry = mock_ble_config_entry()
     entry.add_to_hass(hass)
-    bluetooth_vehicle = AsyncMock(spec=VehicleBluetooth)
-    bluetooth_vehicle.disconnect = disconnect
-    with (
-        patch(
-            "homeassistant.components.teslemetry.async_ble_device_from_address",
-            return_value=MagicMock(),
-        ),
-        patch(
-            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
-        ) as mock_parent,
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
-    ):
-        mock_parent.return_value.get_private_key = AsyncMock()
-        mock_parent.return_value.vehicles.createBluetooth.return_value = (
-            bluetooth_vehicle
-        )
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        assert entry.state is ConfigEntryState.LOADED
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
 
-        mock_products.reset_mock()
-        with patch(
-            "tesla_fleet_api.tesla.energysite.EnergySite.site_info", new=site_info
-        ):
-            freezer.tick(ENERGY_SITE_RETRY_MIN)
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done(wait_background_tasks=True)
+    mock_products.reset_mock()
+    with patch("tesla_fleet_api.tesla.energysite.EnergySite.site_info", new=site_info):
+        freezer.tick(ENERGY_SITE_RETRY_MIN)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert second_site_read.is_set()
     assert entry.state is ConfigEntryState.LOADED
