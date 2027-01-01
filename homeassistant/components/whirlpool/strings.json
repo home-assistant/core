@@ -45,7 +45,21 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "microwave_turntable": {
+        "name": "Turntable"
+      }
+    },
     "button": {
+      "microwave_kitchen_timer_cancel": {
+        "name": "Cancel kitchen timer"
+      },
+      "microwave_kitchen_timer_start": {
+        "name": "Start kitchen timer"
+      },
+      "microwave_stop": {
+        "name": "Stop"
+      },
       "oven_stop": {
         "name": "Stop"
       },
@@ -57,6 +71,12 @@
       }
     },
     "light": {
+      "microwave_hood_light": {
+        "name": "Hood light"
+      },
+      "microwave_light": {
+        "name": "Light"
+      },
       "oven_light": {
         "name": "Light"
       },
@@ -68,6 +88,9 @@
       }
     },
     "number": {
+      "microwave_kitchen_timer": {
+        "name": "Kitchen timer"
+      },
       "oven_target_temperature": {
         "name": "Target temperature"
       },
@@ -79,6 +102,14 @@
       }
     },
     "select": {
+      "microwave_hood_light_color": {
+        "name": "Hood light color",
+        "state": {
+          "cool_white": "Cool white",
+          "natural_white": "Natural white",
+          "warm_white": "Warm white"
+        }
+      },
       "oven_cook_mode": {
         "name": "Cook mode",
         "state": {
@@ -155,6 +186,63 @@
       },
       "end_time": {
         "name": "End time"
+      },
+      "microwave_cook_power_level": {
+        "name": "Cook power"
+      },
+      "microwave_cook_power_watts": {
+        "name": "Cook power"
+      },
+      "microwave_cook_time_elapsed": {
+        "name": "Cook time elapsed"
+      },
+      "microwave_cook_time_remaining": {
+        "name": "Cook time remaining"
+      },
+      "microwave_cook_timer_state": {
+        "name": "Cook timer state",
+        "state": {
+          "completed": "Completed",
+          "idle": "Idle",
+          "paused": "[%key:common::state::paused%]",
+          "running": "Running"
+        }
+      },
+      "microwave_cook_timer_total": {
+        "name": "Cook timer total"
+      },
+      "microwave_current_temperature": {
+        "name": "Current temperature"
+      },
+      "microwave_cycle_count": {
+        "name": "Cycle count"
+      },
+      "microwave_delay_time_remaining": {
+        "name": "Delay time remaining"
+      },
+      "microwave_kitchen_timer_remaining": {
+        "name": "Kitchen timer remaining"
+      },
+      "microwave_kitchen_timer_state": {
+        "name": "Kitchen timer state",
+        "state": {
+          "completed": "Completed",
+          "running": "Running",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
+      "microwave_state": {
+        "name": "State",
+        "state": {
+          "completed": "Completed",
+          "cooking": "Cooking",
+          "delayed_start": "Delayed start",
+          "idle": "Idle",
+          "paused": "[%key:common::state::paused%]",
+          "preheat_reached": "Preheat reached",
+          "preheating": "Preheating",
+          "turning_off": "Turning off"
+        }
       },
       "oven_cook_mode": {
         "name": "Cook mode",
@@ -295,6 +383,12 @@
     },
     "invalid_value_set": {
       "message": "Invalid value provided"
+    },
+    "kitchen_timer_not_running": {
+      "message": "The kitchen timer is not running"
+    },
+    "nothing_to_stop": {
+      "message": "There is no cook cycle to stop"
     },
     "request_failed": {
       "message": "Request failed"

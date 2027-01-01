@@ -2,17 +2,18 @@
 
 from typing import override
 
+from whirlpool.microwave import Microwave
 from whirlpool.oven import Cavity as OvenCavity, CookMode, CookOperation, Oven
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WhirlpoolConfigEntry
 from .const import DOMAIN
-from .entity import WhirlpoolOvenEntity
+from .entity import WhirlpoolEntity, WhirlpoolOvenEntity
 
 PARALLEL_UPDATES = 1
 
@@ -32,10 +33,19 @@ async def async_setup_entry(
     """Set up the number platform."""
     appliances_manager = config_entry.runtime_data
     async_add_entities(
-        WhirlpoolOvenTargetTemperature(oven, cavity)
-        for oven in appliances_manager.ovens
-        for cavity in (OvenCavity.Upper, OvenCavity.Lower)
-        if oven.get_oven_cavity_exists(cavity)
+        [
+            *(
+                WhirlpoolOvenTargetTemperature(oven, cavity)
+                for oven in appliances_manager.ovens
+                for cavity in (OvenCavity.Upper, OvenCavity.Lower)
+                if oven.get_oven_cavity_exists(cavity)
+            ),
+            *(
+                WhirlpoolMicrowaveKitchenTimerNumber(microwave)
+                for microwave in appliances_manager.microwaves
+                if microwave.get_kitchen_timer().get_state() is not None
+            ),
+        ]
     )
 
 
@@ -84,3 +94,35 @@ class WhirlpoolOvenTargetTemperature(WhirlpoolOvenEntity, NumberEntity):
                 translation_domain=DOMAIN,
                 translation_key="invalid_value_set",
             ) from err
+
+
+class WhirlpoolMicrowaveKitchenTimerNumber(WhirlpoolEntity, NumberEntity):
+    """Settable kitchen timer duration for a microwave."""
+
+    _appliance: Microwave
+    _attr_device_class = NumberDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_native_min_value = 1
+    _attr_native_max_value = 5999
+    _attr_native_step = 1
+    _attr_translation_key = "microwave_kitchen_timer"
+
+    def __init__(self, appliance: Microwave) -> None:
+        """Initialize the microwave kitchen timer number."""
+        super().__init__(appliance, unique_id_suffix="-kitchen_timer")
+        self._duration: float | None = None
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the kitchen timer duration."""
+        if self._duration is not None:
+            return self._duration
+        total = self._appliance.get_kitchen_timer().get_total_time()
+        return None if total is None else float(total)
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Store the kitchen timer duration without starting it."""
+        self._duration = float(int(value))
+        self.async_write_ha_state()

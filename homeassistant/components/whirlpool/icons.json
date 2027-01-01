@@ -4,6 +4,15 @@
       "dryer_state": {
         "default": "mdi:tumble-dryer"
       },
+      "microwave_cook_timer_state": {
+        "default": "mdi:timer-outline"
+      },
+      "microwave_kitchen_timer_state": {
+        "default": "mdi:timer-outline"
+      },
+      "microwave_state": {
+        "default": "mdi:microwave"
+      },
       "oven_state": {
         "default": "mdi:stove"
       },

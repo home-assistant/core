@@ -10,13 +10,14 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 from whirlpool.dryer import MachineState as DryerMachineState
+from whirlpool.microwave import MicrowaveCavityState, MicrowaveCookTimerState
 from whirlpool.oven import CavityState as OvenCavityState
 from whirlpool.washer import MachineState as WasherMachineState
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.whirlpool.const import DOMAIN
 from homeassistant.components.whirlpool.sensor import SCAN_INTERVAL
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -218,6 +219,154 @@ async def test_washer_machine_states(
     state = hass.states.get("sensor.washer_state")
     assert state is not None
     assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("cavity_state", "expected_state"),
+    [
+        (MicrowaveCavityState.Idle, "idle"),
+        (MicrowaveCavityState.Cooking, "cooking"),
+        (MicrowaveCavityState.Paused, "paused"),
+        (MicrowaveCavityState.Completed, "completed"),
+        (None, STATE_UNKNOWN),
+    ],
+)
+async def test_microwave_cavity_states(
+    hass: HomeAssistant,
+    cavity_state: MicrowaveCavityState | None,
+    expected_state: str,
+    mock_microwave_api,
+) -> None:
+    """Test microwave cavity states."""
+    await init_integration(hass)
+
+    mock_microwave_api.get_cavity_state.return_value = cavity_state
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_state")
+    assert state is not None
+    assert state.state == expected_state
+
+
+async def test_microwave_temperature_fahrenheit(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test a Fahrenheit cavity temperature is converted from the reported unit."""
+    mock_microwave_api.get_display_temperature.return_value = 350
+    mock_microwave_api.get_display_temperature_unit.return_value = "F"
+    await init_integration(hass)
+
+    state = hass.states.get("sensor.microwave_current_temperature")
+    assert state is not None
+    assert state.attributes["unit_of_measurement"] == UnitOfTemperature.CELSIUS
+    assert float(state.state) == pytest.approx(176.7, abs=0.1)
+
+
+async def test_microwave_kitchen_timer_sensors_require_support(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test kitchen timer sensors are omitted when the microwave has no timer."""
+    mock_microwave_api.get_kitchen_timer.return_value.get_state.return_value = None
+    await init_integration(hass)
+
+    assert hass.states.get("sensor.microwave_kitchen_timer_state") is None
+    assert hass.states.get("sensor.microwave_kitchen_timer_remaining") is None
+
+
+@pytest.mark.freeze_time("2022-11-30 00:00:00")
+async def test_microwave_time_sensor(
+    hass: HomeAssistant,
+    mock_microwave_api,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the microwave end time sensor."""
+    now = utcnow()
+    await init_integration(hass)
+
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
+    mock_microwave_api.get_cook_timer_state.return_value = (
+        MicrowaveCookTimerState.Running
+    )
+    mock_microwave_api.get_cook_time_remaining.return_value = 30
+    await trigger_attr_callback(hass, mock_microwave_api)
+
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    first_end = now + timedelta(seconds=30)
+    assert state.state == first_end.isoformat()
+
+    # Unrelated attribute updates must not re-anchor a stale remaining time.
+    freezer.tick(timedelta(seconds=5))
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == first_end.isoformat()
+
+    mock_microwave_api.get_cook_time_remaining.return_value = 25
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == first_end.isoformat()
+
+    mock_microwave_api.get_cook_timer_state.return_value = (
+        MicrowaveCookTimerState.Paused
+    )
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == first_end.isoformat()
+
+    freezer.tick(timedelta(seconds=10))
+    mock_microwave_api.get_cook_timer_state.return_value = (
+        MicrowaveCookTimerState.Running
+    )
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    resumed_end = utcnow() + timedelta(seconds=25)
+    assert state.state == resumed_end.isoformat()
+
+    mock_microwave_api.get_cook_timer_state.return_value = (
+        MicrowaveCookTimerState.Completed
+    )
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == utcnow().isoformat()
+
+    # A new short cook must replace the previous completion timestamp.
+    freezer.tick(timedelta(seconds=5))
+    mock_microwave_api.get_cook_timer_state.return_value = (
+        MicrowaveCookTimerState.Running
+    )
+    mock_microwave_api.get_cook_time_remaining.return_value = 30
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == (utcnow() + timedelta(seconds=30)).isoformat()
+
+
+@pytest.mark.freeze_time("2022-11-30 00:00:00")
+async def test_microwave_time_sensor_aws_completion(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test the microwave end time sensor uses the reported completion time."""
+    now = utcnow()
+    complete = int((now + timedelta(seconds=45)).timestamp())
+    await init_integration(hass)
+
+    mock_microwave_api.get_cook_timer_state.return_value = (
+        MicrowaveCookTimerState.Running
+    )
+    mock_microwave_api.get_cook_time_remaining.return_value = None
+    mock_microwave_api.get_cook_timer_time_complete.return_value = complete
+    await trigger_attr_callback(hass, mock_microwave_api)
+
+    state = hass.states.get("sensor.microwave_end_time")
+    assert state is not None
+    assert state.state == utc_from_timestamp(complete).isoformat()
 
 
 @pytest.mark.parametrize(
