@@ -1812,7 +1812,7 @@ async def test_play_announcement(
     )
     assert result == {"media_player.zone_a": {"clip_id": "abc", "status": status}}
     sonos_websocket.track_clip.assert_called_once_with(url, volume=28)
-    clip.wait_for_end.assert_awaited_once()
+    clip.wait_for_end.assert_awaited_once_with(timeout=120)
     sonos_websocket.play_clip.assert_not_awaited()
 
 
