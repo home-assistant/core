@@ -566,6 +566,68 @@ async def test_server_icons(
             assert (await response.read()).startswith(b"\x89PNG\r\n\x1a\n")
 
 
+@pytest.mark.parametrize(
+    ("body", "expected_error"),
+    [
+        pytest.param(
+            "not json",
+            {"id": None, "error": {"code": -32700, "message": "Parse error"}},
+            id="not_json",
+        ),
+        pytest.param(
+            '{"jsonrpc": "2.0", "id": 5, "method": 1}',
+            {
+                "id": 5,
+                "error": {
+                    "code": -32600,
+                    "message": "Request must be a JSON-RPC message",
+                },
+            },
+            id="invalid_request_with_id",
+        ),
+        pytest.param(
+            '{"invalid": "message"}',
+            {
+                "id": None,
+                "error": {
+                    "code": -32600,
+                    "message": "Request must be a JSON-RPC message",
+                },
+            },
+            id="not_a_message",
+        ),
+        pytest.param(
+            '{"jsonrpc": "2.0", "id": true, "method": 1}',
+            {
+                "id": None,
+                "error": {
+                    "code": -32600,
+                    "message": "Request must be a JSON-RPC message",
+                },
+            },
+            id="invalid_request_with_invalid_id",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_streamable_invalid_body(
+    hass_client: ClientSessionGenerator,
+    body: str,
+    expected_error: JsonObjectType,
+) -> None:
+    """Test a JSON-RPC error answers a body that is not a JSON-RPC message."""
+    client = await hass_client()
+
+    response = await client.post(
+        STREAMABLE_API,
+        data=body,
+        headers={"Accept": CONTENT_TYPE_JSON, "Content-Type": CONTENT_TYPE_JSON},
+    )
+
+    assert response.status == HTTPStatus.BAD_REQUEST
+    assert await response.json() == {"jsonrpc": "2.0", **expected_error}
+
+
 @pytest.fixture
 async def mcp_request_sender(
     mcp_protocol: str,
