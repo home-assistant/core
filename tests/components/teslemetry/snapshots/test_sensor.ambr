@@ -600,7 +600,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'Pch_Active',
+    'state': 'active',
   })
 # ---
 # name: test_local_powerwall_3_sensors[sensor.powerwall_pws_firmware-entry]
