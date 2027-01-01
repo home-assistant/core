@@ -397,6 +397,36 @@ async def test_each_turn_off_has_its_own_token(slot: LightCommandSlot) -> None:
     slot.forget_turn_off()
 
 
+async def test_no_curve_point_is_sent_while_a_call_given_up_on_is_pending(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """The curve adds no calls to a light that has not answered, a person does."""
+    slot.submit(_brightness(10))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    slot.submit(_curve_point(300))
+    slot.submit(
+        LightCommand(
+            LightService.TURN_ON,
+            "entry",
+            {CHAR_BRIGHTNESS: 20, CHAR_COLOR_TEMPERATURE: 310},
+            curve=True,
+            sets_colour=True,
+        )
+    )
+
+    assert light.sent == [_brightness(10), _brightness(20)]
+    assert light.discard_curve.call_count == 2
+    await light.finish(1)
+    await light.finish(0)
+    slot.submit(_curve_point(320))
+    assert light.sent[-1] == _curve_point(320)
+    await light.finish_all()
+
+
 async def test_a_turn_off_given_up_on_counts_as_sent(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

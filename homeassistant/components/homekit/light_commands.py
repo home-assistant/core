@@ -1,7 +1,7 @@
 """The queue that sends the commands of a light one at a time."""
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -31,7 +31,8 @@ DATA_LIGHT_COMMANDS: HassKey[dict[str, LightCommandSlot]] = HassKey(
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
 
 # How long before the next command goes. The call is not cancelled, and what
-# it does to the light if it lands later is not corrected.
+# it does to the light if it lands later is not corrected. No point of the curve
+# is sent while it is out.
 LIGHT_CALL_ABANDON_TIMEOUT = 30
 
 # A polled light can confirm a power request late or never.
@@ -158,8 +159,8 @@ class LightCommandSlot:
         self.turn_off_token = 0
         # The calls that hold the slot, several while it waits for plain ones.
         self._active_calls: dict[asyncio.Task[bool], str] = {}
-        # Turn-offs given up on, which may still land.
-        self._late_offs: set[asyncio.Task[bool]] = set()
+        # Calls given up on that have not returned.
+        self._late_calls: dict[asyncio.Task[bool], str] = {}
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
@@ -197,7 +198,7 @@ class LightCommandSlot:
             self._waiting is not None
             and self._waiting.service == LightService.TURN_OFF
             and LightService.TURN_OFF not in self._active_calls.values()
-            and not self._late_offs
+            and LightService.TURN_OFF not in self._late_calls.values()
         )
 
     @property
@@ -437,6 +438,16 @@ class LightCommandSlot:
         waiting.sets_colour = False
 
     def _start(self, command: LightCommand) -> None:
+        if command.curve and self._late_calls:
+            # No more curve calls pile up on a light that has not answered.
+            self._discard_curve()
+            if command.curve_only:
+                return
+            char_values = dict(command.char_values)
+            del char_values[CHAR_COLOR_TEMPERATURE]
+            command = replace(
+                command, char_values=char_values, curve=False, sets_colour=False
+            )
         task = self._hass.async_create_task(self._run(command), eager_start=True)
         if not task.done():
             self._occupy(task, {task: command.service})
@@ -467,9 +478,9 @@ class LightCommandSlot:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
         for call, service in self._active_calls.items():
-            if service == LightService.TURN_OFF and not call.done():
-                self._late_offs.add(call)
-                call.add_done_callback(self._late_offs.discard)
+            if not call.done():
+                self._late_calls[call] = service
+                call.add_done_callback(lambda done: self._late_calls.pop(done, None))
         self._release()
 
     def _release(self) -> None:
