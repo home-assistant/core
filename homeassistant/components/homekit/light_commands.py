@@ -414,6 +414,10 @@ class LightCommandSlot:
             self._start(command)
             return
         self._waiting = self._merge(self._waiting, command)
+        if command.curve and self._expiry_timer:
+            # The newest point has the whole wait ahead of it.
+            self._expiry_timer()
+            self._arm_expiry()
 
     @callback
     def track(self, call: asyncio.Task[bool], service: str) -> None:

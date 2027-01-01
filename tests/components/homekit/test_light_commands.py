@@ -206,6 +206,27 @@ async def test_a_curve_point_that_waits_too_long_expires(
     assert light.discard_curve.call_count == 1
 
 
+async def test_a_curve_point_waits_from_its_own_arrival(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A point joining a command that waits does not inherit its age."""
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    await _pass_time(hass, freezer, LIGHT_COMMAND_WAIT_TIMEOUT - 1)
+
+    slot.submit(_curve_point(300))
+    await _pass_time(hass, freezer, 2)
+    await light.finish_all()
+
+    assert light.sent[1].char_values == {
+        CHAR_BRIGHTNESS: 20,
+        CHAR_COLOR_TEMPERATURE: 300,
+    }
+
+
 async def test_a_call_that_does_not_return_stops_holding_the_queue(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
