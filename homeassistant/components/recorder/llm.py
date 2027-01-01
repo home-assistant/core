@@ -560,8 +560,6 @@ class ChangeStatisticsUnitTool(Tool):
                 raise HomeAssistantError(
                     "Only the statistics of an entity can be converted."
                 )
-            if new_unit is None or old_unit is None:
-                raise HomeAssistantError(f"Cannot convert {old_unit} to {new_unit}.")
             await async_change_statistics_unit(
                 hass,
                 statistic_id,

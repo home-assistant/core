@@ -4,6 +4,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.trigger import Trigger
 
@@ -35,6 +36,8 @@ class EntityTriggerTests:
     TRIGGER_STATES: ClassVar[
         dict[str, list[tuple[str, dict[str, Any], list[TriggerStateDescription]]]]
     ]
+    # Entity category of the target entities
+    ENTITY_CATEGORY: ClassVar[EntityCategory | None] = None
 
     def pytest_generate_tests(self, metafunc: pytest.Metafunc) -> None:
         """Parametrize the tests from the class variables of the subclass."""
@@ -116,7 +119,9 @@ class EntityTriggerTests:
         """Test the trigger fires each time a targeted entity changes state."""
         await assert_trigger_behavior_each(
             hass,
-            target_entities=await target_entities(hass, target_domain),
+            target_entities=await target_entities(
+                hass, target_domain, entity_category=self.ENTITY_CATEGORY
+            ),
             trigger_target_config=trigger_target_config,
             entity_id=entity_id,
             entities_in_target=entities_in_target,
@@ -139,7 +144,9 @@ class EntityTriggerTests:
         """Test the trigger fires when the first targeted entity changes state."""
         await assert_trigger_behavior_first(
             hass,
-            target_entities=await target_entities(hass, target_domain),
+            target_entities=await target_entities(
+                hass, target_domain, entity_category=self.ENTITY_CATEGORY
+            ),
             trigger_target_config=trigger_target_config,
             entity_id=entity_id,
             entities_in_target=entities_in_target,
@@ -162,7 +169,9 @@ class EntityTriggerTests:
         """Test the trigger fires when all targeted entities have changed state."""
         await assert_trigger_behavior_all(
             hass,
-            target_entities=await target_entities(hass, target_domain),
+            target_entities=await target_entities(
+                hass, target_domain, entity_category=self.ENTITY_CATEGORY
+            ),
             trigger_target_config=trigger_target_config,
             entity_id=entity_id,
             entities_in_target=entities_in_target,

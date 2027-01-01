@@ -1319,6 +1319,7 @@ async def test_hmip_binary_sensor_unique_ids(
         "binary_sensor.wandthermostat3_battery": "3014F7110000000000000025_0_battery",
         "binary_sensor.wandthermostat4_battery": "3014F7110000000000000023_0_battery",
         "binary_sensor.wandthermostat_battery": "3014F7110000000000000022_0_battery",
+        "binary_sensor.wassermelder_battery": "3014F7110000000000000CWD_0_battery",
         "binary_sensor.wassermelder_moisture": "3014F7110000000000000CWD_1_water",
         "binary_sensor.wassersensor_battery": "3014F7110000000000000050_0_battery",
         "binary_sensor.wassersensor_moisture": "3014F7110000000000000050_1_water",
