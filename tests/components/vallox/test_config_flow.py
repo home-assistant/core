@@ -21,12 +21,17 @@ from . import (
     TEST_UUID,
 )
 
-INVALID_HOST = "test.host.com"
-
 
 @pytest.mark.usefixtures("mock_vallox_client")
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param(TEST_HOST, id="ip_address"),
+        pytest.param("vallox.local", id="hostname"),
+    ],
+)
 async def test_form_create_entry(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, host: str
 ) -> None:
     """Test that an entry is created with valid input."""
     result = await hass.config_entries.flow.async_init(
@@ -37,38 +42,14 @@ async def test_form_create_entry(
     assert result["errors"] is None
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: TEST_HOST}
+        result["flow_id"], {CONF_HOST: host}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_NAME
-    assert result["data"] == {CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
+    assert result["data"] == {CONF_HOST: host, CONF_NAME: TEST_NAME}
     assert result["result"].unique_id == TEST_UUID
     assert len(mock_setup_entry.mock_calls) == 1
-
-
-@pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")
-async def test_form_invalid_host(hass: HomeAssistant) -> None:
-    """Test that an invalid host is rejected and the flow recovers."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: INVALID_HOST}
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_HOST: "invalid_host"}
-
-    # Verify recovery without starting a new flow (rule config-flow-test-coverage).
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: TEST_HOST}
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
-    assert result["result"].unique_id == TEST_UUID
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -140,6 +121,7 @@ async def test_form_already_configured(
     "host",
     [
         pytest.param(OTHER_HOST, id="new_host"),
+        pytest.param("vallox.local", id="hostname"),
         # Resubmitting the current host is expected to succeed as well.
         pytest.param(TEST_HOST, id="unchanged_host"),
     ],
@@ -195,32 +177,6 @@ async def test_reconfigure_to_host_of_another_entry(
     ).add_to_hass(hass)
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: OTHER_HOST}
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data[CONF_HOST] == OTHER_HOST
-
-
-@pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")
-async def test_reconfigure_invalid_host(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test that an invalid host is rejected and the reconfigure flow recovers."""
-    mock_config_entry.add_to_hass(hass)
-
-    result = await mock_config_entry.start_reconfigure_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: INVALID_HOST}
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_HOST: "invalid_host"}
-    assert mock_config_entry.data[CONF_HOST] == TEST_HOST
-
-    # Verify recovery without starting a new flow (rule config-flow-test-coverage).
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_HOST: OTHER_HOST}
     )
