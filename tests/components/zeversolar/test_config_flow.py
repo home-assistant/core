@@ -180,10 +180,16 @@ async def test_reconfigure(
     assert result["step_id"] == "reconfigure"
     assert not result["errors"]
 
-    with patch(
-        "homeassistant.components.zeversolar.async_setup_entry",
-        return_value=None,
-    ) as mock_setup_entry:
+    with (
+        patch(
+            "homeassistant.components.zeversolar.config_flow.zeversolar.ZeverSolarClient",
+            return_value=mock_zeversolar_client,
+        ) as mock_client,
+        patch(
+            "homeassistant.components.zeversolar.async_setup_entry",
+            return_value=None,
+        ) as mock_setup_entry,
+    ):
         result2 = await hass.config_entries.flow.async_configure(
             flow_id=result["flow_id"],
             user_input={CONF_HOST: "192.168.1.99"},
@@ -193,6 +199,7 @@ async def test_reconfigure(
     assert result2["type"] is FlowResultType.ABORT
     assert result2["reason"] == "reconfigure_successful"
     assert config_entry.data == {CONF_HOST: "192.168.1.99"}
+    mock_client.assert_called_once_with(host="192.168.1.99")
     assert len(mock_setup_entry.mock_calls) == 1
 
 
