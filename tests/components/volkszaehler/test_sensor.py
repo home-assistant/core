@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant.common import MockConfigEntry
+from volkszaehler.exceptions import VolkszaehlerApiConnectionError
 
 from homeassistant.components.volkszaehler.const import DOMAIN
 from homeassistant.core import HomeAssistant
@@ -48,7 +49,7 @@ async def test_sensor_values_and_update(
     mock_api: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test sensor values and updating with no available data."""
+    """Test sensor values and the unavailable state after a connection error."""
     mock_api.return_value.data = {"rows": []}
     mock_api.return_value.average = 12.345
     mock_api.return_value.consumption = 1234.567
@@ -78,10 +79,14 @@ async def test_sensor_values_and_update(
     assert state is not None
     assert state.state == "0.12"
 
-    mock_api.return_value.data = None
+    async def get_data_with_connection_error() -> None:
+        mock_api.return_value.data = None
+        raise VolkszaehlerApiConnectionError
+
+    mock_api.get_data.side_effect = get_data_with_connection_error
     freezer.tick(timedelta(minutes=1, seconds=1))
     await async_update_entity(hass, "sensor.existing_uuid_average")
     assert mock_api.get_data.await_count == 6
     state = hass.states.get("sensor.existing_uuid_average")
     assert state is not None
-    assert state.state == "12.35"
+    assert state.state == "unavailable"
