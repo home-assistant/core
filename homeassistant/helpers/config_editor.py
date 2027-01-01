@@ -70,6 +70,23 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             return self._empty_config()
         return cast(_DataT, current)
 
+    async def _async_write(self, data: _DataT, action: str, key: str) -> None:
+        """Write the contents under the mutation lock."""
+        write = self.hass.async_add_executor_job(
+            _write, self.hass.config.path(self.path), data
+        )
+        try:
+            # The executor cannot stop the write, and a cancelled wait
+            # does not cancel it
+            await asyncio.wait([write])
+        except asyncio.CancelledError:
+            # Keep the lock until the file is written, and apply it
+            await asyncio.wait([write])
+            if write.exception() is None:
+                self.hass.async_create_task(self.post_write_hook(action, key))
+            raise
+        write.result()
+
     async def async_get(self, key: str) -> Config | None:
         """Return the stored config, or None if the item does not exist."""
         async with self._lock:
@@ -104,9 +121,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             current = await self._async_read()
             self._check_hash(current, key, expected_hash)
             self._write_value(current, key, value)
-            await self.hass.async_add_executor_job(
-                _write, self.hass.config.path(self.path), current
-            )
+            await self._async_write(current, ACTION_CREATE_UPDATE, key)
 
         return self.hass.async_create_task(
             self.post_write_hook(ACTION_CREATE_UPDATE, key)
@@ -124,9 +139,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             self._check_hash(current, key, expected_hash)
             if (value := self._delete_value(current, key)) is None:
                 return None
-            await self.hass.async_add_executor_job(
-                _write, self.hass.config.path(self.path), current
-            )
+            await self._async_write(current, ACTION_DELETE, key)
 
         self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
         return value
