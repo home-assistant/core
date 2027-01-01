@@ -120,6 +120,7 @@ class JustNimbusConfigFlow(ConfigFlow, domain=DOMAIN):
 
             errors = await self._async_validate_local(host, port)
             if not errors:
+                self._async_abort_entries_match(data)
                 if reconfigure_entry is None:
                     return self.async_create_entry(
                         title=_local_entry_title(host),

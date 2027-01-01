@@ -502,6 +502,33 @@ async def test_reconfigure_local_already_configured(
     assert result2["reason"] == "already_configured"
 
 
+async def test_local_form_concurrent_already_configured(
+    hass: HomeAssistant,
+    mock_local_client: FakeLocalClient,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test duplicate entry created during MQTT validation aborts the second flow."""
+    flow_id = await _init_menu_step(hass, "local")
+
+    async def _add_concurrent_entry() -> None:
+        MockConfigEntry(
+            domain=DOMAIN,
+            title="JustNimbus (192.168.178.100)",
+            data=FIXTURE_LOCAL_USER_INPUT,
+        ).add_to_hass(hass)
+
+    mock_local_client.validate_connection.side_effect = _add_concurrent_entry
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id=flow_id,
+        user_input=FIXTURE_LOCAL_USER_INPUT,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(mock_setup_entry.mock_calls) == 0
+
+
 @pytest.mark.parametrize(
     ("new_zip", "expected_unique_id"),
     [
