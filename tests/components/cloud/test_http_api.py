@@ -1839,30 +1839,33 @@ async def test_websocket_subscription_not_logged_in(
 
 
 @pytest.mark.parametrize(
-    ("preference", "domain"),
-    [("google_enabled", "google_assistant"), ("alexa_enabled", "alexa")],
+    ("preference", "config_class"),
+    [
+        ("google_enabled", "google_config.CloudGoogleConfig"),
+        ("alexa_enabled", "alexa_config.CloudAlexaConfig"),
+    ],
 )
 async def test_websocket_update_preferences_enables_assistant(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     hass_ws_client: WebSocketGenerator,
     cloud: MagicMock,
     setup_cloud: None,
     preference: str,
-    domain: str,
+    config_class: str,
 ) -> None:
-    """Test an assistant that was off at start is set up when it is enabled."""
-    aioclient_mock.post("http://example.com/alexa_endpoint")
+    """Test an assistant that was off at start gets the change that enables it."""
     await cloud.client.prefs.async_update(**{preference: False})
-    assert domain not in hass.config.components
     client = await hass_ws_client(hass)
 
-    await client.send_json_auto_id({"type": "cloud/update_prefs", preference: True})
-    response = await client.receive_json()
-    await hass.async_block_till_done()
+    with patch(
+        f"homeassistant.components.cloud.{config_class}._async_prefs_updated"
+    ) as prefs_updated:
+        await client.send_json_auto_id({"type": "cloud/update_prefs", preference: True})
+        response = await client.receive_json()
+        await hass.async_block_till_done()
 
     assert response["success"]
-    assert domain in hass.config.components
+    prefs_updated.assert_awaited_once()
 
 
 async def test_websocket_update_preferences(

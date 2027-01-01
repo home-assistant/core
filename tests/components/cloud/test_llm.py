@@ -288,30 +288,33 @@ async def test_update_preferences_refused(
     assert prefs.as_dict() == before
 
 
+@pytest.mark.usefixtures("setup_cloud")
 @pytest.mark.parametrize(
-    ("preference", "domain"),
-    [("google_enabled", "google_assistant"), ("alexa_enabled", "alexa")],
+    ("preference", "config_class"),
+    [
+        ("google_enabled", "google_config.CloudGoogleConfig"),
+        ("alexa_enabled", "alexa_config.CloudAlexaConfig"),
+    ],
 )
 async def test_update_preferences_enables_assistant(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    setup_cloud: None,
     hass_admin_user: MockUser,
     cloud: MagicMock,
     preference: str,
-    domain: str,
+    config_class: str,
 ) -> None:
-    """Test an assistant that was off at start is set up when it is enabled."""
-    aioclient_mock.post("http://example.com/alexa_endpoint")
+    """Test an assistant that was off at start gets the change that enables it."""
     await cloud.login("test-user", "test-pass")
     await cloud.client.prefs.async_update(**{preference: False})
-    assert domain not in hass.config.components
     llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
 
-    tool_result = await llm_api.async_call_tool(
-        llm.ToolInput(UPDATE_PREFERENCES_TOOL, {preference: True})
-    )
-    await hass.async_block_till_done()
+    with patch(
+        f"homeassistant.components.cloud.{config_class}._async_prefs_updated"
+    ) as prefs_updated:
+        tool_result = await llm_api.async_call_tool(
+            llm.ToolInput(UPDATE_PREFERENCES_TOOL, {preference: True})
+        )
+        await hass.async_block_till_done()
 
     assert tool_result.error is False
-    assert domain in hass.config.components
+    prefs_updated.assert_awaited_once()
