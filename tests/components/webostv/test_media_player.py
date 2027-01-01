@@ -1919,6 +1919,15 @@ async def _reconnect_tv(
     client.tv_state.is_on = True
 
 
+async def _wake_then_turn_off(
+    hass: HomeAssistant, client: MagicMock, entry_id: str
+) -> None:
+    await _reconnect_tv(hass, client, entry_id)
+    await client.mock_state_update()
+    client.tv_state.is_on = False
+    await client.mock_state_update()
+
+
 async def _unload_during_connect(
     hass: HomeAssistant, _client: MagicMock, entry_id: str
 ) -> None:
@@ -1930,6 +1939,7 @@ async def _unload_during_connect(
     ("on_connect", "expected_state"),
     [
         pytest.param(_reconnect_tv, ConfigEntryState.LOADED, id="tv-woke-up"),
+        pytest.param(_wake_then_turn_off, ConfigEntryState.LOADED, id="woke-then-off"),
         pytest.param(
             _unload_during_connect, ConfigEntryState.NOT_LOADED, id="unloaded"
         ),

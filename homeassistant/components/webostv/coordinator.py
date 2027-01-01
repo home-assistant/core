@@ -173,8 +173,12 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     async def _async_check_wake(self, _now: datetime) -> None:
         """Check whether the TV woke up after sending the magic packet."""
-        self._cancel_wake_check = None
+        wake_check = self._cancel_wake_check
         await self.async_refresh()
+        if wake_check is None or self._cancel_wake_check is not wake_check:
+            return
+
+        self._cancel_wake_check = None
         if (
             self.config_entry.state is ConfigEntryState.LOADED
             and self._turn_on_registered
