@@ -81,6 +81,11 @@ PROMPT = (
     "do not exist.\n"
 )
 
+GET_DATE_TIME_PROMPT = (
+    "Before you use a date or time, call the `{tool_name}` function in code that "
+    "you run with the `execute` tool to get the current one."
+)
+
 # The places in a name like HassTurnOn or llm__GetDateTime2 where a word starts.
 _CAMEL_CASE = re.compile(
     r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=\d)"

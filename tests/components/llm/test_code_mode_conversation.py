@@ -99,7 +99,11 @@ async def test_date_time_prompt(hass: HomeAssistant) -> None:
     """Test the prompt has no fixed time when code can get the time."""
     _, prompt = await _llm_data(hass, [llm.LLM_API_ASSIST, "other"])
     assert "Current time is" not in prompt
-    assert llm.GET_DATE_TIME_PROMPT.format(tool_name="llm__GetDateTime") in prompt
+    assert "call the `llm__GetDateTime` function in code" in prompt
+    assert "call the `llm__GetDateTime` tool" not in prompt
+
+    _, prompt = await _llm_data(hass, llm.LLM_API_ASSIST)
+    assert "call the `llm__GetDateTime` tool" in prompt
 
     _, prompt = await _llm_data(hass, "other")
     assert "Current time is" in prompt
