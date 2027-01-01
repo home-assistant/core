@@ -1,7 +1,8 @@
 """Tests for the AVM Fritz!Box integration."""
 
 from datetime import timedelta
-from unittest.mock import Mock
+from functools import partial
+from unittest.mock import Mock, patch
 
 from pyfritzhome import LoginError
 import pytest
@@ -25,6 +26,30 @@ from . import (
     setup_config_entry,
 )
 from .const import MOCK_CONFIG
+
+
+async def test_fritzhome_is_constructed_in_an_executor(
+    hass: HomeAssistant, fritz: Mock
+) -> None:
+    """Test that the blocking import done by Fritzhome() is offloaded."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_CONFIG[DOMAIN][CONF_DEVICES][0],
+        unique_id="any",
+    )
+    entry.add_to_hass(hass)
+
+    with patch.object(
+        hass, "async_add_executor_job", wraps=hass.async_add_executor_job
+    ) as add_executor_job:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    constructor_jobs = [
+        call
+        for call in add_executor_job.call_args_list
+        if isinstance(call.args[0], partial) and call.args[0].func is fritz
+    ]
+    assert len(constructor_jobs) == 1
 
 
 async def test_coordinator_update_after_reboot(

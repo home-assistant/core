@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from typing import override
 
 from pyfritzhome import Fritzhome, FritzhomeDevice, LoginError
@@ -58,12 +59,17 @@ class FritzboxDataUpdateCoordinator(DataUpdateCoordinator[FritzboxCoordinatorDat
     async def async_setup(self) -> None:
         """Set up the coordinator."""
 
-        self.fritz = Fritzhome(
-            host=self.config_entry.data[CONF_HOST],
-            user=self.config_entry.data[CONF_USERNAME],
-            password=self.config_entry.data[CONF_PASSWORD],
-            ssl_verify=self.config_entry.data[CONF_VERIFY_SSL],
-            timeout=20,
+        # Constructing Fritzhome lazily imports urllib3's resolver, which must
+        # not happen inside the event loop.
+        self.fritz = await self.hass.async_add_executor_job(
+            partial(
+                Fritzhome,
+                host=self.config_entry.data[CONF_HOST],
+                user=self.config_entry.data[CONF_USERNAME],
+                password=self.config_entry.data[CONF_PASSWORD],
+                ssl_verify=self.config_entry.data[CONF_VERIFY_SSL],
+                timeout=20,
+            )
         )
 
         try:
