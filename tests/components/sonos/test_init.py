@@ -14,6 +14,7 @@ from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 from requests import Response
 from requests.exceptions import HTTPError
 
@@ -40,7 +41,11 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
-from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_UDN, SsdpServiceInfo
+from homeassistant.helpers.service_info.ssdp import (
+    ATTR_UPNP_MODEL_NAME,
+    ATTR_UPNP_UDN,
+    SsdpServiceInfo,
+)
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -1226,3 +1231,91 @@ async def test_no_exception_when_entry_unloaded_during_speaker_discovery(
         "Config entry unloaded while adding speaker" in message
         for message in caplog.messages
     )
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_remove_speaker(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    soco: MockSoCo,
+) -> None:
+    """Only speakers absent from discovery can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client()
+    active = device_registry.async_get_device_by_identifier(
+        (sonos.DOMAIN, soco.uid), config_entry.entry_id
+    )
+    stale = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(sonos.DOMAIN, "RINCON_old")},
+    )
+    await client.send_json(
+        {"id": 1, "type": "config/device_registry/remove", "device_id": active.id}
+    )
+    response = await client.receive_json()
+    assert not response["success"]
+    assert "rejected by integration" in response["error"]["message"]
+    assert device_registry.async_get(active.id) is not None
+    await client.send_json(
+        {"id": 2, "type": "config/device_registry/remove", "device_id": stale.id}
+    )
+    assert (await client.receive_json())["success"]
+    assert device_registry.async_get(stale.id) is None
+
+
+async def test_discovery_fallback_failure(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    soco: MockSoCo,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Attempt a direct poll even if unsubscribing from a silent speaker fails."""
+    subscription = soco.zoneGroupTopology.subscribe.return_value
+    subscription.unsubscribe = AsyncMock(side_effect=OSError("Disconnected"))
+    soco.zone_group_state.poll.side_effect = OSError("Offline")
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    async_fire_time_changed(hass, dt_util.utcnow() + DISCOVERY_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (
+        f"Unsubscription from {soco.ip_address} failed: Disconnected" in caplog.messages
+    )
+    soco.zone_group_state.poll.assert_called_with(soco)
+    assert "setup cannot continue: Offline" in caplog.text
+    assert not hass.states.async_entity_ids("media_player")
+
+
+@pytest.mark.parametrize(
+    ("udn", "model"),
+    [
+        pytest.param("uuid:OTHER", "Player", id="non-sonos"),
+        pytest.param("uuid:RINCON_boost", "Sonos Boost", id="boost"),
+    ],
+)
+async def test_ignore_non_player(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    soco: MockSoCo,
+    discover: MagicMock,
+    udn: str,
+    model: str,
+) -> None:
+    """Do not subscribe to non-player SSDP advertisements."""
+    discover.side_effect = None
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    callback = discover.call_args.args[1]
+    callback(
+        SsdpServiceInfo(
+            ssdp_location=f"http://{soco.ip_address}/",
+            ssdp_st=UPNP_ST,
+            ssdp_usn=f"{udn}::{UPNP_ST}",
+            upnp={ATTR_UPNP_UDN: udn, ATTR_UPNP_MODEL_NAME: model},
+        ),
+        SsdpChange.ALIVE,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    soco.zoneGroupTopology.subscribe.assert_not_awaited()

@@ -1759,6 +1759,22 @@ async def test_websocket_status(
     }
 
 
+async def test_websocket_status_remote_backend_not_loaded(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    cloud: MagicMock,
+    setup_cloud: None,
+) -> None:
+    """Test the status has the saved domain while the remote backend is not loaded."""
+    await cloud.client.prefs.async_update(remote_domain="home.ui.example.com")
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "cloud/status"})
+    response = await client.receive_json()
+
+    assert response["result"]["remote_domain"] == "home.ui.example.com"
+
+
 async def test_websocket_status_not_logged_in(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

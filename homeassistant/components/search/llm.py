@@ -41,11 +41,6 @@ from . import DOMAIN, ItemType, Searcher
 
 _LIMIT = 5
 _OWN_TYPE_DOMAINS = {AUTOMATION_DOMAIN, SCRIPT_DOMAIN, SCENE_DOMAIN}
-_INSTRUCTIONS = (
-    f"Each type shows at most {_LIMIT} results. To get the next results of one "
-    "type, call this tool again with the same query, set type to that type, "
-    "and set offset to its next_offset."
-)
 
 _RELATED_LIMIT = 50
 _RELATED_INSTRUCTIONS = (
@@ -254,7 +249,6 @@ class SearchTool(Tool):
             )
 
         result: JsonObjectType = {}
-        has_more = False
         for type_ in [item_type] if item_type else _ITEMS:
             total, results = _search(
                 _ITEMS[type_](hass, include_disabled), query, offset
@@ -263,12 +257,18 @@ class SearchTool(Tool):
                 continue
             group: JsonObjectType = {"total": total, "results": results}
             if (next_offset := offset + _LIMIT) < total:
-                group["next_offset"] = next_offset
-                has_more = True
+                # Models overlook this when it comes after the results.
+                group = {
+                    "incomplete": (
+                        f"Only {len(results)} of {total} results. If the request is "
+                        "about all of them, first call this tool again with type "
+                        f"'{type_}' and offset {next_offset}."
+                    ),
+                    "next_offset": next_offset,
+                    **group,
+                }
             result[type_] = group
 
-        if item_type is None and has_more:
-            result["instructions"] = _INSTRUCTIONS
         return ToolResult(data=result)
 
 

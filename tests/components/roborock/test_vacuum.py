@@ -14,7 +14,11 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 from roborock import RoborockException
 from roborock.data import WorkStatusMapping
-from roborock.data.b01_q10.b01_q10_code_mappings import B01_Q10_DP, YXFanLevel
+from roborock.data.b01_q10.b01_q10_code_mappings import (
+    B01_Q10_DP,
+    YXDeviceState,
+    YXFanLevel,
+)
 from roborock.data.b01_q10.b01_q10_containers import Q10RoborockPoint
 from roborock.roborock_typing import RoborockCommand
 from syrupy.assertion import SnapshotAssertion
@@ -1314,6 +1318,7 @@ def fake_q10_vacuum_api_fixture(
     api = fake_q10_vacuum.b01_q10_properties
     if send_message_exception is not None:
         api.vacuum.start_clean.side_effect = send_message_exception
+        api.vacuum.resume_clean.side_effect = send_message_exception
         api.vacuum.pause_clean.side_effect = send_message_exception
         api.vacuum.stop_clean.side_effect = send_message_exception
         api.vacuum.return_to_dock.side_effect = send_message_exception
@@ -1515,6 +1520,64 @@ async def test_q10_vacuum_commands(
     api_call = getattr(api_sub, api_method)
     assert api_call.call_count == 1
     assert api_call.call_args[0] == ()
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_method", "other_method"),
+    [
+        pytest.param(YXDeviceState.PAUSED, "resume_clean", "start_clean", id="paused"),
+        pytest.param(YXDeviceState.IDLE, "start_clean", "resume_clean", id="idle"),
+        pytest.param(
+            YXDeviceState.CHARGING, "start_clean", "resume_clean", id="charging"
+        ),
+        pytest.param(YXDeviceState.ERROR, "start_clean", "resume_clean", id="error"),
+        pytest.param(
+            YXDeviceState.RETURNING_HOME,
+            "start_clean",
+            "resume_clean",
+            id="returning_home",
+        ),
+        pytest.param(None, "start_clean", "resume_clean", id="no_status"),
+    ],
+)
+async def test_q10_start_or_resume(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    q10_vacuum_api: Mock,
+    status: YXDeviceState | None,
+    expected_method: str,
+    other_method: str,
+) -> None:
+    """Test that start resumes a paused Q10 clean and otherwise starts a new one."""
+    q10_vacuum_api.status.status = status
+
+    await hass.services.async_call(
+        VACUUM_DOMAIN,
+        VacuumService.START,
+        {TargetKey.ENTITY_ID: Q10_ENTITY_ID},
+        blocking=True,
+    )
+
+    getattr(q10_vacuum_api.vacuum, expected_method).assert_called_once_with()
+    getattr(q10_vacuum_api.vacuum, other_method).assert_not_called()
+
+
+@pytest.mark.parametrize("send_message_exception", [RoborockException()])
+async def test_q10_resume_failed(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    q10_vacuum_api: Mock,
+) -> None:
+    """Test that a failed Q10 resume raises HomeAssistantError."""
+    q10_vacuum_api.status.status = YXDeviceState.PAUSED
+
+    with pytest.raises(HomeAssistantError, match="Error while calling resume_clean"):
+        await hass.services.async_call(
+            VACUUM_DOMAIN,
+            VacuumService.START,
+            {TargetKey.ENTITY_ID: Q10_ENTITY_ID},
+            blocking=True,
+        )
 
 
 async def test_q10_locate_command(

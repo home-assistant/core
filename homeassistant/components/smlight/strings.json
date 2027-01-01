@@ -206,6 +206,9 @@
     "send_ir_code_failed": {
       "message": "Failed to send IR code: {error}."
     },
+    "unexpected_device": {
+      "message": "Unexpected SMLIGHT device found at {host}; expected {expected}, found {found}."
+    },
     "unknown_effect": {
       "message": "Unknown effect: {effect}."
     }

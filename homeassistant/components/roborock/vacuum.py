@@ -739,15 +739,21 @@ class RoborockQ10Vacuum(RoborockCoordinatedEntityB01Q10, StateVacuumEntity):
 
     @override
     async def async_start(self) -> None:
-        """Start the vacuum."""
+        """Start the vacuum, or resume it if the clean is paused."""
+        command = "start_clean"
+        method = self.coordinator.api.vacuum.start_clean
+        # The device ignores start_clean while a clean is paused
+        if self.coordinator.api.status.status is YXDeviceState.PAUSED:
+            command = "resume_clean"
+            method = self.coordinator.api.vacuum.resume_clean
         try:
-            await self.coordinator.api.vacuum.start_clean()
+            await method()
         except RoborockException as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_failed",
                 translation_placeholders={
-                    "command": "start_clean",
+                    "command": command,
                 },
             ) from err
 
