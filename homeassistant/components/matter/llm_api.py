@@ -25,7 +25,8 @@ from .const import DOMAIN
 from .helpers import get_matter, get_node_device_identifier, node_from_ha_device_id
 
 API_PROMPT = (
-    "Tools to inspect the Matter server and its nodes, and to interview a node again."
+    "Tools to inspect the Matter server and its nodes. As a last resort, a "
+    "node can be interviewed again."
 )
 
 _READ_ONLY = ToolAnnotations(
@@ -280,8 +281,12 @@ class InterviewNodeTool(Tool):
         "Interview one Matter node again, by the 'device_id' of its device "
         "from matter__list_nodes. The Matter server reads the full "
         "description of the node again: its endpoints, clusters and "
-        "attributes. Use this when a device misses entities or shows old "
-        "values, for example after a firmware update of the device. The "
+        "attributes. This is a last resort. The Matter server keeps the data "
+        "of a node up to date by itself, also after a restart or a firmware "
+        "update of the device, so do not use this to refresh values. An "
+        "interview causes network traffic and uses the battery of a battery "
+        "device. Use it only when a device still misses entities after the "
+        "other checks found no cause, and the user agrees. The "
         "device stays on the network and keeps its entities. The node must "
         "be available: a battery device must be awake, so ask the user to "
         "press a button on it right before the call."
