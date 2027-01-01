@@ -1550,7 +1550,7 @@
         },
         "step": {
           "confirm": {
-            "description": "Tesla returned an error for {site}, so its entities are unavailable. Everything else on your account was loaded.\n\nSelect **Submit** to reload the Teslemetry integration and try again.",
+            "description": "Tesla returned an error for {site}, so its entities are unavailable.\n\nSelect **Submit** to reload the Teslemetry integration and try again.",
             "title": "[%key:component::teslemetry::issues::energy_site_not_loaded::title%]"
           }
         }

@@ -80,6 +80,7 @@ from homeassistant.components.select import (
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.teslemetry import (
+    ENERGY_SITE_RETRY_INTERVAL,
     STREAM_TOPICS,
     _async_get_rsa_key_pem,
     _get_access_token,
@@ -152,8 +153,10 @@ from .const import (
     GATEWAY_DIN,
     LIVE_STATUS,
     METADATA,
+    METADATA_ENERGY,
     METADATA_NOSCOPE,
     PRODUCTS,
+    PRODUCTS_ENERGY,
     PRODUCTS_MODERN,
     SITE_INFO,
     UNIQUE_ID,
@@ -300,6 +303,9 @@ async def test_energy_site_failing(
     """Test the rest is loaded without a failing energy site, which keeps its devices."""
     entry = await setup_platform(hass)
     devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "removed-vehicle")}
+    )
 
     mock_site_info.side_effect = BadGateway
     await hass.config_entries.async_reload(entry.entry_id)
@@ -311,18 +317,92 @@ async def test_energy_site_failing(
         device.id
         for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
     } == {device.id for device in devices}
+    assert device_registry.async_get(stale_device.id) is None
+
+
+async def test_failing_energy_site_retried(
+    hass: HomeAssistant,
+    mock_products: AsyncMock,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failing energy site is read again, and loaded once it answers."""
+    caplog.set_level(logging.INFO)
+    site_info = mock_site_info.side_effect
+    mock_site_info.side_effect = BadGateway
+    await setup_platform(hass)
+    unavailable = f"Energy site {SITE_ID} is unavailable"
+    available = f"Energy site {SITE_ID} is available again"
+    assert caplog.text.count(unavailable) == 1
+    mock_products.reset_mock()
+    mock_site_info.reset_mock()
+
+    await _tick(hass, freezer, ENERGY_SITE_RETRY_INTERVAL, wait_background_tasks=True)
+    mock_site_info.assert_called_once()
+    mock_products.assert_not_called()
+    assert hass.states.get(LIVE_STATUS_ENTITY_ID) is None
+    assert available not in caplog.text
+
+    mock_site_info.side_effect = site_info
+    await _tick(hass, freezer, ENERGY_SITE_RETRY_INTERVAL, wait_background_tasks=True)
+    mock_products.assert_called_once()
+    assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == "5.06"
+    assert caplog.text.count(unavailable) == 1
+    assert caplog.text.count(available) == 1
+
+    mock_site_info.reset_mock()
+    await _tick(hass, freezer, ENERGY_SITE_RETRY_INTERVAL, wait_background_tasks=True)
+    mock_site_info.assert_not_called()
+
+
+async def test_failing_energy_site_gateway_not_polled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+    mock_powerwall_local_config: AsyncMock,
+) -> None:
+    """Test a paired gateway is not polled while its energy site cannot be read."""
+    mock_site_info.side_effect = BadGateway
+    entry = _entry_with_powerwall()
+    await _setup_energy_site_entry(hass, entry, [Platform.SENSOR])
+    assert entry.state is ConfigEntryState.LOADED
+
+    await _tick(hass, freezer, ENERGY_CONFIG_INTERVAL, wait_background_tasks=True)
+
+    mock_powerwall_live_status.assert_not_called()
+    mock_powerwall_local_config.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_energy_only")
-async def test_only_energy_site_failing_honors_retry_after(
-    hass: HomeAssistant, mock_site_info: AsyncMock, freezer: FrozenDateTimeFactory
+async def test_only_energy_sites_failing_honors_retry_after(
+    hass: HomeAssistant,
+    mock_metadata: MagicMock,
+    mock_products: AsyncMock,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test setup waits as long as asked when the failing site is all there is."""
-    mock_site_info.side_effect = ServiceUnavailable(data={"after": 600})
+    """Test setup waits as long as any site asked when failing sites are all there is."""
+    products = deepcopy(PRODUCTS_ENERGY)
+    products["response"].append(
+        {**deepcopy(products["response"][0]), "energy_site_id": 654321}
+    )
+    mock_products.return_value = products
+    metadata = deepcopy(METADATA_ENERGY)
+    metadata["energy_sites"]["654321"] = {"access": True, "name": "Second Site"}
+    mock_metadata.return_value = metadata
+    mock_site_info.side_effect = [
+        ServiceUnavailable(data={"after": 30}),
+        ServiceUnavailable(data={"after": 600}),
+    ]
     entry = await setup_platform(hass)
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
+    assert mock_site_info.call_count == 2
+
     mock_site_info.reset_mock()
+    mock_site_info.side_effect = BadGateway
     freezer.tick(60)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -331,7 +411,7 @@ async def test_only_energy_site_failing_honors_retry_after(
     freezer.tick(600)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    mock_site_info.assert_called_once()
+    assert mock_site_info.call_count == 2
 
 
 @pytest.mark.parametrize("side_effect", [InsufficientCredits, RateLimited])

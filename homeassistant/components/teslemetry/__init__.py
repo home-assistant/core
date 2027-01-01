@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from http import HTTPStatus
 from pathlib import Path
@@ -79,7 +79,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     async_get_config_entry_implementation,
 )
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -163,6 +163,8 @@ _VEHICLE_ISSUE_ID_PATTERN = re.compile(
 )
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+ENERGY_SITE_RETRY_INTERVAL = timedelta(minutes=5)
 
 # Exact SSE topics the integration consumes. An explicit allowlist keeps a
 # new server topic from silently adding traffic or data exposure to HA.
@@ -961,6 +963,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     # Create array of classes
     vehicles: list[TeslemetryVehicleData] = []
     energysites: list[TeslemetryEnergyData] = []
+    gateway_not_found_callbacks: dict[int, Callable[[], None] | None] = {}
 
     # Create the stream (created lazily for the first eligible vehicle or
     # energy site, so energy-only accounts still open the account stream)
@@ -1152,12 +1155,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
             )
 
             if isinstance(energy_site_api, EnergySiteRouter):
-                info_coordinator.enable_local_polling(energy_site_api.primary)
                 if live_coordinator is not None:
-                    live_coordinator.enable_local_polling(
-                        energy_site_api.primary,
-                        on_gateway_not_found=on_gateway_not_found,
-                    )
+                    gateway_not_found_callbacks[site_id] = on_gateway_not_found
                 elif on_gateway_not_found is not None:
                     on_gateway_not_found()
 
@@ -1226,6 +1225,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     )
 
     loaded_energysites = _loaded_energy_sites(hass, entry, energysites, vehicles)
+    skipped_energysites = [
+        site for site in energysites if site not in loaded_energysites
+    ]
+    _start_local_polling(loaded_energysites, gateway_not_found_callbacks)
 
     # Setup energy devices with models, versions, and listeners
     for energysite in loaded_energysites:
@@ -1234,13 +1237,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
             entry, energysite, device_registry
         )
 
-    # Remove devices that are no longer present. The devices of a site that could
-    # not be read are unknown, so the removal waits until every site is loaded.
-    all_loaded = len(loaded_energysites) == len(energysites)
+    # The devices of a site that could not be read are unknown, so all are kept.
+    current_devices |= _skipped_site_devices(
+        entry, skipped_energysites, device_registry
+    )
+
+    # Remove devices that are no longer present
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
     ):
-        if all_loaded and not any(
+        if not any(
             identifier in current_devices for identifier in device_entry.identifiers
         ):
             LOGGER.debug("Removing stale device %s", device_entry.id)
@@ -1287,6 +1293,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     )
 
     _setup_energy_site_repairs(hass, entry, metadata_coordinator, energysites)
+    _retry_skipped_sites(hass, entry, skipped_energysites)
 
     entry.async_on_unload(_async_subscribe_charge_on_solar_labs(hass, entry))
 
@@ -1571,7 +1578,6 @@ async def _async_refresh_energy_site(energysite: TeslemetryEnergyData) -> None:
             HTTPStatus.TOO_MANY_REQUESTS,
         ):
             raise
-        LOGGER.warning("Loading without energy site %s: %s", energysite.id, err)
         return
     time_zone = energysite.info_coordinator.data.get("installation_time_zone")
     if energysite.local_status_coordinator is not None:
@@ -1589,6 +1595,64 @@ async def _async_refresh_energy_site(energysite: TeslemetryEnergyData) -> None:
         )
 
 
+def _start_local_polling(
+    energysites: list[TeslemetryEnergyData],
+    gateway_not_found_callbacks: dict[int, Callable[[], None] | None],
+) -> None:
+    """Poll the LAN gateway of each paired site that was read."""
+    for site in energysites:
+        if not isinstance(site.api, EnergySiteRouter):
+            continue
+        site.info_coordinator.enable_local_polling(site.api.primary)
+        if site.live_coordinator is not None:
+            site.live_coordinator.enable_local_polling(
+                site.api.primary,
+                on_gateway_not_found=gateway_not_found_callbacks[site.id],
+            )
+
+
+def _retry_skipped_sites(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    energysites: list[TeslemetryEnergyData],
+) -> None:
+    """Read the sites that were left out, and reload once one answers."""
+
+    async def _async_retry(_now: datetime) -> None:
+        for site in energysites:
+            await site.info_coordinator.async_refresh()
+            if (
+                site.info_coordinator.last_update_success
+                and entry.state is ConfigEntryState.LOADED
+            ):
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+                return
+
+    if energysites:
+        entry.async_on_unload(
+            async_track_time_interval(
+                hass, _async_retry, ENERGY_SITE_RETRY_INTERVAL, cancel_on_shutdown=True
+            )
+        )
+
+
+def _skipped_site_devices(
+    entry: TeslemetryConfigEntry,
+    energysites: list[TeslemetryEnergyData],
+    device_registry: dr.DeviceRegistry,
+) -> set[tuple[str, str]]:
+    """Return the identifiers of the registered devices under the given sites."""
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    sites = {(DOMAIN, str(site.id)) for site in energysites}
+    site_device_ids = {device.id for device in devices if device.identifiers & sites}
+    return {
+        identifier
+        for device in devices
+        if device.via_device_id in site_device_ids
+        for identifier in device.identifiers
+    }
+
+
 def _loaded_energy_sites(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
@@ -1599,12 +1663,28 @@ def _loaded_energy_sites(
     loaded = [site for site in energysites if site.info_coordinator.last_update_success]
     # With nothing else to load, setup is retried as a whole.
     if energysites and not loaded and not vehicles:
-        err = energysites[0].info_coordinator.last_exception
+        err = max(
+            (site.info_coordinator.last_exception for site in energysites),
+            key=lambda err: getattr(err, "retry_after", None) or 0,
+        )
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="not_ready_api_error",
             retry_after=getattr(err, "retry_after", None),
         ) from err
+    issue_registry = ir.async_get(hass)
+    for site in energysites:
+        was_loaded = not issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_ENERGY_SITE_NOT_LOADED}_{entry.entry_id}_{site.id}"
+        )
+        if site not in loaded and was_loaded:
+            LOGGER.info(
+                "Energy site %s is unavailable: %s",
+                site.id,
+                site.info_coordinator.last_exception,
+            )
+        elif site in loaded and not was_loaded:
+            LOGGER.info("Energy site %s is available again", site.id)
     with ir.async_refresh_issues(
         hass,
         DOMAIN,
