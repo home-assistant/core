@@ -1,15 +1,23 @@
 """Tests for the Electra Smart integration setup."""
 
+from datetime import timedelta
 from json import loads
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from electrasmart.api import ElectraApiError, ElectraIntruderLockoutError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries
 from homeassistant.components.electrasmart.const import DOMAIN
+from homeassistant.components.electrasmart.store import SAVE_DELAY
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -99,3 +107,32 @@ async def test_update_listener_reloads_the_entry(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert mock_api.fetch_devices.await_count == 2
+
+
+async def test_removing_the_entry_removes_the_record(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_api: Mock,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Deleting the entry deletes the units it was keeping."""
+    config_entry.add_to_hass(hass)
+    key = f"electrasmart.shabat.{config_entry.entry_id}"
+
+    with patch(
+        "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert key in hass_storage
+
+    # Core leaves an integration's storage behind, so the entry removes it.
+    assert await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert key not in hass_storage

@@ -31,6 +31,7 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from .const import DOMAIN, PRESET_NONE, PRESET_SHABAT
 from .coordinator import ElectraSmartConfigEntry, ElectraSmartCoordinator
 from .entity import ElectraEntity
+from .store import ElectraShabatStore
 
 FAN_ELECTRA_TO_HASS = {
     OperationMode.FAN_SPEED_AUTO: FAN_AUTO,
@@ -74,30 +75,18 @@ ELECTRA_MODES = [
 
 # The mode the unit will resume to, exposed while it is off.
 ATTR_LAST_MODE = "last_mode"
-# The Shabat capability the unit has reported, kept so a restart whose telemetry
-# omits the flag does not take the preset away.
-ATTR_SHABAT = "shabat"
 
 
 @dataclass
 class ElectraRestoreData(ExtraStoredData):
-    """What the entity keeps across a restart.
+    """The mode the AC was last running in, kept across restarts."""
 
-    The mode the unit will resume to, and the Shabat capability it has reported
-    - a unit does not lose the flag it reported, so it is restored rather than
-    learned again from one poll.
-    """
-
-    last_mode: HVACMode | None = None
-    shabat: bool = False
+    last_mode: HVACMode
 
     @override
     def as_dict(self) -> dict[str, Any]:
         """Return a dict representation of the extra data."""
-        return {
-            ATTR_LAST_MODE: self.last_mode,
-            ATTR_SHABAT: self.shabat,
-        }
+        return {ATTR_LAST_MODE: self.last_mode}
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -113,10 +102,13 @@ async def async_setup_entry(
 ) -> None:
     """Add Electra AC devices."""
     coordinator = entry.runtime_data
+    shabat_store = ElectraShabatStore(hass, entry)
+    await shabat_store.async_load()
 
     _LOGGER.debug("Discovered %i Electra devices", len(coordinator.api.devices))
     async_add_entities(
-        ElectraClimateEntity(coordinator, device) for device in coordinator.api.devices
+        ElectraClimateEntity(coordinator, device, shabat_store)
+        for device in coordinator.api.devices
     )
 
 
@@ -132,10 +124,14 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     _attr_name = None
 
     def __init__(
-        self, coordinator: ElectraSmartCoordinator, device: ElectraAirConditioner
+        self,
+        coordinator: ElectraSmartCoordinator,
+        device: ElectraAirConditioner,
+        shabat_store: ElectraShabatStore,
     ) -> None:
         """Initialize Electra climate entity."""
         super().__init__(coordinator, device)
+        self._shabat_store = shabat_store
         self._attr_unique_id = device.mac
         self._attr_supported_features = (
             ClimateEntityFeature.TARGET_TEMPERATURE
@@ -158,10 +154,9 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
             self._attr_swing_modes = swing_modes
             self._attr_supported_features |= ClimateEntityFeature.SWING_MODE
 
-        # Seeded from the setup telemetry: adding the preset later touches the
-        # entity registry, so it is offered from the start when the unit has
-        # already reported it and never offered to a unit that cannot report it.
-        self._shabat_reported = device.get_shabat_mode() is not None
+        # What an earlier run recorded; this setup's own telemetry is taken in
+        # async_prepare_to_add_to_hass, before the registry entry is written.
+        self._shabat_reported = shabat_store.reports(device.mac)
         self._attr_preset_modes = (
             [PRESET_NONE, PRESET_SHABAT] if self._shabat_reported else [PRESET_NONE]
         )
@@ -169,6 +164,22 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         self._was_available = True
 
         _LOGGER.debug("Added %s Electra AC device", device.name)
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Offer the preset wherever the unit has been seen to report it.
+
+        The observation is taken here, before registration, rather than once
+        the entity is added: a disabled entity is never added, and the registry
+        entry is written before ``async_added_to_hass`` runs.
+        """
+        if self._device.get_shabat_mode() is not None:
+            self._shabat_store.remember(self._device.mac)
+
+        self._shabat_reported = self._shabat_store.reports(self._device.mac)
+        self._attr_preset_modes = (
+            [PRESET_NONE, PRESET_SHABAT] if self._shabat_reported else [PRESET_NONE]
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -183,24 +194,19 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         self._update_device_attrs()
 
     async def _async_restore_last_mode(self) -> None:
-        """Seed the remembered mode and the Shabat flag from the stored state.
+        """Seed the remembered mode from the stored state.
 
         Setup fetches telemetry before the entity is added, so a mode the unit
         has already reported is kept: the stored one is at best as fresh, and a
         turn-on must not use a mode older than the one the unit is reporting.
-        The flag is restored too, because the unit does not lose it and a poll
-        that omits it would otherwise take the preset away.
         """
-        extra = await self.async_get_last_extra_data()
-        stored: dict[str, Any] = extra.as_dict() if extra is not None else {}
-
-        if stored.get(ATTR_SHABAT) is True:
-            self._shabat_reported = True
-
         if self._device.current_mode is not None:
             return
 
-        last_mode: Any = stored.get(ATTR_LAST_MODE)
+        if (extra := await self.async_get_last_extra_data()) is None:
+            return
+
+        last_mode: Any = extra.as_dict().get(ATTR_LAST_MODE)
         if last_mode in HVAC_MODE_HASS_TO_ELECTRA:
             self._device.current_mode = HVAC_MODE_HASS_TO_ELECTRA[last_mode]
 
@@ -308,9 +314,10 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         )
 
         if self._device.get_shabat_mode() is not None:
-            # Once reported - by the unit or by a restore - the flag stays
+            # Once reported - by the unit or by an earlier run - the flag stays
             # offered: a poll that omits it is telemetry, not a capability lost.
             self._shabat_reported = True
+            self._shabat_store.remember(self._device.mac)
 
         self._attr_preset_modes = (
             [PRESET_NONE, PRESET_SHABAT] if self._shabat_reported else [PRESET_NONE]
@@ -330,20 +337,16 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     @property
     @override
     def extra_restore_state_data(self) -> ElectraRestoreData | None:
-        """Store the mode the unit will resume to and the flag it reported.
+        """Store the mode the unit will resume to.
 
         Its published state is not enough to restore from: ``last_mode`` is a
         state attribute, and Home Assistant drops state attributes while the
         entity is unavailable, which is exactly when the unit is off and idle.
         """
-        last_mode = self._device.get_last_mode()
-        if last_mode is None and not self._shabat_reported:
+        if (last_mode := self._device.get_last_mode()) is None:
             return None
 
-        return ElectraRestoreData(
-            HVAC_MODE_ELECTRA_TO_HASS[last_mode] if last_mode is not None else None,
-            self._shabat_reported,
-        )
+        return ElectraRestoreData(HVAC_MODE_ELECTRA_TO_HASS[last_mode])
 
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
@@ -369,10 +372,6 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set Preset mode."""
         if preset_mode == PRESET_SHABAT and self._device.get_shabat_mode() is None:
-            # The flag was reported at some point, which is why the preset is
-            # offered, but the device no longer carries it: there is no Shabat
-            # to switch, so the request is refused instead of being written
-            # into a state that does not carry the flag.
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="shabat_unsupported",

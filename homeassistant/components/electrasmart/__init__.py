@@ -12,6 +12,7 @@ from .coordinator import (
     ElectraSmartConfigEntry as ElectraSmartConfigEntry,
     ElectraSmartCoordinator,
 )
+from .store import ElectraShabatStore
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -44,6 +45,13 @@ async def async_unload_entry(
 ) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: ElectraSmartConfigEntry
+) -> None:
+    """Handle removal of an entry."""
+    await ElectraShabatStore(hass, entry).async_remove()
 
 
 async def update_listener(
