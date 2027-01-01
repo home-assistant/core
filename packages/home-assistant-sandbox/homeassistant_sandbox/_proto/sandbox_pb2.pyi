@@ -133,7 +133,7 @@ class CoreConfig(_message.Message):
     def __init__(self, latitude: _Optional[float] = ..., longitude: _Optional[float] = ..., elevation: _Optional[float] = ..., time_zone: _Optional[str] = ..., unit_system: _Optional[str] = ..., language: _Optional[str] = ..., country: _Optional[str] = ..., currency: _Optional[str] = ..., location_name: _Optional[str] = ...) -> None: ...
 
 class EntrySetup(_message.Message):
-    __slots__ = ("entry_id", "domain", "title", "data", "options", "source", "unique_id", "version", "minor_version", "integration_source", "core_config", "subentries", "discovery_keys", "pref_disable_new_entities", "pref_disable_polling", "issues")
+    __slots__ = ("entry_id", "domain", "title", "data", "options", "source", "unique_id", "version", "minor_version", "integration_source", "core_config", "subentries", "discovery_keys", "pref_disable_new_entities", "pref_disable_polling", "issues", "registry")
     ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
     DOMAIN_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -150,6 +150,7 @@ class EntrySetup(_message.Message):
     PREF_DISABLE_NEW_ENTITIES_FIELD_NUMBER: _ClassVar[int]
     PREF_DISABLE_POLLING_FIELD_NUMBER: _ClassVar[int]
     ISSUES_FIELD_NUMBER: _ClassVar[int]
+    REGISTRY_FIELD_NUMBER: _ClassVar[int]
     entry_id: str
     domain: str
     title: str
@@ -166,7 +167,27 @@ class EntrySetup(_message.Message):
     pref_disable_new_entities: bool
     pref_disable_polling: bool
     issues: _containers.RepeatedCompositeFieldContainer[Issue]
-    def __init__(self, entry_id: _Optional[str] = ..., domain: _Optional[str] = ..., title: _Optional[str] = ..., data: _Optional[bytes] = ..., options: _Optional[bytes] = ..., source: _Optional[str] = ..., unique_id: _Optional[str] = ..., version: _Optional[int] = ..., minor_version: _Optional[int] = ..., integration_source: _Optional[_Union[IntegrationSource, _Mapping]] = ..., core_config: _Optional[_Union[CoreConfig, _Mapping]] = ..., subentries: _Optional[bytes] = ..., discovery_keys: _Optional[bytes] = ..., pref_disable_new_entities: bool = ..., pref_disable_polling: bool = ..., issues: _Optional[_Iterable[_Union[Issue, _Mapping]]] = ...) -> None: ...
+    registry: RegistryState
+    def __init__(self, entry_id: _Optional[str] = ..., domain: _Optional[str] = ..., title: _Optional[str] = ..., data: _Optional[bytes] = ..., options: _Optional[bytes] = ..., source: _Optional[str] = ..., unique_id: _Optional[str] = ..., version: _Optional[int] = ..., minor_version: _Optional[int] = ..., integration_source: _Optional[_Union[IntegrationSource, _Mapping]] = ..., core_config: _Optional[_Union[CoreConfig, _Mapping]] = ..., subentries: _Optional[bytes] = ..., discovery_keys: _Optional[bytes] = ..., pref_disable_new_entities: bool = ..., pref_disable_polling: bool = ..., issues: _Optional[_Iterable[_Union[Issue, _Mapping]]] = ..., registry: _Optional[_Union[RegistryState, _Mapping]] = ...) -> None: ...
+
+class RegistryState(_message.Message):
+    __slots__ = ("entities", "disabled_devices")
+    class Entity(_message.Message):
+        __slots__ = ("domain", "unique_id", "entity_id", "disabled_by")
+        DOMAIN_FIELD_NUMBER: _ClassVar[int]
+        UNIQUE_ID_FIELD_NUMBER: _ClassVar[int]
+        ENTITY_ID_FIELD_NUMBER: _ClassVar[int]
+        DISABLED_BY_FIELD_NUMBER: _ClassVar[int]
+        domain: str
+        unique_id: str
+        entity_id: str
+        disabled_by: str
+        def __init__(self, domain: _Optional[str] = ..., unique_id: _Optional[str] = ..., entity_id: _Optional[str] = ..., disabled_by: _Optional[str] = ...) -> None: ...
+    ENTITIES_FIELD_NUMBER: _ClassVar[int]
+    DISABLED_DEVICES_FIELD_NUMBER: _ClassVar[int]
+    entities: _containers.RepeatedCompositeFieldContainer[RegistryState.Entity]
+    disabled_devices: _containers.RepeatedCompositeFieldContainer[DeviceInfo]
+    def __init__(self, entities: _Optional[_Iterable[_Union[RegistryState.Entity, _Mapping]]] = ..., disabled_devices: _Optional[_Iterable[_Union[DeviceInfo, _Mapping]]] = ...) -> None: ...
 
 class EntryUpdate(_message.Message):
     __slots__ = ("entry_id", "before", "after")
@@ -303,6 +324,18 @@ class EntityRemove(_message.Message):
     def __init__(self, sandbox_entity_id: _Optional[str] = ...) -> None: ...
 
 class EntityRemoveResult(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class RegistryUpdate(_message.Message):
+    __slots__ = ("entry_id", "registry")
+    ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    REGISTRY_FIELD_NUMBER: _ClassVar[int]
+    entry_id: str
+    registry: RegistryState
+    def __init__(self, entry_id: _Optional[str] = ..., registry: _Optional[_Union[RegistryState, _Mapping]] = ...) -> None: ...
+
+class RegistryUpdateResult(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
@@ -572,7 +605,7 @@ class InitialState(_message.Message):
     def __init__(self, state: _Optional[str] = ..., capabilities: _Optional[bytes] = ..., attributes: _Optional[bytes] = ...) -> None: ...
 
 class EntityDescription(_message.Message):
-    __slots__ = ("entry_id", "domain", "sandbox_entity_id", "unique_id", "has_entity_name", "info", "initial", "config_subentry_id")
+    __slots__ = ("entry_id", "domain", "sandbox_entity_id", "unique_id", "has_entity_name", "info", "initial", "config_subentry_id", "disabled_by")
     ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
     DOMAIN_FIELD_NUMBER: _ClassVar[int]
     SANDBOX_ENTITY_ID_FIELD_NUMBER: _ClassVar[int]
@@ -581,6 +614,7 @@ class EntityDescription(_message.Message):
     INFO_FIELD_NUMBER: _ClassVar[int]
     INITIAL_FIELD_NUMBER: _ClassVar[int]
     CONFIG_SUBENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    DISABLED_BY_FIELD_NUMBER: _ClassVar[int]
     entry_id: str
     domain: str
     sandbox_entity_id: str
@@ -589,7 +623,8 @@ class EntityDescription(_message.Message):
     info: EntityInfo
     initial: InitialState
     config_subentry_id: str
-    def __init__(self, entry_id: _Optional[str] = ..., domain: _Optional[str] = ..., sandbox_entity_id: _Optional[str] = ..., unique_id: _Optional[str] = ..., has_entity_name: bool = ..., info: _Optional[_Union[EntityInfo, _Mapping]] = ..., initial: _Optional[_Union[InitialState, _Mapping]] = ..., config_subentry_id: _Optional[str] = ...) -> None: ...
+    disabled_by: str
+    def __init__(self, entry_id: _Optional[str] = ..., domain: _Optional[str] = ..., sandbox_entity_id: _Optional[str] = ..., unique_id: _Optional[str] = ..., has_entity_name: bool = ..., info: _Optional[_Union[EntityInfo, _Mapping]] = ..., initial: _Optional[_Union[InitialState, _Mapping]] = ..., config_subentry_id: _Optional[str] = ..., disabled_by: _Optional[str] = ...) -> None: ...
 
 class RegisterEntityResult(_message.Message):
     __slots__ = ("entity_id",)

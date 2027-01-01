@@ -42,6 +42,7 @@ MSG_REGISTER_DEVICE: Final = "sandbox/register_device"
 MSG_UNREGISTER_ENTITY: Final = "sandbox/unregister_entity"
 MSG_STATE_CHANGED: Final = "sandbox/state_changed"
 MSG_REGISTER_SERVICE: Final = "sandbox/register_service"
+MSG_REGISTRY_UPDATE: Final = "sandbox/registry_update"
 MSG_UNREGISTER_SERVICE: Final = "sandbox/unregister_service"
 MSG_FIRE_EVENT: Final = "sandbox/fire_event"
 MSG_ENTRY_RELOAD: Final = "sandbox/entry_reload"
@@ -93,6 +94,7 @@ REGISTRY: dict[str, tuple[type[Message], type[Message] | None]] = {
     MSG_ENTRY_REMOVE: (pb.EntryRemove, pb.EntryRemoveResult),
     MSG_DEVICE_REMOVE: (pb.DeviceRemove, pb.DeviceRemoveResult),
     MSG_ENTITY_REMOVE: (pb.EntityRemove, pb.EntityRemoveResult),
+    MSG_REGISTRY_UPDATE: (pb.RegistryUpdate, pb.RegistryUpdateResult),
     MSG_CORE_CONFIG: (pb.CoreConfig, None),
     MSG_STORE_LOAD: (pb.StoreLoad, pb.StoreLoadResult),
     MSG_STORE_SAVE: (pb.StoreSave, pb.StoreSaveResult),
@@ -266,6 +268,7 @@ def make_entity_description(
     initial_state: str | None = None,
     initial_attributes: dict[str, Any] | None = None,
     device_info: dict[str, Any] | None = None,
+    disabled_by: str | None = None,
 ) -> pb.EntityDescription:
     """Build a nested ``EntityDescription`` proto from flat fields."""
     msg = pb.EntityDescription(
@@ -278,6 +281,8 @@ def make_entity_description(
         msg.unique_id = unique_id
     if config_subentry_id is not None:
         msg.config_subentry_id = config_subentry_id
+    if disabled_by is not None:
+        msg.disabled_by = disabled_by
     description = msg.info.description
     if name is not None:
         description.name = name
@@ -405,6 +410,7 @@ __all__ = [
     "MSG_REGISTER_DEVICE",
     "MSG_REGISTER_ENTITY",
     "MSG_REGISTER_SERVICE",
+    "MSG_REGISTRY_UPDATE",
     "MSG_SHUTDOWN",
     "MSG_START_FLOW",
     "MSG_STATE_CHANGED",

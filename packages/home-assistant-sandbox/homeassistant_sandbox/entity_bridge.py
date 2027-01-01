@@ -44,6 +44,9 @@ _REMOVED = object()
 # Slot value for a new or changed device. Its key is the device ID.
 _DEVICE = object()
 
+# Slot value for a new entity that does not run, because it is disabled.
+_DISABLED = object()
+
 
 class EntityBridge:
     """Forwards sandbox-side entity lifecycle events up to main."""
@@ -183,6 +186,9 @@ class EntityBridge:
         if slot is _DEVICE:
             await self._register_device(entity_id)
             return
+        if slot is _DISABLED:
+            await self._register_disabled(entity_id)
+            return
         removed = entity_id in self._removed
         self._removed.discard(entity_id)
         if slot is _REMOVED:
@@ -210,6 +216,11 @@ class EntityBridge:
         # A registry entry appearing/changing may make a previously
         # undescribable entity describable — let its next state write retry.
         self._skipped.discard(entity_id)
+        if event.data.get("action") == "create":
+            entry = er.async_get(self.hass).async_get(entity_id)
+            if entry is not None and entry.disabled and entry.config_entry_id:
+                self._pending[entity_id] = _DISABLED
+                self._wake.set()
         if event.data.get("action") != "update":
             return
         if entity_id not in self._registered:
@@ -269,6 +280,40 @@ class EntityBridge:
             await self._channel.call(MSG_REGISTER_DEVICE, msg)
         except ChannelRemoteError as err:
             _LOGGER.warning("Main did not register device %s: %s", device.name, err)
+
+    async def _register_disabled(self, entity_id: str) -> None:
+        """Send an entity without state, so that the user can enable it on main."""
+        assert self._channel is not None
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None or not entry.disabled or entry.config_entry_id is None:
+            return
+        if self.entry_sync is not None:
+            await self.entry_sync.flush(entry.config_entry_id)
+        msg = make_entity_description(
+            entry_id=entry.config_entry_id,
+            domain=entry.domain,
+            sandbox_entity_id=entity_id,
+            config_subentry_id=entry.config_subentry_id,
+            unique_id=entry.unique_id,
+            name=entry.original_name,
+            icon=entry.original_icon,
+            has_entity_name=entry.has_entity_name,
+            entity_category=entry.entity_category,
+            device_class=entry.original_device_class,
+            supported_features=entry.supported_features,
+            capabilities=json_safe(dict(entry.capabilities or {})),
+            disabled_by=entry.disabled_by,
+        )
+        if entry.device_id is not None and (
+            device := dr.async_get(self.hass).async_get(
+                entry.device_id, include_child_devices=False
+            )
+        ):
+            msg.info.device_info.CopyFrom(device_entry_to_proto(device))
+        try:
+            await self._channel.call(MSG_REGISTER_ENTITY, msg)
+        except ChannelRemoteError as err:
+            _LOGGER.warning("Main did not register entity %s: %s", entity_id, err)
 
     def _describe(self, entity_id: str) -> dict[str, Any] | None:
         """Build the registry-shaped description for a live entity, or None."""

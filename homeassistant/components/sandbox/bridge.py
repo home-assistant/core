@@ -26,6 +26,7 @@ from homeassistant.const import (
     EVENT_SERVICE_REMOVED,
     EVENT_STATE_CHANGED,
     EVENT_STATE_REPORTED,
+    EntityCategory,
 )
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -58,6 +59,7 @@ from .messages import (
     MSG_REGISTER_DEVICE,
     MSG_REGISTER_ENTITY,
     MSG_REGISTER_SERVICE,
+    MSG_REGISTRY_UPDATE,
     MSG_START_FLOW,
     MSG_STATE_CHANGED,
     MSG_STORE_LOAD,
@@ -68,6 +70,7 @@ from .messages import (
     core_config_to_proto,
     decode_json,
     decode_json_dict,
+    device_entry_to_proto,
     device_info_from_proto,
     encode_json,
     issue_from_proto,
@@ -118,6 +121,13 @@ class _CachedContext(NamedTuple):
 @callback
 def _is_registry_removal(data: er.EventEntityRegistryUpdatedData) -> bool:
     return data["action"] == "remove"
+
+
+@callback
+def _is_disabled_by_change(
+    data: er.EventEntityRegistryUpdatedData | dr.EventDeviceRegistryUpdatedData,
+) -> bool:
+    return data["action"] == "update" and "disabled_by" in data["changes"]
 
 
 class SandboxBridge:
@@ -175,6 +185,21 @@ class SandboxBridge:
             self._on_entity_removed,
             event_filter=_is_registry_removal,
         )
+        self._unsub_disabled_by: list[CALLBACK_TYPE] = [
+            hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED,
+                self._on_entity_disabled,
+                event_filter=_is_disabled_by_change,
+            ),
+            hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED,
+                self._on_device_disabled,
+                event_filter=_is_disabled_by_change,
+            ),
+        ]
+        # Entries with a registry update on its way. Disabling a device also disables
+        # each of its entities, which must not send one message each.
+        self._registry_updates: set[str] = set()
 
         # Restore attribution only from contexts issued by main.
         self._contexts: OrderedDict[str, _CachedContext] = OrderedDict()
@@ -372,11 +397,19 @@ class SandboxBridge:
             allow_bare=description.domain == entry.domain,
         )
         # Create the device first so proxy registration can reuse its registry ID.
+        device_id = None
         if description.device_info is not None:
-            self._async_register_device(
+            device_id = self._async_register_device(
                 description.entry_id,
                 description.config_subentry_id,
                 description.device_info,
+            )
+        if description.disabled_by is not None:
+            return self._async_register_disabled_entity(
+                entry,
+                description,
+                device_id,
+                er.RegistryEntryDisabler(description.disabled_by),
             )
         # Refresh repeated registrations in place to preserve entity identity.
         existing = self._entities.get(description.sandbox_entity_id)
@@ -393,6 +426,45 @@ class SandboxBridge:
         return pb.RegisterEntityResult(entity_id=proxy.entity_id or "")
 
     @callback
+    def _async_register_disabled_entity(
+        self,
+        entry: ConfigEntry,
+        description: SandboxEntityDescription,
+        device_id: str | None,
+        disabled_by: er.RegistryEntryDisabler,
+    ) -> pb.RegisterEntityResult:
+        """List an entity that the worker does not run, so the user can enable it.
+
+        The registry only uses disabled_by for an entity that it does not know yet.
+        """
+        if description.unique_id is None:
+            raise HomeAssistantError(
+                "register_entity: disabled entity has no unique ID"
+            )
+        registry_entry = er.async_get(self.hass).async_get_or_create(
+            description.domain,
+            entry.domain,
+            description.unique_id,
+            capabilities=description.capabilities or None,
+            config_entry=entry,
+            config_subentry_id=description.config_subentry_id,
+            device_id=device_id,
+            disabled_by=disabled_by,
+            entity_category=(
+                EntityCategory(description.entity_category)
+                if description.entity_category
+                else None
+            ),
+            has_entity_name=description.has_entity_name,
+            object_id_base=description.name,
+            original_device_class=description.device_class,
+            original_icon=description.icon,
+            original_name=description.name,
+            supported_features=description.supported_features,
+        )
+        return pb.RegisterEntityResult(entity_id=registry_entry.entity_id)
+
+    @callback
     def _owned_entry_ids(self) -> set[str]:
         """Return the entry_ids of every config entry main routed to this group."""
         return {
@@ -407,7 +479,7 @@ class SandboxBridge:
         entry_id: str,
         config_subentry_id: str | None,
         device_info: dict[str, Any],
-    ) -> None:
+    ) -> str:
         """Create or update a device, but never one owned outside this group."""
         registry = dr.async_get(self.hass)
         owned_entry_ids = self._owned_entry_ids()
@@ -423,11 +495,11 @@ class SandboxBridge:
                 f"entry outside group {self.group!r}; refusing to merge"
             )
         try:
-            registry.async_get_or_create(
+            return registry.async_get_or_create(
                 config_entry_id=entry_id,
                 config_subentry_id=config_subentry_id,
                 **device_info,
-            )
+            ).id
         except dr.DeviceInfoError as err:
             raise HomeAssistantError(
                 f"invalid device_info for entry {entry_id!r}: {err}"
@@ -512,6 +584,85 @@ class SandboxBridge:
             _LOGGER.warning(
                 "Sandbox %r did not remove %s: %s", self.group, sandbox_entity_id, err
             )
+
+    @callback
+    def _on_entity_disabled(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        self._async_schedule_registry_update(
+            er.async_get(self.hass).async_get(event.data["entity_id"])
+        )
+
+    @callback
+    def _on_device_disabled(
+        self, event: Event[dr.EventDeviceRegistryUpdatedData]
+    ) -> None:
+        self._async_schedule_registry_update(
+            dr.async_get(self.hass).async_get(event.data["device_id"])
+        )
+
+    @callback
+    def _async_schedule_registry_update(
+        self, item: er.RegistryEntry | dr.AnyDeviceEntry | None
+    ) -> None:
+        """Tell the worker what the user disabled. Core reloads to enable things."""
+        if (
+            item is None
+            or item.disabled_by is None
+            or (entry_id := item.config_entry_id) is None
+            or entry_id in self._registry_updates
+            or entry_id not in self._owned_entry_ids()
+        ):
+            return
+        self._registry_updates.add(entry_id)
+        self.hass.async_create_task(
+            self._async_send_registry_update(entry_id), eager_start=False
+        )
+
+    async def _async_send_registry_update(self, entry_id: str) -> None:
+        self._registry_updates.remove(entry_id)
+        if (entry := self.hass.config_entries.async_get_entry(entry_id)) is None:
+            return
+        try:
+            await self.channel.call(
+                MSG_REGISTRY_UPDATE,
+                pb.RegistryUpdate(
+                    entry_id=entry_id, registry=self._registry_state(entry)
+                ),
+            )
+        except ChannelClosedError:
+            pass  # A new worker gets the registry state with the entry.
+        except ChannelRemoteError as err:
+            _LOGGER.warning(
+                "Sandbox %r did not disable entities of %s: %s",
+                self.group,
+                entry.title,
+                err,
+            )
+
+    def _registry_state(self, entry: ConfigEntry) -> pb.RegistryState:
+        """Describe the entities and disabled devices of an entry."""
+        return pb.RegistryState(
+            entities=[
+                pb.RegistryState.Entity(
+                    domain=entity.domain,
+                    unique_id=entity.unique_id,
+                    entity_id=entity.entity_id,
+                    disabled_by=entity.disabled_by,
+                )
+                for entity in er.async_entries_for_config_entry(
+                    er.async_get(self.hass), entry.entry_id
+                )
+                if entity.platform == entry.domain
+            ],
+            disabled_devices=[
+                device_entry_to_proto(device)
+                for device in dr.async_entries_for_config_entry(
+                    dr.async_get(self.hass), entry.entry_id
+                )
+                if device.disabled_by is not None
+            ],
+        )
 
     @callback
     def _handle_state_changed(self, msg: pb.StateChanged) -> None:
@@ -629,6 +780,7 @@ class SandboxBridge:
             for issue in ir.async_get(self.hass).issues.values()
             if issue.domain == entry.domain and issue.is_persistent
         )
+        msg.registry.CopyFrom(self._registry_state(entry))
         self.entry_sync.async_prepare_setup(entry, msg)
 
     @callback
@@ -850,6 +1002,8 @@ class SandboxBridge:
         if self._unsub_entity_registry is not None:
             self._unsub_entity_registry()
             self._unsub_entity_registry = None
+        while self._unsub_disabled_by:
+            self._unsub_disabled_by.pop()()
         self._unsub_entry_changed()
         await self.entry_sync.async_stop()
 

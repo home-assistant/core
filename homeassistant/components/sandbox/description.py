@@ -26,6 +26,7 @@ class SandboxEntityDescription:
     initial_state: str | None = None
     initial_attributes: dict[str, Any] = field(default_factory=dict)
     device_info: dict[str, Any] | None = None
+    disabled_by: str | None = None
 
     @classmethod
     def from_proto(cls, msg: pb.EntityDescription) -> SandboxEntityDescription:
@@ -63,6 +64,7 @@ class SandboxEntityDescription:
             initial_state=initial.state if initial.HasField("state") else None,
             initial_attributes=decode_json_dict(initial.attributes),
             device_info=device_info,
+            disabled_by=msg.disabled_by if msg.HasField("disabled_by") else None,
         )
 
 

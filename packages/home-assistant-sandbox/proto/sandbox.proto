@@ -142,6 +142,19 @@ message EntrySetup {
   // The integration's persistent repair issues. The worker's registry starts
   // empty, and an integration can only delete issues that the registry knows.
   repeated Issue issues = 16;
+  RegistryState registry = 17;
+}
+
+// What main's registries say about an entry. The worker's registries start empty.
+message RegistryState {
+  message Entity {
+    string domain = 1;
+    string unique_id = 2;
+    string entity_id = 3;
+    optional string disabled_by = 4;
+  }
+  repeated Entity entities = 1;
+  repeated DeviceInfo disabled_devices = 2;
 }
 
 // Changed fields are compared against before before applying after.
@@ -235,6 +248,15 @@ message EntityRemove {
 }
 
 message EntityRemoveResult {}
+
+// Sent when the user disables entities or devices of a running entry. Enabling
+// them reloads the entry, so that arrives with its next EntrySetup.
+message RegistryUpdate {
+  string entry_id = 1;
+  RegistryState registry = 2;
+}
+
+message RegistryUpdateResult {}
 
 // Asks the integration whether the user may remove a device.
 message DeviceRemove {
@@ -466,6 +488,8 @@ message EntityDescription {
   EntityInfo info = 6;
   InitialState initial = 7;
   optional string config_subentry_id = 8;
+  // Set for an entity that only has a registry entry, because it is disabled.
+  optional string disabled_by = 9;
 }
 
 message RegisterEntityResult {

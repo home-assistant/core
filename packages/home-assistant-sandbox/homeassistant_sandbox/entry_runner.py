@@ -36,12 +36,14 @@ from .messages import (
     MSG_ENTRY_REMOVE,
     MSG_ENTRY_SETUP,
     MSG_ENTRY_UNLOAD,
+    MSG_REGISTRY_UPDATE,
     decode_json,
     decode_json_dict,
     device_info_from_proto,
     encode_json,
     issue_from_proto,
 )
+from .registry_sync import async_apply_registry_state
 from .sources import FetchPrimitive, SandboxSourceError, async_ensure_integration_source
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,6 +74,7 @@ class EntryRunner:
         channel.register(MSG_DEVICE_REMOVE, self._handle_device_remove)
         channel.register(MSG_DIAGNOSTICS, self._handle_diagnostics)
         channel.register(MSG_ENTITY_REMOVE, self._handle_entity_remove)
+        channel.register(MSG_REGISTRY_UPDATE, self._handle_registry_update)
         channel.register(MSG_CALL_SERVICE, self._handle_call_service)
         channel.register(MSG_ENTITY_QUERY, self._handle_entity_query)
 
@@ -101,6 +104,9 @@ class EntryRunner:
 
         # Install the main-owned copy without persisting worker config entries.
         config_entries._entries[entry.entry_id] = entry  # noqa: SLF001
+        # Core reloads entries that can unload when an entity is enabled. This entry
+        # did not set up yet, so its supports_unload is not known and nothing reloads.
+        async_apply_registry_state(self.hass, entry, msg.registry, setup=True)
         if self.entry_sync is not None:
             self.entry_sync.track(entry)
         try:
@@ -315,6 +321,15 @@ class EntryRunner:
         if registry.async_get(msg.sandbox_entity_id) is not None:
             registry.async_remove(msg.sandbox_entity_id)
         return pb.EntityRemoveResult()
+
+    async def _handle_registry_update(
+        self, msg: pb.RegistryUpdate
+    ) -> pb.RegistryUpdateResult:
+        """Stop entities that the user disabled on main."""
+        entry = self.hass.config_entries.async_get_entry(msg.entry_id)
+        if entry is not None:
+            async_apply_registry_state(self.hass, entry, msg.registry, setup=False)
+        return pb.RegistryUpdateResult()
 
     async def _handle_call_service(self, msg: pb.CallService) -> pb.CallServiceResult:
         """Dispatch a main→sandbox service call through HA's normal path."""
