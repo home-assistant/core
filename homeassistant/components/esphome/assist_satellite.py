@@ -108,6 +108,7 @@ _VOICE_ASSISTANT_EVENT_TYPES: EsphomeEnumMapper[
 
 _ANNOUNCEMENT_TIMEOUT_SEC = 5 * 60  # 5 minutes
 _AUDIO_BYTES_PER_MS = 32  # 16Khz 16-bit mono
+_AUDIO_TIMEOUT_SEC = 4
 _CONFIG_TIMEOUT_SEC = 5
 _WAKE_WORD_CONFIG_SCHEMA = probatio.Schema(
     {
@@ -939,13 +940,27 @@ class EsphomeAssistSatellite(
         else:
             self.cli.send_voice_assistant_audio(payload)
 
-    @staticmethod
     async def _wrap_audio_stream(
-        queue: asyncio.Queue[bytes | None],
+        self, queue: asyncio.Queue[bytes | None]
     ) -> AsyncIterable[bytes]:
         """Yield audio chunks from the queue until None."""
         while True:
-            chunk = await queue.get()
+            try:
+                async with asyncio.timeout(_AUDIO_TIMEOUT_SEC):
+                    chunk = await queue.get()
+            except TimeoutError:
+                # A satellite sends audio all the time, also in silence. Without
+                # audio it has left the run, and its request to stop was lost.
+                # A replaced run is already cancelled.
+                if queue is self._audio_queue:
+                    _LOGGER.warning(
+                        "%s sent no audio for %s seconds, stopping its pipeline",
+                        self.entity_id,
+                        _AUDIO_TIMEOUT_SEC,
+                    )
+                    await self.handle_pipeline_stop(abort=True)
+                break
+
             if chunk is None:
                 break
 
