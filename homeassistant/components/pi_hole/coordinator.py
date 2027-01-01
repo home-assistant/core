@@ -14,6 +14,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import MIN_TIME_BETWEEN_UPDATES, VERSION_6_RESPONSE_TO_5_ERROR
+from .release_notes import GitHubReleaseNotesCache
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +54,7 @@ class PiHoleUpdateCoordinator(DataUpdateCoordinator[None]):
         self._api = api
         self._name = name
         self._host = config_entry.data[CONF_HOST]
+        self.release_notes = GitHubReleaseNotesCache(hass)
 
     @override
     async def _async_update_data(self) -> None:
