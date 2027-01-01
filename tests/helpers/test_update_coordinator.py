@@ -531,6 +531,29 @@ async def test_refresh_cancelled_updates_listeners(
     unsub()
 
 
+async def test_refresh_cancelled_on_ha_stop(
+    hass: HomeAssistant, crd: update_coordinator.DataUpdateCoordinator[int]
+) -> None:
+    """Test listeners are not updated when stopping cancels a running refresh."""
+    start = asyncio.Event()
+
+    async def _update() -> int:
+        start.set()
+        await asyncio.Event().wait()
+        return 0
+
+    update_callback = Mock()
+    crd.async_add_listener(update_callback)
+    crd.update_method = _update
+
+    async_fire_time_changed(hass, utcnow() + crd.update_interval)
+    await start.wait()
+    await hass.async_stop()
+
+    assert isinstance(crd.last_exception, asyncio.CancelledError)
+    update_callback.assert_not_called()
+
+
 async def test_update_interval(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

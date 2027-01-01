@@ -645,7 +645,8 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
 
             if (task := asyncio.current_task()) and task.cancelling() > 0:
                 self._async_refresh_finished()
-                if was_available:
+                # Stopping cancels running refreshes, the entities did not fail
+                if was_available and not self.hass.is_stopping:
                     self.async_update_listeners()
                 raise
 
