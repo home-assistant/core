@@ -1769,7 +1769,8 @@ async def test_subscription_not_confirmed(
 
     await mqtt.async_subscribe(hass, "test/b", record_calls)
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=1))  # cooldown
-    await asyncio.sleep(0.2)
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=1))  # SUBACK timeout
     await hass.async_block_till_done()
 
     assert "The MQTT server did not confirm the subscription to: test/b" in caplog.text
