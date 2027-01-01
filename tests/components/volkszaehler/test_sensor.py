@@ -1,7 +1,9 @@
 """Tests for the Volkszaehler sensor platform."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
+from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.volkszaehler.const import DOMAIN
@@ -44,6 +46,7 @@ async def test_sensor_values_and_update(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test sensor values and updating with no available data."""
     mock_api.return_value.data = {"rows": []}
@@ -57,7 +60,10 @@ async def test_sensor_values_and_update(
     await hass.async_block_till_done()
 
     for sensor in ("average", "consumption", "max", "min"):
+        freezer.tick(timedelta(minutes=1, seconds=1))
         await async_update_entity(hass, f"sensor.existing_uuid_{sensor}")
+
+    assert mock_api.get_data.await_count == 5
 
     state = hass.states.get("sensor.existing_uuid_average")
     assert state is not None
@@ -73,7 +79,9 @@ async def test_sensor_values_and_update(
     assert state.state == "0.12"
 
     mock_api.return_value.data = None
+    freezer.tick(timedelta(minutes=1, seconds=1))
     await async_update_entity(hass, "sensor.existing_uuid_average")
+    assert mock_api.get_data.await_count == 6
     state = hass.states.get("sensor.existing_uuid_average")
     assert state is not None
     assert state.state == "12.35"
