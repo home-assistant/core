@@ -89,6 +89,19 @@ def send_repository_not_found(
     )
 
 
+def send_repository_busy(
+    connection: websocket_api.ActiveConnection, msg_id: int, repository: str
+) -> None:
+    """Answer that the repository is being installed, it is not an error to log."""
+    send_translated_error(
+        connection,
+        msg_id,
+        "repository_busy",
+        "repository_busy",
+        {"repository": repository},
+    )
+
+
 type MarketplaceCommandHandler = Callable[
     [HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], MarketplaceManager],
     Awaitable[None],
