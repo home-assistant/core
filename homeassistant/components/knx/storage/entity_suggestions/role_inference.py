@@ -712,6 +712,10 @@ def _unique_points(
         if address not in untyped
         for role in points
     }
+    linked_any = any(
+        view.linked.senders.get(address) or view.linked.receivers.get(address)
+        for address in view.addresses
+    )
     fitted_by = Counter(
         role
         for address, points in fitting.items()
@@ -724,6 +728,15 @@ def _unique_points(
         if len(points) == 1
         and fitted_by[role := points[0]] == 1
         and not (address in untyped and role in exact)
+        # and a command only if linked as one, or with no object linked in the
+        # function: a point taken before leaves it as ambiguous as it was (a lock
+        # object of 1.x beside a status an actuator sends)
+        and (
+            address not in untyped
+            or not view.is_command(role)
+            or known.directions[address] is _Direction.COMMAND
+            or not linked_any
+        )
         # an address only sent takes a measurement, the sensor's value, or a
         # state no command of the function fits (a valve position), and no
         # other state without a command beside it
