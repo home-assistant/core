@@ -478,16 +478,14 @@ class RoonDevice(MediaPlayerEntity):
             _LOGGER.error("No zone data for %s", self.name)
             return
 
-        sync_available = {}
-        for zone in self._server.zones.values():
-            for output in zone["outputs"]:
-                if (
-                    zone["display_name"] != self.name
-                    and output["output_id"]
-                    in self.player_data["can_group_with_output_ids"]
-                    and zone["display_name"] not in sync_available
-                ):
-                    sync_available[zone["display_name"]] = output["output_id"]
+        # Use the output names, because a zone gets a new name when it is grouped
+        sync_available = {
+            output["display_name"]: output["output_id"]
+            for zone in self._server.zones.values()
+            for output in zone["outputs"]
+            if output["display_name"] != self.name
+            and output["output_id"] in self.player_data["can_group_with_output_ids"]
+        }
 
         names = []
         for entity_id in group_members:

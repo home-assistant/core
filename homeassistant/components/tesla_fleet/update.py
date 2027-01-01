@@ -65,7 +65,9 @@ class TeslaFleetUpdateEntity(TeslaFleetVehicleEntity, UpdateEntity):
         """Install an update."""
         self.raise_for_read_only(Scope.VEHICLE_CMDS)
 
-        await handle_vehicle_command(self.api.schedule_software_update(offset_sec=0))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.api.schedule_software_update(offset_sec=0)
+        )
         self._attr_in_progress = True
         self.async_write_ha_state()
 

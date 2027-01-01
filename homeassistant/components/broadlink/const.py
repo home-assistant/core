@@ -14,6 +14,7 @@ DOMAIN = "broadlink"
 
 DOMAINS_AND_TYPES = {
     Platform.BINARY_SENSOR: {"HYS", "LIFAAIR"},
+    Platform.BUTTON: {"HYS"},
     Platform.CLIMATE: {"HYS"},
     Platform.FAN: {"LIFAAIR"},
     Platform.INFRARED: {"RM4MINI", "RM4PRO", "RM5PLUS", "RMMINI", "RMMINIB", "RMPRO"},

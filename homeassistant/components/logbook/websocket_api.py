@@ -67,6 +67,7 @@ def _async_send_empty_response(
     that will all be filtered away because they have UOMs or
     state_class.
     """
+    connection.subscriptions[msg_id] = async_noop
     connection.send_result(msg_id)
     stream_end_time = end_time or dt_util.utcnow()
     empty_stream_message = _generate_stream_message([], start_time, stream_end_time)

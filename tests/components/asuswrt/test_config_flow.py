@@ -10,7 +10,6 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.asuswrt.const import (
     CONF_DNSMASQ,
-    CONF_INTERFACE,
     CONF_MORE_OPTIONS,
     CONF_REQUIRE_IP,
     CONF_SSH_KEY,
@@ -345,10 +344,9 @@ async def test_abort_if_not_unique_id_setup(hass: HomeAssistant) -> None:
     assert result["reason"] == "no_unique_id"
 
 
-async def test_update_uniqueid_exist(
-    hass: HomeAssistant, connect_http, patch_setup_entry
-) -> None:
-    """Test we update entry if uniqueid is already configured."""
+@pytest.mark.usefixtures("connect_http")
+async def test_abort_if_already_configured(hass: HomeAssistant) -> None:
+    """Test we abort and keep the entry if the router is already configured."""
     existing_entry = MockConfigEntry(
         domain=DOMAIN,
         data={**CONFIG_DATA_HTTP, CONF_HOST: "10.10.10.10"},
@@ -369,12 +367,10 @@ async def test_update_uniqueid_exist(
     )
     await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == HOST
-    assert result["data"] == CONFIG_DATA_HTTP
-    assert result["result"].unique_id == ROUTER_MAC_ADDR
-    prev_entry = hass.config_entries.async_get_entry(existing_entry.entry_id)
-    assert not prev_entry
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [existing_entry]
+    assert existing_entry.data[CONF_HOST] == "10.10.10.10"
 
 
 async def test_abort_invalid_unique_id(hass: HomeAssistant, connect_legacy) -> None:
@@ -500,6 +496,7 @@ async def test_options_flow_ap(hass: HomeAssistant, patch_setup_entry) -> None:
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
+    assert CONF_DNSMASQ not in result["data_schema"].schema
     assert CONF_REQUIRE_IP in result["data_schema"].schema
 
     result = await hass.config_entries.options.async_configure(
@@ -507,8 +504,6 @@ async def test_options_flow_ap(hass: HomeAssistant, patch_setup_entry) -> None:
         user_input={
             CONF_CONSIDER_HOME: 20,
             CONF_TRACK_UNKNOWN: True,
-            CONF_INTERFACE: "aaa",
-            CONF_DNSMASQ: "bbb",
             CONF_REQUIRE_IP: False,
         },
     )
@@ -517,8 +512,6 @@ async def test_options_flow_ap(hass: HomeAssistant, patch_setup_entry) -> None:
     assert config_entry.options == {
         CONF_CONSIDER_HOME: 20,
         CONF_TRACK_UNKNOWN: True,
-        CONF_INTERFACE: "aaa",
-        CONF_DNSMASQ: "bbb",
         CONF_REQUIRE_IP: False,
     }
 
@@ -544,7 +537,6 @@ async def test_options_flow_router(hass: HomeAssistant, patch_setup_entry) -> No
         user_input={
             CONF_CONSIDER_HOME: 20,
             CONF_TRACK_UNKNOWN: True,
-            CONF_INTERFACE: "aaa",
             CONF_DNSMASQ: "bbb",
         },
     )
@@ -553,7 +545,6 @@ async def test_options_flow_router(hass: HomeAssistant, patch_setup_entry) -> No
     assert config_entry.options == {
         CONF_CONSIDER_HOME: 20,
         CONF_TRACK_UNKNOWN: True,
-        CONF_INTERFACE: "aaa",
         CONF_DNSMASQ: "bbb",
     }
 
@@ -572,7 +563,6 @@ async def test_options_flow_http(hass: HomeAssistant, patch_setup_entry) -> None
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
-    assert CONF_INTERFACE not in result["data_schema"].schema
     assert CONF_DNSMASQ not in result["data_schema"].schema
     assert CONF_REQUIRE_IP not in result["data_schema"].schema
 
@@ -639,6 +629,7 @@ async def test_reconfigure_password_to_ssh_key(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         data={**CONFIG_DATA, CONF_PROTOCOL: PROTOCOL_SSH, CONF_MODE: MODE_AP},
         unique_id=ROUTER_MAC_ADDR,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -687,7 +678,7 @@ async def test_reconfigure_invalid_input(
 ) -> None:
     """Test reconfigure shows input errors and can recover."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR, minor_version=3
     )
     entry.add_to_hass(hass)
 
@@ -727,7 +718,7 @@ async def test_reconfigure_connection_errors(
 ) -> None:
     """Test reconfigure shows connection errors and can recover."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR, minor_version=3
     )
     entry.add_to_hass(hass)
     connect_http.return_value.connected = False
@@ -760,7 +751,10 @@ async def test_reconfigure_connection_errors(
 async def test_reconfigure_unique_id_mismatch(hass: HomeAssistant) -> None:
     """Test reconfiguring to a different router aborts."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id="11:22:33:44:55:66"
+        domain=DOMAIN,
+        data=CONFIG_DATA_HTTP,
+        unique_id="11:22:33:44:55:66",
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 

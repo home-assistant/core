@@ -8,7 +8,7 @@ from typing import Any, override
 from homematicip.base.enums import FunctionalChannelType, UserRole, ValveState
 from homematicip.base.functionalChannels import FunctionalChannel
 from homematicip.client import Client
-from homematicip.device import Device, SmokeDetector
+from homematicip.device import Device
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -49,7 +49,7 @@ from .helpers import (
 class HmipSmokeDetectorSensorDescription(SensorEntityDescription):
     """Describes HmIP smoke detector sensor entity."""
 
-    value_fn: Callable[[SmokeDetector], StateType | datetime]
+    value_fn: Callable[[FunctionalChannel], StateType | datetime]
     channel_field: str  # Field name in the raw channel payload
 
 
@@ -430,6 +430,44 @@ WATER_FLOW_DESC = HmipSensorDescription(
 )
 
 
+def _supports(feature: str) -> Callable[[FunctionalChannel], bool]:
+    # a water meter reports currentGasFlow as well, only the optional features
+    # tell what is connected
+    return lambda channel: channel.supportedOptionalFeatures.get(feature, False)
+
+
+INDUCTIVE_SENSOR_DESCRIPTIONS = (
+    HmipSensorDescription(
+        key="gas_volume",
+        translation_key="gas_volume",
+        device_class=SensorDeviceClass.GAS,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda channel: channel.gasVolume,
+        exists_fn=_supports("IOptionalFeatureGasVolume"),
+    ),
+    HmipSensorDescription(
+        key="gas_flow",
+        translation_key="gas_flow",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda channel: channel.currentGasFlow,
+        exists_fn=_supports("IOptionalFeatureCurrentGasFlow"),
+    ),
+    HmipSensorDescription(
+        key="water_volume",
+        translation_key="water_volume",
+        device_class=SensorDeviceClass.WATER,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda channel: channel.waterVolume,
+        exists_fn=_supports("IOptionalFeatureWaterVolume"),
+    ),
+)
+
+
 # Keyed by channel type, so devices without a class in the library get these too.
 SENSOR_DESCRIPTIONS_BY_CHANNEL: dict[
     FunctionalChannelType, tuple[HmipSensorDescription, ...]
@@ -498,6 +536,9 @@ SENSOR_DESCRIPTIONS_BY_CHANNEL: dict[
         ABSOLUTE_HUMIDITY_DESC,
     ),
     FunctionalChannelType.SWITCH_MEASURING_CHANNEL: (POWER_DESC, ENERGY_DESC),
+    FunctionalChannelType.ENERGY_SENSORS_INTERFACE_INDUCTIVE_CHANNEL: (
+        INDUCTIVE_SENSOR_DESCRIPTIONS
+    ),
 }
 
 
@@ -618,9 +659,13 @@ async def async_setup_entry(
 
     # Handle smoke detector extended sensors (e.g., HmIP-SWSD-2)
     entities.extend(
-        HmipSmokeDetectorSensor(hap, device, description)
+        HmipSmokeDetectorSensor(hap, device, channels[0].index, description)
         for device in hap.home.devices
-        if isinstance(device, SmokeDetector)
+        if (
+            channels := get_channels_from_device(
+                device, FunctionalChannelType.SMOKE_DETECTOR_CHANNEL
+            )
+        )
         for description in SMOKE_DETECTOR_SENSORS
         if smoke_detector_channel_data_exists(device, description.channel_field)
     )
@@ -1120,11 +1165,17 @@ class HmipSmokeDetectorSensor(HomematicipGenericEntity, SensorEntity):
     def __init__(
         self,
         hap: HomematicipHAP,
-        device: SmokeDetector,
+        device: Device,
+        channel: int,
         description: HmipSmokeDetectorSensorDescription,
     ) -> None:
         """Initialize the smoke detector sensor."""
-        super().__init__(hap, device, feature_id="smoke_detector_sensor")
+        super().__init__(
+            hap,
+            device,
+            channel_real_index=channel,
+            feature_id="smoke_detector_sensor",
+        )
         self.entity_description = description
         self._sensor_unique_id = f"{device.id}_{description.key}"
 
@@ -1138,7 +1189,8 @@ class HmipSmokeDetectorSensor(HomematicipGenericEntity, SensorEntity):
     @override
     def native_value(self) -> StateType | datetime:
         """Return the sensor value."""
-        return self.entity_description.value_fn(self._device)
+        channel = self.functional_channel
+        return self.entity_description.value_fn(channel) if channel else None
 
 
 class HomematicipSensor(HomematicipGenericEntity, SensorEntity):

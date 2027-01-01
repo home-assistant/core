@@ -220,26 +220,17 @@ async def test_flow_manual_configuration(
     assert result["result"].unique_id == BRIDGE_ID
 
 
-async def test_manual_configuration_after_discovery_timeout(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+@pytest.mark.parametrize(
+    "raised_error",
+    [TimeoutError, pydeconz.errors.RequestError, pydeconz.errors.ResponseError],
+)
+async def test_manual_configuration_after_discovery_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    raised_error: type[Exception],
 ) -> None:
     """Test failed discovery fallbacks to manual configuration."""
-    aioclient_mock.get(pydeconz.utils.URL_DISCOVER, exc=TimeoutError)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "manual_input"
-    assert not hass.config_entries.flow._progress[result["flow_id"]].bridges
-
-
-async def test_manual_configuration_after_discovery_ResponseError(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test failed discovery fallbacks to manual configuration."""
-    aioclient_mock.get(pydeconz.utils.URL_DISCOVER, exc=pydeconz.errors.ResponseError)
+    aioclient_mock.get(pydeconz.utils.URL_DISCOVER, exc=raised_error)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}

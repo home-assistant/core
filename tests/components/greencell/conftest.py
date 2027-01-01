@@ -71,18 +71,6 @@ def mock_config_entry():
 
 
 @pytest.fixture
-def mock_config_entry_2():
-    """Return a second mock config entry for testing."""
-    return MockConfigEntry(
-        domain=DOMAIN,
-        entry_id="test_entry_2",
-        data={CONF_SERIAL_NUMBER: TEST_SERIAL_NUMBER_2},
-        title=f"Greencell {TEST_SERIAL_NUMBER_2}",
-        unique_id=TEST_SERIAL_NUMBER_2,
-    )
-
-
-@pytest.fixture
 def mqtt_service_info():
     """Create a factory for MqttServiceInfo objects."""
 
@@ -97,16 +85,6 @@ def mqtt_service_info():
         )
 
     return _make
-
-
-@pytest.fixture
-def mock_setup_entry():
-    """Override async_setup_entry to prevent the integration from starting."""
-    with patch(
-        "homeassistant.components.greencell.async_setup_entry",
-        return_value=None,
-    ) as mock_setup:
-        yield mock_setup
 
 
 @pytest.fixture

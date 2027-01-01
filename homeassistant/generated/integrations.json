@@ -5693,7 +5693,7 @@
           "name": "Google Weather"
         },
         "google_wifi": {
-          "integration_type": "hub",
+          "integration_type": "device",
           "config_flow": true,
           "iot_class": "local_polling",
           "categories": [
@@ -5787,7 +5787,7 @@
           "name": "Govee Bluetooth"
         },
         "govee_light_local": {
-          "integration_type": "hub",
+          "integration_type": "device",
           "config_flow": true,
           "iot_class": "local_push",
           "categories": [
@@ -7573,10 +7573,11 @@
         "water"
       ],
       "connectivity": [
-        "cloud"
+        "cloud",
+        "network"
       ],
       "config_flow": true,
-      "iot_class": "cloud_polling"
+      "iot_class": "local_push"
     },
     "jvc_projector": {
       "name": "JVC Projector",

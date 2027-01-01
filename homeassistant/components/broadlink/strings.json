@@ -50,6 +50,11 @@
         "name": "Purifier online"
       }
     },
+    "button": {
+      "sync_time": {
+        "name": "Sync time"
+      }
+    },
     "fan": {
       "lifaair": {
         "state_attributes": {
@@ -168,6 +173,9 @@
     },
     "setup_failed": {
       "message": "Failed to set up the device at {host}"
+    },
+    "sync_time_failed": {
+      "message": "Failed to set the time on the device"
     },
     "timing_too_long": {
       "message": "Broadlink devices cannot transmit an RF timing of {duration} s; the maximum is about 2 s"

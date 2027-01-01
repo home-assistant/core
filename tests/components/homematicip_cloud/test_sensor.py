@@ -933,6 +933,31 @@ async def test_hmip_esi_gas_current_gas_flow(
     assert entry.options["sensor"]["suggested_display_precision"] == 2
 
 
+async def test_hmip_esi_inductive(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the gas and water meter readings of the HmIP-ESI-I."""
+    with patch(
+        "homeassistant.components.homematicip_cloud.hap.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        mock_hap = await default_mock_hap_factory.async_get_mock_hap(
+            test_devices=["esi_i_gas", "esi_i_water"], test_groups=[]
+        )
+
+    await snapshot_platform(
+        hass, entity_registry, snapshot, mock_hap.config_entry.entry_id
+    )
+
+    entity_id = "sensor.esi_i_gas_gas_volume"
+    hmip_device = mock_hap.hmip_device_by_entity_id[entity_id]
+    await async_manipulate_test_data(hass, hmip_device, "gasVolume", 20337.5, channel=1)
+    assert hass.states.get(entity_id).state == "20337.5"
+
+
 async def test_hmip_esi_gas_gas_volume(
     hass: HomeAssistant, default_mock_hap_factory: HomeFactory
 ) -> None:
@@ -1685,6 +1710,43 @@ async def test_hmip_window_state_unknown_device_type(
     assert hass.states.get("sensor.unknown_window_state").state == "tilted"
 
 
+async def test_hmip_smoke_detector_sensor_unknown_device_type(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an unknown device type gets the smoke detector sensors of its channel."""
+    fixture = await async_load_json_object_fixture(
+        hass, "homematicip_cloud.json", DOMAIN
+    )
+    device_data = fixture["devices"]["3014F7110000000000000018"]
+    device_data.update(id="3014F711000000000000UNKN", label="Unknown", type="NEW")
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "3014F711000000000000UNKN_dirt_level",
+        suggested_object_id="unknown_dirt_level",
+        disabled_by=None,
+    )
+    await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Unknown"], extra_devices=[device_data]
+    )
+
+    assert sorted(
+        entry.unique_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == "sensor"
+        and entry.unique_id.startswith("3014F711000000000000UNKN")
+    ) == [
+        "3014F711000000000000UNKN_dirt_level",
+        "3014F711000000000000UNKN_last_smoke_alarm",
+        "3014F711000000000000UNKN_last_smoke_test",
+        "3014F711000000000000UNKN_smoke_alarm_counter",
+        "3014F711000000000000UNKN_smoke_test_counter",
+    ]
+    assert hass.states.get("sensor.unknown_dirt_level").state == "15.0"
+
+
 async def test_hmip_sensor_second_channel_of_same_kind(
     hass: HomeAssistant,
     default_mock_hap_factory: HomeFactory,
@@ -1763,6 +1825,9 @@ async def test_hmip_sensor_unique_ids(
         "sensor.esi_iec2_currentpowerconsumption": "3014F711000000000ESIIEC2_1_esi_iec_power",
         "sensor.esi_iec2_energy_counter_usage_high_tariff": "3014F711000000000ESIIEC2_1_esi_iec_energy_high",
         "sensor.esi_iec2_energy_counter_usage_low_tariff": "3014F711000000000ESIIEC2_1_esi_iec_energy_low",
+        "sensor.esi_i_gas_gas_flow": "3014F7110000000000ESIIGA_1_gas_flow",
+        "sensor.esi_i_gas_gas_volume": "3014F7110000000000ESIIGA_1_gas_volume",
+        "sensor.esi_i_water_water_volume": "3014F7110000000000ESIIWA_1_water_volume",
         "sensor.esi_iec_currentpowerconsumption": "3014F7110000000000ESIIEC_1_esi_iec_power",
         "sensor.esi_iec_energy_counter_input_single_tariff": "3014F7110000000000ESIIEC_1_esi_iec_energy_input",
         "sensor.esi_iec_energy_counter_usage_high_tariff": "3014F7110000000000ESIIEC_1_esi_iec_energy_high",

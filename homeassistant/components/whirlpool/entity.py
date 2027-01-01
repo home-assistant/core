@@ -5,6 +5,7 @@ from typing import override
 
 from whirlpool.appliance import Appliance
 from whirlpool.oven import Cavity as OvenCavity, Oven
+from whirlpool.types import CommandResult
 
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
@@ -39,12 +40,10 @@ class WhirlpoolEntity(Entity):
     async def async_added_to_hass(self) -> None:
         """Register attribute updates callback."""
         self._appliance.register_attr_callback(self._async_attr_callback)
+        self.async_on_remove(
+            lambda: self._appliance.unregister_attr_callback(self._async_attr_callback)
+        )
         self._async_attr_callback()
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Unregister attribute updates callback."""
-        self._appliance.unregister_attr_callback(self._async_attr_callback)
 
     @callback
     def _async_attr_callback(self) -> None:
@@ -62,7 +61,7 @@ class WhirlpoolEntity(Entity):
         self.async_write_ha_state()
 
     @staticmethod
-    def _check_service_request(result: bool) -> None:
+    def _check_service_request(result: CommandResult) -> None:
         """Check result of a request and raise HomeAssistantError if it failed."""
         if not result:
             raise HomeAssistantError(
@@ -77,8 +76,17 @@ class WhirlpoolOvenEntity(WhirlpoolEntity):
     _appliance: Oven
 
     @staticmethod
-    def cavity_suffix(oven: Oven, cavity: OvenCavity) -> str:
-        """Return the unique-id and translation-key suffix for an oven cavity."""
+    def unique_id_cavity_suffix(cavity: OvenCavity) -> str:
+        """Return the unique-id suffix for an oven cavity.
+
+        The suffix must not depend on which cavities the oven reports, since that
+        can change between starts.
+        """
+        return "_upper" if cavity is OvenCavity.Upper else "_lower"
+
+    @staticmethod
+    def _translation_key_cavity_suffix(oven: Oven, cavity: OvenCavity) -> str:
+        """Return the translation-key suffix for an oven cavity."""
         if oven.get_oven_cavity_exists(
             OvenCavity.Upper
         ) and oven.get_oven_cavity_exists(OvenCavity.Lower):
@@ -94,8 +102,11 @@ class WhirlpoolOvenEntity(WhirlpoolEntity):
     ) -> None:
         """Initialize the entity."""
         self.cavity = cavity
-        cavity_suffix = self.cavity_suffix(appliance, cavity)
+        cavity_suffix = self.unique_id_cavity_suffix(cavity)
         super().__init__(
             appliance, unique_id_suffix=f"{unique_id_suffix}{cavity_suffix}"
         )
-        self._attr_translation_key = f"{translation_key_base}{cavity_suffix}"
+        self._attr_translation_key = (
+            f"{translation_key_base}"
+            f"{self._translation_key_cavity_suffix(appliance, cavity)}"
+        )

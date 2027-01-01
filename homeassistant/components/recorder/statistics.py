@@ -442,7 +442,7 @@ def _get_display_to_statistic_unit_converter_func(
 
 
 def _get_unit_converter_func(
-    unit_class: str | None, from_unit: str, to_unit: str
+    unit_class: str | None, from_unit: str | None, to_unit: str | None
 ) -> Callable[[float | None], float | None] | None:
     """Prepare a converter from a unit to another unit."""
     if (conv := _get_unit_converter(unit_class, from_unit)) is not None:
@@ -1153,8 +1153,6 @@ def _flatten_list_statistic_ids_metadata_result(
         {
             "statistic_id": _id,
             "display_unit_of_measurement": info["display_unit_of_measurement"],
-            "has_mean": info["mean_type"]
-            == StatisticMeanType.ARITHMETIC,  # Can be removed with 2026.4
             "mean_type": info["mean_type"],
             "has_sum": info["has_sum"],
             "name": info.get("name"),
@@ -3019,7 +3017,7 @@ def adjust_statistics(
     statistic_id: str,
     start_time: datetime,
     sum_adjustment: float,
-    adjustment_unit: str,
+    adjustment_unit: str | None,
 ) -> bool:
     """Process an add_statistics job."""
 
@@ -3085,8 +3083,8 @@ def _change_statistics_unit_for_table(
 def change_statistics_unit(
     instance: Recorder,
     statistic_id: str,
-    new_unit: str,
-    old_unit: str,
+    new_unit: str | None,
+    old_unit: str | None,
 ) -> None:
     """Change statistics unit for a statistic_id."""
     statistics_meta_manager = instance.statistics_meta_manager
@@ -3133,8 +3131,8 @@ async def async_change_statistics_unit(
     hass: HomeAssistant,
     statistic_id: str,
     *,
-    new_unit_of_measurement: str,
-    old_unit_of_measurement: str,
+    new_unit_of_measurement: str | None,
+    old_unit_of_measurement: str | None,
 ) -> None:
     """Change statistics unit for a statistic_id."""
     metadatas = await get_instance(hass).async_add_executor_job(

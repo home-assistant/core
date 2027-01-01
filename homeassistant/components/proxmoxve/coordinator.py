@@ -1,7 +1,8 @@
 """Data Update Coordinator for Proxmox VE integration."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Generator
+from collections import Counter
+from collections.abc import Callable, Coroutine, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -13,6 +14,7 @@ from aioproxmox.exceptions import (
     ProxmoxAPIError,
     ProxmoxAuthError,
     ProxmoxConnectionError,
+    ProxmoxError,
     ProxmoxSSLError,
     ProxmoxTimeoutError,
 )
@@ -24,6 +26,7 @@ from aioproxmox.model.pve import (
     ClusterResourcesCollection,
     ContainerResource,
     NodeAptUpdateProperty,
+    NodeRRDRow,
     NodeStorageResource,
     NodeTask,
     NodeVersion,
@@ -61,14 +64,20 @@ from .const import (
     DEFAULT_TIMEOUT,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
-    ProxmoxPermission,
 )
+from .helpers import has_privileges
 
 type ProxmoxConfigEntry = ConfigEntry[ProxmoxRuntimeData]
 
 STATUS_UPDATE_INTERVAL = timedelta(seconds=60)
 SOFTWARE_UPDATE_INTERVAL = timedelta(minutes=30)
 AGENT_UPDATE_INTERVAL = timedelta(seconds=60)
+GUEST_MAC_UPDATE_INTERVAL = timedelta(hours=1)
+# Read a few guest configs at a time, leaving pveproxy workers for other calls
+GUEST_CONFIG_READS = 4
+# How far before the newest RRD row a network rate may come from: the newest
+# row is the minute in progress and can miss values, the one before is whole
+NETWORK_RATE_MAX_AGE = timedelta(minutes=2)
 
 # Proxmox VE runs an API call in one of the (by default 3) pveproxy workers of
 # the node of the VM, and a silent agent holds the worker for 3 seconds, so
@@ -76,8 +85,16 @@ AGENT_UPDATE_INTERVAL = timedelta(seconds=60)
 AGENT_PINGS_PER_NODE = 2
 # What Proxmox VE requires to ping a guest agent, from its API schema
 AGENT_PING_CHECK = required_privileges("POST", "nodes/{node}/qemu/{vmid}/agent/ping")
+APT_UPDATE_CHECK = required_privileges("GET", "nodes/{node}/apt/update")
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkRateContext:
+    """Entity context of a node network rate sensor."""
+
+    node: str
 
 
 @dataclass(slots=True, kw_only=True)
@@ -88,6 +105,11 @@ class NodeResources:
     containers: list[ContainerResource]
     storages: list[NodeStorageResource]
     backups: list[NodeTask]
+    network_in: float | None = None
+    network_out: float | None = None
+    # Whether the network rate was read, and the error if that failed
+    network_rate_read: bool = False
+    network_rate_error: ProxmoxError | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -99,6 +121,9 @@ class ProxmoxNodeData:
     containers: dict[int, ContainerResource] = field(default_factory=dict)
     storages: dict[str, NodeStorageResource] = field(default_factory=dict)
     backups: list[NodeTask] = field(default_factory=list)
+    # Bytes per second over the node's physical interfaces
+    network_in: float | None = None
+    network_out: float | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -116,6 +141,7 @@ class ProxmoxRuntimeData:
     status: ProxmoxStatusCoordinator
     software: ProxmoxSoftwareCoordinator
     agent: ProxmoxAgentCoordinator
+    guest_macs: ProxmoxGuestMacCoordinator
 
 
 async def _gather_per_key[_K, _T](
@@ -144,7 +170,7 @@ async def _gather_per_key[_K, _T](
 def _log_failed_nodes(
     what: str,
     previous: set[str],
-    failed: dict[str, ProxmoxAPIError],
+    failed: Mapping[str, ProxmoxError],
     succeeded: set[str],
 ) -> None:
     """Log nodes that started failing or recovered."""
@@ -218,6 +244,8 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         self.permissions = PVEPermissions()
         # Online nodes whose resources could not be fetched in the last refresh
         self.failed_nodes: set[str] = set()
+        # Online nodes whose network rate could not be read in the last refresh
+        self.failed_network_rate_nodes: set[str] = set()
 
         self.new_nodes_callbacks: list[Callable[[list[ProxmoxNodeData]], None]] = []
         self.new_vms_callbacks: list[
@@ -278,6 +306,28 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         } - failed.keys()
         _log_failed_nodes("resources", self.failed_nodes, failed, fetched)
         self.failed_nodes = set(failed)
+        network_rate_failed = {
+            name: resources.network_rate_error
+            for name, resources in node_resources.items()
+            if resources.network_rate_error is not None
+        }
+        network_rate_fetched = {
+            name
+            for name, resources in node_resources.items()
+            if resources.network_rate_read and resources.network_rate_error is None
+        }
+        _log_failed_nodes(
+            "network rate",
+            self.failed_network_rate_nodes,
+            network_rate_failed,
+            network_rate_fetched,
+        )
+        # A node that was not read this time, say because it went offline, stays
+        # marked until a read works again or it leaves the cluster
+        self.failed_network_rate_nodes = (
+            (self.failed_network_rate_nodes - network_rate_fetched)
+            & {node.node for node in cluster_resources.nodes}
+        ) | network_rate_failed.keys()
         previous_data = self.data or {}
         data: dict[str, ProxmoxNodeData] = {}
         for node in cluster_resources.nodes:
@@ -298,6 +348,8 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 },
                 storages={s.storage: s for s in resources.storages},
                 backups=resources.backups,
+                network_in=resources.network_in,
+                network_out=resources.network_out,
             )
 
         previous_guest_nodes = self.guest_nodes
@@ -325,6 +377,18 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
 
         self._async_add_remove_nodes(data)
         self._async_update_moved_guests(data, previous_guest_nodes)
+
+        # aioproxmox reads the permissions again as part of a request, once
+        # they are older than its max age. The entities are created from the
+        # permissions, so set them up again with the new ones.
+        if self.proxmox.permissions != self.permissions:
+            _LOGGER.info(
+                "The permissions of the Proxmox VE user changed, reloading %s",
+                self.config_entry.title,
+            )
+            # A refresh before the reload starts must not schedule another
+            self.permissions = self.proxmox.permissions
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
         return data
 
     async def _init_proxmox(self) -> None:
@@ -370,10 +434,18 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         # The node VM list reports host memory; cluster resources carry the
         # guest memory that pvestatd reads from the balloon driver.
         guest_memory = {vm.vmid: vm.mem for vm in cluster_resources.qemu}
+        # Only nodes with an enabled rate sensor, from the next refresh after setup
+        network_rate_nodes = {
+            context.node
+            for context in self.async_contexts()
+            if isinstance(context, NetworkRateContext)
+        }
         # Offline nodes are not fetched, so they don't count towards every node failing
         node_resources, failed = await _gather_per_key(
             {
-                node.node: self._get_node_data(node, guest_memory)
+                node.node: self._get_node_data(
+                    node, guest_memory, node.node in network_rate_nodes
+                )
                 for node in cluster_resources.nodes
                 if node.status == OperationalStatus.ONLINE
             }
@@ -396,6 +468,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         self,
         node: ClusterNodeResource,
         guest_memory: dict[int, int],
+        read_network_rate: bool,
     ) -> NodeResources:
         """Get vms, containers, storages, etc. for a node."""
 
@@ -409,12 +482,44 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         storages = storage_resources.storages
         node_tasks = await node_endpoint.tasks(typefilter="vzdump", limit=1)
         backups = node_tasks.tasks
+        network_rate: tuple[float | None, float | None] = (None, None)
+        network_rate_error: ProxmoxError | None = None
+        try:
+            if read_network_rate:
+                network_rate = await self._get_node_network_rate(node)
+        except ProxmoxAuthError, ProxmoxConnectionError:
+            raise
+        except ProxmoxError as err:
+            # Only the network rate sensors depend on this read
+            network_rate_error = err
 
         return NodeResources(
             vms=vms,
             containers=containers,
             storages=storages,
             backups=backups,
+            network_in=network_rate[0],
+            network_out=network_rate[1],
+            network_rate_read=read_network_rate,
+            network_rate_error=network_rate_error,
+        )
+
+    async def _get_node_network_rate(
+        self, node: ClusterNodeResource
+    ) -> tuple[float | None, float | None]:
+        """Get the recent incoming and outgoing network rate of a node."""
+        rows = (await self.proxmox.nodes(node.node).rrddata()).rows
+        if not rows:
+            return None, None
+        oldest = rows[-1].time - NETWORK_RATE_MAX_AGE.total_seconds()
+        recent: list[NodeRRDRow] = [row for row in rows if row.time >= oldest]
+        return (
+            next(
+                (row.netin for row in reversed(recent) if row.netin is not None), None
+            ),
+            next(
+                (row.netout for row in reversed(recent) if row.netout is not None), None
+            ),
         )
 
     def _async_add_remove_nodes(self, data: dict[str, ProxmoxNodeData]) -> None:
@@ -610,7 +715,7 @@ class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoft
         """Get the version and pending updates of a node."""
         node_endpoint = self.status.proxmox.nodes(node)
         update: list[NodeAptUpdateProperty] | None = None
-        if self.status.permissions.has_node_permission(node, ProxmoxPermission.SYSMOD):
+        if has_privileges(self.status.permissions, APT_UPDATE_CHECK, node=node):
             update = (await node_endpoint.apt().update()).items
         return ProxmoxNodeSoftware(version=await node_endpoint.version(), update=update)
 
@@ -690,21 +795,6 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
         async with limit:
             return await self.status.proxmox.nodes(node).qemu(vmid).agent.ping()
 
-    def _may_ping(self, vmid: int) -> bool:
-        """Return if the user has the privileges to ping the agent of a VM.
-
-        Without a check known to the library, a refused ping leaves the sensor
-        unavailable.
-        """
-        permissions = self.status.permissions
-        return AGENT_PING_CHECK is None or any(
-            (any if alternative.any_of else all)(
-                permissions.has_permission(alternative.path, privilege)
-                for privilege in alternative.privileges
-            )
-            for alternative in AGENT_PING_CHECK.substitute(vmid=vmid)
-        )
-
     def _pingable_vms(self) -> dict[int, str]:
         """Return the node of each VM whose guest agent may be pinged."""
         status = self.status
@@ -714,7 +804,8 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
             if node_data.node.status == OperationalStatus.ONLINE
             and node not in status.failed_nodes
             for vmid in node_data.vms
-            if status.guest_nodes.get(vmid) == node and self._may_ping(vmid)
+            if status.guest_nodes.get(vmid) == node
+            and has_privileges(status.permissions, AGENT_PING_CHECK, vmid=vmid)
         }
 
     @callback
@@ -750,6 +841,136 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
             self.known_agents.update(new_agents)
             for agents_callback in self.new_agents_callbacks:
                 agents_callback(new_agents)
+
+
+class ProxmoxGuestMacCoordinator(
+    DataUpdateCoordinator[dict[tuple[str, int], list[str]]]
+):
+    """Coordinator reading the MAC addresses of the guests from their configs.
+
+    The data is keyed by kind ("vm" or "container") and vmid, as the device
+    identifiers are. After each read, the MACs are set as device connections.
+    """
+
+    config_entry: ProxmoxConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: ProxmoxConfigEntry,
+        status: ProxmoxStatusCoordinator,
+    ) -> None:
+        """Initialize the Proxmox VE guest MAC coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_guest_macs",
+            update_interval=GUEST_MAC_UPDATE_INTERVAL,
+        )
+        self.status = status
+        self.data = {}
+        # The guests on the nodes that answered the last read
+        self._read: set[tuple[str, int]] = set()
+        self._limit = asyncio.Semaphore(GUEST_CONFIG_READS)
+        config_entry.async_on_unload(
+            self.async_add_listener(self._async_update_connections)
+        )
+
+    def _key(self, vmid: int) -> tuple[str, int]:
+        """Return the key of a guest."""
+        return ("container" if vmid in self.status.container_ids else "vm", vmid)
+
+    async def _async_read(self, key: tuple[str, int], node_name: str) -> list[str]:
+        """Read the MACs of a guest; on failure keep those read before, if any."""
+        kind, vmid = key
+        node = self.status.proxmox.nodes(node_name)
+        guest = node.lxc(vmid) if kind == "container" else node.qemu(vmid)
+        try:
+            async with self._limit:
+                return (await guest.config()).macs
+        except ProxmoxError as err:
+            _LOGGER.debug("Failed to read the config of %s %s: %s", kind, vmid, err)
+            return self.data.get(key, [])
+
+    @override
+    async def _async_update_data(self) -> dict[tuple[str, int], list[str]]:
+        """Read the MACs of the guests on the nodes that answered.
+
+        Guests on other nodes keep theirs, for when a read after their node is
+        back fails. Guests the cluster no longer lists at the end of the read,
+        also those deleted during it, are dropped.
+        """
+        guests = self._reachable_guests()
+        results = await asyncio.gather(*(self._async_read(*g) for g in guests.items()))
+        # A node can go offline during the reads: its guests keep what they had
+        reachable = self._reachable_guests()
+        read = {
+            key: macs
+            for (key, node_name), macs in zip(guests.items(), results, strict=True)
+            if reachable.get(key) == node_name
+        }
+        listed = {self._key(vmid) for vmid in self.status.guest_nodes}
+        data = {key: macs for key, macs in (self.data | read).items() if key in listed}
+        self._read = read.keys() & data.keys()
+        return data
+
+    def _reachable_guests(self) -> dict[tuple[str, int], str]:
+        """Return the node of each guest on a node that answered."""
+        status = self.status
+        if not status.last_update_success:
+            return {}
+        return {
+            self._key(vmid): node_name
+            for node_name, node_data in status.data.items()
+            if node_name not in status.failed_nodes
+            for vmid in (*node_data.vms, *node_data.containers)
+            if status.guest_nodes.get(vmid) == node_name
+        }
+
+    @callback
+    def _async_update_connections(self) -> None:
+        """Set the MACs as connections of the guests on the nodes that answered.
+
+        A MAC can only be on one device of the entry. It is left out when more
+        than one of these guests has it, and waits while another device, like
+        that of a guest on an offline node, still has it.
+        """
+        read = {key: self.data[key] for key in self._read}
+        mac_counts = Counter(mac for macs in read.values() for mac in macs)
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        wanted: list[tuple[dr.DeviceEntry, set[tuple[str, str]]]] = []
+        for (kind, vmid), macs in read.items():
+            if device := registry.async_get_device_by_identifier(
+                (DOMAIN, f"{entry_id}_{kind}_{vmid}"), entry_id
+            ):
+                connections = {
+                    (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac))
+                    for mac in macs
+                    if mac_counts[mac] == 1
+                }
+                wanted.append((device, connections))
+        # Remove first, so a MAC that moved to another guest can be added
+        for device, connections in wanted:
+            if device.connections - connections:
+                registry.async_update_device(
+                    device.id, new_connections=device.connections & connections
+                )
+        for device, connections in wanted:
+            free = {
+                connection
+                for connection in connections
+                if (
+                    owner := registry.async_get_device_by_connection(
+                        connection, entry_id
+                    )
+                )
+                is None
+                or owner.id == device.id
+            }
+            if device.connections & connections != free:
+                registry.async_update_device(device.id, new_connections=free)
 
 
 def node_device_info(
