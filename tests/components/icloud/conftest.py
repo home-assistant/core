@@ -19,6 +19,7 @@ from homeassistant.components.icloud.const import (
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 
+from . import MockCachedDevices
 from .const import DEVICE, STORAGE, USER_INFO
 
 
@@ -73,8 +74,9 @@ class MockDevicesContainer:
     ) -> None:
         """Initialize with the user info and the devices Apple reports."""
         self.user_info = USER_INFO if userinfo is None else userinfo
-        self.devices: list[Any] = devices if devices is not None else []
+        self.devices = MockCachedDevices(devices if devices is not None else [])
         self.refresh_calls: list[bool] = []
+        self.is_alive = True
 
     def add(self, status: dict[str, Any]) -> MockAppleDevice:
         """Add a device reporting the given status payload."""
@@ -87,19 +89,23 @@ class MockDevicesContainer:
         self.refresh_calls.append(locate)
 
     def __iter__(self) -> Iterator[MockAppleDevice]:
-        """Iterate returns device objects (each must have .status(...))."""
+        """Iterate returns device objects, refreshing when the cache is stale."""
+        if not self.is_alive:
+            self.refresh(locate=True)
         return iter(
             device if hasattr(device, "status") else MockAppleDevice(device)
-            for device in self.devices
+            for device in self.devices.values()
         )
 
     def __len__(self) -> int:
-        """Return number of devices."""
-        return len(self.devices)
+        """Return number of devices, refreshing when the cache is stale."""
+        if not self.is_alive:
+            self.refresh(locate=True)
+        return len(self.devices.values())
 
     def __getitem__(self, idx: int) -> Any:
         """Indexing returns the status of the indexed device."""
-        device = self.devices[idx]
+        device = self.devices.values()[idx]
         if hasattr(device, "status"):
             return device.status(None)
         return device

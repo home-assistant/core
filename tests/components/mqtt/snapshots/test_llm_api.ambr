@@ -1,0 +1,32 @@
+# serializer version: 1
+# name: test_api
+  dict({
+    'mqtt__listen': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': True,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'duration': dict({
+            'description': 'How many seconds to listen, 1 to 30. Default: 5',
+            'maximum': 30,
+            'minimum': 1,
+            'type': 'integer',
+          }),
+          'topic': dict({
+            'description': 'The topic to listen to, wildcards allowed',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'topic',
+        ]),
+        'type': 'object',
+      }),
+    }),
+  })
+# ---

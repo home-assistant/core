@@ -17,14 +17,21 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import ATTR_VALUE, DOMAIN
-from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+)
 from .models import ZWaveDiscoverySchema, ZwaveJSConfigEntry, ZWaveValueDiscoverySchema
 
 PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
-class ValueNotificationZWaveJSEntityDescription(EventEntityDescription):
+class ValueNotificationZWaveJSEntityDescription(
+    EventEntityDescription, ZWaveEntityDescription
+):
     """Represent a Z-Wave JS event entity description."""
 
 
@@ -82,8 +89,6 @@ class ZwaveEventEntity(ZWaveBaseEntity, EventEntity):
             self.states = {int(k): v for k, v in states.items()}
         else:
             self._attr_event_types = [_cc_and_label(value)]
-        # Entity class attributes
-        self._attr_name = self.generate_name(include_value_name=True)
 
     @callback
     def _async_handle_event(self, value_notification: ValueNotification) -> None:
@@ -122,6 +127,7 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         ),
         entity_description=ValueNotificationZWaveJSEntityDescription(
             key="value_notification",
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZwaveEventEntity,
     ),

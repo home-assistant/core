@@ -483,7 +483,16 @@ class TelegramNotificationService:
         **kwargs_msg: Any,
     ) -> Any:
         """Send one message."""
-        out = await func_send(*args_msg, **kwargs_msg)
+        try:
+            out = await func_send(*args_msg, **kwargs_msg)
+        except InvalidToken as err:
+            # Unlike polling, the webhooks and broadcast platforms make no
+            # regular request that would find a revoked token.
+            self.config.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_api_key",
+            ) from err
 
         message = out
         if isinstance(message, Iterable):
@@ -1406,7 +1415,7 @@ async def load_data(
         )
         return await _load_url_data(hass, url, headers, params, False, num_retries)
     if filepath is not None:
-        if hass.config.is_allowed_path(filepath):
+        if await hass.async_add_executor_job(hass.config.is_allowed_path, filepath):
             return await hass.async_add_executor_job(_read_file_as_bytesio, filepath)
 
         raise ServiceValidationError(

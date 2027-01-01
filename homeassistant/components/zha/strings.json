@@ -423,6 +423,9 @@
       "exit_calibration_mode": {
         "name": "Exit calibration mode"
       },
+      "factory_reset": {
+        "name": "Factory reset"
+      },
       "feed": {
         "name": "Feed"
       },
@@ -616,9 +619,6 @@
     "number": {
       "additional_steps": {
         "name": "Additional steps"
-      },
-      "air_threshold": {
-        "name": "Air threshold"
       },
       "alarm_duration": {
         "name": "Alarm duration"
@@ -989,6 +989,9 @@
       "mmwave_width_minimum_left": {
         "name": "mmWave width minimum (left)"
       },
+      "motion_detect_sensitivity_level": {
+        "name": "Motion detect sensitivity level"
+      },
       "motion_detection_sensitivity": {
         "name": "Motion detection sensitivity"
       },
@@ -1079,14 +1082,20 @@
       "pre_warning_time": {
         "name": "Pre warning time"
       },
+      "presence_detect_sensitivity_level": {
+        "name": "Presence detect sensitivity level"
+      },
       "presence_detection_timeout": {
         "name": "Presence detection timeout"
+      },
+      "presence_hold_time_level": {
+        "name": "Presence hold time level"
       },
       "presence_sensitivity": {
         "name": "Presence sensitivity"
       },
-      "presence_sensor_sensitivity": {
-        "name": "Presence sensor sensitivity"
+      "presence_sensor_detect_distance_level": {
+        "name": "Presence sensor detect distance level"
       },
       "proportional_gain": {
         "name": "Proportional gain (Kp)"
@@ -1205,9 +1214,6 @@
       "sustain_time": {
         "name": "Sustain time"
       },
-      "target_distance": {
-        "name": "Target distance"
-      },
       "temperature_control_accuracy": {
         "name": "Temperature control accuracy"
       },
@@ -1264,6 +1270,9 @@
       },
       "turnaround_guard_time": {
         "name": "Turnaround guard time"
+      },
+      "tvoc_alert_threshold": {
+        "name": "TVOC alert threshold"
       },
       "up_movement": {
         "name": "Up movement"
@@ -1504,9 +1513,6 @@
       "motion_sensitivity": {
         "name": "Motion sensitivity"
       },
-      "motion_state": {
-        "name": "Motion state"
-      },
       "motor_direction": {
         "name": "Motor direction"
       },
@@ -1557,6 +1563,9 @@
       },
       "screen_orientation": {
         "name": "Screen orientation"
+      },
+      "sensitivity": {
+        "name": "Sensitivity"
       },
       "sensor_connection": {
         "name": "Sensor connection"
@@ -2126,6 +2135,9 @@
       "adaptive_mode": {
         "name": "Adaptive mode"
       },
+      "alarm_indicator": {
+        "name": "Alarm indicator"
+      },
       "alarm_switch": {
         "name": "Alarm switch"
       },
@@ -2152,6 +2164,9 @@
       },
       "buzzer_manual_mute": {
         "name": "Buzzer manual mute"
+      },
+      "calibration_auto_adjust": {
+        "name": "Calibration auto adjust"
       },
       "child_lock": {
         "name": "Child lock"
@@ -2374,6 +2389,9 @@
       },
       "turn_on_led_when_on": {
         "name": "Turn on LED when on"
+      },
+      "tvoc_alert_enable": {
+        "name": "TVOC alert enable"
       },
       "use_internal_window_detection": {
         "name": "Use internal window detection"

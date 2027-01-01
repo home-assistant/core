@@ -4657,6 +4657,192 @@ async def test_energy_production_sensor_state_update(
     assert state.state == "150.5"
 
 
+def _energy_production_power_metadata_updated_event(
+    node: Node, scale: int, unit: str
+) -> Event:
+    """Return a metadata updated event for the Energy Production power value."""
+    return Event(
+        "metadata updated",
+        {
+            "source": "node",
+            "event": "metadata updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Energy Production",
+                "commandClass": 144,
+                "endpoint": 0,
+                "property": "value",
+                "propertyKey": 0,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Power",
+                    "ccSpecific": {"parameter": 0, "scale": scale},
+                    "unit": unit,
+                },
+                "propertyName": "value",
+                "propertyKeyName": "0",
+                "nodeId": node.node_id,
+            },
+        },
+    )
+
+
+def _energy_production_power_value_updated_event(
+    node: Node, new_value: float, prev_value: float
+) -> Event:
+    """Return a value updated event for the Energy Production power value."""
+    return Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Energy Production",
+                "commandClass": 144,
+                "endpoint": 0,
+                "property": "value",
+                "propertyKey": 0,
+                "newValue": new_value,
+                "prevValue": prev_value,
+                "propertyName": "value",
+                "propertyKeyName": "0",
+            },
+        },
+    )
+
+
+async def test_energy_production_sensor_rediscovered_on_known_scale(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    energy_production: Node,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a sensor removed for an unknown scale comes back with a known scale."""
+    entity_id = "sensor.node_2_energy_production_power"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "1.23"
+    states = _track_states(hass, entity_id)
+
+    # No schema matches the unknown scale, so the entity is removed.
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 1, "unknown")
+    )
+    await hass.async_block_till_done()
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 5, 1.23)
+    )
+    await hass.async_block_till_done()
+    # More updates with the unknown scale don't add an entity.
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 6, 5)
+    )
+    await hass.async_block_till_done()
+
+    assert states == [STATE_UNAVAILABLE]
+
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 0, "W")
+    )
+    await hass.async_block_till_done()
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 7.5, 6)
+    )
+    await hass.async_block_till_done()
+
+    assert states == [STATE_UNAVAILABLE, "7.5"]
+    new_entity_entry = entity_registry.async_get(entity_id)
+    assert new_entity_entry
+    assert new_entity_entry.id == entity_entry.id
+    assert new_entity_entry.unique_id == entity_entry.unique_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
+    assert "ERROR" not in caplog.text
+
+
+async def test_energy_production_sensor_rediscovered_after_reinterview(
+    hass: HomeAssistant,
+    energy_production: Node,
+    energy_production_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a sensor comes back when the scale was unknown during a re-interview."""
+    entity_id = "sensor.node_2_energy_production_power"
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 1, "unknown")
+    )
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 5, 1.23)
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    energy_production.receive_event(
+        Event(
+            "interview started",
+            {
+                "source": "node",
+                "event": "interview started",
+                "nodeId": energy_production.node_id,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    new_state = copy.deepcopy(energy_production_state)
+    # The ready event model requires string name and location.
+    new_state["name"] = ""
+    new_state["location"] = ""
+    power_value = new_state["values"][3]
+    assert power_value["metadata"]["label"] == "Power"
+    power_value["value"] = 5
+    power_value["metadata"]["ccSpecific"]["scale"] = 1
+    power_value["metadata"]["unit"] = "unknown"
+    energy_production.receive_event(
+        Event(
+            "ready",
+            {
+                "source": "node",
+                "event": "ready",
+                "nodeId": energy_production.node_id,
+                "nodeState": new_state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 0, "W")
+    )
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 7.5, 5)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "7.5"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+
+
 @pytest.fixture(name="energy_production_hours")
 def energy_production_hours_fixture(
     client: MagicMock, energy_production_state: dict[str, Any]

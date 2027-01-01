@@ -1,6 +1,7 @@
 """Data Update Coordinator for Proxmox VE integration."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Callable, Coroutine, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -71,6 +72,9 @@ type ProxmoxConfigEntry = ConfigEntry[ProxmoxRuntimeData]
 STATUS_UPDATE_INTERVAL = timedelta(seconds=60)
 SOFTWARE_UPDATE_INTERVAL = timedelta(minutes=30)
 AGENT_UPDATE_INTERVAL = timedelta(seconds=60)
+GUEST_MAC_UPDATE_INTERVAL = timedelta(hours=1)
+# Read a few guest configs at a time, leaving pveproxy workers for other calls
+GUEST_CONFIG_READS = 4
 # How far before the newest RRD row a network rate may come from: the newest
 # row is the minute in progress and can miss values, the one before is whole
 NETWORK_RATE_MAX_AGE = timedelta(minutes=2)
@@ -136,6 +140,7 @@ class ProxmoxRuntimeData:
     status: ProxmoxStatusCoordinator
     software: ProxmoxSoftwareCoordinator
     agent: ProxmoxAgentCoordinator
+    guest_macs: ProxmoxGuestMacCoordinator
 
 
 async def _gather_per_key[_K, _T](
@@ -849,6 +854,136 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
             self.known_agents.update(new_agents)
             for agents_callback in self.new_agents_callbacks:
                 agents_callback(new_agents)
+
+
+class ProxmoxGuestMacCoordinator(
+    DataUpdateCoordinator[dict[tuple[str, int], list[str]]]
+):
+    """Coordinator reading the MAC addresses of the guests from their configs.
+
+    The data is keyed by kind ("vm" or "container") and vmid, as the device
+    identifiers are. After each read, the MACs are set as device connections.
+    """
+
+    config_entry: ProxmoxConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: ProxmoxConfigEntry,
+        status: ProxmoxStatusCoordinator,
+    ) -> None:
+        """Initialize the Proxmox VE guest MAC coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_guest_macs",
+            update_interval=GUEST_MAC_UPDATE_INTERVAL,
+        )
+        self.status = status
+        self.data = {}
+        # The guests on the nodes that answered the last read
+        self._read: set[tuple[str, int]] = set()
+        self._limit = asyncio.Semaphore(GUEST_CONFIG_READS)
+        config_entry.async_on_unload(
+            self.async_add_listener(self._async_update_connections)
+        )
+
+    def _key(self, vmid: int) -> tuple[str, int]:
+        """Return the key of a guest."""
+        return ("container" if vmid in self.status.container_ids else "vm", vmid)
+
+    async def _async_read(self, key: tuple[str, int], node_name: str) -> list[str]:
+        """Read the MACs of a guest; on failure keep those read before, if any."""
+        kind, vmid = key
+        node = self.status.proxmox.nodes(node_name)
+        guest = node.lxc(vmid) if kind == "container" else node.qemu(vmid)
+        try:
+            async with self._limit:
+                return (await guest.config()).macs
+        except ProxmoxError as err:
+            _LOGGER.debug("Failed to read the config of %s %s: %s", kind, vmid, err)
+            return self.data.get(key, [])
+
+    @override
+    async def _async_update_data(self) -> dict[tuple[str, int], list[str]]:
+        """Read the MACs of the guests on the nodes that answered.
+
+        Guests on other nodes keep theirs, for when a read after their node is
+        back fails. Guests the cluster no longer lists at the end of the read,
+        also those deleted during it, are dropped.
+        """
+        guests = self._reachable_guests()
+        results = await asyncio.gather(*(self._async_read(*g) for g in guests.items()))
+        # A node can go offline during the reads: its guests keep what they had
+        reachable = self._reachable_guests()
+        read = {
+            key: macs
+            for (key, node_name), macs in zip(guests.items(), results, strict=True)
+            if reachable.get(key) == node_name
+        }
+        listed = {self._key(vmid) for vmid in self.status.guest_nodes}
+        data = {key: macs for key, macs in (self.data | read).items() if key in listed}
+        self._read = read.keys() & data.keys()
+        return data
+
+    def _reachable_guests(self) -> dict[tuple[str, int], str]:
+        """Return the node of each guest on a node that answered."""
+        status = self.status
+        if not status.last_update_success:
+            return {}
+        return {
+            self._key(vmid): node_name
+            for node_name, node_data in status.data.items()
+            if node_name not in status.failed_nodes
+            for vmid in (*node_data.vms, *node_data.containers)
+            if status.guest_nodes.get(vmid) == node_name
+        }
+
+    @callback
+    def _async_update_connections(self) -> None:
+        """Set the MACs as connections of the guests on the nodes that answered.
+
+        A MAC can only be on one device of the entry. It is left out when more
+        than one of these guests has it, and waits while another device, like
+        that of a guest on an offline node, still has it.
+        """
+        read = {key: self.data[key] for key in self._read}
+        mac_counts = Counter(mac for macs in read.values() for mac in macs)
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        wanted: list[tuple[dr.DeviceEntry, set[tuple[str, str]]]] = []
+        for (kind, vmid), macs in read.items():
+            if device := registry.async_get_device_by_identifier(
+                (DOMAIN, f"{entry_id}_{kind}_{vmid}"), entry_id
+            ):
+                connections = {
+                    (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac))
+                    for mac in macs
+                    if mac_counts[mac] == 1
+                }
+                wanted.append((device, connections))
+        # Remove first, so a MAC that moved to another guest can be added
+        for device, connections in wanted:
+            if device.connections - connections:
+                registry.async_update_device(
+                    device.id, new_connections=device.connections & connections
+                )
+        for device, connections in wanted:
+            free = {
+                connection
+                for connection in connections
+                if (
+                    owner := registry.async_get_device_by_connection(
+                        connection, entry_id
+                    )
+                )
+                is None
+                or owner.id == device.id
+            }
+            if device.connections & connections != free:
+                registry.async_update_device(device.id, new_connections=free)
 
 
 def node_device_info(

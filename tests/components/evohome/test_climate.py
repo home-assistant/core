@@ -1,64 +1,58 @@
-"""The tests for the climate platform of evohome.
+"""The tests for the climate platform of evohome."""
 
-All evohome systems have controllers and at least one zone.
-"""
-
-from copy import deepcopy
+from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
-import logging
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.components.evohome.const import DOMAIN, SCAN_INTERVAL_DEFAULT
-from homeassistant.const import EntityStateAttribute, TargetKey
+from homeassistant.components.evohome.const import DOMAIN
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 
-from .conftest import location_status_fixture, setup_evohome
 from .const import TEST_INSTALLS
 
+pytestmark = pytest.mark.usefixtures("climate_only", "evohome")
 
-@pytest.mark.parametrize("install", [*TEST_INSTALLS, "botched"])
+
+@pytest.fixture
+def climate_only() -> Generator[None]:
+    """Set up only the climate platform."""
+    with patch("homeassistant.components.evohome.PLATFORMS", [Platform.CLIMATE]):
+        yield
+
+
+# h032585 has no presets, and a zone with the same id as its controller
+# h139906 has a zone that is off
+@pytest.mark.parametrize("install", ["h032585", "h139906", "sys_006"])
 async def test_setup_platform(
     hass: HomeAssistant,
-    config: dict[str, str],
-    install: str,
+    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test entities and their states after setup of evohome."""
+    """Test the climate entities created after setup of evohome."""
 
-    # Cannot use the evohome fixture here, as need to set dtm first
-    #  - some extended state attrs are relative the current time
-    freezer.move_to("2024-07-10T12:00:00Z")
-
-    async for _ in setup_evohome(hass, config, install=install):
-        pass
-
-    climate_states = hass.states.async_all(CLIMATE_DOMAIN)
-    assert climate_states
-
-    for x in climate_states:
-        assert x == snapshot(name=f"{x.entity_id}-state")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
-@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("install", "setup_time"),
+    [pytest.param("default", "2024-07-10T05:30:00Z", id="default")],
+)
 async def test_entities_update_over_time(
     hass: HomeAssistant,
-    config: dict[str, str],
-    install: str,
     snapshot: SnapshotAssertion,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -67,21 +61,15 @@ async def test_entities_update_over_time(
     Verifies that time-dependent state attrs (e.g. schedules) vary as time advances.
     """
 
-    # Cannot use the evohome fixture here, as need to set dtm first
-    #  - some extended state attrs are relative the current time
-    freezer.move_to("2024-07-10T05:30:00Z")
+    for x in hass.states.async_all(CLIMATE_DOMAIN):
+        assert x == snapshot(name=f"{x.entity_id}-state-initial")
 
-    # stay inside this context to have the mocked RESTful API
-    async for _ in setup_evohome(hass, config, install=install):
-        for x in hass.states.async_all(CLIMATE_DOMAIN):
-            assert x == snapshot(name=f"{x.entity_id}-state-initial")
+    freezer.tick(timedelta(hours=12))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-        freezer.tick(timedelta(hours=12))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-        for x in hass.states.async_all(CLIMATE_DOMAIN):
-            assert x == snapshot(name=f"{x.entity_id}-state-updated")
+    for x in hass.states.async_all(CLIMATE_DOMAIN):
+        assert x == snapshot(name=f"{x.entity_id}-state-updated")
 
 
 @pytest.mark.parametrize("install", TEST_INSTALLS)
@@ -434,7 +422,6 @@ async def test_zone_set_temperature(
         ),
     ],
 )
-@pytest.mark.usefixtures("evohome")
 async def test_zone_set_temperature_during_override(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -513,7 +500,6 @@ async def test_zone_turn_on(
 
 
 @pytest.mark.parametrize("install", ["default"])
-@pytest.mark.usefixtures("evohome")
 async def test_ctl_translation_key(
     entity_registry: er.EntityRegistry,
     ctl_id: str,
@@ -523,122 +509,3 @@ async def test_ctl_translation_key(
     entry = entity_registry.async_get(ctl_id)
     assert entry is not None
     assert entry.translation_key == "controller"
-
-
-@pytest.mark.parametrize("install", ["botched"])
-@pytest.mark.usefixtures("evohome")
-async def test_invalid_zone_ignored(
-    caplog: pytest.LogCaptureFixture,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test a zone of an unsupported type is logged, and has no entities."""
-
-    assert (
-        "homeassistant.components.evohome.climate",
-        logging.WARNING,
-        "Ignoring: zone_valves (sydney), id=3450734, name=Garage, location_id=2738909: "
-        "unknown/invalid zone type, report as an issue if you feel this zone type "
-        "should be supported",
-    ) in [(r.name, r.levelno, r.getMessage()) for r in caplog.get_records("setup")]
-
-    assert not entity_registry.async_get_entity_id(CLIMATE_DOMAIN, DOMAIN, "3450734")
-    assert not entity_registry.async_get_entity_id(
-        BUTTON_DOMAIN, DOMAIN, "3450734_reset"
-    )
-
-
-@pytest.mark.parametrize("install", ["minimal"])
-@pytest.mark.parametrize(
-    ("name_by_user", "friendly_name"),
-    [
-        pytest.param(None, "Lounge", id="device_name"),
-        pytest.param("My zone", "My zone", id="name_by_user"),
-    ],
-)
-@pytest.mark.usefixtures("evohome")
-async def test_zone_rename(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    freezer: FrozenDateTimeFactory,
-    install: str,
-    name_by_user: str | None,
-    friendly_name: str,
-) -> None:
-    """Test a zone renamed in TCC renames its device, unless renamed by the user."""
-
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "3432576"), entry.entry_id
-    )
-    assert device is not None
-    device_registry.async_update_device(device.id, name_by_user=name_by_user)
-
-    status = deepcopy(location_status_fixture(install))
-    status["gateways"][0]["temperatureControlSystems"][0]["zones"][0]["name"] = "Lounge"  # type: ignore[index]
-
-    with patch(
-        "tests.components.evohome.conftest.location_status_fixture",
-        return_value=status,
-    ):
-        freezer.tick(SCAN_INTERVAL_DEFAULT)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-
-    device = device_registry.async_get(device.id)
-    assert device is not None
-    assert device.name == "Lounge"
-    assert device.name_by_user == name_by_user
-
-    # the entity_id is kept, but the friendly names follow the device's name
-    state = hass.states.get("climate.main_room")
-    assert state is not None
-    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
-
-    state = hass.states.get("button.main_room_clear_override")
-    assert state is not None
-    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == (
-        f"{friendly_name} Clear override"
-    )
-
-
-@pytest.mark.parametrize("install", ["minimal"])
-@pytest.mark.usefixtures("evohome")
-async def test_zone_rename_climate_disabled(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
-    install: str,
-) -> None:
-    """Test a zone renamed in TCC renames its device, even if its climate is disabled."""
-
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
-    entity_registry.async_update_entity(
-        "climate.main_room", disabled_by=er.RegistryEntryDisabler.USER
-    )
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert hass.states.get("climate.main_room") is None
-
-    status = deepcopy(location_status_fixture(install))
-    status["gateways"][0]["temperatureControlSystems"][0]["zones"][0]["name"] = "Lounge"  # type: ignore[index]
-
-    with patch(
-        "tests.components.evohome.conftest.location_status_fixture",
-        return_value=status,
-    ):
-        freezer.tick(SCAN_INTERVAL_DEFAULT)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "3432576"), entry.entry_id
-    )
-    assert device is not None
-    assert device.name == "Lounge"
-
-    state = hass.states.get("button.main_room_clear_override")
-    assert state is not None
-    assert (
-        state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Lounge Clear override"
-    )

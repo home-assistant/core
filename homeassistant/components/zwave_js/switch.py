@@ -1,5 +1,6 @@
 """Representation of Z-Wave switches."""
 
+from dataclasses import dataclass
 from typing import Any, cast, override
 
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
@@ -8,7 +9,6 @@ from zwave_js_server.const.command_class.barrier_operator import (
     BarrierEventSignalingSubsystemState,
 )
 from zwave_js_server.model.driver import Driver
-from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
     ConfigurationValue,
     ConfigurationValueType,
@@ -36,15 +36,29 @@ from .const import (
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
-from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo, ZWaveNodeBaseEntity
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+    ZWaveNodeBaseEntity,
+    ZWaveNodeDiscoveryInfo,
+)
+from .helpers import is_firmware_update_supported
 from .models import (
     ValueType,
     ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
+    ZWaveNodeDiscoverySchema,
     ZWaveValueDiscoverySchema,
 )
 
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveSwitchEntityDescription(SwitchEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave switch entity."""
 
 
 async def async_setup_entry(
@@ -63,11 +77,11 @@ async def async_setup_entry(
         async_add_entities([info.entity_class(config_entry, driver, info)])
 
     @callback
-    def async_add_beta_firmware_switch(node: ZwaveNode) -> None:
-        """Add beta firmware switch."""
+    def async_add_node_switch(info: ZWaveNodeDiscoveryInfo) -> None:
+        """Add Z-Wave node switch."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        async_add_entities([ZWaveBetaFirmwareSwitch(config_entry, driver, node)])
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -80,8 +94,8 @@ async def async_setup_entry(
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
-            f"{DOMAIN}_{config_entry.entry_id}_add_firmware_update_entity",
-            async_add_beta_firmware_switch,
+            f"{DOMAIN}_{config_entry.entry_id}_add_node_{SWITCH_DOMAIN}",
+            async_add_node_switch,
         )
     )
 
@@ -134,7 +148,6 @@ class ZWaveIndicatorSwitch(ZWaveSwitch):
         """Initialize the switch."""
         super().__init__(config_entry, driver, info)
         self._target_value = self.info.primary_value
-        self._attr_name = self.generate_name(include_value_name=True)
 
 
 class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
@@ -151,9 +164,6 @@ class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
         self._state: bool | None = None
 
         self._update_state()
-
-        # Entity class attributes
-        self._attr_name = self.generate_name(include_value_name=True)
 
     @callback
     @override
@@ -199,22 +209,6 @@ class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
 class ZWaveConfigParameterSwitch(ZWaveSwitch):
     """Representation of a Z-Wave config parameter switch."""
 
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveConfigParameterSwitch entity."""
-        super().__init__(config_entry, driver, info)
-
-        property_key_name = self.info.primary_value.property_key_name
-        # Entity class attributes
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[property_key_name] if property_key_name else None,
-        )
-
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
@@ -235,12 +229,14 @@ class ZWaveBetaFirmwareSwitch(ZWaveNodeBaseEntity, SwitchEntity, RestoreEntity):
     _remove_on_reinterview = True
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, node: ZwaveNode
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZWaveNodeDiscoveryInfo,
     ) -> None:
         """Initialize the beta firmware switch."""
-        super().__init__(driver, node)
+        super().__init__(config_entry, driver, info)
         self._beta_firmware_node_ids = config_entry.runtime_data.beta_firmware_node_ids
-        self._attr_unique_id = f"{self._base_unique_id}.beta_firmware"
         self._attr_is_on = False
 
     @override
@@ -337,10 +333,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             readable=True,
             writeable=True,
         ),
-        entity_description=SwitchEntityDescription(
+        entity_description=ZWaveSwitchEntityDescription(
             key="indicator",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveIndicatorSwitch,
     ),
@@ -352,8 +349,9 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={SIGNALING_STATE_PROPERTY},
             type={ValueType.NUMBER},
         ),
-        entity_description=SwitchEntityDescription(
+        entity_description=ZWaveSwitchEntityDescription(
             key="barrier_event_signaling_state",
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBarrierEventSignalingSwitch,
     ),
@@ -362,11 +360,22 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         platform=Platform.SWITCH,
         primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
         primary_value_filter=_is_boolean_config_parameter,
-        entity_description=SwitchEntityDescription(
+        entity_description=ZWaveSwitchEntityDescription(
             key="config_parameter",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.PROPERTY,
         ),
         entity_class=ZWaveConfigParameterSwitch,
+    ),
+]
+
+NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
+    ZWaveNodeDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_class=ZWaveBetaFirmwareSwitch,
+        unique_id_suffix="beta_firmware",
+        node_filter=is_firmware_update_supported,
+        discover_on_ready=True,
     ),
 ]

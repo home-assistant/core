@@ -390,9 +390,10 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
         # especially when the device is controlled physically.
         # OPENING/CLOSING states must not be used for these devices,
         # because they will become stale/incorrect.
-        if (
-            self.info.primary_value.command_class == CommandClass.SWITCH_MULTILEVEL
-            and self.info.primary_value.cc_version < 4
+        # The CC version is unknown for values created from a value event.
+        cc_version = self.info.primary_value.cc_version
+        if self.info.primary_value.command_class == CommandClass.SWITCH_MULTILEVEL and (
+            cc_version is None or cc_version < 4
         ):
             self._moving_state_disabled = True
 
@@ -496,12 +497,13 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
                 value_property_key=tilt_value.property_key,
             )
 
-        additional_info: list[str] = [
-            value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
-            for value in (self._current_position_value, self._current_tilt_value)
-            if value and value.property_key_name
-        ]
-        self._attr_name = self.generate_name(additional_info=additional_info)
+        self._attr_name = self._generate_name(
+            " ".join(
+                value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
+                for value in (self._current_position_value, self._current_tilt_value)
+                if value and value.property_key_name
+            )
+        )
         if tilt_value:
             self._attr_device_class = CoverDeviceClass.BLIND
             self._attr_tilt_start_angle = -90

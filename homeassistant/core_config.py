@@ -57,11 +57,10 @@ from .const import (
 from .core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from .generated.currencies import HISTORIC_CURRENCIES
 from .helpers import config_validation as cv, issue_registry as ir
-from .helpers.entity_values import EntityValues
+from .helpers.entity_values import DATA_CUSTOMIZE, EntityValues
 from .helpers.storage import Store
 from .helpers.typing import Undefined
 from .util import dt as dt_util, location
-from .util.hass_dict import HassKey
 from .util.package import is_docker_env
 from .util.unit_system import (
     _CONF_UNIT_SYSTEM_IMPERIAL,
@@ -77,8 +76,6 @@ if TYPE_CHECKING:
     from .components.http import ApiConfig
 
 _LOGGER = logging.getLogger(__name__)
-
-DATA_CUSTOMIZE: HassKey[EntityValues] = HassKey("hass_customize")
 
 CONF_CREDENTIAL: Final = "credential"
 CONF_ICE_SERVERS: Final = "ice_servers"

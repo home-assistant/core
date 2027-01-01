@@ -3,11 +3,13 @@
 from collections.abc import Container, Iterator, Mapping
 from contextlib import suppress
 import heapq
+import logging
 from typing import TYPE_CHECKING, Any, Literal, override
 
 import probatio
 
 from homeassistant import config_entries, data_entry_flow
+from homeassistant.auth.models import TOKEN_TYPE_NORMAL
 from homeassistant.components.llm import LLMTools, flow as llm_flow
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS,
@@ -95,6 +97,8 @@ _STATUS_STATES: dict[str, set[ConfigEntryState]] = {
         ConfigEntryState.UNLOAD_IN_PROGRESS,
     },
 }
+_LOGGER = logging.getLogger(__name__)
+
 _NON_EMPTY_STRING = probatio.All(str, probatio.Strip, probatio.NonEmpty())
 _MAX_REFRESH_TOKENS = 100
 _DOMAIN_STRING = probatio.All(str, probatio.Strip, probatio.Lower, probatio.NonEmpty())
@@ -214,15 +218,20 @@ def _iter_searchable_matches(
     - 1: all query words match domain or name
     - 2: all query words match domain, name, or brand
     """
+    custom: dict[str, Any] = descriptions["custom"]["integration"]
+    # Custom integrations and helpers both replace the brand member with their domain
+    overrides: dict[str, Any] = descriptions["custom"]["helper"] | custom
     sources: list[tuple[str, dict[str, Any], str]] = []
-    for key, info in (
-        descriptions["core"]["integration"] | descriptions["custom"]["integration"]
-    ).items():
+    for key, info in descriptions["core"]["integration"].items():
         if "integration_type" in info:
             sources.append((key, info, ""))
         elif sub := info.get("integrations"):
             brand = info.get("name", key).casefold()
-            sources.extend((dom, meta, brand) for dom, meta in sub.items())
+            # A custom integration replacing a brand member stays under its brand
+            sources.extend(
+                (dom, overrides.get(dom, meta), brand) for dom, meta in sub.items()
+            )
+    sources.extend((key, info, "") for key, info in custom.items())
     sources.extend(
         (dom, meta, "")
         for dom, meta in (
@@ -1446,16 +1455,18 @@ class ListRefreshTokensTool(Tool):
     description = (
         "List the login sessions and the long-lived access tokens of the users, "
         "the last used first. Use this to check who has access, or to find "
-        "sessions and tokens that are no longer used. Type 'normal' is a login "
+        "sessions and tokens that look unused. Type 'normal' is a login "
         "session of a browser or an app, with the address of the app as "
         "client_id. Type 'long_lived_access_token' is a token that the user made "
         "for a script or a service, with its name as client_name. Home Assistant "
-        "keeps no login history: last_used_at and last_used_ip only show the "
-        "last use. For a login session that is the last time it got a new "
-        "access token, which happens about every 30 minutes while it is in "
-        "use. For a long-lived access token it is the last request with the "
-        "token. Making the token also sets last_used_at, so a value close to "
-        "created_at says that the token was not used since. A login session "
+        "keeps no login history: last_used_at is the time and last_used_ip "
+        "the address of the last recorded use, and the address can be null. "
+        "For a login session "
+        "that is the last time it got a new access token. For a long-lived "
+        "access token it is the time it was made, the last HTTP request with "
+        "it, or the last time a connection logged in with it. A connection "
+        "that stays open does not update them, so an old time does not prove "
+        "that a session or token is unused. A login session "
         "is removed at expire_at unless it is used before then. An entry "
         "without expire_at is not removed. A long-lived access token "
         "normally has none, and the lifespan that the user gave the token is "
@@ -1538,6 +1549,106 @@ class ListRefreshTokensTool(Tool):
         }
         if (next_offset := offset + _MAX_REFRESH_TOKENS) < len(tokens):
             result["next_offset"] = next_offset
+        return ToolResult(data=result)
+
+
+class DeleteRefreshTokensTool(Tool):
+    """LLM Tool to sign out sessions and delete long-lived access tokens."""
+
+    name = "config__delete_refresh_tokens"
+    title = "Sign out sessions and delete tokens"
+    description = (
+        "Sign out one login session or delete one long-lived access token with "
+        "token_id, or sign out all login sessions of a user with user_id. Give "
+        "exactly one of the two. config__list_refresh_tokens gives the token "
+        "IDs. The browser, app or script that uses the session or token loses "
+        "access at once: a user must log in again, and a deleted long-lived "
+        "access token cannot be restored. Only a request that is already "
+        "open, such as an event stream, goes on until it closes. With "
+        "user_id, the long-lived access "
+        "tokens of the user stay. This does not work for the user who talks to "
+        "you, because it could end this conversation, and not for the owner: "
+        "they manage their sessions and tokens on their profile page. "
+        "'cleanup_failed' lists removed sessions for which the cleanup gave an "
+        "error: a connection that is open can stay until it connects again. "
+        "Only call this when the user asks for it."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "token_id",
+                description="The ID of the session or token to remove.",
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "user_id",
+                description=(
+                    "Sign out all login sessions of this user. "
+                    "config__list_users gives the user IDs."
+                ),
+            ): _NON_EMPTY_STRING,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Remove sessions and tokens."""
+        args = self.parameters(tool_input.tool_args)
+        token_id: str | None = args.get("token_id")
+        user_id: str | None = args.get("user_id")
+        if (token_id is None) == (user_id is None):
+            raise HomeAssistantError("Give either token_id or user_id.")
+
+        if user_id is None:
+            if (token := hass.auth.async_get_refresh_token(args["token_id"])) is None:
+                raise HomeAssistantError(f"Session or token '{token_id}' not found.")
+            user = token.user
+            tokens = [token]
+        elif (found := await hass.auth.async_get_user(user_id)) is None:
+            raise HomeAssistantError(f"User '{user_id}' not found.")
+        else:
+            user = found
+            tokens = [
+                token
+                for token in user.refresh_tokens.values()
+                if token.token_type == TOKEN_TYPE_NORMAL
+            ]
+        if user.system_generated:
+            raise HomeAssistantError(
+                "Home Assistant made this user for itself. Its tokens cannot be "
+                "removed."
+            )
+        if user.is_owner:
+            raise HomeAssistantError(
+                "The sessions and tokens of the owner cannot be removed here. "
+                "The owner removes them on their profile page."
+            )
+        if llm_context.context and llm_context.context.user_id == user.id:
+            raise HomeAssistantError(
+                "The sessions and tokens of the user who talks to you cannot be "
+                "removed here. The user removes them on their profile page."
+            )
+
+        cleanup_failed: list[JsonValueType] = []
+        for token in tokens:
+            # The token is gone before the callbacks of the removal run. One of
+            # them can fail, the other sessions must still go.
+            try:
+                hass.auth.async_remove_refresh_token(token)
+            except Exception:
+                _LOGGER.exception("Error cleaning up refresh token %s", token.id)
+                cleanup_failed.append(token.id)
+        result: JsonObjectType = {
+            "user_id": user.id,
+            "removed": list[JsonValueType](token.id for token in tokens),
+        }
+        if cleanup_failed:
+            result["cleanup_failed"] = cleanup_failed
         return ToolResult(data=result)
 
 
@@ -2683,6 +2794,7 @@ def async_get_tools(
             UpdateCoreConfigTool(),
             ListUsersTool(),
             ListRefreshTokensTool(),
+            DeleteRefreshTokensTool(),
             GetEntitySettingsTool(),
             UpdateEntitySettingsTool(),
             RemoveEntityTool(),

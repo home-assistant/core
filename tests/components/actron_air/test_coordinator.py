@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 from actron_neo_api import ActronAirAPIError, ActronAirAuthError
+from actron_neo_api.models.status import ActronAirStatus
 from actron_neo_api.rt import (
     RealtimeConnectionEvent,
     RealtimeConnectionState,
@@ -10,6 +11,7 @@ from actron_neo_api.rt import (
     RealtimeTransportType,
 )
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.actron_air.coordinator import (
@@ -80,19 +82,27 @@ async def test_coordinator_update_api_error(
     assert hass.states.get(CLIMATE_ENTITY_ID).state == STATE_UNAVAILABLE
 
 
-async def test_coordinator_update_status_none(
+@pytest.mark.parametrize(
+    "status",
+    [
+        None,
+        ActronAirStatus.model_validate({"isOnline": True, "lastKnownState": None}),
+    ],
+)
+async def test_coordinator_update_no_status(
     hass: HomeAssistant,
     mock_actron_api: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    status: ActronAirStatus | None,
 ) -> None:
-    """Test coordinator handles get_status returning None."""
+    """Test coordinator handles a missing or empty status."""
     with patch("homeassistant.components.actron_air.PLATFORMS", [Platform.CLIMATE]):
         await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    mock_actron_api.state_manager.get_status.return_value = None
+    mock_actron_api.state_manager.get_status.return_value = status
 
     freezer.tick(PUSH_POLL_INTERVAL)
     async_fire_time_changed(hass)
