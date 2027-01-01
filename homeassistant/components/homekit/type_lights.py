@@ -1,6 +1,5 @@
 """Class to hold all light accessories."""
 
-import asyncio
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -32,6 +31,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
+    Context,
     Event,
     EventStateChangedData,
     State,
@@ -73,11 +73,11 @@ from .const import (
 )
 from .light_commands import (
     DATA_LIGHT_COMMANDS,
-    LIGHT_CALL_ABANDON_TIMEOUT,
     LightCommand,
     LightCommandSlot,
     async_get_light_command_slot,
 )
+from .light_reports import async_track_colour_requests
 from .util import get_min_max, max_kelvin_to_mireds
 
 if TYPE_CHECKING:
@@ -383,24 +383,14 @@ class Light(HomeAccessory):
                 )
             )
         ):
-            self._light_commands.observe_change(
-                new_state.context,
-                turned_off=new_state.state == STATE_OFF,
-                colour_changed=old_state.state == new_state.state == STATE_ON
-                and any(
-                    new_state.attributes.get(key) is not None
-                    and old_state.attributes.get(key) != new_state.attributes[key]
-                    for key in (
-                        LightEntityStateAttribute.COLOR_MODE,
-                        LightEntityStateAttribute.COLOR_TEMP_KELVIN,
-                        LightEntityStateAttribute.HS_COLOR,
-                        LightEntityStateAttribute.XY_COLOR,
-                        LightEntityStateAttribute.RGB_COLOR,
-                        LightEntityStateAttribute.RGBW_COLOR,
-                        LightEntityStateAttribute.RGBWW_COLOR,
-                    )
-                ),
+            external, colour_changed = self._light_commands.reports.classify(
+                old_state, new_state
             )
+            if external:
+                self._light_commands.observe_change(
+                    turned_off=new_state.state == STATE_OFF,
+                    colour_changed=colour_changed,
+                )
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             # The base class does not compare across an unavailable spell. A light
             # unavailable at startup had no colour modes, and one that comes back
@@ -425,6 +415,11 @@ class Light(HomeAccessory):
         """Start the accessory and resume a saved adaptive lighting schedule."""
         super().run()
         if self.adaptive_lighting:
+            self._subscriptions.append(
+                async_track_colour_requests(
+                    self.hass, self.entity_id, self._light_commands.reports
+                )
+            )
             self.adaptive_lighting.start()
             self.adaptive_lighting.schedule_restore()
         elif self.aid is not None and not self.config.get(CONF_ADAPTIVE_LIGHTING):
@@ -453,6 +448,9 @@ class Light(HomeAccessory):
         if self._event_timer and self._pending_events:
             self._event_timer()
             self._async_send_events(dt_util.utcnow())
+        self._light_commands.detach_sender(
+            self.driver.entry_id, self._async_run_light_command
+        )
 
     @callback
     def async_forget_curve(self) -> None:
@@ -586,8 +584,9 @@ class Light(HomeAccessory):
             if not wants_turn_on:
                 service = LightService.TURN_OFF
             events.append(f"Set state to {char_values[CHAR_ON]}")
-        elif char_values.get(CHAR_BRIGHTNESS):
-            # Brightness alone turns a light on too.
+        elif char_values.get(CHAR_BRIGHTNESS) or (
+            not curve and char_values.keys() <= COLOR_ONLY_CHARS
+        ):
             wants_turn_on = True
         # Read before an On in this batch arms the flag again.
         turn_on_was_pending = self._light_commands.turn_on_unconfirmed
@@ -657,21 +656,12 @@ class Light(HomeAccessory):
     @callback
     def _async_dispatch(self, command: LightCommand) -> None:
         """Send the command through the queue of an adaptive light, or at once."""
-        # A plain accessory only queues behind what an adaptive one left.
-        if (
-            self._adaptive_lighting_enabled
-            or self._light_commands.busy
-            or self._light_commands.has_abandoned_calls
-        ):
-            self._light_commands.submit(command)
-            return
-        self._light_commands.record(command)
-        self._light_commands.track(
-            self.hass.async_create_task(
-                self._async_run_light_command(command), eager_start=True
-            ),
-            command.service,
-        )
+        if members := self._group_members():
+            self._light_commands.submit_group(command, members)
+        else:
+            self._light_commands.submit(
+                command, parallel=not self._adaptive_lighting_enabled
+            )
 
     async def _async_run_light_command(self, command: LightCommand) -> bool:
         """Send a command to the light, built from the newest state."""
@@ -850,27 +840,12 @@ class Light(HomeAccessory):
         params: dict[str, Any],
         value: str,
     ) -> bool:
-        """Wait only for calls that preceded this group request."""
-        context = self._light_commands.begin_call()
-        members: dict[LightCommandSlot, LightCommand] = {}
-        earlier: set[asyncio.Task[bool]] = set()
-        if group := self._group_members():
-            task = asyncio.current_task()
-            assert task is not None
-            for slot, entity_on in group.items():
-                calls, members[slot] = slot.reserve_group_call(
-                    command, task, entity_on=entity_on
-                )
-                earlier.update(calls)
+        """Use the same context for the group and each member."""
+        context = Context()
+        for slot in (self._light_commands, *command.members):
+            slot.reports.begin(context, params)
         succeeded = False
         try:
-            pending: set[asyncio.Task[bool]] = set()
-            if earlier:
-                _, pending = await asyncio.wait(
-                    earlier, timeout=LIGHT_CALL_ABANDON_TIMEOUT
-                )
-            for slot, member in members.items():
-                slot.group_call_started(member, context, pending)
             succeeded = await self.async_call_service_and_wait(
                 LIGHT_DOMAIN,
                 command.service,
@@ -880,8 +855,11 @@ class Light(HomeAccessory):
                 context=context,
             )
         finally:
-            for slot, member in ((self._light_commands, command), *members.items()):
-                slot.end_call(context)
+            for slot, member in (
+                (self._light_commands, command),
+                *command.members.items(),
+            ):
+                slot.reports.end(context, succeeded=succeeded)
                 slot.power_call_finished(
                     member.turn_on_token, member.turn_off_token, succeeded=succeeded
                 )

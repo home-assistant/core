@@ -997,8 +997,138 @@ async def test_group_overrides_only_overlapping_member_fields(
     slot.submit(_person(**{CHAR_BRIGHTNESS: 40, CHAR_HUE: 120}))
     group = _SlowLight()
     command = _brightness(60)
-    task = hass.async_create_task(group.run(command), eager_start=True)
-    slot.reserve_group_call(command, task, entity_on=True)
+    owner = _expose(hass, "entry", group)
+    owner.submit_group(command, {slot: True})
+    await light.finish(0)
     await group.finish_all()
     await light.finish_all()
     assert light.sent[-1].char_values == {CHAR_BRIGHTNESS: 60, CHAR_HUE: 120}
+
+
+async def test_group_waits_for_capacity_and_coalesces(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A group cannot start a fifth call on a stalled member."""
+    group = _SlowLight()
+    owner = _expose(hass, "entry", group)
+    for level in range(MAX_ABANDONED_CALLS):
+        slot.submit(_brightness(10 + level))
+        await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    owner.submit_group(_brightness(50), {slot: True})
+    owner.submit_group(_brightness(80), {slot: True})
+    assert not group.sent
+    await light.finish(0)
+    assert group.sent == [_brightness(80)]
+    await group.finish_all()
+    await light.finish_all()
+
+
+async def test_group_precedes_plain_member_write(
+    hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """A group Off waiting for one bulb precedes another bulb's new On."""
+    other = _SlowLight()
+    second = LightCommandSlot(hass)
+    second.attach("entry", other.run, other.discard_curve, lambda: None)
+    group = _SlowLight()
+    owner = _expose(hass, "entry", group)
+    slot.submit(_brightness(10), parallel=True)
+    owner.submit_group(_turn_off(), {slot: True, second: True})
+    second.submit(_brightness(40), parallel=True)
+    assert not group.sent
+    assert not other.sent
+    await light.finish_all()
+    assert group.sent == [_turn_off()]
+    assert not other.sent
+    await group.finish_all()
+    assert other.sent == [_brightness(40)]
+    await other.finish_all()
+
+
+async def test_member_timeout_preserves_group_correction(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A curve joining a group wait cannot hide the original call."""
+    group = _SlowLight()
+    owner = _expose(hass, "entry", group)
+    slot.submit(_brightness(10), parallel=True)
+    owner.submit_group(_brightness(60), {slot: True})
+    slot.submit(_curve_point(310))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    assert group.sent == [_brightness(60)]
+    await group.finish_all()
+    await light.finish(0)
+    assert light.sent[-1].char_values == {CHAR_BRIGHTNESS: 60}
+    assert light.sent[-1].repeat
+    await light.finish_all()
+
+
+async def test_group_dim_preserves_member_colour_correction(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A late colour is corrected with the new hue and the group brightness."""
+    group = _SlowLight()
+    owner = _expose(hass, "entry", group)
+    slot.submit(_person(**{CHAR_HUE: 10}))
+    slot.submit(_person(**{CHAR_HUE: 120}))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(1)
+    owner.submit_group(_brightness(60), {slot: True})
+    await group.finish_all()
+    await light.finish(0)
+    assert light.sent[-1].char_values == {CHAR_HUE: 120, CHAR_BRIGHTNESS: 60}
+    await light.finish_all()
+
+
+async def test_replayed_on_gets_fresh_confirmation(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A confirmed On needs a new guard when a late Off forces a replay."""
+    slot.submit(_turn_off())
+    token = slot.request_turn_on(entity_on=False)
+    slot.submit(replace(_brightness(40), turn_on_token=token))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(1)
+    slot.forget_turn_on()
+    await light.finish(0)
+    assert light.sent[-1].turn_on_token != token
+    assert slot.turn_on_unconfirmed
+    await light.finish_all()
+
+
+async def test_late_replay_cannot_undo_waiting_group(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A reservation supersedes a correction generated while another member is busy."""
+    group = _SlowLight()
+    owner = _expose(hass, "entry", group)
+    slow = _SlowLight()
+    second = LightCommandSlot(hass)
+    second.attach("entry", slow.run, slow.discard_curve, lambda: None)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(40))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(1)
+    second.submit(_brightness(20))
+    owner.submit_group(_brightness(60), {slot: True, second: True})
+    await light.finish(0)
+    await slow.finish_all()
+    await group.finish_all()
+    await light.finish_all()
+    assert group.sent == [_brightness(60)]
+    assert light.sent == [_brightness(10), _brightness(40)]

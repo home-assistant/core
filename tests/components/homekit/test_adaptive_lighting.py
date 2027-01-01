@@ -4091,6 +4091,10 @@ async def test_a_colour_of_the_person_goes_out_once_an_off_is_old(
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
     assert len(call_turn_on) == 1
+    assert not acc.turn_off_pending
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 2
 
 
 async def test_a_turn_on_nobody_confirms_stops_counting_after_a_while(
@@ -4825,7 +4829,9 @@ async def test_external_colour_stops_schedule_but_bridge_report_does_not(
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     await _wait_for_light_coalesce(hass)
     attrs = dict(hass.states.get("light.demo").attributes)
-    attrs[LightEntityStateAttribute.COLOR_TEMP_KELVIN] = 3100
+    attrs[LightEntityStateAttribute.COLOR_TEMP_KELVIN] = calls[0].data[
+        LightServiceArgument.COLOR_TEMP_KELVIN
+    ]
     hass.states.async_set("light.demo", STATE_ON, attrs, context=calls[0].context)
     await hass.async_block_till_done()
     assert _active_transitions(acc) == 1
@@ -4903,3 +4909,116 @@ async def test_plain_bridge_respects_abandoned_call_limit(
     await hass.async_block_till_done()
     assert outstanding == MAX_ABANDONED_CALLS
     assert started[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 80
+
+
+async def test_delayed_curve_report_and_reused_context(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A delayed rounded echo is harmless, a physical change is not."""
+    acc = await _setup_light(hass, hk_driver)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    attrs = dict(hass.states.get("light.demo").attributes)
+    reported = calls[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] + 1
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {**attrs, LightEntityStateAttribute.COLOR_TEMP_KELVIN: reported},
+    )
+    await hass.async_block_till_done()
+    assert _active_transitions(acc) == 1
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {**attrs, LightEntityStateAttribute.COLOR_TEMP_KELVIN: reported + 300},
+        context=calls[0].context,
+    )
+    await hass.async_block_till_done()
+    assert _active_transitions(acc) == 0
+
+
+@pytest.mark.parametrize(
+    ("params", "active"),
+    [
+        pytest.param(
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 3000}, 0, id="explicit-colour"
+        ),
+        pytest.param({LightServiceArgument.BRIGHTNESS: 90}, 1, id="brightness"),
+    ],
+)
+async def test_external_turn_on_intent(
+    hass: HomeAssistant, hk_driver: HomeDriver, params: dict[str, int], active: int
+) -> None:
+    """Only an explicit colour request overrides the schedule on power-up."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await hass.services.async_call(
+        LIGHT_DOMAIN, "turn_on", {ATTR_ENTITY_ID: "light.demo", **params}, blocking=True
+    )
+    attrs = dict(hass.states.get("light.demo").attributes)
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {**attrs, LightEntityStateAttribute.COLOR_TEMP_KELVIN: 3000},
+        context=calls[0].context,
+    )
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+    assert _active_transitions(acc) == active
+    assert len(calls) == 1 + active
+
+
+async def test_rgbww_dimming_preserves_schedule(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Scaling the white channels together changes intensity only."""
+    attrs = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
+        LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
+        LightEntityStateAttribute.RGBWW_COLOR: (0, 0, 0, 100, 200),
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+    }
+    hass.states.async_set("light.demo", STATE_ON, attrs)
+    acc = await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            **attrs,
+            LightEntityStateAttribute.RGBWW_COLOR: (0, 0, 0, 50, 101),
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+        },
+    )
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+    assert _active_transitions(acc) == 1
+    assert len(calls) == 2
+
+
+async def test_reset_waits_for_replacement_sender(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A command released in the reset gap uses the replacement's range."""
+    acc = await _setup_light(hass, hk_driver)
+    gate = asyncio.Event()
+    calls = await _start_a_slow_curve_write(hass, acc, [gate, gate])
+    await _send_chars(hk_driver, acc, {"color_temp": 450})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    acc.async_stop()
+    gate.set()
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    await _reload_light(
+        hass,
+        hk_driver,
+        acc,
+        {CONF_ADAPTIVE_LIGHTING: True, CONF_MIN_COLOR_TEMP_KELVIN: 3000},
+    )
+    await hass.async_block_till_done()
+    assert calls[-1].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3003
