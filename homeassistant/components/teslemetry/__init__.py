@@ -162,9 +162,11 @@ _VEHICLE_ISSUE_ID_PATTERN = re.compile(
     f"({'|'.join(map(re.escape, VEHICLE_ISSUE_LEARN_MORE))})_"
 )
 
-# Matches Home Assistant's own setup retry: the wait doubles up to the maximum.
+# Matches Home Assistant's own setup retry: the wait doubles up to the maximum,
+# and a longer wait the API asks for is honored up to a day.
 ENERGY_SITE_RETRY_MIN = timedelta(seconds=5)
 ENERGY_SITE_RETRY_MAX = timedelta(minutes=10)
+ENERGY_SITE_RETRY_AFTER_MAX = timedelta(days=1)
 
 # Energy sites setup could not read, by ID, with the error each one raised.
 type _FailedSites = dict[int, tuple[EnergySite, ConfigEntryNotReady]]
@@ -1629,7 +1631,7 @@ def _setup_energy_site_retries(
 ) -> None:
     """Retry each site that setup could not read, and reload once one can be."""
 
-    def _setup_retry(site: EnergySite) -> None:
+    def _setup_retry(site: EnergySite, err: ConfigEntryNotReady) -> None:
         coordinator = TeslemetryEnergySiteRetryCoordinator(hass, entry, site)
         delay = ENERGY_SITE_RETRY_MIN
         cancel_retry: CALLBACK_TYPE | None = None
@@ -1648,13 +1650,17 @@ def _setup_energy_site_retries(
                 hass.config_entries.async_schedule_reload(entry.entry_id)
                 return
             delay = min(delay * 2, ENERGY_SITE_RETRY_MAX)
-            _schedule_retry()
+            _schedule_retry(getattr(coordinator.last_exception, "retry_after", None))
 
         @callback
-        def _schedule_retry() -> None:
+        def _schedule_retry(retry_after: float | None) -> None:
             nonlocal cancel_retry
+            wait = max(
+                delay,
+                min(timedelta(seconds=retry_after or 0), ENERGY_SITE_RETRY_AFTER_MAX),
+            )
             cancel_retry = async_call_later(
-                hass, delay, HassJob(_async_retry, cancel_on_shutdown=True)
+                hass, wait, HassJob(_async_retry, cancel_on_shutdown=True)
             )
 
         @callback
@@ -1664,11 +1670,11 @@ def _setup_energy_site_retries(
                 cancel_retry()
                 cancel_retry = None
 
-        _schedule_retry()
+        _schedule_retry(err.retry_after)
         entry.async_on_unload(_stop_retry)
 
-    for site, _ in failed_sites.values():
-        _setup_retry(site)
+    for site, err in failed_sites.values():
+        _setup_retry(site, err)
 
 
 async def _async_refresh_energy_site(

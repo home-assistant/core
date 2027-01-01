@@ -41,6 +41,7 @@ from tesla_fleet_api.exceptions import (
     OAuthExpired,
     PrivateKeyError,
     RateLimited,
+    ServiceUnavailable,
     SubscriptionRequired,
     TeslaFleetError,
 )
@@ -471,6 +472,37 @@ async def test_energy_site_retry_backoff(
     mock_site_info.side_effect = None
     await wait(600)
     assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == "5.06"
+
+
+@pytest.mark.parametrize(
+    ("after", "wait"),
+    [
+        pytest.param(900, 900, id="requested"),
+        pytest.param(172800, 86400, id="capped_at_one_day"),
+    ],
+)
+async def test_energy_site_retry_after(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    after: int,
+    wait: int,
+) -> None:
+    """Test a wait the API asks for delays the first retry and the ones after it."""
+    mock_site_info.side_effect = ServiceUnavailable(data={"after": after})
+    entry = await setup_platform(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    for _ in range(2):
+        mock_site_info.reset_mock()
+        freezer.tick(wait - 1)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_site_info.assert_not_called()
+        freezer.tick(1)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_site_info.assert_called_once()
 
 
 async def test_energy_site_retry_stops_on_unload(
