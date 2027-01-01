@@ -98,15 +98,13 @@
         "reconfigure": {
           "data": {
             "llm_hass_api": "[%key:common::config_flow::data::llm_hass_api%]",
-            "model": "[%key:common::generic::model%]",
             "prompt": "[%key:common::config_flow::data::prompt%]"
           },
           "data_description": {
             "llm_hass_api": "[%key:common::config_flow::data_description::llm_hass_api%]",
-            "model": "[%key:component::ovhcloud_ai_endpoints::config_subentries::conversation::step::init::data_description::model%]",
             "prompt": "[%key:component::ovhcloud_ai_endpoints::config_subentries::conversation::step::init::data_description::prompt%]"
           },
-          "description": "Update the model, instructions, and tools for this conversation agent."
+          "description": "Update the instructions and the tools for this conversation agent. Create a new conversation agent to use a different model."
         }
       }
     }
