@@ -87,7 +87,6 @@ class OptionsFlowHandler(OptionsFlowWithReload):
             step_id="init",
             data_schema=probatio.Schema(options_schema(self.config_entry.options)),
             description_placeholders={
-                "sample_ip": "http://192.168.1.161:3480",
                 "documentation_url": "https://www.home-assistant.io/integrations/vera/",
             },
         )
@@ -123,10 +122,7 @@ class VeraFlowHandler(ConfigFlow, domain=DOMAIN):
             data_schema=probatio.Schema(
                 {probatio.Required(CONF_CONTROLLER): str, **options_schema()}
             ),
-            description_placeholders={
-                "sample_ip": "http://192.168.1.161:3480",
-                "documentation_url": "https://www.home-assistant.io/integrations/vera/",
-            },
+            description_placeholders={"sample_ip": "http://192.168.1.161:3480"},
         )
 
     async def async_step_finish(self, config: dict[str, Any]) -> ConfigFlowResult:

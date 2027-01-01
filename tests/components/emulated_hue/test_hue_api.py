@@ -1146,6 +1146,36 @@ async def test_set_position_cover(
     assert cover_json["state"][HUE_API_STATE_BRI] == 1
 
 
+@pytest.mark.parametrize("brightness", [169, 170])
+async def test_fan_speed_response_preserves_hue_brightness(
+    hass_hue: HomeAssistant, hue_client: TestClient, brightness: int
+) -> None:
+    """Test that the PUT response and immediate GET keep the Hue brightness."""
+    fan_id = "fan.living_room_fan"
+    fan_number = ENTITY_NUMBERS_BY_ID[fan_id]
+    await hass_hue.services.async_call(
+        fan.DOMAIN,
+        FanService.TURN_ON,
+        {TargetKey.ENTITY_ID: fan_id, fan.FanServiceArgument.PERCENTAGE: 100},
+        blocking=True,
+    )
+
+    result = await perform_put_light_state(
+        hass_hue, hue_client, fan_id, True, brightness=brightness
+    )
+
+    assert result.status == HTTPStatus.OK
+    assert {f"/lights/{fan_number}/state/bri": brightness} in [
+        response["success"] for response in await result.json()
+    ]
+    state = hass_hue.states.get(fan_id)
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 67
+
+    fan_json = await perform_get_light_state(hue_client, fan_id, HTTPStatus.OK)
+    assert fan_json["state"][HUE_API_STATE_ON] is True
+    assert fan_json["state"][HUE_API_STATE_BRI] == brightness
+
+
 async def test_put_light_state_fan(
     hass_hue: HomeAssistant, hue_client: TestClient, freezer: FrozenDateTimeFactory
 ) -> None:

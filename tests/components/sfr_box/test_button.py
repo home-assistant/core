@@ -16,7 +16,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 pytestmark = pytest.mark.usefixtures(
-    "system_get_info", "dsl_get_info", "voip_get_info", "wan_get_info"
+    "system_get_info",
+    "dsl_get_info",
+    "voip_get_info",
+    "voip_get_call_history_list",
+    "wan_get_info",
 )
 
 
@@ -91,6 +95,30 @@ async def test_reboot(hass: HomeAssistant, config_entry_with_auth: ConfigEntry) 
 
     assert len(mock_action.mock_calls) == 1
     assert mock_action.mock_calls[0][1] == ()
+
+
+async def test_reboot_timeout(
+    hass: HomeAssistant, config_entry_with_auth: ConfigEntry
+) -> None:
+    """Test a timeout is reported on press."""
+    await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.sfr_box.button.SFRBox.system_reboot",
+            side_effect=TimeoutError,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            service_data={TargetKey.ENTITY_ID: "button.sfr_box_restart"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "timeout"
 
 
 async def test_reboot_invalid_auth(

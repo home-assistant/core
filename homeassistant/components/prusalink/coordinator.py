@@ -20,6 +20,7 @@ from pyprusalink.types import InvalidAuth, PrusaLinkError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -71,8 +72,11 @@ class PrusaLinkUpdateCoordinator[T: _PrusaDataType](DataUpdateCoordinator[T], AB
         try:
             async with asyncio.timeout(5):
                 data = await self._fetch_data()
-        except InvalidAuth:
-            raise UpdateFailed("Invalid authentication") from None
+        except InvalidAuth as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="invalid_auth",
+            ) from err
         except PrusaLinkError as err:
             raise UpdateFailed(str(err)) from err
         except (TimeoutError, HTTPError) as err:

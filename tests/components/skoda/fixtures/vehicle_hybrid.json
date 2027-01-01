@@ -16,11 +16,15 @@
         "chargePowerInKw": 0.0,
         "state": "CONSERVING",
         "plugConnectionState": "CONNECTED",
+        "plugLockState": "LOCKED",
         "chargeType": "OFF",
         "battery": {
           "remainingCruisingRangeInMeters": 61000,
           "stateOfChargeInPercent": 80
         }
+      },
+      "settings": {
+        "maxChargeCurrentAc": "REDUCED"
       },
       "carCapturedTimestamp": "2024-01-10T11:55:00Z"
     },
@@ -45,6 +49,10 @@
       "targetTemperature": {
         "value": 72.0,
         "unit": "FAHRENHEIT"
+      },
+      "windowHeating": {
+        "front": "OFF",
+        "rear": "OFF"
       },
       "carCapturedTimestamp": "2024-01-10T11:55:00Z"
     },
@@ -78,6 +86,14 @@
       },
       {
         "name": "setChargingLimit"
+      },
+      {
+        "name": "setChargingCurrent",
+        "vehicleDependentParameters": [
+          {
+            "name": "chargingCurrent"
+          }
+        ]
       },
       {
         "name": "setChargeMode"

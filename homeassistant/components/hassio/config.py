@@ -40,6 +40,7 @@ class HassioConfigStore:
             STORAGE_VERSION,
             STORAGE_KEY,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         )
 
     async def async_load(self) -> StoredHassioConfig | None:

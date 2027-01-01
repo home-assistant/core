@@ -47,9 +47,25 @@
       }
     }
   },
+  "entity": {
+    "switch": {
+      "led": {
+        "name": "LED"
+      }
+    }
+  },
   "exceptions": {
+    "command_failed": {
+      "message": "Command to Insteon device {address} failed ({status})."
+    },
     "not_loaded": {
       "message": "Insteon is not loaded."
+    },
+    "read_failed": {
+      "message": "Device {address} did not answer the read of {property}: {result}"
+    },
+    "write_failed": {
+      "message": "Device {address} did not accept the write of {property}: {result}"
     }
   },
   "options": {
