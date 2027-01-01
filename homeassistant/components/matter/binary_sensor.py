@@ -172,6 +172,8 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterBatterySensor,
         required_attributes=(clusters.PowerSource.Attributes.BatChargeLevel,),
         optional_attributes=(clusters.SmokeCoAlarm.Attributes.BatteryAlert,),
+        # the battery alert can be known while the charge level is not
+        allow_none_value=True,
     ),
     # BooleanState sensors (tied to device type)
     MatterDiscoverySchema(

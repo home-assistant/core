@@ -13,7 +13,13 @@ from homeassistant.components.matter import DOMAIN
 from homeassistant.components.matter.binary_sensor import (
     DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS,
 )
-from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory, Platform
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNKNOWN,
+    EntityCategory,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
@@ -910,6 +916,25 @@ async def test_battery_sensor_combines_battery_alert(
     set_node_attribute(matter_node, 1, 92, 3, battery_alert)
     await trigger_subscription_callback(hass, matter_client)
 
+    state = hass.states.get("binary_sensor.smoke_sensor_battery")
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("matter_node")
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+@pytest.mark.parametrize(
+    ("attributes", "expected_state"),
+    [
+        pytest.param({"1/47/14": None, "1/92/3": 0}, STATE_UNKNOWN, id="normal"),
+        pytest.param({"1/47/14": None, "1/92/3": 1}, STATE_ON, id="warning"),
+    ],
+)
+async def test_battery_sensor_discovered_without_known_charge_level(
+    hass: HomeAssistant,
+    expected_state: str,
+) -> None:
+    """Test the battery sensor is set up if the charge level is null."""
     state = hass.states.get("binary_sensor.smoke_sensor_battery")
     assert state
     assert state.state == expected_state
