@@ -773,11 +773,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT not in rendered_prompts
-        # Code mode is on, so the model calls the tool from code
-        assert (
-            "call the `llm__GetDateTime` function in code"
-            in chat_log.content[0].content
-        )
+        assert time_tool_prompt in chat_log.content[0].content
 
 
 async def test_template_error(

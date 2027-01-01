@@ -2,6 +2,7 @@
 
 from typing import override
 
+import probatio
 import pytest
 
 from homeassistant.components.conversation import (
@@ -9,36 +10,65 @@ from homeassistant.components.conversation import (
     SystemContent,
     async_get_chat_log,
 )
+from homeassistant.components.llm.code_mode import MAX_DIRECT_TOOLS
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import chat_session, llm
 from homeassistant.setup import async_setup_component
 
 
-class OtherAPI(llm.API):
-    """API without tools that is not the Assist API."""
+class NamedTool(llm.Tool):
+    """Tool that returns its name."""
+
+    description = "Test tool"
+    parameters = probatio.Schema({})
+
+    def __init__(self, name: str) -> None:
+        """Init the class."""
+        self.name = name
+        self.integration = name.split("__", maxsplit=1)[0]
 
     @override
-    async def async_get_api_instance(
-        self, llm_context: llm.LLMContext
-    ) -> llm.APIInstance:
-        """Return the instance of the API."""
-        return llm.APIInstance(
-            api=self, api_prompt="", llm_context=llm_context, tools=[]
-        )
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: llm.ToolInput,
+        llm_context: llm.LLMContext,
+    ) -> llm.ToolResult:
+        """Return the name of the tool."""
+        return llm.ToolResult(data={"name": self.name})
+
+
+def _register_api(hass: HomeAssistant, api_id: str, tool_names: list[str]) -> None:
+    """Register an API with tools."""
+    llm.async_register_api(
+        hass,
+        llm.StaticAPI(
+            hass=hass,
+            id=api_id,
+            name=api_id,
+            api_prompt="",
+            tools=[NamedTool(name) for name in tool_names],
+        ),
+    )
 
 
 @pytest.fixture(autouse=True)
 async def setup_integrations(hass: HomeAssistant) -> None:
-    """Set up the integrations that a conversation needs and a second API."""
+    """Set up the integrations that a conversation needs and other APIs."""
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "conversation", {})
-    llm.async_register_api(hass, OtherAPI(hass=hass, id="other", name="Other"))
+    small = [f"test__tool_{index}" for index in range(MAX_DIRECT_TOOLS)]
+    _register_api(hass, "empty", [])
+    _register_api(hass, "small", small)
+    _register_api(hass, "large", [*small, "test__last_tool"])
+    _register_api(hass, "extra", ["test__extra"])
+    _register_api(hass, "time", [*small, "test__GetDateTime"])
 
 
 async def _llm_data(
-    hass: HomeAssistant, api_ids: str | list[str], *, code_mode: bool | None = None
-) -> tuple[list[str], str]:
-    """Return the tool names and the system prompt that an agent gets."""
+    hass: HomeAssistant, api_ids: str | list[str], *, code_mode: bool = True
+) -> tuple[llm.APIInstance, str]:
+    """Return the API instance and the system prompt that an agent gets."""
     user_input = ConversationInput(
         text="Hello",
         context=Context(),
@@ -58,52 +88,114 @@ async def _llm_data(
         assert chat_log.llm_api is not None
         system_prompt = chat_log.content[0]
         assert isinstance(system_prompt, SystemContent)
-        return [tool.name for tool in chat_log.llm_api.tools], system_prompt.content
+        return chat_log.llm_api, system_prompt.content
 
 
-@pytest.mark.parametrize("api_ids", [llm.LLM_API_ASSIST, [llm.LLM_API_ASSIST]])
-async def test_assist_only(hass: HomeAssistant, api_ids: str | list[str]) -> None:
-    """Test the agent gets the tools when Assist is the only API."""
-    tool_names, _ = await _llm_data(hass, api_ids)
+@pytest.mark.parametrize(
+    "api_ids",
+    [
+        llm.LLM_API_ASSIST,
+        [llm.LLM_API_ASSIST],
+        "empty",
+        "small",
+        ["small", "empty"],
+        # The tools of Assist do not count
+        [llm.LLM_API_ASSIST, "small"],
+    ],
+)
+async def test_few_tools(hass: HomeAssistant, api_ids: str | list[str]) -> None:
+    """Test the agent gets all tools directly when there are few."""
+    api_instance, prompt = await _llm_data(hass, api_ids)
 
-    assert "llm__GetDateTime" in tool_names
+    tool_names = [tool.name for tool in api_instance.tools]
     assert "execute" not in tool_names
+    assert "`execute` tool" not in prompt
+    assert ("llm__GetDateTime" in tool_names) is (llm.LLM_API_ASSIST in api_ids)
+    assert ("test__tool_0" in tool_names) is ("small" in api_ids)
 
 
-@pytest.mark.parametrize("api_ids", ["other", [llm.LLM_API_ASSIST, "other"]])
-async def test_other_apis(hass: HomeAssistant, api_ids: str | list[str]) -> None:
-    """Test the agent gets the code mode tools when it has another API."""
-    tool_names, _ = await _llm_data(hass, api_ids)
+@pytest.mark.parametrize("api_ids", ["large", ["small", "extra"]])
+async def test_many_tools(hass: HomeAssistant, api_ids: str | list[str]) -> None:
+    """Test the agent gets code mode when its APIs have many tools together."""
+    api_instance, prompt = await _llm_data(hass, api_ids)
 
-    assert tool_names == ["search", "execute"]
+    assert [tool.name for tool in api_instance.tools] == ["search", "execute"]
+    assert "`execute` tool" in prompt
+
+
+@pytest.mark.parametrize(
+    "api_ids", [[llm.LLM_API_ASSIST, "large"], ["large", llm.LLM_API_ASSIST]]
+)
+async def test_assist_tools_stay_direct(
+    hass: HomeAssistant, api_ids: list[str]
+) -> None:
+    """Test the agent calls the tools of Assist directly in code mode."""
+    assist, _ = await _llm_data(hass, llm.LLM_API_ASSIST)
+    api_instance, _ = await _llm_data(hass, api_ids)
+
+    assert [tool.name for tool in api_instance.tools] == [
+        *(tool.name for tool in assist.tools),
+        "search",
+        "execute",
+    ]
+    result = await api_instance.async_call_tool(llm.ToolInput("llm__GetDateTime", {}))
+    assert "date" in result.data
+    result = await api_instance.async_call_tool(
+        llm.ToolInput("search", {"query": "GetDateTime last tool"})
+    )
+    declarations = "\n".join(result.data["functions"])
+    assert "test__last_tool" in declarations
+    assert "llm__GetDateTime" not in declarations
+
+
+async def test_assist_tool_with_shared_name(hass: HomeAssistant) -> None:
+    """Test a tool of Assist stays direct when another API uses its name."""
+    small = [f"llm__tool_{index}" for index in range(MAX_DIRECT_TOOLS)]
+    _register_api(hass, "shared", [*small, "llm__GetDateTime"])
+
+    api_instance, _ = await _llm_data(hass, ["shared", llm.LLM_API_ASSIST])
+
+    tool_names = [tool.name for tool in api_instance.tools]
+    assert "assist__llm__GetDateTime" in tool_names
+    assert "shared__llm__GetDateTime" not in tool_names
+    assert tool_names[-2:] == ["search", "execute"]
 
 
 async def test_code_mode_disabled(hass: HomeAssistant) -> None:
-    """Test an agent can get the tools of other APIs directly."""
-    tool_names, _ = await _llm_data(
-        hass, [llm.LLM_API_ASSIST, "other"], code_mode=False
+    """Test an agent can get many tools directly."""
+    api_instance, _ = await _llm_data(
+        hass, [llm.LLM_API_ASSIST, "large"], code_mode=False
     )
 
+    tool_names = [tool.name for tool in api_instance.tools]
     assert "llm__GetDateTime" in tool_names
+    assert "test__last_tool" in tool_names
     assert "execute" not in tool_names
 
 
-async def test_code_mode_enabled(hass: HomeAssistant) -> None:
-    """Test an agent can use code mode with the Assist API alone."""
-    tool_names, _ = await _llm_data(hass, llm.LLM_API_ASSIST, code_mode=True)
+@pytest.mark.parametrize(
+    ("api_ids", "expected"),
+    [
+        (llm.LLM_API_ASSIST, "call the `llm__GetDateTime` tool"),
+        ([llm.LLM_API_ASSIST, "large"], "call the `llm__GetDateTime` tool"),
+        ([llm.LLM_API_ASSIST, "time"], "call the `llm__GetDateTime` tool"),
+        ("time", "call the `test__GetDateTime` function in code"),
+        ("large", "Current time is"),
+        ("small", "Current time is"),
+    ],
+)
+async def test_date_time_prompt(
+    hass: HomeAssistant, api_ids: str | list[str], expected: str
+) -> None:
+    """Test the prompt says how to get the time, or has the time."""
+    _, prompt = await _llm_data(hass, api_ids)
 
-    assert tool_names == ["search", "execute"]
-
-
-async def test_date_time_prompt(hass: HomeAssistant) -> None:
-    """Test the prompt has no fixed time when code can get the time."""
-    _, prompt = await _llm_data(hass, [llm.LLM_API_ASSIST, "other"])
-    assert "Current time is" not in prompt
-    assert "call the `llm__GetDateTime` function in code" in prompt
-    assert "call the `llm__GetDateTime` tool" not in prompt
-
-    _, prompt = await _llm_data(hass, llm.LLM_API_ASSIST)
-    assert "call the `llm__GetDateTime` tool" in prompt
-
-    _, prompt = await _llm_data(hass, "other")
-    assert "Current time is" in prompt
+    assert [
+        text
+        for text in (
+            "call the `llm__GetDateTime` tool",
+            "call the `test__GetDateTime` function in code",
+            "Current time is",
+        )
+        if text in prompt
+    ] == [expected]

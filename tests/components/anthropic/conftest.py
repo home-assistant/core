@@ -106,7 +106,7 @@ class MockTool(llm.Tool):
 
 
 class MockAPI(llm.API):
-    """API other than Assist with enough tools for the tool search of Anthropic."""
+    """API other than Assist with enough tools for code mode."""
 
     @override
     async def async_get_api_instance(
@@ -117,7 +117,7 @@ class MockAPI(llm.API):
             api=self,
             api_prompt="",
             llm_context=llm_context,
-            tools=[MockTool(f"tool_{index}") for index in range(8)],
+            tools=[MockTool(f"tool_{index}") for index in range(30)],
         )
 
 

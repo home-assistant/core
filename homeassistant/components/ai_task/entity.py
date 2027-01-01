@@ -29,7 +29,7 @@ class AITaskEntity(RestoreEntity):
     _attr_should_poll = False
     _attr_supported_features = AITaskEntityFeature(0)
     # Passed to ChatLog.async_provide_llm_data
-    _attr_code_mode: bool | None = None
+    _attr_code_mode: bool = True
     __last_activity: str | None = None
 
     @property

@@ -257,6 +257,8 @@ class APIInstance:
     llm_context: LLMContext
     tools: list[Tool]
     custom_serializer: Callable[[Any], Any] | None = None
+    tool_names_by_api: dict[str, list[str]] = dc_field(default_factory=dict)
+    """Names of the tools of each API that a merged API contains."""
 
     def __post_init__(self) -> None:
         """Report a tool that does not record the integration providing it."""
@@ -679,6 +681,7 @@ class MergedAPI(API):
             raise ValueError("Merged tool names must be unique")
 
         prompt_parts = []
+        tool_names_by_api = {}
         for api_instance in llm_apis:
             namespace = unicode_slug.slugify(api_instance.api.id)
             tool_names = []
@@ -691,6 +694,7 @@ class MergedAPI(API):
                         ns for ns, candidate in entries if candidate == tool
                     )
                     tool_names.append(f"{tool_namespace}__{tool.name}")
+            tool_names_by_api[api_instance.api.id] = tool_names
             prompt_parts.append(
                 f'Follow these instructions for tools from "{namespace}" '
                 f"({', '.join(tool_names)}):\n"
@@ -704,6 +708,7 @@ class MergedAPI(API):
             llm_context=llm_context,
             tools=tools,
             custom_serializer=self._custom_serializer(llm_apis),
+            tool_names_by_api=tool_names_by_api,
         )
 
     def _custom_serializer(

@@ -100,7 +100,7 @@ async def test_generate_data_tool_search(
 
     tools = mock_create_stream.call_args.kwargs["tools"]
     assert [tool["name"] for tool in tools] == [
-        *(f"tool_{index}" for index in range(8)),
+        *(f"tool_{index}" for index in range(30)),
         "tool_search_tool_bm25",
     ]
 

@@ -3183,7 +3183,7 @@ async def test_tools_of_other_api(
 
     tools = mock_create_stream.call_args.kwargs["tools"]
     assert {tool["name"]: tool.get("defer_loading", False) for tool in tools} == {
-        **{f"tool_{index}": tool_search for index in range(8)},
+        **{f"tool_{index}": tool_search for index in range(30)},
         **({"tool_search_tool_bm25": False} if tool_search else {}),
     }
 

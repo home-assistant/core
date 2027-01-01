@@ -1,7 +1,6 @@
 """Tests for the llama.cpp AI Task platform."""
 
 from collections.abc import AsyncGenerator
-import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -283,8 +282,7 @@ async def test_generate_structured_data(
 def _tool_call_response(
     call_id: str, streaming: bool
 ) -> ChatCompletion | AsyncGenerator[ChatCompletionChunk]:
-    """Build a response calling the temperature tool through code mode."""
-    arguments = '{"code": "await get_temperature()"}'
+    """Build a response calling the temperature tool."""
     if not streaming:
         return _completion(
             None,
@@ -292,7 +290,7 @@ def _tool_call_response(
                 ChatCompletionMessageFunctionToolCall(
                     id=call_id,
                     type="function",
-                    function=Function(name="execute", arguments=arguments),
+                    function=Function(name="get_temperature", arguments="{}"),
                 )
             ],
         )
@@ -310,7 +308,7 @@ def _tool_call_response(
                                     id=call_id,
                                     type="function",
                                     function=ChoiceDeltaToolCallFunction(
-                                        name="execute", arguments=arguments
+                                        name="get_temperature", arguments="{}"
                                     ),
                                 )
                             ],
@@ -417,8 +415,7 @@ async def test_generate_structured_data_with_tools(
     assert len(requests) == len(responses)
     for request in requests[:-1]:
         assert [tool["function"]["name"] for tool in request["tools"]] == [
-            "search",
-            "execute",
+            "get_temperature"
         ]
         assert isinstance(request["response_format"], Omit)
     structured_request = requests[-1]
@@ -432,10 +429,6 @@ async def test_generate_structured_data_with_tools(
     # The prose answer is left out: llama.cpp rejects a trailing assistant
     # message with a structured format
     assert [message["role"] for message in structured_request["messages"]] == roles
-    assert json.loads(structured_request["messages"][3]["content"]) == {
-        "data": {"result": {"temperature": 21.5}, "output": ""},
-        "error": False,
-    }
 
 
 async def test_generate_structured_data_with_tools_api_error(

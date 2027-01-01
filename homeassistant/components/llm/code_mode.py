@@ -19,6 +19,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, config_validation as cv
 from homeassistant.helpers.json import json_bytes
 from homeassistant.helpers.llm import (
+    LLM_API_ASSIST,
     APIInstance,
     LLMContext,
     Tool,
@@ -31,6 +32,8 @@ from homeassistant.util.json import JsonObjectType, json_loads
 
 from .const import DOMAIN
 
+# With more tools than this, next to the tools of Assist, the model gets code mode.
+MAX_DIRECT_TOOLS = 20
 # The sandbox clock stops while a tool call runs, so the wall clock has its own limit.
 TIMEOUT = 60
 LIMITS = ResourceLimits(
@@ -63,9 +66,10 @@ class Sandboxes:
 DATA_SANDBOXES: HassKey[Sandboxes] = HassKey("llm_code_mode_sandboxes")
 
 PROMPT = (
-    "The tools of this API are Python functions. "
-    "You cannot call them directly: write Python code that calls them and run "
-    "it with the `execute` tool.\n"
+    "Call the tools in your tool list directly. All other tools are Python "
+    "functions. You cannot call those directly: write Python code that calls "
+    "them and run it with the `execute` tool. The code cannot call the tools in "
+    "your tool list.\n"
     "- Find functions with the `search` tool. It returns their declarations. "
     "Do not guess the name or the parameters of a function.\n"
     "- Every function is async and takes keyword arguments: "
@@ -106,11 +110,22 @@ _JSON_TYPES = {
 def async_create_api_instance(
     api_instance: APIInstance, conversation_id: str
 ) -> APIInstance:
-    """Return an API instance with a search tool and an execute tool.
+    """Return an API instance that has code mode when there are many tools.
+
+    Code mode replaces the tools with a search tool and an execute tool. The
+    tools of Assist stay, because a search would slow down common commands.
 
     The sandboxes that run the code stop when the chat session of the
     conversation is cleaned up.
     """
+    if api_instance.api.id == LLM_API_ASSIST:
+        return api_instance
+    assist_names = api_instance.tool_names_by_api.get(LLM_API_ASSIST, [])
+    direct_tools = [tool for tool in api_instance.tools if tool.name in assist_names]
+    code_tools = [tool for tool in api_instance.tools if tool.name not in assist_names]
+    if len(code_tools) <= MAX_DIRECT_TOOLS:
+        return api_instance
+
     hass = api_instance.api.hass
     sandboxes = hass.data.setdefault(DATA_SANDBOXES, Sandboxes())
     if conversation_id not in sandboxes.conversation_ids:
@@ -124,7 +139,7 @@ def async_create_api_instance(
 
     functions: list[ToolFunction] = []
     names: set[str] = set()
-    for tool in api_instance.tools:
+    for tool in code_tools:
         base = re.sub(r"\W", "_", tool.name)
         # A name of a builtin or of an imported module would hide the function.
         if (
@@ -144,20 +159,26 @@ def async_create_api_instance(
         functions.append(ToolFunction(api_instance, tool, name))
 
     prompt = PROMPT
-    if time_function_name := next(
-        (
-            function.name
-            for tool, function in zip(api_instance.tools, functions, strict=True)
-            if tool.name.endswith("GetDateTime")
-        ),
-        None,
+    if not any(tool.name.endswith("GetDateTime") for tool in direct_tools) and (
+        time_function_name := next(
+            (
+                function.name
+                for tool, function in zip(code_tools, functions, strict=True)
+                if tool.name.endswith("GetDateTime")
+            ),
+            None,
+        )
     ):
         prompt += GET_DATE_TIME_PROMPT.format(function_name=time_function_name)
     return APIInstance(
         api=api_instance.api,
         api_prompt=f"{api_instance.api_prompt}\n{prompt}",
         llm_context=api_instance.llm_context,
-        tools=[SearchTool(functions), ExecuteTool(api_instance, functions)],
+        tools=[
+            *direct_tools,
+            SearchTool(functions),
+            ExecuteTool(api_instance, functions),
+        ],
         custom_serializer=api_instance.custom_serializer,
     )
 
@@ -403,7 +424,7 @@ class ExecuteTool(Tool):
     name = "execute"
     title = "Execute code"
     description = (
-        "Run Python code in a sandbox. The code calls the functions of this API. "
+        "Run Python code in a sandbox. The code calls functions from `search`. "
         "Returns the value of the last expression and the printed output."
     )
     parameters = probatio.Schema(

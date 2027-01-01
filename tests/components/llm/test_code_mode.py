@@ -1,7 +1,7 @@
 """Tests for code mode."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any, override
@@ -72,9 +72,11 @@ class TestAPI(llm.API):
 
     __test__ = False
 
-    def __init__(self, hass: HomeAssistant, tool: llm.Tool) -> None:
+    def __init__(
+        self, hass: HomeAssistant, tool: llm.Tool, api_id: str = "test"
+    ) -> None:
         """Init the class."""
-        super().__init__(hass=hass, id="test", name="Test")
+        super().__init__(hass=hass, id=api_id, name="Test")
         self.tool = tool
 
     @override
@@ -87,6 +89,7 @@ class TestAPI(llm.API):
             api_prompt="Test prompt.",
             llm_context=llm_context,
             tools=[self.tool],
+            custom_serializer=llm.selector_serializer,
         )
 
 
@@ -109,11 +112,19 @@ def state_tool() -> GetStateTool:
 
 
 @pytest.fixture(autouse=True)
+def no_direct_tools() -> Generator[None]:
+    """Use code mode for any number of tools."""
+    with patch.object(code_mode_api, "MAX_DIRECT_TOOLS", 0):
+        yield
+
+
+@pytest.fixture(autouse=True)
 async def setup_integration(hass: HomeAssistant, state_tool: GetStateTool) -> None:
     """Set up Code Mode and the test API."""
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "llm", {})
     llm.async_register_api(hass, TestAPI(hass, state_tool))
+    llm.async_register_api(hass, TestAPI(hass, GetDateTimeTool(), "time"))
 
 
 @pytest.fixture
@@ -127,9 +138,9 @@ def conversation_id(hass: HomeAssistant) -> str:
 async def api_instance(
     hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
 ) -> llm.APIInstance:
-    """Return the Assist API and the test API with their tools as code."""
+    """Return two APIs with their tools as code."""
     return code_mode_api.async_create_api_instance(
-        await llm.async_get_api(hass, [llm.LLM_API_ASSIST, "test"], llm_context),
+        await llm.async_get_api(hass, ["test", "time"], llm_context),
         conversation_id,
     )
 
@@ -151,7 +162,7 @@ async def _search(api_instance: llm.APIInstance, query: str) -> list[str]:
 async def test_api_instance(api_instance: llm.APIInstance) -> None:
     """Test the API has two tools and a prompt without the functions."""
     assert [tool.name for tool in api_instance.tools] == ["search", "execute"]
-    assert api_instance.api.id == "assist|test"
+    assert api_instance.api.id == "test|time"
     assert "Test prompt." in api_instance.api_prompt
     assert "`search` tool" in api_instance.api_prompt
     assert "async def" not in api_instance.api_prompt
@@ -830,12 +841,13 @@ async def test_custom_serializer_is_kept(
     hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
 ) -> None:
     """Test the API instance keeps the serializer for schemas of the provider."""
-    assist = await llm.async_get_api(hass, llm.LLM_API_ASSIST, llm_context)
-    assert assist.custom_serializer is not None
+    merged = await llm.async_get_api(hass, [llm.LLM_API_ASSIST, "test"], llm_context)
+    assert merged.custom_serializer is not None
 
-    api_instance = code_mode_api.async_create_api_instance(assist, conversation_id)
+    api_instance = code_mode_api.async_create_api_instance(merged, conversation_id)
 
-    assert api_instance.custom_serializer is assist.custom_serializer
+    assert api_instance is not merged
+    assert api_instance.custom_serializer is merged.custom_serializer
 
 
 async def test_tools_get_current_context(
