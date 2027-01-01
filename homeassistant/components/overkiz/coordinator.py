@@ -165,7 +165,9 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         # The latest send in flight, and the latest commands which may be retried
         self.pending_sends: dict[str, OverkizPendingSend] = {}
         # Every send in flight, replaced ones included. Results which arrive in
-        # the meantime are held, as they may be for an id not yet returned
+        # the meantime are held, as they may be for an id not yet returned. The
+        # action queue can return one id to several sends, so keep them until all
+        # sends have their response
         self.sends_in_flight = 0
         self.sent_exec_ids: set[str] = set()
         self.held_results: dict[str, ExecutionStateChangedEvent] = {}
@@ -249,9 +251,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 await event_handler(self, event)
 
         # Taken after the whole batch, which includes states reported on failure
-        for device_url, sent in self.sent_commands.items():
-            if sent.cancel_retry and sent.positions is None:
-                sent.positions = self._positions(device_url, sent.position_states)
+        self._async_record_positions()
 
         if self.reload_requested:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
@@ -322,7 +322,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 # What is left was not started by Home Assistant
                 held, self.held_results = self.held_results, {}
                 for event in held.values():
-                    self.async_handle_result(event)
+                    if event.exec_id in self.executions:
+                        self.async_handle_result(event)
                 self.async_update_listeners()
 
     @callback
@@ -357,8 +358,10 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         # ExecutionRegisteredEvent only arrives with the next event poll, so
         # track the execution now for entities to reflect it straight away.
         self.register_execution(exec_id, actions)
-        if event := self.held_results.pop(exec_id, None):
-            self.async_handle_result(event)
+        if event := self.held_results.get(exec_id):
+            self.async_handle_result(event, {action.device_url for action in actions})
+            # The events reporting the failure have already been processed
+            self._async_record_positions()
         else:
             self.sent_exec_ids.add(exec_id)
         self.async_update_listeners()
@@ -367,11 +370,27 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self._schedule_refresh()
 
     @callback
-    def async_handle_result(self, event: ExecutionStateChangedEvent) -> None:
-        """Handle an execution which completed or failed."""
-        _count_command_failures(self, event)
-        self.executions.pop(event.exec_id, None)
-        self.sent_exec_ids.discard(event.exec_id)
+    def async_handle_result(
+        self, event: ExecutionStateChangedEvent, device_urls: set[str] | None = None
+    ) -> None:
+        """Handle the result of an execution, for all or some of its devices."""
+        commands = self.executions.pop(event.exec_id, set())
+        if device_urls is None:
+            device_urls = {command.device_url for command in commands}
+        _count_command_failures(self, event, device_urls)
+        if remaining := {
+            command for command in commands if command.device_url not in device_urls
+        }:
+            self.executions[event.exec_id] = remaining
+        else:
+            self.sent_exec_ids.discard(event.exec_id)
+
+    @callback
+    def _async_record_positions(self) -> None:
+        """Record where devices are when they start waiting for a retry."""
+        for device_url, sent in self.sent_commands.items():
+            if sent.cancel_retry and sent.positions is None:
+                sent.positions = self._positions(device_url, sent.position_states)
 
     def async_drop_retry(self, device_url: str) -> None:
         """Forget what was sent to a device, cancelling any pending retry."""
@@ -571,11 +590,16 @@ async def on_device_state_changed(
 
     for state in event.device_states:
         device = coordinator.devices[event.device_url]
-        # A change back to available is a recovery, like DeviceAvailableEvent
+        # A change back to available is a recovery, like DeviceAvailableEvent. The
+        # status may also have stayed available while every command failed
         if (
             state.name == OverkizState.CORE_STATUS
             and state.value == OverkizCommandParam.AVAILABLE
-            and device.states.get_value(state.name) != state.value
+            and (
+                device.states.get_value(state.name) != state.value
+                or coordinator.command_failures.get(event.device_url, 0)
+                >= MAX_COMMAND_FAILURES
+            )
         ):
             coordinator.command_failures.pop(event.device_url, None)
         device.states[state.name] = state
@@ -625,12 +649,11 @@ async def on_execution_registered(
 
 
 def _count_command_failures(
-    coordinator: OverkizDataUpdateCoordinator, event: ExecutionStateChangedEvent
+    coordinator: OverkizDataUpdateCoordinator,
+    event: ExecutionStateChangedEvent,
+    device_urls: set[str],
 ) -> None:
-    """Track the failed commands in a row of each device in an execution."""
-    device_urls = {
-        command.device_url for command in coordinator.executions.get(event.exec_id, ())
-    }
+    """Track the failed commands in a row of devices in an execution."""
     failures = coordinator.command_failures
 
     if event.new_state is ExecutionState.COMPLETED:
@@ -676,8 +699,18 @@ async def on_execution_state_changed(
     if event.new_state not in (ExecutionState.COMPLETED, ExecutionState.FAILED):
         return
 
-    if coordinator.sends_in_flight and event.exec_id not in coordinator.sent_exec_ids:
-        coordinator.held_results[event.exec_id] = event
+    if not coordinator.sends_in_flight:
+        coordinator.async_handle_result(event)
         return
 
-    coordinator.async_handle_result(event)
+    coordinator.held_results[event.exec_id] = event
+    if event.exec_id in coordinator.sent_exec_ids:
+        # Devices still waiting for a response handle the result once they have it
+        coordinator.async_handle_result(
+            event,
+            {
+                command.device_url
+                for command in coordinator.executions.get(event.exec_id, ())
+            }
+            - coordinator.pending_sends.keys(),
+        )
