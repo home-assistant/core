@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import Counter
+from contextlib import suppress
 import logging
 from typing import Any, override
 
@@ -75,6 +76,7 @@ def _get_gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:
 
 
 _RECONFIGURE_TIMEOUT = 60
+_CONFIGURED_TIMEOUT = 600
 
 _DEVICE_SCHEMA = probatio.Schema(
     {
@@ -410,7 +412,11 @@ class ReconfigureDeviceTool(Tool):
                 gateway.application_controller.devices.get(device.ieee)
                 is not zigpy_device
             )
-            await configured.wait()
+            # Home Assistant misses the end of the configuration when ZHA
+            # replaces the device during the interview, so do not wait forever
+            with suppress(TimeoutError):
+                async with asyncio.timeout(_CONFIGURED_TIMEOUT):
+                    await configured.wait()
 
         unsubscribe = async_dispatcher_connect(
             hass, SIGNAL_DEVICE_RECONFIGURE_EVENT, handle_event

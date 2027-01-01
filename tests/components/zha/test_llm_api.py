@@ -538,6 +538,25 @@ async def test_reconfigure_device_timeout(
 
 
 @pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_end_not_reported(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the background wait ends when the end of the configuration is missed."""
+    with (
+        patch.object(get_zha_gateway(hass), "async_reinterview_device"),
+        patch("homeassistant.components.zha.llm_api._RECONFIGURE_TIMEOUT", 0),
+        patch("homeassistant.components.zha.llm_api._CONFIGURED_TIMEOUT", 0.01),
+    ):
+        result = await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+        )
+        async with asyncio.timeout(1):
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["completed"] is False
+
+
+@pytest.mark.usefixtures("zha_devices")
 async def test_reconfigure_device_fails_after_timeout(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
