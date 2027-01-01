@@ -6,8 +6,11 @@ is a child device of it, and holds the area's entities.
 
 from typing import Any
 
-from homeassistant.components.automation import automations_with_device
-from homeassistant.components.script import scripts_with_device
+from homeassistant.components.automation import (
+    DOMAIN as AUTOMATION_DOMAIN,
+    automations_with_device,
+)
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, scripts_with_device
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -88,10 +91,16 @@ def async_remove_leftover_devices(
 
     Ones that an automation or script uses are kept until the user deletes them,
     so the user can see what the automation was for. This can only run once
-    automations and scripts are loaded.
+    automations and scripts are loaded. One that is disabled in the entity
+    registry is not, and then it is unknown which devices it uses.
     """
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
+    if any(
+        entity.disabled and entity.domain in (AUTOMATION_DOMAIN, SCRIPT_DOMAIN)
+        for entity in ent_reg.entities.values()
+    ):
+        return
     for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
         if (
             NETWORK_IDENTIFIER in device.identifiers

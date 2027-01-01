@@ -1,5 +1,6 @@
 """Test the migration to one device per Dynalite area."""
 
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
@@ -54,14 +55,14 @@ def areas_and_labels(
     label_registry.async_create("bedtime")
 
 
-def create_entry(hass: HomeAssistant) -> MockConfigEntry:
+def create_entry(hass: HomeAssistant, **data: Any) -> MockConfigEntry:
     """Create a config entry from before the migration."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="network1",
         title="Dynet",
         version=1,
-        data={CONF_HOST: "1.2.3.4", "area": AREAS},
+        data={CONF_HOST: "1.2.3.4", "area": AREAS, **data},
     )
     entry.add_to_hass(hass)
     return entry
@@ -192,7 +193,7 @@ async def test_room_switch_device_is_reused(hass: HomeAssistant) -> None:
 
 async def test_area_without_room_switch(hass: HomeAssistant) -> None:
     """Test an area takes over the device of its first entity."""
-    old = OldLayout(hass, create_entry(hass))
+    old = OldLayout(hass, create_entry(hass, autodiscover=True))
     old.add("switch", "area_93_preset_1", "TV volume Set", name_by_user="Volume up")
     old.add("switch", "area_93_preset_4", "TV volume Null")
     old.add("switch", "area_150_preset_1", "Gate On", area_id="yard")
@@ -207,6 +208,9 @@ async def test_area_without_room_switch(hass: HomeAssistant) -> None:
     # The custom name was for the preset, not for the area
     assert volume.name_by_user is None
     assert old.entity("area_93_preset_1").name == "Volume up"
+    # It shares a device now, so Home Assistant puts the device's name before it
+    state = hass.states.get("switch.old_area_93_preset_1")
+    assert state.attributes["friendly_name"] == "TV volume Volume up"
     assert old.entity("area_93_preset_4").device_id == volume.id
 
     assert old.area_device(150).area_id == "yard"
@@ -214,6 +218,45 @@ async def test_area_without_room_switch(hass: HomeAssistant) -> None:
 
     assert old.area_device(7).name == "Area 7"
     assert old.entity("area_7_channel_1").original_name == "Channel 1"
+
+
+async def test_labels_move_to_entity(hass: HomeAssistant) -> None:
+    """Test a label keeps applying to one entity when the area gets its device."""
+    old = OldLayout(hass, create_entry(hass))
+    old.add("switch", "area_12_room_switch", "Kids room", labels={"bedtime"})
+    old.add("light", "area_12_channel_3", "Kids room Downlights")
+    old.add("switch", "area_150_preset_1", "Gate On", labels={"bedtime"})
+    old.add("switch", "area_150_preset_4", "Gate Off")
+    await setup_entry(hass, old.entry)
+
+    for area, labelled, other in (
+        (12, "area_12_room_switch", "area_12_channel_3"),
+        (150, "area_150_preset_1", "area_150_preset_4"),
+    ):
+        assert old.area_device(area).id == old.device_ids[labelled]
+        assert old.area_device(area).labels == set()
+        assert old.entity(labelled).labels == {"bedtime"}
+        assert old.entity(other).labels == set()
+
+
+async def test_disabled_device_of_only_channel(hass: HomeAssistant) -> None:
+    """Test enabling the area's device also enables its only entity."""
+    old = OldLayout(hass, create_entry(hass, area={"5": {"channel": {"1": {}}}}))
+    old.add(
+        "light",
+        "area_5_channel_1",
+        "Area 5 Channel 1",
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    await setup_entry(hass, old.entry)
+    device = old.area_device(5)
+    assert device.id == old.device_ids["area_5_channel_1"]
+    assert device.disabled
+    assert old.entity("area_5_channel_1").disabled_by is er.RegistryEntryDisabler.DEVICE
+
+    old.dev_reg.async_update_child_device(device.id, disabled_by=None)
+    await hass.async_block_till_done()
+    assert old.entity("area_5_channel_1").disabled_by is None
 
 
 async def test_disabled_devices(hass: HomeAssistant) -> None:
@@ -259,7 +302,31 @@ async def test_entity_without_device(hass: HomeAssistant) -> None:
     assert old.entity("area_23_room_switch").device_id == old.area_device(23).id
 
 
-async def test_interrupted_migration(hass: HomeAssistant) -> None:
+def fail_moving_entities() -> Any:
+    """Make the registry fail when an entity is moved to another device."""
+    update_entity = er.EntityRegistry.async_update_entity
+
+    def async_update_entity(
+        self: er.EntityRegistry, entity_id: str, **changes: Any
+    ) -> er.RegistryEntry:
+        if "device_id" in changes:
+            raise RuntimeError
+        return update_entity(self, entity_id, **changes)
+
+    return patch.object(er.EntityRegistry, "async_update_entity", async_update_entity)
+
+
+def fail_adding_area_devices() -> Any:
+    """Make the registry fail when an area's device is added."""
+    return patch.object(
+        dr.DeviceRegistry, "async_get_or_create_child", side_effect=RuntimeError
+    )
+
+
+@pytest.mark.parametrize("failure", [fail_moving_entities, fail_adding_area_devices])
+async def test_interrupted_migration(
+    hass: HomeAssistant, failure: Callable[[], Any]
+) -> None:
     """Test a migration that failed halfway is completed the next time."""
     entry = create_entry(hass)
     old = OldLayout(hass, entry)
@@ -269,6 +336,7 @@ async def test_interrupted_migration(hass: HomeAssistant) -> None:
         "Kids room",
         name_by_user="Den",
         area_id="bedroom",
+        labels={"bedtime"},
     )
     old.add(
         "light",
@@ -277,10 +345,7 @@ async def test_interrupted_migration(hass: HomeAssistant) -> None:
         name_by_user="Stars",
         area_id="yard",
     )
-    with patch(
-        "homeassistant.components.dynalite.migration._carry_over",
-        side_effect=RuntimeError,
-    ):
+    with failure():
         assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.version == 1
     entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
@@ -293,10 +358,43 @@ async def test_interrupted_migration(hass: HomeAssistant) -> None:
     room_switch = old.entity("area_12_room_switch")
     assert room_switch.device_id == device.id
     assert room_switch.name is None
+    assert room_switch.labels == {"bedtime"}
     channel = old.entity("area_12_channel_3")
     assert channel.device_id == device.id
     assert channel.name == "Stars"
     assert channel.area_id == "yard"
+    assert channel.labels == set()
+
+
+@pytest.mark.parametrize("failure", [fail_moving_entities, fail_adding_area_devices])
+async def test_interrupted_migration_without_room_switch(
+    hass: HomeAssistant, failure: Callable[[], Any]
+) -> None:
+    """Test a preset whose device the area took over keeps its name and labels."""
+    entry = create_entry(hass)
+    old = OldLayout(hass, entry)
+    old.add(
+        "switch",
+        "area_93_preset_1",
+        "TV volume Set",
+        name_by_user="Volume up",
+        labels={"bedtime"},
+    )
+    old.add("switch", "area_93_preset_4", "TV volume Null")
+    with failure():
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.version == 1
+    entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+    await setup_entry(hass, entry)
+
+    device = old.area_device(93)
+    assert device.id == old.device_ids["area_93_preset_1"]
+    assert device.name_by_user is None
+    assert device.labels == set()
+    preset = old.entity("area_93_preset_1")
+    assert preset.name == "Volume up"
+    assert preset.labels == {"bedtime"}
+    assert old.entity("area_93_preset_4").device_id == device.id
 
 
 @pytest.mark.parametrize("user", ["automations", "scripts"])
@@ -323,6 +421,27 @@ async def test_leftover_devices(hass: HomeAssistant, user: str) -> None:
     await hass.async_block_till_done()
     assert old.dev_reg.async_get(used) is None
     assert old.area_device(150).id == old.device_ids["area_150_preset_1"]
+
+
+@pytest.mark.parametrize("domain", ["automation", "script"])
+async def test_leftover_devices_with_disabled_user(
+    hass: HomeAssistant, domain: str
+) -> None:
+    """Test old devices stay while it is unknown if something uses them."""
+    old = OldLayout(hass, create_entry(hass))
+    old.add("switch", "area_150_preset_1", "Gate On")
+    old.add("switch", "area_150_preset_4", "Gate Off")
+    leftover = old.device_ids["area_150_preset_4"]
+    user = old.ent_reg.async_get_or_create(
+        domain, domain, "1", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await setup_entry(hass, old.entry)
+    assert old.dev_reg.async_get(leftover)
+
+    old.ent_reg.async_update_entity(user.entity_id, disabled_by=None)
+    assert await hass.config_entries.async_reload(old.entry.entry_id)
+    await hass.async_block_till_done()
+    assert old.dev_reg.async_get(leftover) is None
 
 
 async def test_two_networks(

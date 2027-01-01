@@ -82,13 +82,8 @@ def _async_migrate_area(
 
     # An area only has a device already if this was interrupted before
     identifier = area_identifier(area)
-    had_device = (
-        dev_reg.async_get_child_device_by_identifier(identifier, entry.entry_id)
-        is not None
-    )
-    is_reused = had_device or _async_reuse_device(
-        dev_reg, identifier, entities, old_devices
-    )
+    if not dev_reg.async_get_child_device_by_identifier(identifier, entry.entry_id):
+        _async_reuse_device(hass, identifier, name, entities, old_devices)
     # This converts an existing device to a child device, and keeps its ID. It must
     # not be registered as a normal device first, as that prevents the conversion.
     area_device = dev_reg.async_get_or_create_child(
@@ -97,7 +92,7 @@ def _async_migrate_area(
         name=name,
         parent_device_id=network.id,
     )
-    if not is_reused:
+    if area_device.id not in {device.id for device in old_devices.values()}:
         # An entity that stands for the area can't have an HA area of its own, so
         # its device takes it. Else it takes the one that all the old devices share.
         ha_areas = {
@@ -113,11 +108,7 @@ def _async_migrate_area(
     for entity in entities:
         changes: dict[str, Any] = {}
         old_device = old_devices.get(entity.entity_id)
-        # What the user set on the area's device stays there, unless that device
-        # was only for this entity until now
-        if old_device and not (
-            old_device.id == area_device.id and (had_device or _is_main(entity))
-        ):
+        if old_device and old_device.id != area_device.id:
             changes = _carry_over(entity, old_device, area_device, name)
         if entity.device_id != area_device.id:
             changes["device_id"] = area_device.id
@@ -127,24 +118,37 @@ def _async_migrate_area(
 
 @callback
 def _async_reuse_device(
-    dev_reg: dr.DeviceRegistry,
+    hass: HomeAssistant,
     identifier: tuple[str, str],
+    area_name: str,
     entities: list[er.RegistryEntry],
     old_devices: dict[str, dr.AnyDeviceEntry],
-) -> bool:
-    """Make the first entity's old device the area's device, if possible."""
+) -> None:
+    """Make the first entity's old device the area's device, if possible.
+
+    What the user set for only that entity moves to it. The entity gets it before
+    the device loses it, so that nothing is lost if this is interrupted.
+    """
+    dev_reg = dr.async_get(hass)
     for entity in entities:
         if (device := old_devices.get(entity.entity_id)) is None:
             continue
         if device.disabled and len(entities) > 1:
             # It would disable the area's other entities
-            return False
-        dev_reg.async_update_device(device.id, new_identifiers={identifier})
+            return
+        entity_changes: dict[str, Any] = {}
+        device_changes: dict[str, Any] = {"new_identifiers": {identifier}}
+        if device.labels:
+            # On the area's device, they would apply to all of its entities
+            entity_changes["labels"] = entity.labels | device.labels
+            device_changes["labels"] = set()
         if not _is_main(entity):
-            # Its custom name was for that entity, which keeps it
-            dev_reg.async_update_device(device.id, name_by_user=None)
-        return True
-    return False
+            entity_changes |= _own_names(entity, device, area_name, area_name)
+            device_changes["name_by_user"] = None
+        if entity_changes:
+            er.async_get(hass).async_update_entity(entity.entity_id, **entity_changes)
+        dev_reg.async_update_device(device.id, **device_changes)
+        return
 
 
 def _carry_over(
@@ -154,25 +158,36 @@ def _carry_over(
     area_name: str,
 ) -> dict[str, Any]:
     """Return the changes that keep what the user set on an entity's old device."""
-    changes: dict[str, Any] = {}
-    if not _is_main(entity) and old_device.name:
-        # The name the entity gets when it loads. It is needed now, because only an
-        # entity with a name of its own can have an HA area of its own.
-        changes["original_name"] = _entity_name(old_device.name, area_name)
+    changes = _own_names(
+        entity, old_device, area_name, area_device.name_by_user or area_name
+    )
     if (
         old_device.area_id != area_device.area_id
         and entity.area_id is None
         and (changes.get("original_name") or entity.name)
     ):
         changes["area_id"] = old_device.area_id
-    if old_device.name_by_user and entity.name is None:
-        changes["name"] = _entity_name(
-            old_device.name_by_user, area_device.name_by_user or area_name
-        )
     if old_device.labels - entity.labels:
         changes["labels"] = entity.labels | old_device.labels
     if old_device.disabled and entity.disabled_by is er.RegistryEntryDisabler.DEVICE:
         changes["disabled_by"] = er.RegistryEntryDisabler.USER
+    return changes
+
+
+def _own_names(
+    entity: er.RegistryEntry,
+    old_device: dr.AnyDeviceEntry,
+    area_name: str,
+    shown_area_name: str,
+) -> dict[str, Any]:
+    """Return the changes that name an entity after its old device."""
+    changes: dict[str, Any] = {}
+    if not _is_main(entity) and old_device.name:
+        # The name the entity gets when it loads. It is needed now, because only an
+        # entity with a name of its own can have an HA area of its own.
+        changes["original_name"] = _entity_name(old_device.name, area_name)
+    if old_device.name_by_user and entity.name is None:
+        changes["name"] = _entity_name(old_device.name_by_user, shown_area_name)
     return changes
 
 
