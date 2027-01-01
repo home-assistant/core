@@ -55,7 +55,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from . import setup_webostv
@@ -1655,6 +1655,7 @@ async def test_wake_error(hass: HomeAssistant, client: MagicMock) -> None:
 async def test_wake_options(
     hass: HomeAssistant,
     client: MagicMock,
+    issue_registry: ir.IssueRegistry,
     reported_macs: dict[str, str],
     wake_options: dict[str, str],
     expected_macs: list[str],
@@ -1663,7 +1664,10 @@ async def test_wake_options(
 ) -> None:
     """Use wake overrides even when the TV is unreachable."""
     client.mac_addresses = reported_macs
-    await setup_webostv(hass, options={"wake_on_lan": wake_options})
+    entry = await setup_webostv(hass, options={"wake_on_lan": wake_options})
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"missing_mac_{entry.entry_id}") is None
+    )
     client.tv_state.is_on = False
     client.is_connected.return_value = False
     client.connect.side_effect = WebOsTvConnectionError
@@ -1676,3 +1680,95 @@ async def test_wake_options(
         blocking=True,
     )
     client.turn_on.assert_awaited_once_with(expected_macs, **kwargs)
+
+
+async def test_missing_mac_repair(
+    hass: HomeAssistant, client: MagicMock, issue_registry: ir.IssueRegistry
+) -> None:
+    """Only suggest an automation once the TV has connected without a MAC."""
+    client.mac_addresses = {}
+    client.is_connected.return_value = False
+    client.connect.side_effect = WebOsTvConnectionError
+    entry = await setup_webostv(hass)
+    issue_id = f"missing_mac_{entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    client.is_connected.return_value = True
+    await client.mock_state_update()
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_placeholders == {"device": TV_NAME}
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                {
+                    "triggers": [
+                        {"trigger": "webostv.turn_on", "entity_id": ENTITY_ID}
+                    ],
+                    "actions": [{"action": "test.automation"}],
+                }
+            ]
+        },
+    )
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_wake_timeout_repair(
+    hass: HomeAssistant,
+    client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A TV in standby must turn on within 30 seconds."""
+    client.tv_state.is_on = False
+    entry = await setup_webostv(hass)
+    issue_id = f"wake_timeout_{entry.entry_id}"
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    freezer.tick(29)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    client.tv_state.is_on = True
+    await client.mock_state_update()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_successful_wake(
+    hass: HomeAssistant,
+    client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Turning off again after a successful wake does not cause a repair."""
+    client.tv_state.is_on = False
+    entry = await setup_webostv(hass)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    client.tv_state.is_on = True
+    await client.mock_state_update()
+    client.tv_state.is_on = False
+    await client.mock_state_update()
+    freezer.tick(31)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"wake_timeout_{entry.entry_id}") is None
+    )

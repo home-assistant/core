@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from datetime import datetime
 from http import HTTPStatus
 from typing import Any, cast, override
 
@@ -15,10 +16,18 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.const import EntityStateAttribute
-from homeassistant.core import HomeAssistant, ServiceResponse, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    CoreState,
+    HomeAssistant,
+    ServiceResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
@@ -72,6 +81,8 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
         super().__init__(entry)
         self._attr_assumed_state = True
         self._attr_unique_id = entry.unique_id
+        self._cancel_wake_check: CALLBACK_TYPE | None = None
+        self._wake_issue: str | None = None
         self._sources = entry.options.get(CONF_SOURCES)
 
         # Assume that the TV is not paused
@@ -108,9 +119,68 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
 
         self.async_on_remove(self.coordinator.async_add_listener(self._update_callback))
 
+        self.async_on_remove(self._async_clear_wake_issue)
+        self._async_update_wake_issue()
+
+    @callback
+    def _async_clear_wake_issue(self) -> None:
+        """Cancel a pending wake check and clear the active issue."""
+        if self._cancel_wake_check:
+            self._cancel_wake_check()
+            self._cancel_wake_check = None
+        if self._wake_issue:
+            ir.async_delete_issue(
+                self.hass,
+                DOMAIN,
+                f"{self._wake_issue}_{self.coordinator.config_entry.entry_id}",
+            )
+            self._wake_issue = None
+
+    @callback
+    def _async_create_wake_issue(self, key: str) -> None:
+        """Report a problem turning on this TV."""
+        entry = self.coordinator.config_entry
+        self._wake_issue = key
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"{key}_{entry.entry_id}",
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=key,
+            translation_placeholders={"device": entry.title},
+        )
+
+    @callback
+    def _async_update_wake_issue(self) -> None:
+        """Check wake support after the TV connects and automations attach."""
+        if self.coordinator.turn_on:
+            self._async_clear_wake_issue()
+            return
+
+        if not self._client.is_connected() or self.hass.state is not CoreState.running:
+            return
+
+        if self.coordinator.mac_addresses:
+            if self._client.tv_state.is_on or self._wake_issue == "missing_mac":
+                self._async_clear_wake_issue()
+        elif not self._wake_issue:
+            self._async_create_wake_issue("missing_mac")
+
+    @callback
+    def _async_check_wake(self, _now: datetime) -> None:
+        """Check whether the TV woke up after sending the magic packet."""
+        self._cancel_wake_check = None
+        if not self.coordinator.turn_on and not (
+            self._client.is_connected() and self._client.tv_state.is_on
+        ):
+            self._async_create_wake_issue("wake_timeout")
+
     @callback
     def _update_callback(self) -> None:
         """Update state from WebOsClient."""
+        self._async_update_wake_issue()
         self._update_states()
         self.async_write_ha_state()
 
@@ -284,6 +354,13 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
                     translation_domain=DOMAIN,
                     translation_key="wake_failed",
                 ) from error
+
+            if not (self._client.is_connected() and self._client.tv_state.is_on):
+                if self._cancel_wake_check:
+                    self._cancel_wake_check()
+                self._cancel_wake_check = async_call_later(
+                    self.hass, 30, self._async_check_wake
+                )
 
     @cmd
     @override
