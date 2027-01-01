@@ -170,7 +170,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, location.tcs.id)},
             manufacturer=MANUFACTURER,
-            model=as_camel_case(location.tcs.model),
+            model=f"{as_camel_case(location.tcs.model)} (controller)",
             name=location.tcs.name,
         )
 

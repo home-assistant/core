@@ -1166,6 +1166,9 @@ class BackupManager:
         if with_automatic_settings:
             self.config.data.last_attempted_automatic_backup = dt_util.now()
             self.store.save()
+        elif include_homeassistant:
+            self.config.data.last_attempted_manual_backup = dt_util.now()
+            self.store.save()
 
         self.async_on_backup_event(
             CreateBackupEvent(
@@ -1344,6 +1347,12 @@ class BackupManager:
                     # last_completed_automatic_backup
                     self.config.data.last_completed_automatic_backup = dt_util.now()
                     self.config.data.last_completed_automatic_backup_size = (
+                        written_backup.backup.size
+                    )
+                    self.store.save()
+                elif written_backup.backup.homeassistant_included:
+                    self.config.data.last_completed_manual_backup = dt_util.now()
+                    self.config.data.last_completed_manual_backup_size = (
                         written_backup.backup.size
                     )
                     self.store.save()
