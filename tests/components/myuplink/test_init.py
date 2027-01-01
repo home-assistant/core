@@ -574,7 +574,7 @@ async def test_deprecated_setting_sensor_issue(
         DOMAIN, f"deprecated_setting_sensor_{SG_READY_UNIQUE_ID}"
     )
     assert issue is not None
-    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
     assert issue.translation_key == "deprecated_setting_sensor"
     assert issue.translation_placeholders["replacement_entity_id"] == switch_id
     assert "SG Ready watch" in issue.translation_placeholders["items"]

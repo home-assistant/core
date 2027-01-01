@@ -35,7 +35,7 @@ from .services import async_setup_services
 _LOGGER = logging.getLogger(__name__)
 
 # Settings that used to be sensors keep their sensor until this release
-DEPRECATED_SETTING_SENSORS_BREAK_IN = "2027.7.0"
+DEPRECATED_SETTING_SENSORS_BREAK_IN = "2027.8.0"
 DEPRECATED_SETTING_SENSOR_ISSUE = "deprecated_setting_sensor_"
 
 PLATFORMS: list[Platform] = [
