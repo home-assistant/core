@@ -25,6 +25,7 @@ from aiohasupervisor.models import (
     ResolutionInfo,
     StoreAddonUpdate,
 )
+from awesomeversion import AwesomeVersion
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -35,7 +36,7 @@ from homeassistant.components.backup import BackupManagerError, ManagerBackup
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.backup.manager import AgentBackupStatus
-from homeassistant.components.hassio import DOMAIN
+from homeassistant.components.hassio import DOMAIN, async_check_core_updates
 from homeassistant.components.hassio.const import (
     REQUEST_REFRESH_DELAY,
     SIGNAL_SUPERVISOR_RESTARTED,
@@ -2679,6 +2680,31 @@ async def test_update_progress_after_entity_id_change(
     state = hass.states.get("update.renamed")
     assert state.attributes["in_progress"] is True
     assert state.attributes["update_percentage"] == 50
+
+
+@pytest.mark.usefixtures("setup_core_update")
+async def test_core_update_check_retries_after_error(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    homeassistant_info: AsyncMock,
+) -> None:
+    """Test that a failed update check does not prevent the next one."""
+    fix = AwesomeVersion("1.0.1")
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value, version_latest="1.0.1"
+    )
+    entity_id = "update.home_assistant_core_update"
+
+    supervisor_client.reload_updates.side_effect = SupervisorError("Unavailable")
+    async_check_core_updates(hass, fix)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).attributes["latest_version"] == "1.0.0dev222"
+
+    supervisor_client.reload_updates.side_effect = None
+    async_check_core_updates(hass, fix)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).attributes["latest_version"] == "1.0.1"
+    assert supervisor_client.reload_updates.await_count == 2
 
 
 @pytest.mark.parametrize("integration", ["homeassistant", "hassio"])
