@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from pyoverkiz.enums import (
+    APIType,
     OverkizCommand,
     OverkizCommandParam,
     OverkizState,
@@ -37,13 +38,30 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.start import async_at_started
 
 from . import OverkizDataConfigEntry
-from .const import DOMAIN, LOGGER, TILT_STEP_SIZE, OverkizServiceArgument
+from .const import (
+    DOMAIN,
+    LOGGER,
+    MAX_COMMAND_FAILURES,
+    TILT_STEP_SIZE,
+    OverkizServiceArgument,
+)
 from .coordinator import OverkizDataUpdateCoordinator, OverkizDeviceCommand
 from .entity import OverkizDescriptiveEntity
 
 # Special position values reported by some Overkiz devices
 _POSITION_MY = 108  # "My position" preset
 _POSITION_UNKNOWN = 124  # "Unknown position" preset
+
+
+# Gates, garages and doors are left out: they should not move unprompted later
+RETRY_DEVICE_CLASSES = (
+    CoverDeviceClass.AWNING,
+    CoverDeviceClass.BLIND,
+    CoverDeviceClass.CURTAIN,
+    CoverDeviceClass.SHADE,
+    CoverDeviceClass.SHUTTER,
+    CoverDeviceClass.WINDOW,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -768,6 +786,25 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
             self._attr_supported_speeds = [CoverSpeed.FAST, CoverSpeed.SLOW]
 
         self._attr_supported_features = supported_features
+
+        if self.device_class in RETRY_DEVICE_CLASSES:
+            coordinator.retryable_device_urls.add(device_url)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if entity is available."""
+        # A first failure on one device is assumed transient. Home Assistant skips
+        # actions on unavailable entities, so keep sending commands for a while
+        if (
+            self.coordinator.client.server_config.api_type == APIType.LOCAL
+            and self.device.identifier.gateway_id
+            not in self.coordinator.unreachable_gateways
+            and self.coordinator.command_failures.get(self.device_url, 0)
+            < MAX_COMMAND_FAILURES
+        ):
+            return self.coordinator.last_update_success
+        return super().available
 
     @property
     @override

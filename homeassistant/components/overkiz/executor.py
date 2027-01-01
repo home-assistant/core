@@ -58,6 +58,8 @@ class OverkizExecutor:
             return
 
         actions = [Action(device_url=self.device.device_url, commands=commands)]
+        # A new command, including stop, always replaces one waiting to be retried
+        self.coordinator.async_drop_retry(self.device.device_url)
 
         try:
             exec_id = await self.coordinator.client.execute_action_group(

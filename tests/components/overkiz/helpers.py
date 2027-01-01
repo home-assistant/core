@@ -174,7 +174,10 @@ def execution_registered_event(
 
 
 def execution_state_changed_event(
-    exec_id: str, new_state: ExecutionState, old_state: ExecutionState
+    exec_id: str,
+    new_state: ExecutionState,
+    old_state: ExecutionState,
+    failed_commands: list[dict[str, Any]] | None = None,
 ) -> ExecutionStateChangedEvent:
     """Build an EXECUTION_STATE_CHANGED event."""
     return ExecutionStateChangedEvent(
@@ -182,6 +185,7 @@ def execution_state_changed_event(
         exec_id=exec_id,
         new_state=new_state,
         old_state=old_state,
+        failed_commands=failed_commands,
     )
 
 
