@@ -200,6 +200,15 @@ class LightCommandSlot:
             and not self._late_offs
         )
 
+    @property
+    def holds_unsent_turn_on_only(self) -> bool:
+        """Whether a turn-on waits behind nothing but turn-offs."""
+        return (
+            self._waiting is not None
+            and self._waiting.turn_on_token is not None
+            and LightService.TURN_ON not in self._active_calls.values()
+        )
+
     @callback
     def request_turn_on(self, *, entity_on: bool) -> int:
         """Expect the light to confirm a turn-on and return its token."""

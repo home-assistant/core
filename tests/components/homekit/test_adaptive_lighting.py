@@ -4254,6 +4254,45 @@ async def _queue_an_on_behind_a_slow_off(
     return acc, call_turn_on, off_returns
 
 
+async def test_an_on_report_does_not_confirm_an_on_that_was_not_sent(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The report is older than the On that still waits behind the Off."""
+    acc, _, off_returns = await _queue_an_on_behind_a_slow_off(hass, hk_driver)
+
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+
+    assert acc.turn_on_pending
+    off_returns.set()
+    await hass.async_block_till_done()
+
+
+async def test_an_off_report_does_not_confirm_an_off_that_was_not_sent(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The curve stays held after the Off that waited has gone out."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [gate, next_gate])
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _report_the_light(hass, STATE_OFF)
+    await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+    await _write_a_curve_point(hass, acc, 320)
+
+    assert len(landed) == 1
+
+
 async def test_an_on_waiting_behind_a_slow_off_keeps_a_later_colour(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

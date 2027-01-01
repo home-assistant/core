@@ -345,11 +345,13 @@ class Light(HomeAccessory):
             and new_state.state in (STATE_ON, STATE_OFF)
             and (old_state is None or old_state.state != new_state.state)
         ):
-            if new_state.state == STATE_OFF:
+            # A report cannot confirm a request that has not been sent yet.
+            if new_state.state == STATE_ON:
+                if not self._light_commands.holds_unsent_turn_on_only:
+                    self._light_commands.forget_turn_on()
+            elif not self._light_commands.holds_unsent_turn_off_only:
                 self._light_commands.pending_turn_off.clear()
                 self._light_commands.curve_hold.clear()
-            else:
-                self._light_commands.forget_turn_on()
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             # The base class does not compare across an unavailable spell. A light
             # unavailable at startup had no colour modes, and one that comes back
