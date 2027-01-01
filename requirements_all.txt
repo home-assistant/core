@@ -2526,7 +2526,7 @@ pymodbus==3.17.0
 pymonoprice==0.6.1
 
 # homeassistant.components.mysensors
-pymysensors==0.26.0
+pymysensors==0.27.0
 
 # homeassistant.components.iron_os
 pynecil==4.2.1
@@ -3489,7 +3489,7 @@ vegehub==0.1.26
 vehicle==3.0.0
 
 # homeassistant.components.velbus
-velbus-aio==2026.12.4
+velbus-aio==2027.1.0
 
 # homeassistant.components.venstar
 venstarcolortouch==0.22
