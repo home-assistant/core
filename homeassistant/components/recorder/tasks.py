@@ -41,8 +41,8 @@ class ChangeStatisticsUnitTask(RecorderTask):
     """Object to store statistics_id and unit to convert unit of statistics."""
 
     statistic_id: str
-    new_unit_of_measurement: str
-    old_unit_of_measurement: str
+    new_unit_of_measurement: str | None
+    old_unit_of_measurement: str | None
 
     @override
     def run(self, instance: Recorder) -> None:
@@ -229,7 +229,7 @@ class AdjustStatisticsTask(RecorderTask):
     statistic_id: str
     start_time: datetime
     sum_adjustment: float
-    adjustment_unit: str
+    adjustment_unit: str | None
 
     @override
     def run(self, instance: Recorder) -> None:

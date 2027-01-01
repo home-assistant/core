@@ -1,0 +1,9 @@
+{
+  "deviceId": "MW2-1F0A6F40-AC2B-4D40-8040-C7F4EA865F63",
+  "deviceInfo": {
+    "deviceType": "DEVICE_WASHTOWER",
+    "modelName": "WTL_KPK_BDH_KR_03",
+    "alias": "Test washtower",
+    "reportable": true
+  }
+}

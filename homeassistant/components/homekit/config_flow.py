@@ -771,13 +771,22 @@ class OptionsFlowHandler(OptionsFlow):
         if self.config_entry.source == SOURCE_IMPORT:
             return await self.async_step_yaml(user_input)
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self.hk_options.update(user_input)
-            if self.hk_options.get(CONF_HOMEKIT_MODE) == HOMEKIT_MODE_ACCESSORY:
-                return await self.async_step_accessory()
-            if user_input[CONF_INCLUDE_EXCLUDE_MODE] == MODE_INCLUDE:
-                return await self.async_step_include()
-            return await self.async_step_exclude()
+            if (
+                user_input[CONF_HOMEKIT_MODE] != HOMEKIT_MODE_ACCESSORY
+                and user_input[CONF_INCLUDE_EXCLUDE_MODE] == MODE_INCLUDE
+                and not user_input[CONF_DOMAINS]
+            ):
+                # No entities to pick, and an empty filter matches every entity
+                errors[CONF_DOMAINS] = "include_no_domains"
+            else:
+                self.hk_options.update(user_input)
+                if self.hk_options.get(CONF_HOMEKIT_MODE) == HOMEKIT_MODE_ACCESSORY:
+                    return await self.async_step_accessory()
+                if user_input[CONF_INCLUDE_EXCLUDE_MODE] == MODE_INCLUDE:
+                    return await self.async_step_include()
+                return await self.async_step_exclude()
 
         self.hk_options = deepcopy(dict(self.config_entry.options))
         homekit_mode = self.hk_options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
@@ -788,10 +797,18 @@ class OptionsFlowHandler(OptionsFlow):
             include_exclude_mode = MODE_INCLUDE if entities else MODE_EXCLUDE
         domains = entity_filter.get(CONF_INCLUDE_DOMAINS, [])
         if include_entities := entity_filter.get(CONF_INCLUDE_ENTITIES):
+            if homekit_mode != HOMEKIT_MODE_ACCESSORY:
+                # A domain preselected only for missing entities would be included whole
+                include_entities = [
+                    entity_id
+                    for entity_id in include_entities
+                    if self.hass.states.get(entity_id) is not None
+                ]
             domains.extend(_domains_set_from_entities(include_entities))
         name_to_type_map = await _async_name_to_type_map(self.hass)
         return self.async_show_form(
             step_id="init",
+            errors=errors,
             data_schema=probatio.Schema(
                 {
                     probatio.Required(

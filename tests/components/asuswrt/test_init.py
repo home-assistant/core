@@ -11,9 +11,14 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import device_tracker, sensor
-from homeassistant.components.asuswrt.const import DOMAIN
+from homeassistant.components.asuswrt.const import (
+    CONF_DNSMASQ,
+    DOMAIN,
+    MODE_AP,
+    MODE_ROUTER,
+)
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PROTOCOL, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_MODE, CONF_PROTOCOL, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -47,6 +52,79 @@ async def test_disconnect_on_stop(hass: HomeAssistant, connect_legacy) -> None:
 
     assert connect_legacy.return_value.async_disconnect.await_count == 1
     assert config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("connect_legacy")
+async def test_migrate_entry(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test migrating the entity unique IDs of a version 1.1 config entry."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=CONFIG_DATA_TELNET,
+        unique_id=ROUTER_MAC_ADDR,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+
+    sensor_entry = entity_registry.async_get_or_create(
+        sensor.DOMAIN,
+        DOMAIN,
+        f"{DOMAIN} {ROUTER_MAC_ADDR} Upload",
+        config_entry=config_entry,
+    )
+    tracker_entry = entity_registry.async_get_or_create(
+        device_tracker.DOMAIN, DOMAIN, MOCK_MACS[0], config_entry=config_entry
+    )
+    entity_registry.async_get_or_create(
+        device_tracker.DOMAIN,
+        DOMAIN,
+        dr.format_mac(MOCK_MACS[1]),
+        config_entry=config_entry,
+    )
+    duplicate_tracker_entry = entity_registry.async_get_or_create(
+        device_tracker.DOMAIN, DOMAIN, MOCK_MACS[1], config_entry=config_entry
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.minor_version == 3
+    migrated_sensor = entity_registry.async_get(sensor_entry.entity_id)
+    assert migrated_sensor is not None
+    assert migrated_sensor.unique_id == slugify(f"{ROUTER_MAC_ADDR}_sensor_tx_bytes")
+    migrated_tracker = entity_registry.async_get(tracker_entry.entity_id)
+    assert migrated_tracker is not None
+    assert migrated_tracker.unique_id == dr.format_mac(MOCK_MACS[0])
+    assert entity_registry.async_get(duplicate_tracker_entry.entity_id) is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        (MODE_AP, {}),
+        (MODE_ROUTER, {CONF_DNSMASQ: "/jffs"}),
+    ],
+)
+@pytest.mark.usefixtures("connect_legacy")
+async def test_migrate_entry_options(
+    hass: HomeAssistant, mode: str, expected: dict[str, str]
+) -> None:
+    """Test removing the options without effect from a version 1.2 config entry."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**CONFIG_DATA_TELNET, CONF_MODE: mode},
+        options={CONF_DNSMASQ: "/jffs", "interface": "eth1"},
+        unique_id=ROUTER_MAC_ADDR,
+        minor_version=2,
+    )
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.minor_version == 3
+    assert config_entry.options == expected
 
 
 @pytest.mark.usefixtures("connect_http", "connect_http_sens_detect")

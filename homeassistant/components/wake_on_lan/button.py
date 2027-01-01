@@ -46,6 +46,7 @@ async def async_setup_entry(
 class WolButton(ButtonEntity):
     """Representation of a wake on lan button."""
 
+    _attr_has_entity_name = True
     _attr_name = None
 
     def __init__(

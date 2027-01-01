@@ -3,16 +3,15 @@
 from enum import Enum, unique
 from typing import Any, override
 
+from mysensors.const_24 import Presentation, SetReq
+
 from homeassistant.components.cover import CoverEntity, CoverServiceArgument
 from homeassistant.const import STATE_ON, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import setup_mysensors_platform
-from .const import MYSENSORS_DISCOVERY, DiscoveryInfo
 from .entity import MySensorsChildEntity
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 
 @unique
@@ -31,24 +30,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-
-    async def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors cover."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.COVER,
-            discovery_info,
-            MySensorsCover,
-            async_add_entities,
-        )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.COVER),
-            async_discover,
-        ),
-    )
+    config_entry.runtime_data.add_entities[Platform.COVER] = async_add_entities
 
 
 class MySensorsCover(MySensorsChildEntity, CoverEntity):
@@ -180,3 +162,19 @@ class MySensorsCover(MySensorsChildEntity, CoverEntity):
         self.gateway.set_child_value(
             self.node_id, self.child_id, set_req.V_STOP, 1, ack=1
         )
+
+
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.COVER,
+        entity_class=MySensorsCover,
+        child_types=frozenset({Presentation.S_COVER}),
+        primary_value_types=(SetReq.V_PERCENTAGE,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.COVER,
+        entity_class=MySensorsCover,
+        child_types=frozenset({Presentation.S_COVER}),
+        primary_value_types=(SetReq.V_STATUS,),
+    ),
+]
