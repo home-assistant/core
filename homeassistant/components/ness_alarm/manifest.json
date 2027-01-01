@@ -2,7 +2,7 @@
   "domain": "ness_alarm",
   "name": "Ness Alarm",
   "categories": ["security_safety.alarm_systems"],
-  "codeowners": ["@nickw444", "@poshy163"],
+  "codeowners": ["@nickw444", "@Poshy163"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/ness_alarm",

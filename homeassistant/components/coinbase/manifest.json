@@ -2,7 +2,7 @@
   "domain": "coinbase",
   "name": "Coinbase",
   "categories": ["finance"],
-  "codeowners": ["@tombrien"],
+  "codeowners": ["@TomBrien"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/coinbase",

@@ -55,16 +55,7 @@ class NRGkickSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[NRGkickData], StateType | datetime | None]
     available_fn: Callable[[NRGkickData], bool] | None = None
     requires_sim_module: bool = False
-
-
-def _seconds_to_datetime(value: int) -> datetime:
-    """Convert seconds to a UTC timestamp."""
-    return utcnow().replace(microsecond=0) - timedelta(seconds=value)
-
-
-_seconds_to_stable_datetime = ignore_variance(
-    _seconds_to_datetime, timedelta(minutes=1)
-)
+    ignored_variance: timedelta | None = None
 
 
 def _ratio_to_percent(value: StateType) -> float | None:
@@ -92,8 +83,8 @@ def _attachment_has_phase(phase: int) -> Callable[[NRGkickData], bool]:
     return check
 
 
-def _seconds_to_stable_timestamp(value: StateType) -> datetime | None:
-    """Convert seconds to a stable timestamp.
+def _seconds_to_timestamp(value: StateType) -> datetime | None:
+    """Convert seconds to a timestamp.
 
     This is used for durations that represent "seconds since X" coming from the
     device. Converting to a timestamp avoids UI drift due to polling cadence.
@@ -102,7 +93,7 @@ def _seconds_to_stable_timestamp(value: StateType) -> datetime | None:
         return None
 
     try:
-        return _seconds_to_stable_datetime(cast(int, value))
+        return utcnow().replace(microsecond=0) - timedelta(seconds=cast(int, value))
     except TypeError, OverflowError:
         return None
 
@@ -650,7 +641,7 @@ SENSORS: tuple[NRGkickSensorEntityDescription, ...] = (
         translation_key="vehicle_connected_since",
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda data: (
-            _seconds_to_stable_timestamp(
+            _seconds_to_timestamp(
                 cast(
                     StateType,
                     get_nested_dict_value(
@@ -662,6 +653,7 @@ SENSORS: tuple[NRGkickSensorEntityDescription, ...] = (
             != ChargingStatus.STANDBY
             else None
         ),
+        ignored_variance=timedelta(minutes=1),
     ),
     NRGkickSensorEntityDescription(
         key="vehicle_charging_time",
@@ -820,6 +812,11 @@ class NRGkickSensor(NRGkickEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, entity_description.key)
         self.entity_description = entity_description
+        self._ignore_variance: Callable[[datetime], datetime] | None = None
+        if entity_description.ignored_variance is not None:
+            self._ignore_variance = ignore_variance(
+                lambda value: value, entity_description.ignored_variance
+            )
 
     @property
     @override
@@ -834,4 +831,7 @@ class NRGkickSensor(NRGkickEntity, SensorEntity):
     @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
-        return self.entity_description.value_fn(self.coordinator.data)
+        value = self.entity_description.value_fn(self.coordinator.data)
+        if self._ignore_variance is None or value is None:
+            return value
+        return self._ignore_variance(cast(datetime, value))

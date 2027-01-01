@@ -1,5 +1,6 @@
 """Config flow for the dwd_weather_warnings integration."""
 
+from functools import partial
 from typing import Any, override
 
 from dwdwfsapi import DwdWeatherWarningsAPI
@@ -9,7 +10,12 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
-from .const import CONF_REGION_DEVICE_TRACKER, CONF_REGION_IDENTIFIER, DOMAIN
+from .const import (
+    CONF_REGION_DEVICE_TRACKER,
+    CONF_REGION_IDENTIFIER,
+    DEFAULT_TIMEOUT,
+    DOMAIN,
+)
 from .exceptions import CoordinatesNotFoundError, EntityNotFoundError
 from .util import get_position_data
 
@@ -19,7 +25,7 @@ EXCLUSIVE_OPTIONS = (CONF_REGION_IDENTIFIER, CONF_REGION_DEVICE_TRACKER)
 class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the config flow for the dwd_weather_warnings integration."""
 
-    VERSION = 1
+    VERSION = 2
 
     @override
     async def async_step_user(
@@ -37,18 +43,28 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
             elif CONF_REGION_IDENTIFIER in user_input:
                 # Validate region identifier using the API
                 identifier = user_input[CONF_REGION_IDENTIFIER]
+                api = await self.hass.async_add_executor_job(
+                    partial(
+                        DwdWeatherWarningsAPI,
+                        identifier=identifier,
+                        timeout=DEFAULT_TIMEOUT,
+                    )
+                )
 
-                if not await self.hass.async_add_executor_job(
-                    DwdWeatherWarningsAPI, identifier
-                ):
+                if not api:
                     errors["base"] = "invalid_identifier"
 
                 if not errors:
                     # Set the unique ID for this config entry.
-                    await self.async_set_unique_id(identifier)
+                    self._async_abort_entries_match(
+                        {CONF_REGION_IDENTIFIER: identifier}
+                    )
+                    await self.async_set_unique_id(str(api.warncell_id))
                     self._abort_if_unique_id_configured()
 
-                    return self.async_create_entry(title=identifier, data=user_input)
+                    return self.async_create_entry(
+                        title=api.warncell_name, data=user_input
+                    )
             else:  # CONF_REGION_DEVICE_TRACKER
                 device_tracker = user_input[CONF_REGION_DEVICE_TRACKER]
                 registry = er.async_get(self.hass)
@@ -66,7 +82,11 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
                     else:
                         # Validate position using the API
                         if not await self.hass.async_add_executor_job(
-                            DwdWeatherWarningsAPI, position
+                            partial(
+                                DwdWeatherWarningsAPI,
+                                identifier=position,
+                                timeout=DEFAULT_TIMEOUT,
+                            )
                         ):
                             errors["base"] = "invalid_identifier"
 

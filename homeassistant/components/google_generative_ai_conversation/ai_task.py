@@ -22,6 +22,7 @@ from .const import (
 from .entity import (
     ERROR_GETTING_RESPONSE,
     GoogleGenerativeAILLMBaseEntity,
+    TokenUsage,
     async_prepare_files_for_prompt,
 )
 
@@ -151,6 +152,11 @@ class GoogleGenerativeAITaskEntity(
             )
         except (APIError, ValueError) as err:
             raise HomeAssistantError(f"Error generating image: {err}") from err
+
+        if response.usage_metadata is not None:
+            self._async_report_usage(
+                TokenUsage.from_generate_content_usage(response.usage_metadata)
+            )
 
         if response.prompt_feedback:
             raise HomeAssistantError(

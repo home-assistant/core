@@ -518,7 +518,7 @@ async def websocket_reconfigure_node(
         connection.send_message(websocket_api.event_message(msg["id"], data))
 
     remove_dispatcher_function = async_dispatcher_connect(
-        hass, SIGNAL_DEVICE_RECONFIGURE_EVENT, forward_messages
+        hass, f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{ieee}", forward_messages
     )
 
     @callback
@@ -545,7 +545,13 @@ async def websocket_update_topology(
 ) -> None:
     """Update the ZHA network topology."""
     zha_gateway = get_zha_gateway(hass)
-    hass.async_create_task(zha_gateway.application_controller.topology.scan())
+    try:
+        await zha_gateway.application_controller.topology.scan()
+    except asyncio.CancelledError:
+        # A newer refresh cancels this scan, but this request still needs a result
+        if (task := asyncio.current_task()) and task.cancelling():
+            raise
+    connection.send_result(msg[ID])
 
 
 @websocket_api.require_admin

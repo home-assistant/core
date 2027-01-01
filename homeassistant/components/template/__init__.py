@@ -10,7 +10,14 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.helper_integration import async_remove_helper_devices
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_ADDITIONAL_OPTIONS, CONF_MAX, CONF_MIN, CONF_STEP, DOMAIN
+from .const import (
+    CONF_ADDITIONAL_OPTIONS,
+    CONF_MAX,
+    CONF_MIN,
+    CONF_STEP,
+    DOMAIN,
+    TemplateService,
+)
 from .helpers import async_get_blueprints, process_config
 from .image_cache import async_prune_image_cache, async_remove_entry_image_cache
 from .repairs import async_update_deprecated_template_options_issues
@@ -20,6 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 __all__ = [
     "DOMAIN",
+    "TemplateService",
 ]
 
 
@@ -139,12 +147,16 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
                 config_entry, version=1, minor_version=2
             )
 
+    if config_entry.version < 3:
         options = {**config_entry.options}
-        # The "advanced_options" section was renamed to "additional_options"
-        if (additional := options.pop("advanced_options", None)) is not None:
-            options[CONF_ADDITIONAL_OPTIONS] = additional
+        # Options in UI sections are stored flat, "advanced_options" is the old name
+        options |= options.pop("advanced_options", {})
+        options |= options.pop(CONF_ADDITIONAL_OPTIONS, {})
         hass.config_entries.async_update_entry(
-            config_entry, options=options, version=2, minor_version=1
+            config_entry,
+            options=options,
+            version=3,
+            minor_version=1,
         )
 
     _LOGGER.debug(

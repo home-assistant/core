@@ -106,13 +106,7 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
 )
 from homeassistant.components.system_log import LogEntry
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
-    ATTR_NAME,
-    Platform,
-)
+from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, ATTR_NAME, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -230,6 +224,7 @@ NEXT_HOP = "next_hop"
 
 USER_GIVEN_NAME = "user_given_name"
 DEVICE_REG_ID = "device_reg_id"
+AREA_ID = "area_id"
 
 type EntityRef = EUI64 | str
 
@@ -595,7 +590,7 @@ class ZHADeviceProxy(EventBase):
         if reg_device is not None:
             device_info[USER_GIVEN_NAME] = reg_device.name_by_user
             device_info[DEVICE_REG_ID] = reg_device.id
-            device_info[ATTR_AREA_ID] = dr.async_get_effective_area_id(
+            device_info[AREA_ID] = dr.async_get_effective_area_id(
                 self.gateway_proxy.hass, reg_device
             )
         return device_info
@@ -631,7 +626,7 @@ class ZHADeviceProxy(EventBase):
         """Forward a cluster bind result to the reconfigure websocket."""
         async_dispatcher_send(
             self.gateway_proxy.hass,
-            SIGNAL_DEVICE_RECONFIGURE_EVENT,
+            f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{self.device.ieee}",
             {
                 "type": "zha_channel_bind",
                 "zha_channel_msg_data": {
@@ -649,7 +644,7 @@ class ZHADeviceProxy(EventBase):
         """Forward a cluster reporting-configured result to the reconfigure websocket."""
         async_dispatcher_send(
             self.gateway_proxy.hass,
-            SIGNAL_DEVICE_RECONFIGURE_EVENT,
+            f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{self.device.ieee}",
             {
                 "type": "zha_channel_configure_reporting",
                 "zha_channel_msg_data": {
@@ -665,7 +660,7 @@ class ZHADeviceProxy(EventBase):
         """Forward the device configuration-complete signal to the reconfigure websocket."""
         async_dispatcher_send(
             self.gateway_proxy.hass,
-            SIGNAL_DEVICE_RECONFIGURE_EVENT,
+            f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{self.device.ieee}",
             {"type": "zha_channel_cfg_done"},
         )
 
@@ -1445,24 +1440,8 @@ class ZHAGatewayProxy(EventBase):
 @callback
 def async_capture_log_levels() -> dict[str, int]:
     """Capture current logger levels for ZHA."""
-    return {
-        DEBUG_COMP_BELLOWS: logging.getLogger(DEBUG_COMP_BELLOWS).getEffectiveLevel(),
-        DEBUG_COMP_ZHA: logging.getLogger(DEBUG_COMP_ZHA).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY: logging.getLogger(DEBUG_COMP_ZIGPY).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_ZNP: logging.getLogger(
-            DEBUG_COMP_ZIGPY_ZNP
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_DECONZ: logging.getLogger(
-            DEBUG_COMP_ZIGPY_DECONZ
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_XBEE: logging.getLogger(
-            DEBUG_COMP_ZIGPY_XBEE
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_ZIGATE: logging.getLogger(
-            DEBUG_COMP_ZIGPY_ZIGATE
-        ).getEffectiveLevel(),
-        DEBUG_LIB_ZHA: logging.getLogger(DEBUG_LIB_ZHA).getEffectiveLevel(),
-    }
+    # Not the effective levels, restoring those would stop loggers from inheriting
+    return {name: logging.getLogger(name).level for name in DEBUG_LEVELS}
 
 
 @callback
@@ -1521,6 +1500,8 @@ class HAZHAData:
     update_coordinator: ZHAFirmwareUpdateCoordinator | None = dataclasses.field(
         default=None
     )
+    # Whether the last setup failed because of the wrong firmware
+    wrong_firmware_installed: bool = dataclasses.field(default=False)
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)

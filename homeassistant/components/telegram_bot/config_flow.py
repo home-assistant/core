@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any, override
 
 import probatio
-from telegram import Bot, ChatFullInfo
+from telegram import ChatFullInfo
 from telegram.error import BadRequest, InvalidToken, TelegramError
 
 from homeassistant.config_entries import (
@@ -32,7 +32,12 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .bot import TelegramBotConfigEntry, TelegramNotificationService, initialize_bot
+from .bot import (
+    GuardedBot,
+    TelegramBotConfigEntry,
+    TelegramNotificationService,
+    initialize_bot,
+)
 from .const import (
     ATTR_PARSER,
     CONF_API_ENDPOINT,
@@ -43,7 +48,6 @@ from .const import (
     DEFAULT_API_ENDPOINT,
     DEFAULT_TRUSTED_NETWORKS,
     DOMAIN,
-    ERROR_FIELD,
     ERROR_MESSAGE,
     PLATFORM_BROADCAST,
     PLATFORM_POLLING,
@@ -58,11 +62,14 @@ _LOGGER = logging.getLogger(__name__)
 DESCRIPTION_PLACEHOLDERS: dict[str, str] = {
     "botfather_username": "@BotFather",
     "botfather_url": "https://t.me/botfather",
-    "id_bot_username": "@id_bot",
-    "id_bot_url": "https://t.me/id_bot",
     "socks_url": "socks5://username:password@proxy_ip:proxy_port",
     # used in additional settings section
     "default_api_endpoint": DEFAULT_API_ENDPOINT,
+}
+
+SUBENTRY_DESCRIPTION_PLACEHOLDERS: dict[str, str] = {
+    "id_bot_username": "@id_bot",
+    "id_bot_url": "https://t.me/id_bot",
 }
 
 STEP_USER_DATA_SCHEMA: probatio.Schema = probatio.Schema(
@@ -223,7 +230,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Create instance of the config flow."""
         super().__init__()
-        self._bot: Bot | None = None
+        self._bot: GuardedBot | None = None
         self._bot_name = "Unknown bot"
 
         # for passing data between steps
@@ -310,14 +317,12 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
         except InvalidToken as err:
             _LOGGER.warning("Invalid API token")
             errors["base"] = "invalid_api_key"
-            placeholders[ERROR_FIELD] = "API key"
             placeholders[ERROR_MESSAGE] = str(err)
             return "Unknown bot"
         except ValueError as err:
             _LOGGER.warning("Invalid proxy")
             errors["base"] = "invalid_proxy_url"
             placeholders["proxy_url_error"] = str(err)
-            placeholders[ERROR_FIELD] = "proxy url"
             placeholders[ERROR_MESSAGE] = str(err)
             return "Unknown bot"
         except TelegramError as err:
@@ -361,7 +366,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         errors: dict[str, str] = {}
-        description_placeholders: dict[str, str] = {"telegram_bot": self._bot_name}
+        description_placeholders: dict[str, str] = {}
         self._validate_webhooks(user_input, errors, description_placeholders)
         if errors:
             return self.async_show_form(
@@ -419,7 +424,6 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                 get_url(self.hass, require_ssl=True, allow_internal=False)
             except NoURLAvailableError:
                 errors["base"] = "no_url_available"
-                description_placeholders[ERROR_FIELD] = "URL"
                 description_placeholders[ERROR_MESSAGE] = (
                     "URL is required since you have not"
                     " configured an external URL"
@@ -431,7 +435,6 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
             and self._step_user_data[CONF_API_ENDPOINT] == DEFAULT_API_ENDPOINT
         ):
             errors["base"] = "invalid_url"
-            description_placeholders[ERROR_FIELD] = "URL"
             description_placeholders[ERROR_MESSAGE] = "URL must start with https"
             return
 
@@ -446,7 +449,6 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                 IPv4Network(formatted_trusted_network)
             except (AddressValueError, ValueError) as err:
                 errors["base"] = "invalid_trusted_networks"
-                description_placeholders[ERROR_FIELD] = "trusted networks"
                 description_placeholders[ERROR_MESSAGE] = str(err)
                 return
             else:
@@ -596,9 +598,17 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                 description_placeholders=description_placeholders,
             )
 
-        return self.async_update_and_abort(
-            self._get_reauth_entry(), title=bot_name, data_updates=updated_data
+        reauth_entry = self._get_reauth_entry()
+        # The update listener reloads a loaded entry whose data changed. An entry
+        # that failed to set up has no update listener.
+        reload = reauth_entry.state is not ConfigEntryState.LOADED
+        result = self.async_update_and_abort(
+            reauth_entry, title=bot_name, data_updates=updated_data
         )
+        # The reload starts right away, so it must follow the update.
+        if reload:
+            self.hass.config_entries.async_schedule_reload(reauth_entry.entry_id)
+        return result
 
 
 class AllowedChatIdsSubEntryFlowHandler(ConfigSubentryFlow):
@@ -657,7 +667,7 @@ class AllowedChatIdsSubEntryFlowHandler(ConfigSubentryFlow):
             )
 
         errors: dict[str, str] = {}
-        description_placeholders = DESCRIPTION_PLACEHOLDERS.copy()
+        description_placeholders = SUBENTRY_DESCRIPTION_PLACEHOLDERS.copy()
 
         if user_input is not None:
             if (
@@ -714,7 +724,7 @@ class AllowedChatIdsSubEntryFlowHandler(ConfigSubentryFlow):
             )
 
         errors: dict[str, str] = {}
-        description_placeholders = DESCRIPTION_PLACEHOLDERS.copy()
+        description_placeholders = SUBENTRY_DESCRIPTION_PLACEHOLDERS.copy()
 
         if user_input is not None:
             if (

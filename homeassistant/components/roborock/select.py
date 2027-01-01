@@ -186,7 +186,10 @@ SELECT_DESCRIPTIONS: list[RoborockSelectDescription] = [
         ),
         entity_category=EntityCategory.CONFIG,
         options_lambda=lambda api: (
-            RoborockDockDustCollectionModeCode.keys()
+            [
+                mode.name
+                for mode in api.dust_collection_mode.dust_collection_mode_options
+            ]
             if api.dust_collection_mode is not None
             else None
         ),

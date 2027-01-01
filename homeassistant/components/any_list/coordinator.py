@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import override
+from typing import cast, override
 
 from aioanylist import (
     AnyListClient,
@@ -16,6 +16,7 @@ from aioanylist.state import AnyListState
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -45,6 +46,13 @@ class AnyListDataUpdateCoordinator(DataUpdateCoordinator[AnyListState]):
             config_entry=config_entry,
             name=DOMAIN,
             update_interval=None,
+        )
+        self.device_info = dr.DeviceInfo(
+            identifiers={(DOMAIN, cast(str, config_entry.unique_id))},
+            entry_type=dr.DeviceEntryType.SERVICE,
+            name="AnyList",
+            manufacturer="AnyList",
+            configuration_url="https://www.anylist.com/account",
         )
         self.client = client
         self.write_lock = asyncio.Lock()

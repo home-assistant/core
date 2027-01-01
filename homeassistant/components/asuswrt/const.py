@@ -43,5 +43,10 @@ SENSORS_LOAD_AVG = ["sensor_load_avg1", "sensor_load_avg5", "sensor_load_avg15"]
 SENSORS_MEMORY = ["mem_usage_perc", "mem_free", "mem_used"]
 SENSORS_RATES = ["sensor_rx_rates", "sensor_tx_rates"]
 SENSORS_TEMPERATURES_LEGACY = ["2.4GHz", "5.0GHz", "CPU"]
-SENSORS_TEMPERATURES = [*SENSORS_TEMPERATURES_LEGACY, "5.0GHz_2", "6.0GHz"]
+SENSORS_TEMPERATURES = [
+    *SENSORS_TEMPERATURES_LEGACY,
+    "5.0GHz_2",
+    "6.0GHz",
+    "6.0GHz_2",
+]
 SENSORS_UPTIME = ["sensor_last_boot", "sensor_uptime"]

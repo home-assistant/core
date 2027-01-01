@@ -565,8 +565,8 @@
         <HVACMode.COOL: 'cool'>,
         <HVACMode.HEAT_COOL: 'heat_cool'>,
       ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 30.0,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 16.0,
       <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'config_entry_id': <ANY>,
@@ -610,8 +610,8 @@
         <HVACMode.COOL: 'cool'>,
         <HVACMode.HEAT_COOL: 'heat_cool'>,
       ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 30.0,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 16.0,
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 387>,
       <ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 'target_temp_high'>: None,
       <ClimateEntityStateAttribute.TARGET_TEMP_LOW: 'target_temp_low'>: None,
@@ -996,5 +996,131 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
+  })
+# ---
+# name: test_get_thermostat_schedules[active]
+  dict({
+    'climate.mock_thermostat': dict({
+      'active_schedule_handle': 'AQ==',
+      'limits': dict({
+        'max_schedules': 3,
+        'max_transitions': 28,
+        'max_transitions_per_day': None,
+        'schedule_types': list([
+          dict({
+            'max_schedules': 2,
+            'supports_names': True,
+            'supports_off': True,
+            'supports_presets': False,
+            'supports_setpoints': True,
+            'system_mode': <HVACMode.HEAT: 'heat'>,
+          }),
+          dict({
+            'max_schedules': 1,
+            'supports_names': False,
+            'supports_off': False,
+            'supports_presets': True,
+            'supports_setpoints': True,
+            'system_mode': <HVACMode.HEAT_COOL: 'heat_cool'>,
+          }),
+        ]),
+      }),
+      'schedules': list([
+        dict({
+          'built_in': False,
+          'handle': 'AQ==',
+          'name': 'Work week',
+          'preset_handle': None,
+          'system_mode': <HVACMode.HEAT: 'heat'>,
+          'transitions': list([
+            dict({
+              'cooling_setpoint': None,
+              'days': list([
+                'mon',
+                'tue',
+                'wed',
+                'thu',
+                'fri',
+              ]),
+              'heating_setpoint': 20.5,
+              'preset_handle': None,
+              'system_mode': None,
+              'time': '06:30',
+            }),
+            dict({
+              'cooling_setpoint': None,
+              'days': list([
+                'sat',
+                'sun',
+              ]),
+              'heating_setpoint': None,
+              'preset_handle': None,
+              'system_mode': <HVACMode.OFF: 'off'>,
+              'time': '00:00',
+            }),
+          ]),
+        }),
+        dict({
+          'built_in': None,
+          'handle': 'Ag==',
+          'name': None,
+          'preset_handle': 'AQ==',
+          'system_mode': <HVACMode.HEAT_COOL: 'heat_cool'>,
+          'transitions': list([
+            dict({
+              'cooling_setpoint': None,
+              'days': list([
+                'mon',
+                'tue',
+                'wed',
+                'thu',
+                'fri',
+                'sat',
+                'sun',
+              ]),
+              'heating_setpoint': None,
+              'preset_handle': 'Ag==',
+              'system_mode': None,
+              'time': '01:05',
+            }),
+            dict({
+              'cooling_setpoint': 24.25,
+              'days': list([
+                'sun',
+                'away',
+              ]),
+              'heating_setpoint': None,
+              'preset_handle': None,
+              'system_mode': <HVACMode.COOL: 'cool'>,
+              'time': '22:15',
+            }),
+          ]),
+        }),
+      ]),
+    }),
+  })
+# ---
+# name: test_get_thermostat_schedules[empty]
+  dict({
+    'climate.liljebagge_radiator_thermostat': dict({
+      'active_schedule_handle': None,
+      'limits': dict({
+        'max_schedules': 1,
+        'max_transitions': 56,
+        'max_transitions_per_day': 8,
+        'schedule_types': list([
+          dict({
+            'max_schedules': 1,
+            'supports_names': False,
+            'supports_off': False,
+            'supports_presets': False,
+            'supports_setpoints': True,
+            'system_mode': <HVACMode.HEAT: 'heat'>,
+          }),
+        ]),
+      }),
+      'schedules': list([
+      ]),
+    }),
   })
 # ---

@@ -138,6 +138,41 @@
       }),
       'title': 'Get repair issues',
     }),
+    'repairs__ignore_issue': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': "Ignore a Home Assistant repair issue, or stop ignoring it. Home Assistant hides an ignored issue from the user, unless the user chooses to show ignored repairs. Ignoring does not fix the issue. Use repairs__get_issues first to find the issue's 'domain' and 'issue_id'. Only ignore an issue when the user asks for it.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'domain': dict({
+            'description': "The owning integration domain of the repair issue (e.g. 'automation', 'homeassistant').",
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'ignore': dict({
+            'description': 'True to ignore the issue, false to stop ignoring it.',
+            'type': 'boolean',
+          }),
+          'issue_id': dict({
+            'description': 'The issue_id of the repair issue.',
+            'format': 'strip',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'domain',
+          'issue_id',
+          'ignore',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Ignore repair issue',
+    }),
     'repairs__start_fix_flow': dict({
       'annotations': dict({
         'destructive': True,
