@@ -31,7 +31,7 @@ from .common import create_mock_area
 async def test_update_device(hass: HomeAssistant) -> None:
     """Test that update works."""
     host = "1.2.3.4"
-    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: host})
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, version=2, data={CONF_HOST: host})
     entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
@@ -62,7 +62,7 @@ async def test_update_device(hass: HomeAssistant) -> None:
 async def test_add_devices_then_register(hass: HomeAssistant) -> None:
     """Test that add_devices work."""
     host = "1.2.3.4"
-    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: host})
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, version=2, data={CONF_HOST: host})
     entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
@@ -101,7 +101,7 @@ async def test_add_devices_then_register(hass: HomeAssistant) -> None:
 async def test_register_then_add_devices(hass: HomeAssistant) -> None:
     """Test that add_devices work after register_add_entities."""
     host = "1.2.3.4"
-    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: host})
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, version=2, data={CONF_HOST: host})
     entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
@@ -133,7 +133,7 @@ async def test_register_then_add_devices(hass: HomeAssistant) -> None:
 async def test_notifications(hass: HomeAssistant) -> None:
     """Test that update works."""
     host = "1.2.3.4"
-    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: host})
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, version=2, data={CONF_HOST: host})
     entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
@@ -246,7 +246,7 @@ async def test_entry_data_passed_to_library(
     hass: HomeAssistant, snapshot: SnapshotAssertion
 ) -> None:
     """Test the config entry data is converted to the library's config format."""
-    entry = MockConfigEntry(domain=dynalite.DOMAIN, data=ENTRY_DATA)
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, version=2, data=ENTRY_DATA)
     entry.add_to_hass(hass)
     with (
         patch(

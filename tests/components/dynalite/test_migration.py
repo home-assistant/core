@@ -294,12 +294,79 @@ async def test_disabled_devices(hass: HomeAssistant) -> None:
     assert channel.area_id == "bedroom"
 
 
+@pytest.mark.parametrize("custom_name", [None, "Shutter"])
+async def test_replaced_area_entity(
+    hass: HomeAssistant, custom_name: str | None
+) -> None:
+    """Test an area gets the device of its cover, not of its former room switch."""
+    cover = {"name": "Blind", "template": "time_cover", "channel_cover": 1}
+    old = OldLayout(hass, create_entry(hass, area={"5": cover}))
+    old.add("switch", "area_5_room_switch", "Blind", area_id="yard")
+    old.add(
+        "cover",
+        "area_5_time_cover",
+        "Blind",
+        area_id="bedroom",
+        name_by_user=custom_name,
+    )
+    await setup_entry(hass, old.entry)
+    assert old.ent_reg.async_get(old.entity_ids["area_5_room_switch"]) is None
+    device = old.area_device(5)
+    assert device.id == old.device_ids["area_5_time_cover"]
+    assert device.area_id == "bedroom"
+    assert device.name_by_user == custom_name
+    assert old.entity("area_5_time_cover").device_id == device.id
+
+
+async def test_replaced_channel_entity(hass: HomeAssistant) -> None:
+    """Test a channel's switch gets what was set on the device of its former light."""
+    area = {"name": "Den", "channel": {"1": {"name": "Fan", "type": "switch"}}}
+    old = OldLayout(hass, create_entry(hass, area={"5": area}))
+    old.add(
+        "light",
+        "area_5_channel_1",
+        "Den Fan",
+        name_by_user="Big fan",
+        labels={"bedtime"},
+    )
+    light = old.entity_ids["area_5_channel_1"]
+    # Both have the same unique ID, so they shared a device
+    old.add_entity(
+        "switch", "area_5_channel_1", None, old.device_ids["area_5_channel_1"]
+    )
+    await setup_entry(hass, old.entry)
+    assert old.ent_reg.async_get(light) is None
+    switch = old.entity("area_5_channel_1")
+    assert switch.domain == "switch"
+    assert switch.device_id == old.device_ids["area_5_channel_1"]
+    assert switch.name == "Big fan"
+    assert switch.labels == {"bedtime"}
+
+
+async def test_device_and_entity_named(hass: HomeAssistant) -> None:
+    """Test an entity keeps its own custom name and the one of its device."""
+    old = OldLayout(hass, create_entry(hass))
+    # The first preset's device becomes the area's, and the other one moves to it
+    for preset, name in (("1", "Desk"), ("4", "TV volume Shelf")):
+        item = f"area_93_preset_{preset}"
+        old.add("switch", item, f"TV volume {preset}", name_by_user=name)
+        old.ent_reg.async_update_entity(old.entity_ids[item], name="Reading")
+    await setup_entry(hass, old.entry)
+    assert old.area_device(93).name_by_user is None
+    assert old.entity("area_93_preset_1").name == "Desk Reading"
+    assert old.entity("area_93_preset_4").name == "Shelf Reading"
+
+
 async def test_entity_without_device(hass: HomeAssistant) -> None:
     """Test an entity whose device is gone gets its area's device."""
     old = OldLayout(hass, create_entry(hass))
     old.add_entity("switch", "area_23_room_switch", None, None)
     await setup_entry(hass, old.entry)
     assert old.entity("area_23_room_switch").device_id == old.area_device(23).id
+
+
+class InterruptedMigrationError(Exception):
+    """Raised to interrupt the migration."""
 
 
 def fail_moving_entities() -> Any:
@@ -310,22 +377,42 @@ def fail_moving_entities() -> Any:
         self: er.EntityRegistry, entity_id: str, **changes: Any
     ) -> er.RegistryEntry:
         if "device_id" in changes:
-            raise RuntimeError
+            raise InterruptedMigrationError
         return update_entity(self, entity_id, **changes)
 
     return patch.object(er.EntityRegistry, "async_update_entity", async_update_entity)
 
 
+def fail_reusing_devices() -> Any:
+    """Make the registry fail when an old device becomes an area's device."""
+    update_device = dr.DeviceRegistry.async_update_device
+
+    def async_update_device(
+        self: dr.DeviceRegistry, device_id: str, **changes: Any
+    ) -> dr.DeviceEntry | None:
+        if "new_identifiers" in changes:
+            raise InterruptedMigrationError
+        return update_device(self, device_id, **changes)
+
+    return patch.object(dr.DeviceRegistry, "async_update_device", async_update_device)
+
+
 def fail_adding_area_devices() -> Any:
     """Make the registry fail when an area's device is added."""
     return patch.object(
-        dr.DeviceRegistry, "async_get_or_create_child", side_effect=RuntimeError
+        dr.DeviceRegistry,
+        "async_get_or_create_child",
+        side_effect=InterruptedMigrationError,
     )
 
 
-@pytest.mark.parametrize("failure", [fail_moving_entities, fail_adding_area_devices])
+@pytest.mark.parametrize(
+    "failure", [fail_moving_entities, fail_reusing_devices, fail_adding_area_devices]
+)
 async def test_interrupted_migration(
-    hass: HomeAssistant, failure: Callable[[], Any]
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    failure: Callable[[], Any],
 ) -> None:
     """Test a migration that failed halfway is completed the next time."""
     entry = create_entry(hass)
@@ -345,8 +432,11 @@ async def test_interrupted_migration(
         name_by_user="Stars",
         area_id="yard",
     )
+    # Like after a restart, as devices that are in use can't become child devices
+    old.dev_reg.async_config_entry_unloaded(entry.entry_id)
     with failure():
         assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert isinstance(caplog.records[-1].exc_info[1], InterruptedMigrationError)
     assert entry.version == 1
     entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
     await setup_entry(hass, entry)
@@ -366,9 +456,13 @@ async def test_interrupted_migration(
     assert channel.labels == set()
 
 
-@pytest.mark.parametrize("failure", [fail_moving_entities, fail_adding_area_devices])
+@pytest.mark.parametrize(
+    "failure", [fail_moving_entities, fail_reusing_devices, fail_adding_area_devices]
+)
 async def test_interrupted_migration_without_room_switch(
-    hass: HomeAssistant, failure: Callable[[], Any]
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    failure: Callable[[], Any],
 ) -> None:
     """Test a preset whose device the area took over keeps its name and labels."""
     entry = create_entry(hass)
@@ -380,9 +474,13 @@ async def test_interrupted_migration_without_room_switch(
         name_by_user="Volume up",
         labels={"bedtime"},
     )
+    old.ent_reg.async_update_entity(old.entity_ids["area_93_preset_1"], name="Fast")
     old.add("switch", "area_93_preset_4", "TV volume Null")
+    # Like after a restart, as devices that are in use can't become child devices
+    old.dev_reg.async_config_entry_unloaded(entry.entry_id)
     with failure():
         assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert isinstance(caplog.records[-1].exc_info[1], InterruptedMigrationError)
     assert entry.version == 1
     entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
     await setup_entry(hass, entry)
@@ -392,7 +490,7 @@ async def test_interrupted_migration_without_room_switch(
     assert device.name_by_user is None
     assert device.labels == set()
     preset = old.entity("area_93_preset_1")
-    assert preset.name == "Volume up"
+    assert preset.name == "Volume up Fast"
     assert preset.labels == {"bedtime"}
     assert old.entity("area_93_preset_4").device_id == device.id
 

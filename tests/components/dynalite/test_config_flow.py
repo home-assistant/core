@@ -131,6 +131,7 @@ async def test_existing_abort_update(hass: HomeAssistant) -> None:
     port2 = 8888
     entry = MockConfigEntry(
         domain=dynalite.DOMAIN,
+        version=2,
         data={CONF_HOST: host, CONF_PORT: port1},
     )
     entry.add_to_hass(hass)

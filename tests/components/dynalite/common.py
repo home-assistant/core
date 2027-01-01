@@ -46,7 +46,10 @@ async def create_entity_from_device(hass: HomeAssistant, device: DynaliteBaseDev
     """Set up the component and platform and create a light based on the device."""
     host = "1.2.3.4"
     entry = MockConfigEntry(
-        domain=dynalite.DOMAIN, entry_id="network1", data={CONF_HOST: host}
+        domain=dynalite.DOMAIN,
+        entry_id="network1",
+        version=2,
+        data={CONF_HOST: host},
     )
     entry.add_to_hass(hass)
     with patch(

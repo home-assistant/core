@@ -16,9 +16,14 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .bridge import DynaliteConfigEntry
+from .bridge import DynaliteBridge, DynaliteConfigEntry
 from .const import DOMAIN, LOGGER
-from .devices import area_configs, area_identifier, async_create_network_device
+from .devices import (
+    area_configs,
+    area_identifier,
+    async_create_network_device,
+    async_remove_unconfigured_entities,
+)
 
 _AREA = re.compile(r"^area_(\d+)_")
 # The unique IDs of entities that stand for their whole area end with these
@@ -37,7 +42,6 @@ def async_migrate_to_area_devices(
     ent_reg = er.async_get(hass)
     network = async_create_network_device(hass, entry)
 
-    entities_by_area: dict[int, list[er.RegistryEntry]] = defaultdict(list)
     for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
         key = entity.unique_id.removeprefix(f"{entry.entry_id}_").removeprefix(
             f"{DOMAIN}_"
@@ -45,7 +49,13 @@ def async_migrate_to_area_devices(
         unique_id = f"{entry.entry_id}_{key}"
         if entity.unique_id != unique_id:
             ent_reg.async_update_entity(entity.entity_id, new_unique_id=unique_id)
-        if match := _AREA.match(key):
+    # Else an area could take over the device and the settings of an entity that is
+    # no longer configured. This bridge only reads the config, and never connects.
+    async_remove_unconfigured_entities(hass, entry, DynaliteBridge(hass, entry))
+
+    entities_by_area: dict[int, list[er.RegistryEntry]] = defaultdict(list)
+    for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if match := _AREA.match(entity.unique_id.removeprefix(f"{entry.entry_id}_")):
             entities_by_area[int(match[1])].append(entity)
 
     configs = area_configs(entry)
@@ -164,7 +174,7 @@ def _carry_over(
     if (
         old_device.area_id != area_device.area_id
         and entity.area_id is None
-        and (changes.get("original_name") or entity.name)
+        and (changes.get("original_name") or changes.get("name") or entity.name)
     ):
         changes["area_id"] = old_device.area_id
     if old_device.labels - entity.labels:
@@ -186,8 +196,13 @@ def _own_names(
         # The name the entity gets when it loads. It is needed now, because only an
         # entity with a name of its own can have an HA area of its own.
         changes["original_name"] = _entity_name(old_device.name, area_name)
-    if old_device.name_by_user and entity.name is None:
-        changes["name"] = _entity_name(old_device.name_by_user, shown_area_name)
+    if old_device.name_by_user:
+        name = _entity_name(old_device.name_by_user, shown_area_name)
+        if entity.name is None:
+            changes["name"] = name
+        elif name != shown_area_name and not entity.name.startswith(f"{name} "):
+            # Both were shown. It starts with it if this was interrupted before.
+            changes["name"] = f"{name} {entity.name}"
     return changes
 
 
