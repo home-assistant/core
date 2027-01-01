@@ -39,6 +39,9 @@ _MAX_LIMIT = 50
 
 # Lines read from each source, from one end of the time window
 LOG_QUERY_READ_LINES = 2000
+# More lines are read, up to this number, when the lines read cannot tell
+# where the page ends
+LOG_QUERY_MAX_READ_LINES = 64000
 # Characters of the messages on a page, more records go to the next page
 LOG_QUERY_MAX_CHARACTERS = 10000
 # Long messages keep the first line with the logger, and the end of a
@@ -284,6 +287,27 @@ def _read_log_file(
     ]
 
 
+def _complete_until(
+    times: list[datetime], start_time: datetime, end_time: datetime, newest: bool
+) -> datetime | None:
+    """Return the time until which a source that has more lines is complete.
+
+    The times are those of the records read, in the order they were read.
+    With the newest first, the source is complete from the time returned.
+    Return None when no record in the time window is inside the complete part.
+    """
+    if not times:
+        return None
+    if newest:
+        complete = max(times[0], min(times) + _LOG_QUERY_ORDER_MARGIN)
+        last_time = max((time for time in times if time <= end_time), default=end_time)
+        return complete if complete < last_time else None
+    # The last record read can miss lines and moves to the next page
+    complete = min(times[-1], max(times) - _LOG_QUERY_ORDER_MARGIN)
+    first_time = min((time for time in times if time >= start_time), default=start_time)
+    return complete if complete > first_time else None
+
+
 def _shorten(message: str) -> str:
     """Shorten a long message in the middle."""
     left_out = (
@@ -428,23 +452,32 @@ class SystemLogGetLogsTool(Tool):
     ) -> tuple[list[str], bool]:
         """Return lines of a source in the time window, and if it has more.
 
-        A source can return lines after the end time. More of the newest
-        lines are read until they reach the end time.
+        More lines are read while the lines read cannot tell where the page
+        ends: a source can return lines after the end time, lines without a
+        record, or only records inside the order margin.
         """
         lines = LOG_QUERY_READ_LINES
         while True:
             result = await self.async_read_source(
                 hass, source, start_time, end_time, lines, newest
             )
-            if not newest or len(result) < lines:
-                return result, len(result) >= lines
-            times = [
-                time
-                for line in result
-                if (match := _RECORD_START.match(line))
-                and (time := datetime.fromisoformat(match[1])).tzinfo
-            ]
-            if not times or min(times) <= end_time:
+            if len(result) < lines:
+                return result, False
+            if (
+                lines >= LOG_QUERY_MAX_READ_LINES
+                or _complete_until(
+                    [
+                        time
+                        for line in result
+                        if (match := _RECORD_START.match(line))
+                        and (time := datetime.fromisoformat(match[1])).tzinfo
+                    ],
+                    start_time,
+                    end_time,
+                    newest,
+                )
+                is not None
+            ):
                 return result, True
             lines *= 2
 
@@ -501,35 +534,29 @@ class SystemLogGetLogsTool(Tool):
                 raise result
             lines, has_more = result
             records = _parse_log_records(lines)
-            if has_more and records and newest_first:
-                source_end = max(
-                    records[0].time,
-                    min(record.time for record in records) + _LOG_QUERY_ORDER_MARGIN,
-                )
-                last_time = max(
-                    (record.time for record in records if record.time <= end_time),
-                    default=end_time,
-                )
-                if source_end >= last_time:
+            if has_more and records:
+                times = [record.time for record in records]
+                source_end = _complete_until(times, start_time, end_time, newest_first)
+                if source_end is None and newest_first:
                     # Keep the records of the last time, so the next page
                     # ends earlier
-                    source_end = last_time - timedelta(milliseconds=1)
-                complete_end = max(complete_end or source_end, source_end)
-            elif has_more and records:
-                # The last record read can miss lines and moves to the next page
-                source_end = min(
-                    records[-1].time,
-                    max(record.time for record in records) - _LOG_QUERY_ORDER_MARGIN,
-                )
-                first_time = min(
-                    (record.time for record in records if record.time >= start_time),
-                    default=start_time,
-                )
-                if source_end <= first_time:
+                    source_end = max(
+                        (time for time in times if time <= end_time), default=end_time
+                    ) - timedelta(milliseconds=1)
+                elif source_end is None:
                     # Keep the records of the first time, so the next page
                     # starts later
-                    source_end = first_time + timedelta(milliseconds=1)
-                complete_end = min(complete_end or source_end, source_end)
+                    source_end = min(
+                        (time for time in times if time >= start_time),
+                        default=start_time,
+                    ) + timedelta(milliseconds=1)
+                complete_end = (
+                    source_end
+                    if complete_end is None
+                    else max(complete_end, source_end)
+                    if newest_first
+                    else min(complete_end, source_end)
+                )
             merged.extend(
                 (name, record)
                 for record in records

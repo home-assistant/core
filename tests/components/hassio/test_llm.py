@@ -581,7 +581,10 @@ async def test_get_logs_pages(
     tool = SupervisorGetLogsTool({})
     start_time = "2026-10-20T13:45:00+02:00"
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 2),
+    ):
         for expected_messages, expected_next_start_time in pages:
             result = await tool.async_call(
                 hass,
@@ -623,10 +626,8 @@ async def test_get_logs_pages(
             ],
             [
                 (["Fourth"], "2026-10-20T04:50:02.050-07:00"),
-                (["Third"], "2026-10-20T04:50:01.999-07:00"),
-                (["Second"], "2026-10-20T04:50:01.949-07:00"),
-                # Both lines read are after the end time, so more are read
-                (["First"], None),
+                # Both lines read are inside the order margin, so more are read
+                (["Third", "Second", "First"], None),
             ],
             id="received_out_of_order",
         ),
