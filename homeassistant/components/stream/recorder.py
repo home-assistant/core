@@ -7,9 +7,6 @@ import math
 import os
 from typing import TYPE_CHECKING, override
 
-import av
-import av.container
-
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
@@ -21,6 +18,8 @@ from .core import PROVIDERS, IdleTimer, Segment, StreamOutput, StreamSettings
 from .fmp4utils import read_init, transform_init
 
 if TYPE_CHECKING:
+    import av.container
+
     from homeassistant.components.camera import DynamicStreamSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,7 +63,6 @@ class RecorderOutput(StreamOutput):
 
     async def async_record(self) -> None:
         """Handle saving stream."""
-
         os.makedirs(os.path.dirname(self.video_path), exist_ok=True)
 
         pts_adjuster: dict[str, int | None] = {"video": None, "audio": None}
@@ -87,6 +85,8 @@ class RecorderOutput(StreamOutput):
             nonlocal output, output_v, output_a
             nonlocal last_stream_id, running_duration, last_sequence
             # fmt: on
+            import av  # noqa: PLC0415
+
             # Because the stream_worker is in a different
             # thread from the record service, the lookback
             # segments may still overlap with recorder ones

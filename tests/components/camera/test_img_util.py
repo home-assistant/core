@@ -1,7 +1,10 @@
 """Test img_util module."""
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
-from unittest.mock import patch
+import threading
+import time
+from unittest.mock import Mock, patch
 
 import pytest
 from turbojpeg import TurboJPEG
@@ -28,6 +31,33 @@ def test_turbojpeg_singleton() -> None:
     assert TurboJPEGSingleton.instance() == TurboJPEGSingleton.instance()
 
 
+def test_turbojpeg_created_once_across_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test concurrent first calls create TurboJPEG only once."""
+    monkeypatch.setattr(TurboJPEGSingleton, "_TurboJPEGSingleton__instance", None)
+    barrier = threading.Barrier(4)
+    created: list[Mock] = []
+
+    def _create_turbojpeg() -> Mock:
+        time.sleep(0.05)
+        created.append(Mock())
+        return created[-1]
+
+    def _get_instance(_: int) -> object:
+        barrier.wait()
+        return TurboJPEGSingleton.instance()
+
+    with (
+        patch("turbojpeg.TurboJPEG", side_effect=_create_turbojpeg),
+        ThreadPoolExecutor(4) as executor,
+    ):
+        instances = list(executor.map(_get_instance, range(4)))
+
+    assert len(created) == 1
+    assert instances == [created[0]] * 4
+
+
 def test_scale_jpeg_camera_image() -> None:
     """Test we can scale a jpeg image."""
     _clear_turbojpeg_singleton()
@@ -35,33 +65,25 @@ def test_scale_jpeg_camera_image() -> None:
     camera_image = Image("image/jpeg", EMPTY_16_12_JPEG)
 
     turbo_jpeg = mock_turbo_jpeg(first_width=16, first_height=12)
-    with patch(
-        "homeassistant.components.camera.img_util.TurboJPEG", return_value=False
-    ):
+    with patch("turbojpeg.TurboJPEG", return_value=False):
         TurboJPEGSingleton()
         assert scale_jpeg_camera_image(camera_image, 16, 12) == camera_image.content
 
     turbo_jpeg = mock_turbo_jpeg(first_width=16, first_height=12)
     turbo_jpeg.decode_header.side_effect = OSError
-    with patch(
-        "homeassistant.components.camera.img_util.TurboJPEG", return_value=turbo_jpeg
-    ):
+    with patch("turbojpeg.TurboJPEG", return_value=turbo_jpeg):
         TurboJPEGSingleton()
         assert scale_jpeg_camera_image(camera_image, 16, 12) == camera_image.content
 
     turbo_jpeg = mock_turbo_jpeg(first_width=16, first_height=12)
-    with patch(
-        "homeassistant.components.camera.img_util.TurboJPEG", return_value=turbo_jpeg
-    ):
+    with patch("turbojpeg.TurboJPEG", return_value=turbo_jpeg):
         TurboJPEGSingleton()
         assert scale_jpeg_camera_image(camera_image, 16, 12) == EMPTY_16_12_JPEG
 
     turbo_jpeg = mock_turbo_jpeg(
         first_width=16, first_height=12, second_width=8, second_height=6
     )
-    with patch(
-        "homeassistant.components.camera.img_util.TurboJPEG", return_value=turbo_jpeg
-    ):
+    with patch("turbojpeg.TurboJPEG", return_value=turbo_jpeg):
         TurboJPEGSingleton()
         jpeg_bytes = scale_jpeg_camera_image(camera_image, 8, 6)
 
@@ -70,9 +92,7 @@ def test_scale_jpeg_camera_image() -> None:
     turbo_jpeg = mock_turbo_jpeg(
         first_width=640, first_height=480, second_width=640, second_height=480
     )
-    with patch(
-        "homeassistant.components.camera.img_util.TurboJPEG", return_value=turbo_jpeg
-    ):
+    with patch("turbojpeg.TurboJPEG", return_value=turbo_jpeg):
         TurboJPEGSingleton()
         jpeg_bytes = scale_jpeg_camera_image(camera_image, 320, 480)
 
@@ -84,9 +104,7 @@ def test_turbojpeg_load_failure(
 ) -> None:
     """Handle libjpegturbo not being installed."""
     _clear_turbojpeg_singleton()
-    with patch(
-        "homeassistant.components.camera.img_util.TurboJPEG", side_effect=Exception
-    ):
+    with patch("turbojpeg.TurboJPEG", side_effect=Exception):
         TurboJPEGSingleton()
         assert TurboJPEGSingleton.instance() is False
         assert caplog.record_tuples == [

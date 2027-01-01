@@ -20,6 +20,7 @@ from collections.abc import Callable, Mapping
 import copy
 import logging
 import secrets
+import sys
 import threading
 import time
 from types import MappingProxyType
@@ -37,7 +38,6 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.setup import SetupPhases, async_pause_setup
 from homeassistant.util.async_ import create_eager_task
 
 from .const import (
@@ -248,6 +248,11 @@ def set_pyav_logging(enable: bool) -> None:
     av.logging.set_level(av.logging.VERBOSE if enable else av.logging.FATAL)
 
 
+def _sync_pyav_logging() -> None:
+    """Match PyAV logging to the current level of the stream logger."""
+    set_pyav_logging(_LOGGER.isEnabledFor(logging.DEBUG))
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up stream."""
     debug_enabled = _LOGGER.isEnabledFor(logging.DEBUG)
@@ -259,8 +264,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if (new_debug_enabled := _LOGGER.isEnabledFor(logging.DEBUG)) == debug_enabled:
             return
         debug_enabled = new_debug_enabled
-        # enable PyAV logging iff Stream logger is set to debug
-        set_pyav_logging(new_debug_enabled)
+        # Before PyAV is loaded, the worker sets the level when it imports av.
+        # av is in sys.modules while its import is still running, so set the
+        # level in the executor instead of waiting for that import on the loop.
+        if "av" in sys.modules:
+            hass.async_add_executor_job(_sync_pyav_logging)
 
     # Only pass through PyAV log messages if stream logging is above DEBUG
     cancel_logging_listener = hass.bus.async_listen(
@@ -270,10 +278,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # at logging.WARNING. Set those Logger levels to logging.ERROR
     for logging_namespace in ("libav.mp4", "libav.swscaler"):
         logging.getLogger(logging_namespace).setLevel(logging.ERROR)
-
-    # This will load av so we run it in the executor
-    with async_pause_setup(hass, SetupPhases.WAIT_IMPORT_PACKAGES):
-        await hass.async_add_executor_job(set_pyav_logging, debug_enabled)
 
     # Keep import here so that we can import stream integration without installing reqs
     from .recorder import async_setup_recorder  # noqa: PLC0415
