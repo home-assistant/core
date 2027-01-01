@@ -11,6 +11,7 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.llm import code_mode as code_mode_api
+from homeassistant.components.llm.llm import GetDateTimeTool
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, config_validation as cv, llm
@@ -305,6 +306,26 @@ async def test_non_identifier_parameters(
         api_instance, 'await echo_args(**{"from": "office", "entity-id": "light.desk"})'
     )
     assert result.data["result"] == {"from": "office", "entity-id": "light.desk"}
+
+
+async def test_date_time_prompt_function_name(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test the prompt has the name that the code must use for the time tool."""
+
+    class RemoteDateTimeTool(GetDateTimeTool):
+        """Time tool with a name that is not a Python name."""
+
+        name = "remote-api__GetDateTime"
+
+    api_instance = code_mode_api.async_create_api_instance(
+        await TestAPI(hass, RemoteDateTimeTool()).async_get_api_instance(llm_context),
+        conversation_id,
+    )
+
+    assert "call the `remote_api__GetDateTime` function" in api_instance.api_prompt
+    result = await _execute(api_instance, "await remote_api__GetDateTime()")
+    assert not result.error
 
 
 async def test_nested_parameters(

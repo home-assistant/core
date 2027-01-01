@@ -991,12 +991,11 @@ class ChatLog:
             (tool.name for tool in llm_tools if tool.name.endswith("GetDateTime")),
             None,
         ):
-            time_tool_prompt = (
-                llm_code_mode.GET_DATE_TIME_PROMPT
-                if code_mode
-                else llm.GET_DATE_TIME_PROMPT
-            )
-            prompt_parts.append(time_tool_prompt.format(tool_name=time_tool_name))
+            # With code mode, the prompt of the API says how to get the time.
+            if not code_mode:
+                prompt_parts.append(
+                    llm.GET_DATE_TIME_PROMPT.format(tool_name=time_tool_name)
+                )
         else:
             prompt_parts.append(
                 await self._async_expand_prompt_template(

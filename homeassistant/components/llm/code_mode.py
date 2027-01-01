@@ -82,8 +82,8 @@ PROMPT = (
 )
 
 GET_DATE_TIME_PROMPT = (
-    "Before you use a date or time, call the `{tool_name}` function in code that "
-    "you run with the `execute` tool to get the current one."
+    "Before you use a date or time, call the `{function_name}` function in code "
+    "that you run with the `execute` tool to get the current one.\n"
 )
 
 # The places in a name like HassTurnOn or llm__GetDateTime2 where a word starts.
@@ -141,9 +141,20 @@ def async_create_api_instance(
             name = f"{base}_{suffix}"
         names.add(name)
         functions.append(ToolFunction(api_instance, tool, name))
+
+    prompt = PROMPT
+    if time_function_name := next(
+        (
+            function.name
+            for tool, function in zip(api_instance.tools, functions, strict=True)
+            if tool.name.endswith("GetDateTime")
+        ),
+        None,
+    ):
+        prompt += GET_DATE_TIME_PROMPT.format(function_name=time_function_name)
     return APIInstance(
         api=api_instance.api,
-        api_prompt=f"{api_instance.api_prompt}\n{PROMPT}",
+        api_prompt=f"{api_instance.api_prompt}\n{prompt}",
         llm_context=api_instance.llm_context,
         tools=[SearchTool(functions), ExecuteTool(api_instance, functions)],
         custom_serializer=api_instance.custom_serializer,
