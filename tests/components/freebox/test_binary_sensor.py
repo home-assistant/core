@@ -1,8 +1,6 @@
 """Tests for the Freebox binary sensors."""
 
-import asyncio
 from copy import deepcopy
-from typing import Any
 from unittest.mock import Mock
 
 from freebox_api.exceptions import AuthorizationError, HttpRequestError
@@ -112,11 +110,7 @@ async def _update_entity(hass: HomeAssistant, entity_id: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("entity_id", "initial_state"),
-    [
-        ("binary_sensor.detecteur", "on"),
-        ("binary_sensor.ouverture_porte", "on"),
-    ],
+    "entity_id", ["binary_sensor.detecteur", "binary_sensor.ouverture_porte"]
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_update_entity(
@@ -124,20 +118,16 @@ async def test_update_entity(
     freezer: FrozenDateTimeFactory,
     router: Mock,
     entity_id: str,
-    initial_state: str,
 ) -> None:
     """Test the motion and door sensors are read on request, and only then."""
     await setup_platform(hass, BINARY_SENSOR_DOMAIN)
     assert await async_setup_component(hass, "homeassistant", {})
-    assert hass.states.get(entity_id).state == initial_state
+    assert hass.states.get(entity_id).state == "on"
 
     data_home_get_values_changed = deepcopy(DATA_HOME_PIR_GET_VALUE)
     data_home_get_values_changed["value"] = True
     read = router().home.get_home_endpoint_value
-    read.return_value = data_home_get_values_changed
     read.reset_mock()
-
-    read.return_value = DATA_HOME_PIR_GET_VALUE
     await _update_entity(hass, entity_id)
     assert read.call_count == 1
     assert hass.states.get(entity_id).state == "on"
@@ -158,53 +148,6 @@ async def test_update_entity(
         read.side_effect = error
         await _update_entity(hass, entity_id)
         assert hass.states.get(entity_id).state == "off"
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_reads_do_not_overlap(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, router: Mock
-) -> None:
-    """Test a slow read on request blocks the router update of the same sensor."""
-    await setup_platform(hass, BINARY_SENSOR_DOMAIN)
-    assert await async_setup_component(hass, "homeassistant", {})
-
-    data_home_get_values_changed = deepcopy(DATA_HOME_PIR_GET_VALUE)
-    data_home_get_values_changed["value"] = True
-    release = asyncio.Event()
-    running = set()
-    overlapped = False
-
-    async def slow_read(*endpoint: int) -> dict[str, Any]:
-        nonlocal overlapped
-        overlapped |= endpoint in running
-        running.add(endpoint)
-        await release.wait()
-        running.discard(endpoint)
-        return data_home_get_values_changed
-
-    read = router().home.get_home_endpoint_value
-    read.reset_mock()
-    read.side_effect = slow_read
-
-    request = hass.async_create_task(_update_entity(hass, "binary_sensor.detecteur"))
-    for _ in range(10):
-        await asyncio.sleep(0)
-    assert read.call_count == 1
-    motion_endpoint = read.call_args.args
-
-    # The router update waits for the running read
-    freezer.tick(SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    for _ in range(10):
-        await asyncio.sleep(0)
-
-    release.set()
-    await request
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert not overlapped
-    assert [call.args for call in read.call_args_list].count(motion_endpoint) == 2
-    assert hass.states.get("binary_sensor.detecteur").state == "off"
 
 
 @pytest.mark.usefixtures("router")

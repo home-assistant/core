@@ -1,6 +1,5 @@
 """Support for Freebox devices (Freebox v6 and Freebox mini 4K)."""
 
-import asyncio
 import logging
 from typing import Any, override
 
@@ -93,32 +92,21 @@ class FreeboxHomeBinarySensor(FreeboxHomeEntity, BinarySensorEntity):
         self._attr_is_on = self._edit_state(
             self.get_value("signal", self._endpoint_name)
         )
-        # One read at a time, so a slow response cannot overwrite a newer state
-        self._read_lock = asyncio.Lock()
 
     @override
     async def async_update_signal(self) -> None:
-        """Update name & state once any running read is done."""
-        async with self._read_lock:
-            self._attr_is_on = self._edit_state(
-                await self.get_home_endpoint_value(self._command_id)
-            )
-            await FreeboxHomeEntity.async_update_signal(self)
+        """Update name & state."""
+        await self.async_update()
+        await super().async_update_signal()
 
     async def async_update(self) -> None:
-        """Read the sensor on request (homeassistant.update_entity)."""
-        async with self._read_lock:
-            try:
-                value = await self.get_home_endpoint_value(self._command_id)
-            except (
-                AuthorizationError,
-                HttpRequestError,
-                ClientError,
-                TimeoutError,
-                RuntimeError,
-            ):
-                return  # Keep the last known state, the router update still applies
-            self._attr_is_on = self._edit_state(value)
+        """Read the sensor."""
+        try:
+            value = await self.get_home_endpoint_value(self._command_id)
+        except (AuthorizationError, HttpRequestError, ClientError, TimeoutError) as err:
+            _LOGGER.debug("Failed to read %s: %r", self.entity_id, err)
+            return
+        self._attr_is_on = self._edit_state(value)
 
     def _edit_state(self, state: bool | None) -> bool | None:
         """Edit state depending on endpoint name."""
