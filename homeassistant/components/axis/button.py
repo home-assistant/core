@@ -59,8 +59,6 @@ ENTITY_DESCRIPTIONS = (
         device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.CONFIG,
         press_fn=_async_restart,
-        # Companion devices reject the reboot request sent by axis 75
-        supported_fn=lambda hub: not hub.api.config.is_companion,
     ),
 )
 

@@ -31,6 +31,14 @@ API_DISCOVERY_FIRMWARE_MANAGEMENT = {
     "version": "1.4",
     "name": "Firmware management",
 }
+CONFIG_ENTRY_DATA = {
+    CONF_HOST: DEFAULT_HOST,
+    CONF_USERNAME: "root",
+    CONF_PASSWORD: "pass",
+    CONF_PORT: 80,
+    CONF_MODEL: MODEL,
+    CONF_NAME: NAME,
+}
 ENTITY_ID = f"{BUTTON_DOMAIN}.{NAME}_restart"
 FIRMWARE_REBOOT = "axis.interfaces.firmware_management.FirmwareManagementHandler.reboot"
 RESTART_CGI = "axis.interfaces.restart_cgi.RestartHandler.restart"
@@ -49,26 +57,6 @@ async def test_button(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
-@pytest.mark.parametrize(
-    "config_entry_data",
-    [
-        {
-            CONF_HOST: DEFAULT_HOST,
-            CONF_USERNAME: "root",
-            CONF_PASSWORD: "pass",
-            CONF_PORT: 80,
-            CONF_MODEL: MODEL,
-            CONF_NAME: NAME,
-            CONF_COMPANION: True,
-        }
-    ],
-)
-@pytest.mark.usefixtures("config_entry_setup")
-async def test_no_restart_button_on_companion(hass: HomeAssistant) -> None:
-    """Test Companion devices get no restart button."""
-    assert hass.states.get(ENTITY_ID) is None
-
-
 async def _press(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         BUTTON_DOMAIN,
@@ -78,6 +66,13 @@ async def _press(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "config_entry_data",
+    [
+        pytest.param({**CONFIG_ENTRY_DATA, CONF_COMPANION: False}, id="camera"),
+        pytest.param({**CONFIG_ENTRY_DATA, CONF_COMPANION: True}, id="companion"),
+    ],
+)
 @pytest.mark.parametrize("api_discovery_items", [API_DISCOVERY_FIRMWARE_MANAGEMENT])
 @pytest.mark.usefixtures("config_entry_setup")
 async def test_restart_with_firmware_management(hass: HomeAssistant) -> None:
