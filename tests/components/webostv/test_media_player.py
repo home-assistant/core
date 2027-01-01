@@ -15,7 +15,11 @@ from aiowebostv import (
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, mock_restore_cache
+from pytest_homeassistant.common import (
+    async_capture_events,
+    async_fire_time_changed,
+    mock_restore_cache,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
@@ -55,7 +59,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 from . import setup_webostv
@@ -1715,6 +1723,12 @@ async def test_missing_mac_repair(
     )
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
+    await hass.async_block_till_done()
+    events = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not [event for event in events if event.data["domain"] == DOMAIN]
+
 
 async def test_wake_timeout_repair(
     hass: HomeAssistant,
@@ -1740,8 +1754,15 @@ async def test_wake_timeout_repair(
     freezer.tick(1)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
 
+    client.is_connected.return_value = False
+    client.connect.side_effect = WebOsTvConnectionError
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is issue
+
+    client.is_connected.return_value = True
     client.tv_state.is_on = True
     await client.mock_state_update()
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -1800,4 +1821,45 @@ async def test_unload_during_wake(
     await hass.async_block_till_done()
     assert (
         issue_registry.async_get_issue(DOMAIN, f"wake_timeout_{entry.entry_id}") is None
+    )
+
+
+async def test_missing_mac_reload(
+    hass: HomeAssistant, client: MagicMock, issue_registry: ir.IssueRegistry
+) -> None:
+    """Keep the repair while offline until a MAC address is configured."""
+    client.mac_addresses = {}
+    entry = await setup_webostv(hass)
+    issue_id = f"missing_mac_{entry.entry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+
+    client.is_connected.return_value = False
+    client.connect.side_effect = WebOsTvConnectionError
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is issue
+
+    hass.config_entries.async_update_entry(
+        entry, options={"wake_on_lan": {"mac": MAC_ADDRESS}}
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_disabled_media_player_missing_mac(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Skip wake repairs when the media player is disabled."""
+    entity_registry.async_get_or_create(
+        MP_DOMAIN, DOMAIN, FAKE_UUID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    client.mac_addresses = {}
+    entry = await setup_webostv(hass)
+    await client.mock_state_update()
+    assert hass.states.get(ENTITY_ID) is None
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"missing_mac_{entry.entry_id}") is None
     )
