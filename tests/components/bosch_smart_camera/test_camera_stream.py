@@ -363,7 +363,7 @@ async def test_auth_error_starts_reauth(
     assert exc_info.value.translation_key == "auth_failed"
     mock_live.start_proxy.assert_not_called()
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert all(flow["context"]["source"] == "reauth" for flow in flows)
+    assert [flow["context"]["source"] for flow in flows] == ["reauth"]
 
 
 async def test_proxy_death_drops_session_and_stream(
