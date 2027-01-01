@@ -626,8 +626,7 @@ async def test_get_logs_pages(
                 (["Third"], "2026-10-20T04:50:01.999-07:00"),
                 (["Second"], "2026-10-20T04:50:01.949-07:00"),
                 # Both lines read are after the end time, so more are read
-                (["First"], "2026-10-20T04:49:59.999-07:00"),
-                ([], None),
+                (["First"], None),
             ],
             id="received_out_of_order",
         ),

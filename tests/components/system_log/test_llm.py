@@ -853,6 +853,42 @@ async def test_get_logs_newest_first_long_record(
 
 
 @pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_newest_first_records_before_start_time(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    logs_tool: llm.Tool,
+    tmp_path: Path,
+) -> None:
+    """Test records before the start time do not push out the ones after it."""
+    (tmp_path / "home-assistant.log").write_text(
+        "2026-10-20 13:50:00.000+02:00 INFO (MainThread) [core] In the window\n"
+        # Created before the record above, but written after it
+        "2026-10-20 13:49:59.990+02:00 INFO (MainThread) [core] Before\n"
+        "2026-10-20 13:49:59.995+02:00 INFO (MainThread) [core] Also before\n"
+    )
+
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+        result = await logs_tool.async_call(
+            hass,
+            llm.ToolInput(
+                logs_tool.name,
+                {"start_time": "2026-10-20T13:50:00+02:00", "newest_first": True},
+            ),
+            llm_context,
+        )
+
+    assert result.data == {
+        "records": [
+            {
+                "time": "2026-10-20T04:50:00.000-07:00",
+                "source": "core",
+                "message": "INFO (MainThread) [core] In the window",
+            }
+        ]
+    }
+
+
+@pytest.mark.usefixtures("frozen_time")
 async def test_get_logs_pages_to_end_time(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,

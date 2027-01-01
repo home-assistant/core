@@ -248,8 +248,10 @@ def _read_log_file(
                         break
                     is_record = True
                     # The lines that continue a record follow it
-                    keep = (bool(count) or time >= start_time) and not (
-                        newest and time > end_time
+                    keep = (
+                        start_time <= time <= end_time
+                        if newest
+                        else bool(count) or time >= start_time
                     )
                 if not keep:
                     continue
@@ -412,8 +414,8 @@ class SystemLogGetLogsTool(Tool):
         start_time: datetime,
         end_time: datetime,
         newest: bool,
-    ) -> list[str]:
-        """Return the oldest or newest lines of a source in the time window.
+    ) -> tuple[list[str], bool]:
+        """Return lines of a source in the time window, and if it has more.
 
         A source can return lines after the end time. More of the newest
         lines are read until they reach the end time.
@@ -424,7 +426,7 @@ class SystemLogGetLogsTool(Tool):
                 hass, source, start_time, end_time, lines, newest
             )
             if not newest or len(result) < lines:
-                return result
+                return result, len(result) >= lines
             times = [
                 time
                 for line in result
@@ -432,7 +434,7 @@ class SystemLogGetLogsTool(Tool):
                 and (time := datetime.fromisoformat(match[1])).tzinfo
             ]
             if not times or min(times) <= end_time:
-                return result
+                return result, True
             lines *= 2
 
     @override
@@ -486,8 +488,9 @@ class SystemLogGetLogsTool(Tool):
                 continue
             if isinstance(result, BaseException):
                 raise result
-            records = _parse_log_records(result)
-            if len(result) >= LOG_QUERY_READ_LINES and records and newest_first:
+            lines, has_more = result
+            records = _parse_log_records(lines)
+            if has_more and records and newest_first:
                 source_end = max(
                     records[0].time,
                     min(record.time for record in records) + _LOG_QUERY_ORDER_MARGIN,
@@ -501,7 +504,7 @@ class SystemLogGetLogsTool(Tool):
                     # ends earlier
                     source_end = last_time - timedelta(milliseconds=1)
                 complete_end = max(complete_end or source_end, source_end)
-            elif len(result) >= LOG_QUERY_READ_LINES and records:
+            elif has_more and records:
                 # The last record read can miss lines and moves to the next page
                 source_end = min(
                     records[-1].time,
