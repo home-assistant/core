@@ -1,6 +1,7 @@
 """Tests for the Withings component."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -38,6 +39,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.components.withings import DOMAIN
 from homeassistant.config_entries import (
+    RELOAD_AFTER_UPDATE_DELAY,
     ConfigEntry,
     ConfigEntryDisabler,
     ConfigEntryState,
@@ -829,6 +831,52 @@ async def _setup_shared_device(
     assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
 
 
+async def _add_config_entry_again(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Add a removed config entry again."""
+    await setup_integration(
+        hass,
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=entry.title,
+            unique_id=entry.unique_id,
+            data=entry.data,
+        ),
+        False,
+    )
+
+
+async def _start_device_update(
+    hass: HomeAssistant, withings: AsyncMock
+) -> Callable[[], Awaitable[None]]:
+    """Start an update that finds a new device and return a function to finish it."""
+    devices = withings.get_devices.return_value
+    refresh_started = asyncio.Event()
+    finish_refresh = asyncio.Event()
+
+    async def get_devices() -> list[Device]:
+        refresh_started.set()
+        await finish_refresh.wait()
+        return [*devices, replace(devices[0], device_id="new_device")]
+
+    withings.get_devices.side_effect = get_devices
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    update = hass.async_create_task(
+        hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {ATTR_ENTITY_ID: SHARED_DEVICE_BATTERY},
+            blocking=True,
+        )
+    )
+    await refresh_started.wait()
+
+    async def finish_update() -> None:
+        finish_refresh.set()
+        await update
+
+    return finish_update
+
+
 @pytest.mark.usefixtures("withings")
 async def test_shared_device_sensors_after_reload(
     hass: HomeAssistant,
@@ -926,25 +974,9 @@ async def test_shared_device_unload_during_refresh(
     """Test a manual update that finishes after an unload doesn't add new sensors."""
     await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
 
-    devices = withings.get_devices.return_value
-    refresh_started = asyncio.Event()
-    finish_refresh = asyncio.Event()
-
-    async def get_devices() -> list[Device]:
-        refresh_started.set()
-        await finish_refresh.wait()
-        return [*devices, replace(devices[0], device_id="new_device")]
-
-    withings.get_devices.side_effect = get_devices
-    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
-    await hass.services.async_call(
-        HOMEASSISTANT_DOMAIN,
-        HomeAssistantService.UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: SHARED_DEVICE_BATTERY},
-    )
-    await refresh_started.wait()
+    finish_update = await _start_device_update(hass, withings)
     await hass.config_entries.async_unload(polling_config_entry.entry_id)
-    finish_refresh.set()
+    await finish_update()
     await hass.async_block_till_done()
 
     assert hass.states.get(SHARED_DEVICE_BATTERY).state == STATE_UNAVAILABLE
@@ -1041,6 +1073,29 @@ async def test_shared_device_sensors_after_config_entry_disabled(
     assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
 
 
+async def test_shared_device_sensors_after_failed_update(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the other config entry doesn't take over the sensors without new data."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    withings.get_devices.side_effect = WithingsError
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    withings.get_devices.side_effect = None
+    await hass.config_entries.async_setup(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
 @pytest.mark.usefixtures("withings")
 async def test_shared_device_disabled_sensor(
     hass: HomeAssistant,
@@ -1107,13 +1162,49 @@ async def test_shared_device_disabled_device(
 
 
 @pytest.mark.usefixtures("withings")
-async def test_shared_device_disabled_device_of_other_config_entry(
+async def test_shared_device_disabled_device_and_config_entry(
     hass: HomeAssistant,
     polling_config_entry: MockConfigEntry,
     second_polling_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+) -> None:
+    """Test disabling the config entry as well doesn't enable the sensors."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    device_id = entity_registry.async_get(SHARED_DEVICE_BATTERY).device_id
+    device_registry.async_update_device(
+        device_id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.config_entries.async_set_disabled_by(
+        polling_config_entry.entry_id, ConfigEntryDisabler.USER
+    )
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(SHARED_DEVICE_BATTERY).device_id == device_id
+
+    await hass.config_entries.async_set_disabled_by(polling_config_entry.entry_id, None)
+    device_registry.async_update_device(device_id, disabled_by=None)
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+@pytest.mark.parametrize("device_returns", [False, True])
+async def test_shared_device_disabled_device_of_other_config_entry(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    device_returns: bool,
 ) -> None:
     """Test the sensors of a shared device don't move to a disabled device."""
     await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
@@ -1127,11 +1218,194 @@ async def test_shared_device_disabled_device_of_other_config_entry(
         device.id, disabled_by=dr.DeviceEntryDisabler.USER
     )
     await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    if device_returns:
+        devices = withings.get_devices.return_value
+        withings.get_devices.return_value = []
+        freezer.tick(timedelta(hours=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert device_registry.async_get(device.id) is None
+
+        withings.get_devices.return_value = devices
     freezer.tick(timedelta(hours=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     await hass.config_entries.async_setup(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+@pytest.mark.parametrize("remove_config_entry", [False, True])
+async def test_shared_device_returns_to_disabled_device(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    remove_config_entry: bool,
+) -> None:
+    """Test removed sensors of a shared device aren't restored on a disabled device."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    unique_id = entity_registry.async_get(SHARED_DEVICE_BATTERY).unique_id
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, unique_id.removesuffix("_battery")),
+        second_polling_config_entry.entry_id,
+    )
+    device_registry.async_update_device(
+        device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    devices = withings.get_devices.return_value
+    withings.get_devices.return_value = []
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(SHARED_DEVICE_BATTERY) is None
+
+    if remove_config_entry:
+        await hass.config_entries.async_remove(polling_config_entry.entry_id)
+    else:
+        await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    withings.get_devices.return_value = devices
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(device.id).disabled
+
+    if remove_config_entry:
+        await _add_config_entry_again(hass, polling_config_entry)
+    else:
+        await hass.config_entries.async_setup(polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+
+
+@pytest.mark.parametrize("disable_config_entry", [False, True])
+@pytest.mark.usefixtures("withings")
+async def test_shared_device_config_entry_added_again(
+    hass: HomeAssistant,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    disable_config_entry: bool,
+) -> None:
+    """Test sensors return with their config entry if another one's device is disabled."""
+    await _setup_shared_device(hass, polling_config_entry, second_polling_config_entry)
+
+    entity_entry = entity_registry.async_get(SHARED_DEVICE_BATTERY)
+    other_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, entity_entry.unique_id.removesuffix("_battery")),
+        second_polling_config_entry.entry_id,
+    )
+    assert other_device.id != entity_entry.device_id
+    device_registry.async_update_device(
+        other_device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    if disable_config_entry:
+        await hass.config_entries.async_set_disabled_by(
+            polling_config_entry.entry_id, ConfigEntryDisabler.USER
+        )
+    await hass.config_entries.async_remove(polling_config_entry.entry_id)
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(SHARED_DEVICE_BATTERY) is None
+
+    await _add_config_entry_again(hass, polling_config_entry)
+
+    assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
+    new_entity_entry = entity_registry.async_get(SHARED_DEVICE_BATTERY)
+    assert new_entity_entry.id == entity_entry.id
+    assert new_entity_entry.device_id == entity_entry.device_id
+    assert (
+        device_registry.async_get(other_device.id).disabled_by
+        is dr.DeviceEntryDisabler.USER
+    )
+
+
+@pytest.mark.parametrize("disable_config_entry", [False, True])
+@pytest.mark.usefixtures("withings")
+async def test_shared_device_disabled_device_after_config_entry_removal(
+    hass: HomeAssistant,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    disable_config_entry: bool,
+) -> None:
+    """Test a disabled device stays disabled if its config entry is added again."""
+    await setup_integration(hass, polling_config_entry, False)
+    await setup_integration(hass, second_polling_config_entry, False)
+
+    device_id = entity_registry.async_get(SHARED_DEVICE_BATTERY).device_id
+    device_registry.async_update_device(
+        device_id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    if disable_config_entry:
+        await hass.config_entries.async_set_disabled_by(
+            polling_config_entry.entry_id, ConfigEntryDisabler.USER
+        )
+    await hass.config_entries.async_remove(polling_config_entry.entry_id)
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    await _add_config_entry_again(hass, polling_config_entry)
+
+    entity_entry = entity_registry.async_get(SHARED_DEVICE_BATTERY)
+    assert entity_entry.device_id == device_id
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.DEVICE
+    assert hass.states.get(SHARED_DEVICE_BATTERY) is None
+
+
+async def test_disabled_device_returns(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test enabling a disabled device that returned adds its sensors."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    device_id = entity_registry.async_get(SHARED_DEVICE_BATTERY).device_id
+    device_registry.async_update_device(
+        device_id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    devices = withings.get_devices.return_value
+    withings.get_devices.return_value = []
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(SHARED_DEVICE_BATTERY) is None
+
+    withings.get_devices.return_value = devices
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    entity_entry = entity_registry.async_get(SHARED_DEVICE_BATTERY)
+    assert entity_entry.device_id == device_id
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+    device_registry.async_update_device(device_id, disabled_by=None)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert hass.states.get(SHARED_DEVICE_BATTERY).state == "high"
@@ -1197,6 +1471,32 @@ async def test_no_new_device_sensors_after_failed_unload(
 
     assert hass.states.get("sensor.body_battery_2") is None
 
+    # It still removes old devices, so another config entry can provide their sensors
+    withings.get_devices.return_value = []
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.body_battery") is None
+
+
+async def test_no_new_device_sensors_after_reload(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test an update that started before a reload doesn't add sensors after it."""
+    await setup_integration(hass, polling_config_entry, False)
+    finish_update = await _start_device_update(hass, withings)
+
+    withings.get_devices.side_effect = None
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await finish_update()
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.body_battery").state == "high"
+    assert hass.states.get("sensor.body_battery_2") is None
+
 
 async def test_no_new_device_sensors_during_unload(
     hass: HomeAssistant,
@@ -1205,34 +1505,13 @@ async def test_no_new_device_sensors_during_unload(
 ) -> None:
     """Test an update that finishes between the unload of two platforms."""
     await setup_integration(hass, polling_config_entry, False)
-
-    devices = withings.get_devices.return_value
-    refresh_started = asyncio.Event()
-    finish_refresh = asyncio.Event()
-
-    async def get_devices() -> list[Device]:
-        refresh_started.set()
-        await finish_refresh.wait()
-        return [*devices, replace(devices[0], device_id="new_device")]
-
-    withings.get_devices.side_effect = get_devices
-    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
-    refresh = hass.async_create_task(
-        hass.services.async_call(
-            HOMEASSISTANT_DOMAIN,
-            HomeAssistantService.UPDATE_ENTITY,
-            {ATTR_ENTITY_ID: "sensor.body_battery"},
-            blocking=True,
-        )
-    )
-    await refresh_started.wait()
+    finish_update = await _start_device_update(hass, withings)
 
     async def unload_sensor_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         """Finish the update when the sensors are gone, but the entry isn't yet."""
         result = await async_unload_sensor_entry(hass, entry)
         assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-        finish_refresh.set()
-        await refresh
+        await finish_update()
         return result
 
     with patch(
