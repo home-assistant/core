@@ -1,12 +1,19 @@
 """Tests for the Model Context Protocol diagnostics."""
 
+from typing import Any
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.mcp.const import CONF_DISABLED_TOOLS, DOMAIN
+from homeassistant.components.mcp.const import (
+    CONF_TOOL_MODE,
+    CONF_TOOLS,
+    DOMAIN,
+    ToolMode,
+)
 from homeassistant.const import CONF_API_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
 
@@ -24,7 +31,7 @@ from .conftest import API_TOKEN, TEST_API_NAME
         ),
         pytest.param(
             {CONF_URL: "http://1.1.1.1/sse"},
-            {CONF_DISABLED_TOOLS: ["search_memory"]},
+            {CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: ["search_memory"]},
             id="disabled_tool",
         ),
     ],
@@ -35,7 +42,7 @@ async def test_diagnostics(
     hass_client: ClientSessionGenerator,
     snapshot: SnapshotAssertion,
     entry_data: dict[str, str],
-    entry_options: dict[str, list[str]],
+    entry_options: dict[str, Any],
 ) -> None:
     """Test config entry diagnostics."""
     config_entry = MockConfigEntry(

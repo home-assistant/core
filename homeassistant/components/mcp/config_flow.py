@@ -11,6 +11,7 @@ from mcp import MCPError
 import probatio
 from yarl import URL
 
+from homeassistant import data_entry_flow
 from homeassistant.components.application_credentials import AuthorizationServer
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -39,11 +40,13 @@ from .application_credentials import authorization_server_context
 from .auth import AuthenticateHeader, canonical_resource_uri
 from .const import (
     CONF_AUTHORIZATION_URL,
-    CONF_DISABLED_TOOLS,
     CONF_SCOPE,
     CONF_SLUG,
     CONF_TOKEN_URL,
+    CONF_TOOL_MODE,
+    CONF_TOOLS,
     DOMAIN,
+    ToolMode,
 )
 from .coordinator import (
     TIMEOUT,
@@ -55,8 +58,6 @@ from .coordinator import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-CONF_ENABLED_TOOLS = "enabled_tools"
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -500,55 +501,72 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
 
 
 class ModelContextProtocolOptionsFlow(OptionsFlow):
-    """Handle an options flow to select the enabled tools."""
+    """Handle an options flow to select which tools can be used."""
 
     config_entry: ModelContextProtocolConfigEntry
-
-    def __init__(self) -> None:
-        """Initialize the options flow."""
-        self.offered_tools: set[str] = set()
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the options step."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            # Tools that were not in the form keep their state
-            disabled_tools = self.offered_tools.union(
-                self.config_entry.options.get(CONF_DISABLED_TOOLS, [])
-            ).difference(user_input[CONF_ENABLED_TOOLS])
-            # A reload would remove the LLM API until the server answers
-            return self.async_create_entry(
-                data={CONF_DISABLED_TOOLS: sorted(disabled_tools)}
-            )
+            mode = user_input[CONF_TOOL_MODE]
+            tools = user_input[mode]
+            if tools or mode == ToolMode.BLOCK:
+                # A reload would remove the LLM API until the server answers
+                return self.async_create_entry(
+                    data={CONF_TOOL_MODE: mode, CONF_TOOLS: tools}
+                )
+            errors[mode] = "no_tools_selected"
 
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
-        tools = self.config_entry.runtime_data.data
-        self.offered_tools = {tool.name for tool in tools}
+        selected_mode = self.config_entry.options.get(CONF_TOOL_MODE, ToolMode.BLOCK)
+        selected_tools = self.config_entry.options.get(CONF_TOOLS, [])
+        labels = {
+            tool.name: tool.title or tool.name
+            for tool in self.config_entry.runtime_data.data
+        }
+        # Keep selected tools that the server does not list right now
+        labels |= {name: name for name in selected_tools if name not in labels}
+        tool_selector = SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(label=label, value=name)
+                    for name, label in labels.items()
+                ],
+                multiple=True,
+            )
+        )
+
+        schema: dict[probatio.Marker, Any] = {
+            probatio.Required(CONF_TOOL_MODE, default=selected_mode): SelectSelector(
+                SelectSelectorConfig(
+                    options=list(ToolMode),
+                    mode=SelectSelectorMode.LIST,
+                    translation_key=CONF_TOOL_MODE,
+                )
+            )
+        }
+        # Each mode has its own field, so switching the mode clears the selection
+        for tool_mode in ToolMode:
+            schema[
+                data_entry_flow.Optional(
+                    tool_mode,
+                    default=selected_tools if tool_mode == selected_mode else [],
+                    visible={"field": CONF_TOOL_MODE, "value": tool_mode},
+                )
+            ] = tool_selector
+
         return self.async_show_form(
             step_id="init",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(
-                        CONF_ENABLED_TOOLS,
-                        default=[tool.name for tool in tools if tool.enabled],
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                SelectOptionDict(
-                                    label=tool.title or tool.name,
-                                    value=tool.name,
-                                )
-                                for tool in tools
-                            ],
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    )
-                }
+            # Show the submitted values again after an error
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(schema), user_input
             ),
+            errors=errors,
         )
 
 

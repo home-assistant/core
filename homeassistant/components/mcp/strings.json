@@ -62,15 +62,30 @@
     "abort": {
       "entry_not_loaded": "The tools can be selected once Home Assistant is connected to the MCP server."
     },
+    "error": {
+      "no_tools_selected": "Select at least one tool to allow."
+    },
     "step": {
       "init": {
         "data": {
-          "enabled_tools": "Enabled tools"
+          "allow": "Selected tools",
+          "block": "[%key:component::mcp::options::step::init::data::allow%]",
+          "tool_mode": "Tool access"
         },
         "data_description": {
-          "enabled_tools": "Tools that the server adds later are enabled automatically."
+          "allow": "All other tools are turned off, including tools that the server adds later.",
+          "block": "All other tools can be used, including tools that the server adds later.",
+          "tool_mode": "When you switch this, you start with an empty selection."
         },
-        "description": "Select which tools of this MCP server are available. Your selection applies to every conversation agent that uses the server."
+        "description": "Choose which tools of this MCP server can be used. Your choice applies to every conversation agent that uses the server."
+      }
+    }
+  },
+  "selector": {
+    "tool_mode": {
+      "options": {
+        "allow": "Only allow selected tools",
+        "block": "Don't allow selected tools"
       }
     }
   }

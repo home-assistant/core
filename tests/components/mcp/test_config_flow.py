@@ -10,7 +10,6 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 import httpx2
 from mcp import MCPError
-from mcp.types import Tool
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -20,14 +19,15 @@ from yarl import URL
 
 from homeassistant import config_entries
 from homeassistant.components.mcp.auth import AuthenticateHeader
-from homeassistant.components.mcp.config_flow import CONF_ENABLED_TOOLS
 from homeassistant.components.mcp.const import (
     CONF_AUTHORIZATION_URL,
-    CONF_DISABLED_TOOLS,
     CONF_SCOPE,
     CONF_SLUG,
     CONF_TOKEN_URL,
+    CONF_TOOL_MODE,
+    CONF_TOOLS,
     DOMAIN,
+    ToolMode,
 )
 from homeassistant.const import CONF_API_TOKEN, CONF_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
@@ -2099,69 +2099,122 @@ async def test_authentication_flow_canonicalizes_resource_uri(
 
 
 @pytest.mark.parametrize(
-    ("enabled_tools", "disabled_tools"),
+    ("user_input", "options"),
     [
-        pytest.param(["search_memory", "save_memory"], [], id="all"),
-        pytest.param(["search_memory"], ["save_memory"], id="some"),
-        pytest.param([], ["save_memory", "search_memory"], id="none"),
+        pytest.param(
+            {CONF_TOOL_MODE: ToolMode.BLOCK, ToolMode.BLOCK: []},
+            {CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: []},
+            id="block_none",
+        ),
+        pytest.param(
+            {CONF_TOOL_MODE: ToolMode.BLOCK, ToolMode.BLOCK: ["save_memory"]},
+            {CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: ["save_memory"]},
+            id="block_some",
+        ),
+        pytest.param(
+            {
+                CONF_TOOL_MODE: ToolMode.ALLOW,
+                ToolMode.ALLOW: ["search_memory"],
+                # The hidden selection of the other mode is ignored
+                ToolMode.BLOCK: ["unknown_tool"],
+            },
+            {CONF_TOOL_MODE: ToolMode.ALLOW, CONF_TOOLS: ["search_memory"]},
+            id="allow_some",
+        ),
     ],
 )
 async def test_options_flow(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     mcp_session: AsyncMock,
-    enabled_tools: list[str],
-    disabled_tools: list[str],
+    user_input: dict[str, Any],
+    options: dict[str, Any],
 ) -> None:
-    """Test selecting the enabled tools."""
+    """Test selecting which tools can be used."""
     await hass.config_entries.async_setup(config_entry.entry_id)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
     assert result["data_schema"]({}) == {
-        CONF_ENABLED_TOOLS: ["search_memory", "save_memory"]
+        CONF_TOOL_MODE: ToolMode.BLOCK,
+        ToolMode.BLOCK: [],
+        ToolMode.ALLOW: [],
     }
-    assert result["data_schema"].schema[CONF_ENABLED_TOOLS].config["options"] == [
+    assert result["data_schema"].schema[ToolMode.BLOCK].config["options"] == [
         {"label": "Search memory", "value": "search_memory"},
         {"label": "save_memory", "value": "save_memory"},
     ]
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_ENABLED_TOOLS: enabled_tools}
+        result["flow_id"], user_input
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {CONF_DISABLED_TOOLS: disabled_tools}
+    assert config_entry.options == options
     # A reload would remove the LLM API until the server answers
     mcp_session.list_tools.assert_called_once()
 
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["data_schema"]({}) == {CONF_ENABLED_TOOLS: enabled_tools}
 
-
-async def test_options_flow_tools_not_in_form(
-    hass: HomeAssistant, config_entry: MockConfigEntry, mcp_session: AsyncMock
+@pytest.mark.usefixtures("mcp_session")
+async def test_options_flow_switch_mode(
+    hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Test tools that are not in the form keep their state."""
+    """Test switching the mode starts with an empty selection."""
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_DISABLED_TOOLS: ["delete_memory"]}
+        config_entry,
+        options={CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: ["save_memory"]},
+    )
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["data_schema"]({}) == {
+        CONF_TOOL_MODE: ToolMode.BLOCK,
+        ToolMode.BLOCK: ["save_memory"],
+        ToolMode.ALLOW: [],
+    }
+
+    # The blocked tool must not become the only one that is allowed
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_TOOL_MODE: ToolMode.ALLOW}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {ToolMode.ALLOW: "no_tools_selected"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_TOOL_MODE: ToolMode.ALLOW, ToolMode.ALLOW: ["search_memory"]},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        CONF_TOOL_MODE: ToolMode.ALLOW,
+        CONF_TOOLS: ["search_memory"],
+    }
+
+
+@pytest.mark.usefixtures("mcp_session")
+async def test_options_flow_keeps_unlisted_tool(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test a selected tool that the server does not list can stay selected."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: ["delete_memory"]},
     )
     await hass.config_entries.async_setup(config_entry.entry_id)
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
 
-    # The server adds a tool while the form is open
-    mcp_session.list_tools.return_value.tools.append(
-        Tool(name="export_memory", inputSchema={"type": "object"})
-    )
-    await hass.config_entries.async_reload(config_entry.entry_id)
-
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_ENABLED_TOOLS: ["search_memory"]}
+        result["flow_id"],
+        {
+            CONF_TOOL_MODE: ToolMode.BLOCK,
+            ToolMode.BLOCK: ["delete_memory", "save_memory"],
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options == {
-        CONF_DISABLED_TOOLS: ["delete_memory", "save_memory"]
+        CONF_TOOL_MODE: ToolMode.BLOCK,
+        CONF_TOOLS: ["delete_memory", "save_memory"],
     }
 
 

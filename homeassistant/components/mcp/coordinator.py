@@ -36,7 +36,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util.ssl import SSL_ALPN_HTTP11, SSLCipherList, client_context
 
 from .auth import AuthenticateHeader
-from .const import CONF_DISABLED_TOOLS, DOMAIN
+from .const import CONF_TOOL_MODE, CONF_TOOLS, DOMAIN, ToolMode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -206,7 +206,11 @@ class ModelContextProtocolTool(llm.Tool):
     @property
     def enabled(self) -> bool:
         """Return whether the tool is enabled in the config entry options."""
-        return self.name not in self.config_entry.options.get(CONF_DISABLED_TOOLS, [])
+        options = self.config_entry.options
+        selected = self.name in options.get(CONF_TOOLS, [])
+        if options.get(CONF_TOOL_MODE) == ToolMode.ALLOW:
+            return selected
+        return not selected
 
     @override
     async def async_call(

@@ -30,10 +30,12 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import respx
 
 from homeassistant.components.mcp.const import (
-    CONF_DISABLED_TOOLS,
     CONF_SERVER_NAME,
     CONF_SLUG,
+    CONF_TOOL_MODE,
+    CONF_TOOLS,
     DOMAIN,
+    ToolMode,
 )
 from homeassistant.components.mcp.coordinator import (
     META_USER_ID,
@@ -669,59 +671,30 @@ async def test_llm_get_api_tools(
     }
 
 
-async def test_disabled_tools(
+@pytest.mark.parametrize(
+    ("tool_mode", "expected_tools"),
+    [
+        pytest.param(ToolMode.BLOCK, ["save_memory"], id="block"),
+        pytest.param(ToolMode.ALLOW, ["search_memory"], id="allow"),
+    ],
+)
+async def test_tool_added_by_server(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     fake_mcp_server: FakeMcpServer,
+    tool_mode: ToolMode,
+    expected_tools: list[str],
 ) -> None:
-    """Test a disabled tool is not exposed, but a tool the server adds later is."""
+    """Test the mode decides if a tool the server adds later can be used."""
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_DISABLED_TOOLS: ["search_memory"]}
+        config_entry,
+        options={CONF_TOOL_MODE: tool_mode, CONF_TOOLS: ["search_memory"]},
     )
     await hass.config_entries.async_setup(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.LOADED
-
-    api = next(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
-    api_instance = await api.async_get_api_instance(create_llm_context())
-    assert api_instance.tools == []
 
     fake_mcp_server.tools = [SEARCH_MEMORY_TOOL, SAVE_MEMORY_TOOL]
     await hass.config_entries.async_reload(config_entry.entry_id)
-
-    api = next(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
-    api_instance = await api.async_get_api_instance(create_llm_context())
-    assert [tool.name for tool in api_instance.tools] == [
-        f"{TEST_SERVER_NAME}__save_memory"
-    ]
-
-
-@pytest.mark.parametrize(
-    ("disabled_tools", "expected_tools", "has_prompt"),
-    [
-        pytest.param([], ["search_memory", "save_memory"], True, id="none"),
-        pytest.param(["search_memory"], ["save_memory"], True, id="some"),
-        pytest.param(["search_memory", "save_memory"], [], False, id="all"),
-    ],
-)
-async def test_disable_tools_without_reload(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_mcp_server: FakeMcpServer,
-    disabled_tools: list[str],
-    expected_tools: list[str],
-    has_prompt: bool,
-) -> None:
-    """Test a new conversation follows the selection without a reload.
-
-    The prompt announces tools, so it is left out when none are enabled.
-    """
-    fake_mcp_server.tools = [SEARCH_MEMORY_TOOL, SAVE_MEMORY_TOOL]
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    assert config_entry.state is ConfigEntryState.LOADED
-
-    hass.config_entries.async_update_entry(
-        config_entry, options={CONF_DISABLED_TOOLS: disabled_tools}
-    )
 
     api_instance = await llm.async_get_api(
         hass, f"{DOMAIN}-{config_entry.entry_id}", create_llm_context()
@@ -729,7 +702,61 @@ async def test_disable_tools_without_reload(
     assert [tool.name for tool in api_instance.tools] == [
         f"{TEST_SERVER_NAME}__{name}" for name in expected_tools
     ]
-    assert bool(api_instance.api_prompt) is has_prompt
+
+
+@pytest.mark.parametrize(
+    ("options", "expected_tools"),
+    [
+        pytest.param({}, ["search_memory", "save_memory"], id="no_options"),
+        pytest.param(
+            {CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: []},
+            ["search_memory", "save_memory"],
+            id="block_none",
+        ),
+        pytest.param(
+            {CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: ["search_memory"]},
+            ["save_memory"],
+            id="block_some",
+        ),
+        pytest.param(
+            {
+                CONF_TOOL_MODE: ToolMode.BLOCK,
+                CONF_TOOLS: ["search_memory", "save_memory"],
+            },
+            [],
+            id="block_all",
+        ),
+        pytest.param(
+            {CONF_TOOL_MODE: ToolMode.ALLOW, CONF_TOOLS: ["search_memory"]},
+            ["search_memory"],
+            id="allow_some",
+        ),
+    ],
+)
+async def test_select_tools_without_reload(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_mcp_server: FakeMcpServer,
+    options: dict[str, Any],
+    expected_tools: list[str],
+) -> None:
+    """Test a new conversation follows the options without a reload.
+
+    The prompt announces tools, so it is left out when there are none.
+    """
+    fake_mcp_server.tools = [SEARCH_MEMORY_TOOL, SAVE_MEMORY_TOOL]
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    hass.config_entries.async_update_entry(config_entry, options=options)
+
+    api_instance = await llm.async_get_api(
+        hass, f"{DOMAIN}-{config_entry.entry_id}", create_llm_context()
+    )
+    assert [tool.name for tool in api_instance.tools] == [
+        f"{TEST_SERVER_NAME}__{name}" for name in expected_tools
+    ]
+    assert bool(api_instance.api_prompt) is bool(expected_tools)
 
 
 async def test_tool_disabled_during_conversation(
@@ -744,7 +771,8 @@ async def test_tool_disabled_during_conversation(
     api = next(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
     api_instance = await api.async_get_api_instance(create_llm_context())
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_DISABLED_TOOLS: ["search_memory"]}
+        config_entry,
+        options={CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: ["search_memory"]},
     )
 
     with pytest.raises(HomeAssistantError, match="The tool search_memory is disabled"):
