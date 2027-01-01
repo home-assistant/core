@@ -35,3 +35,9 @@ MOCK_INPUTS = {
     "in1": {"label": "Input01", "id": "in1", "appId": "app0"},
     "in2": {"label": "Input02", "id": "in2", "appId": "app1"},
 }
+
+MOCK_HDMI_SIGNAL_INFO = {
+    "returnValue": True,
+    "HDMI1": {"5v": "TRUE", "signal": "FALSE"},
+    "HDMI2": {"5v": "TRUE", "signal": "TRUE"},
+}

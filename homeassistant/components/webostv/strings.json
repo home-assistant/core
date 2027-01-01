@@ -44,6 +44,14 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "hdmi_5v": {
+        "name": "{port} 5v"
+      },
+      "hdmi_signal": {
+        "name": "{port} signal"
+      }
+    },
     "switch": {
       "screen": {
         "name": "Screen"

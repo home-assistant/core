@@ -14,6 +14,7 @@ from .const import (
     CLIENT_KEY,
     FAKE_UUID,
     MOCK_APPS,
+    MOCK_HDMI_SIGNAL_INFO,
     MOCK_INPUTS,
     TV_MODEL,
 )
@@ -75,6 +76,7 @@ def client_fixture() -> Generator[MagicMock]:
         client.tv_state = WebOsTvState(
             apps=MOCK_APPS,
             inputs=MOCK_INPUTS,
+            hdmi_signal_info=MOCK_HDMI_SIGNAL_INFO.copy(),
             current_app_id=LIVE_TV_APP_ID,
             channels=[CHANNEL_1, CHANNEL_2],
             current_channel=CHANNEL_1,
