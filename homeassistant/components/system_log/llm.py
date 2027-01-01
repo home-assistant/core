@@ -254,6 +254,9 @@ def _read_log_file(
                         if newest
                         else bool(count) or time >= start_time
                     )
+                elif newest and match is not None:
+                    # The lines of a skipped record are not part of the one before
+                    keep = False
                 if not keep:
                     continue
                 line = line.rstrip("\n")

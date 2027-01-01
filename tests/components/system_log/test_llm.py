@@ -852,6 +852,30 @@ async def test_get_logs_newest_first_long_record(
 
 
 @pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_newest_first_long_record_without_utc_offset(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    logs_tool: llm.Tool,
+    tmp_path: Path,
+) -> None:
+    """Test the lines of a long record without UTC offset are skipped with it."""
+    (tmp_path / "home-assistant.log").write_text(
+        "2026-10-20 13:50:00.000+02:00 INFO (MainThread) [core] First\n"
+        "2026-10-20 13:55:00.000 ERROR (MainThread) [core] No offset\n"
+        "  File one\n  File two\n  File three\n  File four\n"
+    )
+
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3):
+        result = await logs_tool.async_call(
+            hass, llm.ToolInput(logs_tool.name, {"newest_first": True}), llm_context
+        )
+
+    assert [record["message"] for record in result.data["records"]] == [
+        "INFO (MainThread) [core] First"
+    ]
+
+
+@pytest.mark.usefixtures("frozen_time")
 async def test_get_logs_newest_first_records_before_start_time(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
