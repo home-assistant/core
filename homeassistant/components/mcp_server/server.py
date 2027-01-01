@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from homeassistant.helpers.json import json_dumps
+from homeassistant.helpers.translation import async_get_exception_message
 
 from .const import DOMAIN, STATELESS_LLM_API
 from .types import MCPRequestContext
@@ -195,9 +196,9 @@ async def create_server(
             llm.ToolInput(tool_name=LIVE_CONTEXT_TOOL_NAME, tool_args={})
         )
         if tool_response.error:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="snapshot_error",
+            raise MCPError(
+                types.INTERNAL_ERROR,
+                async_get_exception_message(DOMAIN, "snapshot_error"),
             )
 
         return types.ReadResourceResult(
