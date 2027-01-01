@@ -235,6 +235,35 @@ async def test_failed_update_does_not_confirm(
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
+async def test_tag_removed_while_changes_are_pending(
+    hass: HomeAssistant,
+    surepetcare: MagicMock,
+    api_data: dict,
+    flap_reports: Callable[[Iterable[int]], None],
+) -> None:
+    """Without a tag a sent change is not confirmed and a queued one is not sent."""
+
+    def _remove_tag() -> Generator[int]:
+        del _pet(api_data)["tag_id"]
+        yield from repeat(2)
+
+    flap_reports(_remove_tag())
+
+    results = await asyncio.gather(
+        _call_switch(hass, SwitchService.TURN_OFF),
+        _call_switch(hass, SwitchService.TURN_ON),
+        return_exceptions=True,
+    )
+
+    assert [error.translation_key for error in results] == [
+        "indoor_mode_not_confirmed",
+        "indoor_mode_unavailable",
+    ]
+    surepetcare.set_device_tag_profile.assert_awaited_once_with(
+        MOCK_CAT_FLAP["id"], PET_TAG_ID, 2
+    )
+
+
 async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> None:
     """An API error is raised to the caller and the state is kept."""
     surepetcare.set_device_tag_profile.side_effect = SurePetcareError("boom")

@@ -90,6 +90,7 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
         if not tag_id:
             self._available = False
             return
+        # surepy keeps devices that were removed from the account, so this cannot fail.
         flap = self.coordinator.data[self._flap_id]
         self._tag_id = int(tag_id)
         self._profile = _flap_tag_profiles(flap).get(self._tag_id)
@@ -108,6 +109,13 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
         await self._async_set_profile(PROFILE_OUTDOOR)
 
     async def _async_set_profile(self, profile: int) -> None:
+        # The switch can become unavailable while a change is queued.
+        if not self.available:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="indoor_mode_unavailable",
+                translation_placeholders={"pet_name": self._device_name},
+            )
         self._attr_assumed_state = True
         self._attr_is_on = profile == PROFILE_INDOOR
         self.async_write_ha_state()
@@ -137,7 +145,7 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
         while monotonic() < deadline:
             await sleep(CONFIRM_INTERVAL)
             await self.coordinator.async_refresh()
-            if self.coordinator.last_update_success and self._profile == profile:
+            if self.available and self._profile == profile:
                 return
         raise HomeAssistantError(
             translation_domain=DOMAIN,
