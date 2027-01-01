@@ -5,6 +5,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import chain
 import logging
 import re
 from typing import Any, override
@@ -226,32 +227,48 @@ def _read_log_file(
 ) -> list[str]:
     """Return lines of the log file from the first record at the start time.
 
-    The oldest lines are returned, or the newest lines until the end time.
+    The oldest lines are returned, or the newest records until the end time
+    that have at least this number of lines together.
     """
-    result: list[str] | deque[str] = deque(maxlen=lines) if newest else []
+    result: list[str] = []
+    # Whole records are dropped, so a long record keeps its first line
+    records: deque[list[str]] = deque()
+    count = 0
     # Records written after the end time can be older than it
     last_time = end_time + _LOG_QUERY_ORDER_MARGIN
     keep = False
     try:
         with open(path, encoding="utf-8", errors="replace") as log_file:
             for line in log_file:
+                is_record = False
                 if (match := _RECORD_START.match(line)) and (
                     time := datetime.fromisoformat(match[1])
                 ).tzinfo:
                     if newest and time > last_time:
                         break
+                    is_record = True
                     # The lines that continue a record follow it
-                    keep = (bool(result) or time >= start_time) and not (
+                    keep = (bool(count) or time >= start_time) and not (
                         newest and time > end_time
                     )
                 if not keep:
                     continue
-                result.append(line.rstrip("\n"))
-                if not newest and len(result) >= lines:
-                    break
+                line = line.rstrip("\n")
+                count += 1
+                if not newest:
+                    result.append(line)
+                    if count >= lines:
+                        break
+                    continue
+                if is_record:
+                    records.append([line])
+                else:
+                    records[-1].append(line)
+                while count - len(records[0]) >= lines:
+                    count -= len(records.popleft())
     except OSError as err:
         raise HomeAssistantError("Could not read the log file") from err
-    return list(result)
+    return [*result, *chain.from_iterable(records)]
 
 
 def _shorten(message: str) -> str:
@@ -388,6 +405,36 @@ class SystemLogGetLogsTool(Tool):
             newest,
         )
 
+    async def _async_read_lines(
+        self,
+        hass: HomeAssistant,
+        source: str,
+        start_time: datetime,
+        end_time: datetime,
+        newest: bool,
+    ) -> list[str]:
+        """Return the oldest or newest lines of a source in the time window.
+
+        A source can return lines after the end time. More of the newest
+        lines are read until they reach the end time.
+        """
+        lines = LOG_QUERY_READ_LINES
+        while True:
+            result = await self.async_read_source(
+                hass, source, start_time, end_time, lines, newest
+            )
+            if not newest or len(result) < lines:
+                return result
+            times = [
+                time
+                for line in result
+                if (match := _RECORD_START.match(line))
+                and (time := datetime.fromisoformat(match[1])).tzinfo
+            ]
+            if not times or min(times) <= end_time:
+                return result
+            lines *= 2
+
     @override
     async def async_call(
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
@@ -421,9 +468,7 @@ class SystemLogGetLogsTool(Tool):
         names: list[str] = args.get("source", self._default_sources)
         results = await asyncio.gather(
             *(
-                self.async_read_source(
-                    hass, name, start_time, end_time, LOG_QUERY_READ_LINES, newest_first
-                )
+                self._async_read_lines(hass, name, start_time, end_time, newest_first)
                 for name in names
             ),
             return_exceptions=True,

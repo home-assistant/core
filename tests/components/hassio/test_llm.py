@@ -598,7 +598,7 @@ async def test_get_logs_pages(
 
 
 @pytest.mark.parametrize(
-    ("journal", "lines", "pages"),
+    ("journal", "pages"),
     [
         pytest.param(
             [
@@ -606,7 +606,6 @@ async def test_get_logs_pages(
                 ("13:50:02.000", "13:50:02.000 Second"),
                 ("13:50:04.000", "13:50:04.000 Third"),
             ],
-            2,
             [
                 (["Third"], "2026-10-20T04:50:02.100-07:00"),
                 (["Second"], "2026-10-20T04:50:00.100-07:00"),
@@ -622,11 +621,13 @@ async def test_get_logs_pages(
                 ("13:50:02.010", "13:50:01.950 Second"),
                 ("13:50:04.000", "13:50:04.000 Fourth"),
             ],
-            3,
             [
                 (["Fourth"], "2026-10-20T04:50:02.050-07:00"),
-                (["Third", "Second"], "2026-10-20T04:50:00.100-07:00"),
-                (["First"], None),
+                (["Third"], "2026-10-20T04:50:01.999-07:00"),
+                (["Second"], "2026-10-20T04:50:01.949-07:00"),
+                # Both lines read are after the end time, so more are read
+                (["First"], "2026-10-20T04:49:59.999-07:00"),
+                ([], None),
             ],
             id="received_out_of_order",
         ),
@@ -638,7 +639,6 @@ async def test_get_logs_newest_first_pages(
     supervisor_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
     journal: list[tuple[str, str]],
-    lines: int,
     pages: list[tuple[list[str], str | None]],
 ) -> None:
     """Test following next_end_time returns every record once."""
@@ -651,7 +651,7 @@ async def test_get_logs_newest_first_pages(
         "newest_first": True,
     }
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", lines):
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
         for expected_messages, expected_next_end_time in pages:
             result = await tool.async_call(
                 hass, llm.ToolInput(tool.name, tool_args), llm_context
@@ -661,3 +661,40 @@ async def test_get_logs_newest_first_pages(
             ]
             assert result.data.get("next_end_time") == expected_next_end_time
             tool_args["end_time"] = expected_next_end_time
+
+
+async def test_get_logs_newest_first_busy_after_end_time(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    supervisor_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a record at the end time is read when later lines fill the read."""
+    freezer.move_to("2026-10-20 12:00:00+00:00")
+    _mock_journal(
+        supervisor_client,
+        [
+            ("13:50:00.000", "13:50:00.000 At the end"),
+            ("13:50:00.400", "13:50:00.400 Later"),
+            ("13:50:00.800", "13:50:00.800 Latest"),
+        ],
+    )
+    tool = SupervisorGetLogsTool({})
+
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+        result = await tool.async_call(
+            hass,
+            llm.ToolInput(
+                tool.name,
+                {
+                    "source": ["core"],
+                    "end_time": "2026-10-20T13:50:00+02:00",
+                    "newest_first": True,
+                },
+            ),
+            llm_context,
+        )
+
+    assert [record["message"] for record in result.data["records"]] == [
+        "INFO (MainThread) [core] At the end"
+    ]
