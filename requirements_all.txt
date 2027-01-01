@@ -1669,7 +1669,7 @@ mbddns==0.1.2
 
 # homeassistant.components.mcp
 # homeassistant.components.mcp_server
-mcp==2.3.0
+mcp==2.4.1
 
 # homeassistant.components.minecraft_server
 mcstatus==15.0.2

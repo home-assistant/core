@@ -1350,6 +1350,33 @@ async def test_mcp_resource_read(
     )
 
 
+@pytest.mark.parametrize("llm_hass_api", [llm.LLM_API_ASSIST])
+async def test_mcp_resource_read_tool_error(
+    hass: HomeAssistant,
+    setup_integration: None,
+    mcp_url: str,
+    mcp_client: Any,
+    hass_supervisor_access_token: str,
+) -> None:
+    """Test the client gets the error message when the snapshot cannot be read."""
+
+    async with mcp_client(hass, mcp_url, hass_supervisor_access_token) as session:
+        with (
+            patch(
+                "homeassistant.helpers.llm.APIInstance.async_call_tool",
+                return_value=llm.ToolResult(data={}, error=True),
+            ),
+            pytest.raises(MCPError) as err,
+        ):
+            await session.read_resource(SNAPSHOT_RESOURCE_URI)
+
+    assert err.value.error.code == mcp.types.INTERNAL_ERROR
+    assert (
+        err.value.error.message
+        == "An error occurred while reading the Assist context snapshot"
+    )
+
+
 @pytest.mark.parametrize("llm_hass_api", [llm.LLM_API_ASSIST, STATELESS_LLM_API])
 async def test_mcp_resource_read_unknown_resource(
     hass: HomeAssistant,
