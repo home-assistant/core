@@ -4,6 +4,7 @@ from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any, override
 
+from pyhap.adaptive_lighting import ADAPTIVE_LIGHTING_CHARS, STATE_KEY
 from pyhap.const import CATEGORY_LIGHTBULB
 from pyhap.delegates import ServiceDelegate
 from pyhap.util import callback as pyhap_callback
@@ -49,11 +50,7 @@ from homeassistant.util.color import (
 )
 
 from .accessories import TYPES, HomeAccessory
-from .adaptive_lighting import (
-    ADAPTIVE_LIGHTING_CHARS,
-    STATE_KEY,
-    AdaptiveLightingController,
-)
+from .adaptive_lighting import AdaptiveLightingController
 from .const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
@@ -76,6 +73,7 @@ from .light_commands import (
     LightCommand,
     LightCommandSlot,
     async_get_light_command_slot,
+    merge_characteristics,
 )
 from .light_reports import async_track_colour_requests
 from .util import get_min_max, max_kelvin_to_mireds
@@ -356,45 +354,17 @@ class Light(HomeAccessory):
     def async_update_event_state_callback(
         self, event: Event[EventStateChangedData]
     ) -> None:
-        """Rebuild the accessory when an opted-in light reports its colour modes."""
-        new_state = event.data["new_state"]
-        # Only a change confirms a power request. The state a replacement
-        # accessory loads, or an attribute update, may be older than it.
-        old_state = event.data["old_state"]
-        if (
-            new_state
-            and new_state.state in (STATE_ON, STATE_OFF)
-            and (old_state is None or old_state.state != new_state.state)
-        ):
-            if new_state.state == STATE_OFF:
-                self._light_commands.pending_turn_off.clear()
-                self._light_commands.awaiting_off = False
-            else:
+        """Reconcile pending writes before updating or rebuilding the accessory."""
+        old_state, new_state = event.data["old_state"], event.data["new_state"]
+        if new_state is not None:
+            if new_state.state == STATE_ON and (
+                old_state is None or old_state.state != STATE_ON
+            ):
                 self._deferred_colour.clear()
-                self._light_commands.forget_turn_on()
-        if (
-            new_state
-            and old_state
-            and (
-                new_state.state != old_state.state
-                or any(
-                    new_state.attributes.get(key) != old_state.attributes.get(key)
-                    for key in LightEntityStateAttribute
-                )
-            )
-        ):
-            external, colour_changed = self._light_commands.reports.classify(
-                old_state, new_state
-            )
-            if external:
-                self._light_commands.observe_change(
-                    turned_off=new_state.state == STATE_OFF,
-                    colour_changed=colour_changed,
-                )
+            self._light_commands.observe_change(old_state, new_state)
+
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            # The base class does not compare across an unavailable spell. A light
-            # unavailable at startup had no colour modes, and one that comes back
-            # with another range would still be written to in the old one.
+            # Compare with the original capabilities even after an unavailable period.
             supported = self._supports_adaptive_lighting(new_state.attributes)
             self.outdated = supported != self._adaptive_lighting_enabled or (
                 supported
@@ -423,28 +393,27 @@ class Light(HomeAccessory):
             self.adaptive_lighting.start()
             self.adaptive_lighting.schedule_restore()
         elif self.aid is not None and not self.config.get(CONF_ADAPTIVE_LIGHTING):
-            # Adaptive lighting is off for this entity: drop the persisted
-            # transition so re-enabling cannot resurrect an old schedule.
-            # An enabled option that lost its capability check (e.g. the
-            # entity reports no colour modes yet) keeps the schedule.
-            accessory_state = self.driver.accessory_state(self.aid)
-            if STATE_KEY in accessory_state:
-                del accessory_state[STATE_KEY]
-                self.driver.async_persist()
+            # Keep schedules for opted-in lights whose capabilities are temporarily missing.
+            self._clear_saved_schedule()
+
+    def _clear_saved_schedule(self) -> None:
+        """Remove a disabled or unpaired light's persisted schedule."""
+        if self.aid is None:
+            return
+        accessory_state = self.driver.accessory_state(self.aid)
+        if STATE_KEY in accessory_state:
+            del accessory_state[STATE_KEY]
+            self.driver.async_persist()
 
     @override
     @callback
     def async_stop(self) -> None:
         """Cancel subscriptions and the writes that come from the curve."""
-        # The replacement accessory writes its own point, and this one may lie
-        # outside its range.
         self.async_forget_curve()
         super().async_stop()
         if self.adaptive_lighting:
             self.adaptive_lighting.stop()
-        # A batch still coalescing has to be in the shared queue before an
-        # entry reload drops the queues that hold nothing. Sent after the
-        # listeners are gone, so the state it causes starts no new curve point.
+        # Flush manual writes before detaching the sender.
         if self._event_timer and self._pending_events:
             self._event_timer()
             self._async_send_events(dt_util.utcnow())
@@ -454,11 +423,7 @@ class Light(HomeAccessory):
 
     @callback
     def async_forget_curve(self) -> None:
-        """Drop the curve's temperature that has not been sent yet.
-
-        What a person asked for in the same batch stays scheduled and still
-        reaches the light.
-        """
+        """Drop unsent curve points while preserving manual writes."""
         if self._curve_temperature_pending:
             self._pending_events.pop(CHAR_COLOR_TEMPERATURE, None)
             self._curve_temperature_pending = False
@@ -475,12 +440,7 @@ class Light(HomeAccessory):
         self._deferred_colour.clear()
         if self.adaptive_lighting:
             self.adaptive_lighting.disable("unpaired")
-        if self.aid is None:
-            return
-        accessory_state = self.driver.accessory_state(self.aid)
-        if STATE_KEY in accessory_state:
-            del accessory_state[STATE_KEY]
-            self.driver.async_persist()
+        self._clear_saved_schedule()
 
     @callback
     def _async_discard_curve(self) -> None:
@@ -490,7 +450,7 @@ class Light(HomeAccessory):
 
     @callback
     def _async_stop_curve(self) -> None:
-        """End the schedule, as a person chose a colour for the light."""
+        """Stop the schedule after a manual colour change."""
         if self.adaptive_lighting:
             self.adaptive_lighting.notify_manual_change()
 
@@ -507,8 +467,7 @@ class Light(HomeAccessory):
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
-        # A schedule shares the light service, so it arrives here too. Left in,
-        # it would switch the light on.
+        # Schedule characteristics are handled by HAP-python.
         char_values = {
             char: value
             for char, value in char_values.items()
@@ -516,23 +475,11 @@ class Light(HomeAccessory):
         }
         if not char_values:
             return
-        if char_values.keys() & {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}:
-            # A colour from the Home app replaces the curve's one in the batch.
+        if char_values.keys() & COLOR_ONLY_CHARS:
             self._curve_temperature_pending = False
             if not (self.adaptive_lighting and self.adaptive_lighting.applying):
-                # HomeKit expects adaptive lighting to stop on a manual colour
-                # change, whichever bridge it was written on.
                 self._light_commands.stop_curves()
-        # Newest change always wins
-        if CHAR_COLOR_TEMPERATURE in self._pending_events and (
-            CHAR_SATURATION in char_values or CHAR_HUE in char_values
-        ):
-            del self._pending_events[CHAR_COLOR_TEMPERATURE]
-        for char in (CHAR_HUE, CHAR_SATURATION):
-            if char in self._pending_events and CHAR_COLOR_TEMPERATURE in char_values:
-                del self._pending_events[char]
-
-        self._pending_events.update(char_values)
+        merge_characteristics(self._pending_events, char_values)
         if self._event_timer:
             self._event_timer()
         self._event_timer = async_call_later(
@@ -555,9 +502,7 @@ class Light(HomeAccessory):
         state = self.hass.states.get(self.entity_id)
         entity_on = state is not None and state.state == STATE_ON
 
-        # The Home app writes the colour of adaptive lighting to lights that are
-        # off too. On its own it is not a request to turn one on.
-        if self.adaptive_lighting and self._colour_write_would_switch_on_the_light(
+        if self.adaptive_lighting and self._should_defer_colour(
             char_values, curve=curve
         ):
             _LOGGER.debug(
@@ -632,10 +577,8 @@ class Light(HomeAccessory):
             )
         )
 
-    def _colour_write_would_switch_on_the_light(
-        self, char_values: dict[str, Any], *, curve: bool
-    ) -> bool:
-        """Whether the colour these values carry is all there is, for a light that is off."""
+    def _should_defer_colour(self, char_values: dict[str, Any], *, curve: bool) -> bool:
+        """Whether a colour-only write could unintentionally turn on the light."""
         if (
             not self.adaptive_lighting
             or not char_values
@@ -678,9 +621,7 @@ class Light(HomeAccessory):
             }
             if not char_values:
                 return True
-            if self._colour_write_would_switch_on_the_light(
-                char_values, curve=command.curve
-            ):
+            if self._should_defer_colour(char_values, curve=command.curve):
                 # The light went off while the colour waited for its turn.
                 _LOGGER.debug(
                     "%s: dropping colour only write %s, the light is off",
@@ -731,7 +672,7 @@ class Light(HomeAccessory):
     def _async_light_params(
         self, char_values: dict[str, Any]
     ) -> tuple[dict[str, Any], list[str]]:
-        """Build the light.turn_on data for the characteristics a person wrote."""
+        """Convert HomeKit characteristics to light.turn_on arguments."""
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
         events = []
         if CHAR_ON in char_values:

@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Mapping
+from enum import Enum, auto
 from typing import Any
 
 from homeassistant.components.light import (
@@ -42,10 +43,10 @@ def _colour(attrs: Mapping[str, Any]) -> _Colour | None:
     )
     if key and attrs.get(key) is not None:
         return key, attrs[key]
-    return next(
-        ((key, attrs[key]) for key in _COLOURS.values() if attrs.get(key) is not None),
-        None,
-    )
+    for candidate in _COLOURS.values():
+        if (value := attrs.get(candidate)) is not None:
+            return candidate, value
+    return None
 
 
 def _matches(first: _Colour | None, second: _Colour) -> bool:
@@ -64,6 +65,7 @@ def _matches(first: _Colour | None, second: _Colour) -> bool:
         LightEntityStateAttribute.RGBW_COLOR,
         LightEntityStateAttribute.RGBWW_COLOR,
     ):
+        # Cross-multiply to compare channel ratios without dividing by brightness.
         peak, previous = max(value), max(old)
         if not peak or not previous:
             return bool(peak == previous)
@@ -72,6 +74,14 @@ def _matches(first: _Colour | None, second: _Colour) -> bool:
             for a, b in zip(old, value, strict=True)
         )
     return bool(old == value)
+
+
+class ReportSource(Enum):
+    """How a state change affects queued commands and the active schedule."""
+
+    BRIDGE = auto()
+    EXTERNAL = auto()
+    MANUAL_COLOUR = auto()
 
 
 class LightReports:
@@ -101,39 +111,40 @@ class LightReports:
 
     def manual(self, context: Context) -> None:
         """Remember explicit colour intent even if the light was off."""
-        if not self._own(context):
+        if not self._is_bridge_context(context):
             self._manual.append(context.id)
 
-    def _own(self, context: Context) -> bool:
+    def _is_bridge_context(self, context: Context) -> bool:
         ids = (context.id, context.parent_id)
         return any(key in self._active for key in ids) or any(
             key in ids for key, _ in self._recent
         )
 
-    def classify(self, old: State, new: State) -> tuple[bool, bool]:
-        """Return whether the report is external and selects a new colour."""
+    def classify(self, old: State, new: State) -> ReportSource:
+        """Identify explicit colour requests before interpreting device reports."""
         ids = (new.context.id, new.context.parent_id)
         if new.state == STATE_ON and any(key in self._manual for key in ids):
             self._expected = None
-            return True, True
+            return ReportSource.MANUAL_COLOUR
+
         current = _colour(new.attributes)
-        changed = (
+        if (
             old.state == new.state == STATE_ON
             and current is not None
             and not _matches(_colour(old.attributes), current)
-        )
-        if changed and current is not None:
-            # A polled integration may already have lost the service context.
-            if _matches(self._expected, current):
-                return False, False
-            if any(
+        ):
+            # Polling can outlive the service context. The latest target still applies.
+            if _matches(self._expected, current) or any(
                 key in ids and _matches(colour, current)
                 for key, colour in (*self._active.items(), *self._recent)
             ):
-                return False, False
+                return ReportSource.BRIDGE
             self._expected = None
-            return True, True
-        return not self._own(new.context), False
+            return ReportSource.MANUAL_COLOUR
+
+        if self._is_bridge_context(new.context):
+            return ReportSource.BRIDGE
+        return ReportSource.EXTERNAL
 
 
 _LISTENERS: HassKey[dict[str, list[LightReports]]] = HassKey("homekit_light_reports")
@@ -158,7 +169,9 @@ def async_track_colour_requests(
     @callback
     def handle(event: Event[EventCallServiceData]) -> None:
         targets = event.data["service_data"].get(ATTR_ENTITY_ID) or ()
-        for target in (targets,) if isinstance(targets, str) else targets:
+        if isinstance(targets, str):
+            targets = (targets,)
+        for target in targets:
             if registered := listeners.get(target):
                 registered[0].manual(event.context)
 

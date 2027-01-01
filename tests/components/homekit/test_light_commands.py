@@ -67,8 +67,8 @@ class _SlowLight:
             await _settle()
 
 
-def _person(**char_values: int) -> LightCommand:
-    """Return a turn-on with what a person wrote."""
+def _manual_write(**char_values: int) -> LightCommand:
+    """Build a manual turn-on command."""
     return LightCommand(LightService.TURN_ON, "entry", dict(char_values))
 
 
@@ -130,7 +130,7 @@ async def test_a_busy_queue_keeps_one_command_with_the_newest_intent(
     """A slow light builds up no backlog."""
     slot.submit(_brightness(10))
     slot.submit(_brightness(20))
-    slot.submit(_person(**{CHAR_HUE: 120}))
+    slot.submit(_manual_write(**{CHAR_HUE: 120}))
     slot.submit(_brightness(30))
     await light.finish_all()
 
@@ -140,56 +140,75 @@ async def test_a_busy_queue_keeps_one_command_with_the_newest_intent(
     ]
 
 
-async def test_a_turn_off_replaces_what_waits(
-    light: _SlowLight, slot: LightCommandSlot
+@pytest.mark.parametrize(
+    "commands",
+    [
+        pytest.param((_turn_off(), _curve_point(300)), id="off-first"),
+        pytest.param((_curve_point(300), _turn_off()), id="curve-first"),
+    ],
+)
+async def test_turn_off_takes_priority_over_curve(
+    light: _SlowLight,
+    slot: LightCommandSlot,
+    commands: tuple[LightCommand, LightCommand],
 ) -> None:
-    """An Off leaves nothing of the waiting command."""
+    """A queued turn-off wins regardless of write order."""
     slot.submit(_brightness(10))
-    slot.submit(_curve_point(300))
-    slot.submit(_turn_off())
+    for command in commands:
+        slot.submit(command)
     await light.finish_all()
 
     assert light.sent == [_brightness(10), _turn_off()]
-    assert light.discard_curve.call_count == 1
+    light.discard_curve.assert_called_once_with()
 
 
-async def test_a_curve_point_does_not_undo_a_waiting_turn_off(
+async def test_queued_manual_hue_takes_priority_over_curve(
     light: _SlowLight, slot: LightCommandSlot
 ) -> None:
-    """The point is dropped and the Off stays."""
+    """An adaptive temperature cannot overwrite a queued hue."""
     slot.submit(_brightness(10))
-    slot.submit(_turn_off())
+    slot.submit(_manual_write(**{CHAR_HUE: 120}))
     slot.submit(_curve_point(300))
     await light.finish_all()
 
-    assert light.sent == [_brightness(10), _turn_off()]
+    assert light.sent[1] == _manual_write(**{CHAR_HUE: 120})
     assert light.discard_curve.call_count == 1
 
 
-async def test_a_curve_point_does_not_replace_the_colour_of_a_person(
+async def test_manual_hue_preserves_batched_brightness(
     light: _SlowLight, slot: LightCommandSlot
 ) -> None:
-    """A colour written by a person is newer than the curve."""
+    """Discard only the adaptive temperature when a manual hue is queued."""
     slot.submit(_brightness(10))
-    slot.submit(_person(**{CHAR_HUE: 120}))
-    slot.submit(_curve_point(300))
+    slot.submit(_manual_write(**{CHAR_HUE: 120}))
+    slot.submit(
+        replace(
+            _curve_point(300),
+            char_values={CHAR_COLOR_TEMPERATURE: 300, CHAR_BRIGHTNESS: 45},
+        )
+    )
     await light.finish_all()
 
-    assert light.sent[1] == _person(**{CHAR_HUE: 120})
-    assert light.discard_curve.call_count == 1
+    assert light.sent == [
+        _brightness(10),
+        _manual_write(**{CHAR_HUE: 120, CHAR_BRIGHTNESS: 45}),
+    ]
+    light.discard_curve.assert_called_once_with()
 
 
-async def test_dropping_the_curve_keeps_what_a_person_asked(
+async def test_drop_curve_preserves_queued_brightness(
     light: _SlowLight, slot: LightCommandSlot
 ) -> None:
-    """Only the temperature of the curve leaves the waiting command."""
+    """Removing the schedule keeps the manual part of a queued write."""
     slot.submit(_brightness(10))
-    slot.submit(_curve_point(300))
     slot.submit(_brightness(20))
+    slot.submit(_curve_point(300))
+    light.discard_curve.assert_not_called()
     slot.drop_curve()
     await light.finish_all()
 
-    assert light.sent[1] == _brightness(20)
+    assert light.sent == [_brightness(10), _brightness(20)]
+    light.discard_curve.assert_called_once_with()
 
 
 async def test_a_curve_point_that_waits_too_long_expires(
@@ -274,21 +293,20 @@ async def test_the_replacement_sends_what_waits(
 
 
 @pytest.mark.parametrize(
-    ("confirmable", "blocks_colour"),
-    [pytest.param(True, True, id="on"), pytest.param(False, False, id="already off")],
+    "confirmable",
+    [pytest.param(True, id="on"), pytest.param(False, id="already off")],
 )
 async def test_the_guards_of_a_turn_off(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     slot: LightCommandSlot,
     confirmable: bool,
-    blocks_colour: bool,
 ) -> None:
     """The curve waits longer than a colour a person writes."""
     slot.request_turn_off(confirmable=confirmable)
     slot.turn_off_returned()
 
-    assert slot.turn_off_blocks_colour is blocks_colour
+    assert slot.turn_off_blocks_colour is confirmable
     assert slot.turn_off_blocks_curve is confirmable
     await _pass_time(hass, freezer, POWER_CONFIRM_TIMEOUT)
     assert not slot.turn_off_blocks_colour
@@ -329,8 +347,7 @@ async def test_a_turn_on_waits_for_a_light_that_reads_off(
     """A light already on sends nothing to confirm it."""
     slot.request_turn_on(entity_on=entity_on)
 
-    assert bool(slot.pending_turn_on) is is_pending
-    slot.pending_turn_on.clear()
+    assert slot.turn_on_unconfirmed is is_pending
 
 
 async def test_a_turn_on_waits_while_an_off_may_still_land(
@@ -340,10 +357,9 @@ async def test_a_turn_on_waits_while_an_off_may_still_land(
     slot.request_turn_off(confirmable=True)
     slot.request_turn_on(entity_on=True)
 
-    assert slot.pending_turn_on
+    assert slot.turn_on_unconfirmed
     assert not slot.turn_off_blocks_colour
     assert not slot.turn_off_blocks_curve
-    slot.pending_turn_on.clear()
 
 
 async def test_an_off_that_was_never_sent_leaves_nothing_to_confirm(
@@ -355,27 +371,36 @@ async def test_an_off_that_was_never_sent_leaves_nothing_to_confirm(
     slot.submit(_turn_off())
     slot.request_turn_on(entity_on=True)
 
-    assert not slot.pending_turn_on
+    assert not slot.turn_on_unconfirmed
     await light.finish_all()
 
 
-async def test_each_turn_on_has_its_own_token(slot: LightCommandSlot) -> None:
-    """A late failure of an older On can be told apart."""
-    first_token = slot.request_turn_on(entity_on=True)
-    second_token = slot.request_turn_on(entity_on=True)
+async def test_stale_turn_on_failure_preserves_newer_request(
+    slot: LightCommandSlot,
+) -> None:
+    """Only the latest failure can release the pending turn-on."""
+    first = slot.request_turn_on(entity_on=False)
+    latest = slot.request_turn_on(entity_on=False)
 
-    assert first_token != second_token
-    assert slot.turn_on_token == second_token
+    slot.power_call_finished(first, None, succeeded=False)
+    assert slot.turn_on_unconfirmed
+    slot.power_call_finished(latest, None, succeeded=False)
+    assert not slot.turn_on_unconfirmed
 
 
-async def test_each_turn_off_has_its_own_token(slot: LightCommandSlot) -> None:
-    """A late result of an older Off can be told apart."""
-    first_token = slot.request_turn_off(confirmable=True)
-    second_token = slot.request_turn_off(confirmable=True)
+async def test_stale_turn_off_failure_preserves_newer_request(
+    slot: LightCommandSlot,
+) -> None:
+    """Only the latest failure can unblock colour and schedule writes."""
+    first = slot.request_turn_off(confirmable=True)
+    latest = slot.request_turn_off(confirmable=True)
 
-    assert first_token != second_token
-    assert slot.turn_off_token == second_token
-    slot.forget_turn_off()
+    slot.power_call_finished(None, first, succeeded=False)
+    assert slot.turn_off_blocks_curve
+    assert slot.turn_off_blocks_colour
+    slot.power_call_finished(None, latest, succeeded=False)
+    assert not slot.turn_off_blocks_curve
+    assert not slot.turn_off_blocks_colour
 
 
 async def test_a_turn_off_is_unsent_only_while_it_waits(
@@ -648,7 +673,7 @@ async def test_a_bridge_unloaded_without_the_light_is_not_used_again(
     async_drop_light_commands(hass, "other", keep_in_use=False)
     await other.finish_all()
 
-    assert len(other.sent) == 1
+    assert other.sent == [replace(_brightness(10), entry_id="other")]
     assert not light.sent
 
 
@@ -989,12 +1014,29 @@ async def test_stuck_calls_are_bounded(
     await light.finish_all()
 
 
+async def test_removing_group_releases_waiting_member(
+    hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """Removing a bridge cancels its queued group write and releases the member."""
+    group = _SlowLight()
+    owner = _expose(hass, "entry", group)
+    slot.submit(_brightness(10))
+    owner.submit_group(_brightness(40), {slot: True})
+    slot.submit(_brightness(50))
+
+    async_drop_light_commands(hass, "entry", keep_in_use=False)
+    await light.finish_all()
+
+    assert not group.sent
+    assert light.sent == [_brightness(10), _brightness(50)]
+
+
 async def test_group_overrides_only_overlapping_member_fields(
     hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot
 ) -> None:
     """A queued hue survives a group dim without restoring stale brightness."""
     slot.submit(_brightness(10))
-    slot.submit(_person(**{CHAR_BRIGHTNESS: 40, CHAR_HUE: 120}))
+    slot.submit(_manual_write(**{CHAR_BRIGHTNESS: 40, CHAR_HUE: 120}))
     group = _SlowLight()
     command = _brightness(60)
     owner = _expose(hass, "entry", group)
@@ -1078,8 +1120,8 @@ async def test_group_dim_preserves_member_colour_correction(
     """A late colour is corrected with the new hue and the group brightness."""
     group = _SlowLight()
     owner = _expose(hass, "entry", group)
-    slot.submit(_person(**{CHAR_HUE: 10}))
-    slot.submit(_person(**{CHAR_HUE: 120}))
+    slot.submit(_manual_write(**{CHAR_HUE: 10}))
+    slot.submit(_manual_write(**{CHAR_HUE: 120}))
     await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
     await light.finish(1)
     owner.submit_group(_brightness(60), {slot: True})

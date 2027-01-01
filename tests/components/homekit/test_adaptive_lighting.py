@@ -55,6 +55,7 @@ from homeassistant.components.homekit.const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
     CHAR_HUE,
+    CHAR_ON,
     CONF_ADAPTIVE_LIGHTING,
     CONF_MAX_COLOR_TEMP_KELVIN,
     CONF_MIN_COLOR_TEMP_KELVIN,
@@ -313,6 +314,7 @@ async def _read_control(acc: Light) -> str:
 def _control_elapsed(value: str) -> int:
     """Extract the elapsed-time field from a control characteristic read."""
     response = tlv_decode(base64.b64decode(value))
+    assert response[0][0] == TAG_RESPONSE_STATUS
     status = dict(tlv_decode(response[0][1]))
     return read_variable_uint_le(status[TAG_STATUS_TIME_SINCE_START])
 
@@ -334,19 +336,9 @@ async def test_the_accessory_advertises_adaptive_lighting(
 async def test_adaptive_lighting_is_off_without_the_option(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """Without the option the light behaves exactly as before."""
-    hass.states.async_set(
-        "light.demo",
-        STATE_ON,
-        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP]},
-    )
-    await hass.async_block_till_done()
-    acc = Light(hass, hk_driver, "Light", "light.demo", 1, None)
-    hk_driver.add_accessory(acc)
-    acc.run()
-    await hass.async_block_till_done()
-
-    assert acc.adaptive_lighting is None
+    """A default light exposes no adaptive lighting characteristics."""
+    acc = await _setup_plain_light(hass, hk_driver)
+    assert not set(ADAPTIVE_LIGHTING_CHARS) & set(acc.chars)
 
 
 @pytest.mark.parametrize(
@@ -475,19 +467,6 @@ async def test_a_schedule_applies_a_colour_temperature(
     assert LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
     # The schedule is stored in the driver state so it survives a restart.
     assert STATE_KEY in hk_driver.accessory_state(1)
-
-
-async def test_a_control_read_reports_the_running_transition(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """Reading the control characteristic answers with the transition status."""
-    acc = await _setup_light(hass, hk_driver)
-    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
-    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
-
-    assert acc.adaptive_lighting is not None
-    response = tlv_decode(base64.b64decode(await _read_control(acc)))
-    assert response and response[0][0] == 0x01
 
 
 async def test_a_manual_colour_change_stops_adaptive_lighting(
@@ -662,53 +641,30 @@ async def test_an_unparsable_write_is_rejected(
     assert _active_transitions(acc) == 0
 
 
-async def test_the_light_is_not_switched_on_while_off(
-    hass: HomeAssistant, hk_driver: HomeDriver
+@pytest.mark.parametrize(
+    ("state", "expected_writes"),
+    [pytest.param(STATE_OFF, 0, id="off"), pytest.param(STATE_ON, 1, id="on")],
+)
+async def test_schedule_preserves_power_state(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    state: str,
+    expected_writes: int,
 ) -> None:
-    """A schedule never turns a light on by itself."""
-    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
-    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
-
-    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
-    await _wait_for_light_coalesce(hass)
-
-    assert not call_turn_on
-
-
-async def test_a_schedule_written_to_the_service_does_not_switch_the_light_on(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """The schedule reaches the light service setter as well, and means nothing there."""
-    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    """Arming a schedule applies the first point only to a lit light."""
+    acc = await _setup_light(hass, hk_driver, state=state)
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
 
-    # HAP hands a write to the characteristic setter and to the service setter
-    # alike.
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     await _wait_for_light_coalesce(hass)
 
-    assert not call_turn_on
+    assert _active_transitions(acc) == 1
+    assert len(call_turn_on) == expected_writes
     assert not call_turn_off
-    assert hass.states.get("light.demo").state == STATE_OFF
-
-
-async def test_a_schedule_written_to_the_service_does_not_switch_the_light_off(
-    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
-) -> None:
-    """A schedule is not a request to switch a lit light off either."""
-    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
-    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
-    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
-
-    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
-    await _wait_for_light_coalesce(hass)
-
-    # Only the first point of the curve, which nobody asked for.
-    assert len(call_turn_on) == 1
     assert not events
-    assert not call_turn_off
-    assert hass.states.get("light.demo").state == STATE_ON
+    assert hass.states.get("light.demo").state == state
 
 
 @pytest.mark.usefixtures("freezer")
@@ -1159,7 +1115,8 @@ async def test_a_slow_write_from_the_home_app_still_lands_after_the_accessory_st
     release.set()
     await hass.async_block_till_done()
 
-    assert len(landed) == 1
+    (call,) = landed
+    assert call.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
 
 
 @pytest.mark.parametrize(
@@ -1250,7 +1207,9 @@ async def test_a_manual_write_batched_with_the_curve_still_lands_after_the_acces
     release.set()
     await hass.async_block_till_done()
 
-    assert len(landed) == 1
+    (call,) = landed
+    assert call.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
+    assert call.data[LightServiceArgument.BRIGHTNESS_PCT] == 50
 
 
 async def test_a_manual_request_still_waiting_to_be_sent_survives_the_accessory_stopping(
@@ -1675,17 +1634,21 @@ async def _send_chars(
     hk_driver: HomeDriver, acc: Light, writes: dict[str, int]
 ) -> None:
     """Send light characteristic writes as the Home app would, without waiting."""
-    chars = {
-        "on": acc.char_on,
-        "brightness": acc.char_brightness,
-        "color_temp": acc.char_color_temp,
+    names = {
+        "on": CHAR_ON,
+        "brightness": CHAR_BRIGHTNESS,
+        "color_temp": CHAR_COLOR_TEMPERATURE,
+        "hue": CHAR_HUE,
     }
+    service = acc.get_service(SERV_LIGHTBULB)
     await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
                     HAP_REPR_AID: acc.aid,
-                    HAP_REPR_IID: chars[name].to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_IID: service.get_characteristic(names[name]).to_HAP()[
+                        HAP_REPR_IID
+                    ],
                     HAP_REPR_VALUE: value,
                 }
                 for name, value in writes.items()
@@ -1880,7 +1843,8 @@ async def test_a_brightness_turn_on_keeps_the_colour_write_that_follows(
     # caught up with the request yet.
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
-    assert len(call_turn_on) == 2
+    _, colour = call_turn_on
+    assert colour.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
@@ -2008,22 +1972,9 @@ async def test_a_light_without_colour_temperature_gets_no_adaptive_lighting(
         for service in acc.services
         for characteristic in service.characteristics
     }
-    await hk_driver.async_set_characteristics(
-        {
-            HAP_REPR_CHARS: [
-                {
-                    HAP_REPR_AID: acc.aid,
-                    HAP_REPR_IID: acc.char_brightness.to_HAP()[HAP_REPR_IID],
-                    HAP_REPR_VALUE: 50,
-                }
-            ]
-        },
-        "mock_addr",
-    )
-    await _wait_for_light_coalesce(hass)
+    await _write_chars(hass, hk_driver, acc, {"brightness": 50})
 
-    assert "TransitionControl" not in exposed
-    assert "ActiveTransitionCount" not in exposed
+    assert not set(ADAPTIVE_LIGHTING_CHARS) & exposed
     assert len(call_turn_on) == 1
     assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
 
@@ -2702,10 +2653,17 @@ async def test_a_command_of_the_person_keeps_waiting_past_the_timeout(
     assert len(turned_off) == 1
 
 
-async def test_a_curve_point_that_waits_past_the_timeout_expires(
-    hass: HomeAssistant, hk_driver: HomeDriver
+@pytest.mark.parametrize(
+    ("seconds", "temperatures"),
+    [
+        pytest.param(LIGHT_COMMAND_WAIT_TIMEOUT - 1, [3333, 2500], id="before-expiry"),
+        pytest.param(LIGHT_COMMAND_WAIT_TIMEOUT, [3333], id="at-expiry"),
+    ],
+)
+async def test_queued_curve_expiry(
+    hass: HomeAssistant, hk_driver: HomeDriver, seconds: int, temperatures: list[int]
 ) -> None:
-    """A point of the curve is stale once the call in flight has taken so long."""
+    """The queued temperature expires exactly at the wait timeout."""
     acc = await _setup_light(hass, hk_driver)
     curve_gate = asyncio.Event()
     next_gate = asyncio.Event()
@@ -2715,37 +2673,14 @@ async def test_a_curve_point_that_waits_past_the_timeout_expires(
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT)
-    )
+    _let_time_pass(hass, seconds)
     await asyncio.sleep(0)
     curve_gate.set()
     await hass.async_block_till_done()
 
-    assert len(landed) == 1
-
-
-async def test_a_curve_point_that_waits_less_than_the_timeout_is_still_sent(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """The point only expires once the time has run out."""
-    acc = await _setup_light(hass, hk_driver)
-    curve_gate = asyncio.Event()
-    next_gate = asyncio.Event()
-    next_gate.set()
-    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, next_gate])
-    acc.async_set_adaptive_color_temperature(400)
-    _fire_light_coalesce(hass)
-    await asyncio.sleep(0)
-
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT - 1)
-    )
-    await asyncio.sleep(0)
-    curve_gate.set()
-    await hass.async_block_till_done()
-
-    assert len(landed) == 2
+    assert [
+        call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed
+    ] == temperatures
 
 
 async def test_only_the_curve_leaves_a_batch_that_waits_past_the_timeout(
@@ -2805,7 +2740,8 @@ async def test_an_on_that_supersedes_a_pending_off_keeps_the_colour_write_that_f
     await hass.async_block_till_done()
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
-    assert len(call_turn_on) == 2
+    _, colour = call_turn_on
+    assert colour.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
 
 
 async def test_a_curve_point_after_a_reload_does_not_undo_an_off_still_in_flight(
@@ -2852,7 +2788,8 @@ async def test_a_colour_write_after_a_reload_keeps_the_turn_on_of_the_old_access
     new = await _reload_light(hass, hk_driver, old)
     await _write_chars(hass, hk_driver, new, {"color_temp": 300})
 
-    assert len(call_turn_on) == 2
+    _, colour = call_turn_on
+    assert colour.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
 
 
 async def test_a_manual_temperature_kept_across_a_reload_is_held_to_the_new_range(
@@ -2889,13 +2826,13 @@ async def test_a_manual_temperature_kept_across_a_reload_is_held_to_the_new_rang
     [
         pytest.param(
             ColorMode.COLOR_TEMP,
-            {CHAR_HUE: 120},
+            {"hue": 120},
             [],
             id="hue for a light that lost colour",
         ),
         pytest.param(
             ColorMode.COLOR_TEMP,
-            {CHAR_HUE: 120, CHAR_BRIGHTNESS: 30},
+            {"hue": 120, "brightness": 30},
             [
                 {
                     CommonServiceArgument.ENTITY_ID: "light.demo",
@@ -2906,7 +2843,7 @@ async def test_a_manual_temperature_kept_across_a_reload_is_held_to_the_new_rang
         ),
         pytest.param(
             ColorMode.BRIGHTNESS,
-            {CHAR_COLOR_TEMPERATURE: 400},
+            {"color_temp": 400},
             [],
             id="temperature for a light that only dims now",
         ),
@@ -2939,22 +2876,7 @@ async def test_what_the_replacement_cannot_show_is_left_out_of_the_queued_write(
     next_gate = asyncio.Event()
     next_gate.set()
     landed = await _start_a_slow_curve_write(hass, old, [curve_gate, next_gate])
-    service = old.get_service(SERV_LIGHTBULB)
-    await hk_driver.async_set_characteristics(
-        {
-            HAP_REPR_CHARS: [
-                {
-                    HAP_REPR_AID: old.aid,
-                    HAP_REPR_IID: service.get_characteristic(name).to_HAP()[
-                        HAP_REPR_IID
-                    ],
-                    HAP_REPR_VALUE: value,
-                }
-                for name, value in writes.items()
-            ]
-        },
-        "mock_addr",
-    )
+    await _send_chars(hk_driver, old, writes)
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
@@ -3007,19 +2929,19 @@ async def test_a_point_of_the_curve_is_not_reported_as_a_command(
 
 
 @pytest.mark.parametrize(
-    "tick_after_the_write",
+    "updates",
     [
-        pytest.param(False, id="the person alone"),
-        pytest.param(True, id="with a point of the curve"),
+        pytest.param((), id="manual"),
+        pytest.param((_report_dimming,), id="batched-with-curve"),
     ],
 )
-async def test_a_write_of_the_person_is_reported_as_a_command(
+async def test_manual_brightness_emits_one_event(
     hass: HomeAssistant,
     hk_driver: HomeDriver,
     events: list[Event],
-    tick_after_the_write: bool,
+    updates: tuple[Callable[[HomeAssistant, Light], Coroutine[Any, Any, None]], ...],
 ) -> None:
-    """A batch keeps its event when a person wrote part of it."""
+    """A brightness write emits one event even when batched with a curve point."""
     acc = await _setup_light(hass, hk_driver)
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
@@ -3027,16 +2949,14 @@ async def test_a_write_of_the_person_is_reported_as_a_command(
     call_turn_on.clear()
 
     await _send_chars(hk_driver, acc, {"brightness": 30})
-    ticks = [_report_dimming] * tick_after_the_write
-    for tick in ticks:
-        await tick(hass, acc)
+    for update in updates:
+        await update(hass, acc)
     await _wait_for_light_coalesce(hass)
 
-    assert len(call_turn_on) == 1
-    assert (
-        LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
-    ) is tick_after_the_write
-    assert len(events) == 1
+    (call,) = call_turn_on
+    assert call.data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+    assert (LightServiceArgument.COLOR_TEMP_KELVIN in call.data) is bool(updates)
+    assert [event.data[ATTR_SERVICE] for event in events] == ["turn_on"]
 
 
 async def _start_a_schedule_with_a_slow_write(
@@ -3187,7 +3107,8 @@ async def test_a_reload_keeps_the_turn_on_the_entity_has_not_confirmed_yet(
     await hass.async_block_till_done()
     await _write_chars(hass, hk_driver, new, {"color_temp": 300})
 
-    assert len(call_turn_on) == 2
+    _, colour = call_turn_on
+    assert colour.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
 
 
 async def test_the_state_the_entity_reports_confirms_the_pending_requests(
@@ -3258,35 +3179,28 @@ async def _write_two_brightnesses_behind_a_held_call(
     return started, release
 
 
-async def test_a_light_without_adaptive_lighting_sends_each_command_on_its_own(
-    hass: HomeAssistant, hk_driver: HomeDriver
+@pytest.mark.parametrize(
+    ("setup_light", "before_release"),
+    [
+        pytest.param(_setup_plain_light, [30, 60], id="plain"),
+        pytest.param(_setup_light, [30], id="adaptive"),
+    ],
+)
+async def test_brightness_write_order(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    setup_light: Callable[[HomeAssistant, HomeDriver], Coroutine[Any, Any, Light]],
+    before_release: list[int],
 ) -> None:
-    """A slow call does not hold back the next request of a plain light."""
-    acc = await _setup_plain_light(hass, hk_driver)
-
+    """Only adaptive lights serialize independent brightness writes."""
+    acc = await setup_light(hass, hk_driver)
     started, release = await _write_two_brightnesses_behind_a_held_call(
         hass, hk_driver, acc
     )
-
-    assert len(started) == 2
+    assert _brightnesses(started) == before_release
     release.set()
     await hass.async_block_till_done()
-
-
-async def test_a_light_with_adaptive_lighting_still_sends_one_command_at_a_time(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """The queue stays for the lights that opted in."""
-    acc = await _setup_light(hass, hk_driver)
-
-    started, release = await _write_two_brightnesses_behind_a_held_call(
-        hass, hk_driver, acc
-    )
-
-    assert len(started) == 1
-    release.set()
-    await hass.async_block_till_done()
-    assert len(started) == 2
+    assert _brightnesses(started) == [30, 60]
 
 
 async def _leave_adaptive_lighting_behind_a_held_call(
@@ -3481,7 +3395,8 @@ async def test_a_brightness_update_of_a_light_already_on_does_not_confirm_a_turn
     await hass.async_block_till_done()
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
-    assert len(call_turn_on) == 2
+    _, colour = call_turn_on
+    assert colour.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
 
 
 async def test_a_light_coming_on_confirms_the_turn_on_even_from_an_unavailable_state(
@@ -3703,29 +3618,6 @@ async def test_a_queued_curve_point_is_dropped_when_the_light_stops_being_availa
     assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
 
 
-async def test_a_command_repeated_after_a_late_call_is_reported_once(
-    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
-) -> None:
-    """The person asked for the Off once, however often it is sent."""
-    acc = await _setup_light(hass, hk_driver)
-    hung_call = asyncio.Event()
-    await _start_a_slow_curve_write(hass, acc, [hung_call])
-    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
-    await _send_chars(hk_driver, acc, {"on": 0})
-    _fire_light_coalesce(hass)
-    await asyncio.sleep(0)
-    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
-    await asyncio.sleep(0)
-    assert len(call_turn_off) == 1
-    assert len(events) == 1
-
-    hung_call.set()
-    await hass.async_block_till_done()
-
-    assert len(call_turn_off) == 2
-    assert len(events) == 1
-
-
 async def test_a_new_write_that_joins_a_repeated_command_is_reported(
     hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
 ) -> None:
@@ -3915,34 +3807,49 @@ async def _write_after_the_queue_gave_up(
     await asyncio.sleep(0)
 
 
-async def test_an_off_is_sent_again_when_the_abandoned_turn_on_ends_after_it(
-    hass: HomeAssistant, hk_driver: HomeDriver
+async def test_replayed_turn_off_emits_one_event(
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
 ) -> None:
-    """The late turn-on does not have the last word."""
+    """Correct a late turn-on without reporting a second HomeKit command."""
     acc = await _setup_light(hass, hk_driver)
     _, turned_off, hung_call = await _abandon_a_hung_turn_on(hass, acc)
     await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"on": 0})
     assert len(turned_off) == 1
+    assert [event.data[ATTR_SERVICE] for event in events] == ["turn_off"]
 
     hung_call.set()
     await hass.async_block_till_done()
 
     assert len(turned_off) == 2
+    assert [event.data[ATTR_SERVICE] for event in events] == ["turn_off"]
 
 
-async def test_a_brightness_is_sent_again_when_the_abandoned_call_ends_after_it(
+async def test_bridge_brightness_report_preserves_replay(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """The newest brightness is what the light is left with."""
+    """A brightness confirmation must not cancel correction of a late curve write."""
     acc = await _setup_light(hass, hk_driver)
     landed, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
     await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"brightness": 50})
+    (manual,) = landed
+    hass.states.async_set(
+        acc.entity_id,
+        STATE_ON,
+        {
+            **hass.states.get(acc.entity_id).attributes,
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+        },
+        context=manual.context,
+    )
+    await asyncio.sleep(0)
 
     hung_call.set()
     await hass.async_block_till_done()
 
-    assert landed[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
-    assert len(landed) == 3
+    first, delayed, replay = landed
+    assert first.data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert delayed.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
+    assert replay.data == first.data
 
 
 async def test_an_abandoned_call_with_nothing_newer_sends_nothing_again(
@@ -4750,7 +4657,9 @@ async def test_external_off_supersedes_replay(
     await _switch_the_light_off_elsewhere(hass)
     hung_call.set()
     await hass.async_block_till_done()
-    assert len(landed) == 2
+    manual, delayed = landed
+    assert manual.data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert delayed.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3333
 
 
 @pytest.mark.parametrize("members_attribute", [ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES])
@@ -4911,6 +4820,33 @@ async def test_plain_bridge_respects_abandoned_call_limit(
     assert started[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 80
 
 
+async def test_late_report_matches_earlier_curve_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An earlier target reported with its original context keeps the schedule active."""
+    acc = await _setup_light(hass, hk_driver)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    await _report_dimming(hass, acc)
+    await _wait_for_light_coalesce(hass)
+    first, second = calls
+    temperature = first.data[LightServiceArgument.COLOR_TEMP_KELVIN]
+    assert temperature != second.data[LightServiceArgument.COLOR_TEMP_KELVIN]
+
+    hass.states.async_set(
+        acc.entity_id,
+        STATE_ON,
+        {
+            **hass.states.get(acc.entity_id).attributes,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: temperature,
+        },
+        context=first.context,
+    )
+    await hass.async_block_till_done()
+    assert _active_transitions(acc) == 1
+
+
 async def test_delayed_curve_report_and_reused_context(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
@@ -4970,10 +4906,22 @@ async def test_external_turn_on_intent(
     assert len(calls) == 1 + active
 
 
-async def test_rgbww_dimming_preserves_schedule(
-    hass: HomeAssistant, hk_driver: HomeDriver
+@pytest.mark.parametrize(
+    ("white_channels", "active", "writes"),
+    [
+        pytest.param((50, 101), 1, 2, id="dimming-with-rounding"),
+        pytest.param((100, 50), 0, 1, id="colour-change"),
+        pytest.param((0, 0), 0, 1, id="white-channels-off"),
+    ],
+)
+async def test_rgbww_white_balance(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    white_channels: tuple[int, int],
+    active: int,
+    writes: int,
 ) -> None:
-    """Scaling the white channels together changes intensity only."""
+    """Only a change in white balance should stop the schedule."""
     attrs = {
         LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
         LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
@@ -4990,14 +4938,14 @@ async def test_rgbww_dimming_preserves_schedule(
         STATE_ON,
         {
             **attrs,
-            LightEntityStateAttribute.RGBWW_COLOR: (0, 0, 0, 50, 101),
+            LightEntityStateAttribute.RGBWW_COLOR: (0, 0, 0, *white_channels),
             LightEntityStateAttribute.BRIGHTNESS: 128,
         },
     )
     await hass.async_block_till_done()
     await _wait_for_light_coalesce(hass)
-    assert _active_transitions(acc) == 1
-    assert len(calls) == 2
+    assert _active_transitions(acc) == active
+    assert len(calls) == writes
 
 
 async def test_reset_waits_for_replacement_sender(

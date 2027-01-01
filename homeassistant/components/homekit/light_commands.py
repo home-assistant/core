@@ -1,4 +1,4 @@
-"""The queue that sends the commands of a light one at a time."""
+"""Coordinate HomeKit light writes across bridges, groups and accessory reloads."""
 
 import asyncio
 from dataclasses import dataclass, field, replace
@@ -6,8 +6,9 @@ from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from homeassistant.components.light import LightService
-from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
+from homeassistant.components.light import LightEntityStateAttribute, LightService
+from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, State, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util.hass_dict import HassKey
 
@@ -19,7 +20,7 @@ from .const import (
     COLOR_ONLY_CHARS,
     DOMAIN,
 )
-from .light_reports import LightReports
+from .light_reports import LightReports, ReportSource
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -32,37 +33,36 @@ MAX_ABANDONED_CALLS = 4
 CURVE_RETRY_DELAY = 300
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
 
-# How long before the next command goes. The call is not cancelled.
 LIGHT_CALL_ABANDON_TIMEOUT = 30
-
-# A polled light can confirm a power request late or never.
 POWER_CONFIRM_TIMEOUT = 15
-
-# Twice the polling interval of lights: an early curve point relights the light.
 CURVE_HOLD_AFTER_OFF = 60
-
-# How long a reloading bridge has to come back for its queue. A bridge that is
-# disabled does not, and must not send an old request once it is enabled again.
 UNLOADED_QUEUE_LIFETIME = 60
+
+
+def merge_characteristics(pending: dict[str, Any], updates: dict[str, Any]) -> None:
+    """Keep hue and saturation together, mutually exclusive with temperature."""
+    if CHAR_HUE in updates or CHAR_SATURATION in updates:
+        pending.pop(CHAR_COLOR_TEMPERATURE, None)
+    if CHAR_COLOR_TEMPERATURE in updates:
+        pending.pop(CHAR_HUE, None)
+        pending.pop(CHAR_SATURATION, None)
+    pending.update(updates)
 
 
 @dataclass
 class LightCommand:
-    """What a coalesced batch of characteristic writes asks of the light."""
+    """A batch of characteristic writes from one or more HomeKit requests."""
 
     service: str
-    # The bridge that sends it, or its colour when two requests were merged.
+    # The originating bridge determines colour conversion.
     entry_id: str
-    # Kept as written: the service data is built when the command is sent.
     char_values: dict[str, Any] = field(default_factory=dict)
-    # Whether the colour temperature in char_values is the curve's.
     curve: bool = False
-    # What a turn-off reports in the event, which has no characteristics left.
     description: str = ""
     sets_colour: bool = False
     turn_on_token: int | None = None
     turn_off_token: int | None = None
-    # Whether it only repeats what was asked before, after a late call.
+    # Corrective replays must not fire a second automation event.
     repeat: bool = field(default=False, compare=False)
 
     members: dict[LightCommandSlot, LightCommand] = field(
@@ -75,7 +75,7 @@ class LightCommand:
         return self.curve and self.char_values.keys() == {CHAR_COLOR_TEMPERATURE}
 
     def without_curve(self) -> LightCommand | None:
-        """Return what a person asked for in this command, if anything."""
+        """Return only the manual part of the command."""
         if not self.curve:
             return replace(self, char_values=dict(self.char_values), members={})
         if self.curve_only:
@@ -186,39 +186,29 @@ class _GroupWrite:
 
 
 class LightCommandSlot:
-    """Send the commands for one light one at a time.
-
-    A call in flight is never cancelled. One waiting place keeps the newest
-    intent, so a slow light builds up no backlog. The bridges that expose the
-    light share the slot, and each command is sent by the one it came from.
-    """
+    """Share one pending command per light and reserve group writes in order."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Create the slot of a light."""
         self._hass = hass
         self._senders: dict[str, _Sender] = {}
-        # Set while no bridge is loaded: the last one, and the end of the wait.
         self.unloaded_entry_id: str | None = None
         self._cancel_forget: CALLBACK_TYPE | None = None
         self.reservations: list[_GroupWrite] = []
-        # Unconfirmed power requests live here to survive a reload. The tokens
-        # tell a request from a newer one when its call ends.
+        # Tokens keep a late response from confirming a newer power request.
         self.pending_turn_on = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
-        # The newest turn-on has not returned, it may still wait for its turn.
         self.on_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_on_token = 0
         self.pending_turn_off = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
         self.awaiting_off = False
         self._curve_backoff = _ExpiringFlag(hass, CURVE_RETRY_DELAY)
         self.reports = LightReports()
-        # The newest turn-off has not returned. Bounded, as it may never.
         self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
         self._active_calls: dict[asyncio.Task[bool], _SentCall] = {}
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
-        # Abandoned calls may still land, so what came after them is kept,
-        # along with how many requests each one had seen when it was sent.
+        # Request numbers distinguish stale completions from current ones.
         self._requests = 0
         self._abandoned: dict[asyncio.Task[bool], _SentCall] = {}
         self._sent_since_abandon: LightCommand | None = None
@@ -249,7 +239,7 @@ class LightCommandSlot:
 
     @property
     def turn_off_blocks_colour(self) -> bool:
-        """Whether a turn-off still holds back a colour a person writes."""
+        """Whether an outstanding turn-off blocks manual colour writes."""
         return bool(self.pending_turn_off or self.off_in_flight)
 
     @property
@@ -272,14 +262,12 @@ class LightCommandSlot:
     @callback
     def request_turn_on(self, *, entity_on: bool) -> int:
         """Expect the light to confirm a turn-on and return its token."""
-        # A light already on confirms nothing, unless an Off that was sent
-        # still makes its state stale. A repeated On keeps what is pending.
+        # An unsent Off cannot make the reported On stale.
         if entity_on and self.holds_unsent_turn_off_only:
             self.forget_turn_on()
         elif self.turn_on_unconfirmed or not entity_on or self.turn_off_blocks_curve:
             self.pending_turn_on.set()
             self.on_in_flight.set()
-        # An on state never clears an Off that waits for its confirmation.
         self.forget_turn_off()
         self.turn_on_token += 1
         return self.turn_on_token
@@ -369,15 +357,32 @@ class LightCommandSlot:
         self._expiry_timer = None
         self.drop_curve()
 
-    def observe_change(self, *, turned_off: bool, colour_changed: bool) -> None:
-        """An external action supersedes any pending corrective replay."""
+    def observe_change(self, old: State | None, new: State) -> None:
+        """Confirm power transitions and discard superseded corrective writes."""
+        if old is None or old.state != new.state:
+            if new.state == STATE_OFF:
+                self.pending_turn_off.clear()
+                self.awaiting_off = False
+            elif new.state == STATE_ON:
+                self.forget_turn_on()
+        elif all(
+            old.attributes.get(key) == new.attributes.get(key)
+            for key in LightEntityStateAttribute
+        ):
+            return
+
+        if old is None:
+            return
+        source = self.reports.classify(old, new)
+        if source is ReportSource.BRIDGE:
+            return
         if (
-            turned_off
+            new.state == STATE_OFF
             and self._sent_since_abandon
             and self._sent_since_abandon.service == LightService.TURN_OFF
         ):
             return
-        if colour_changed:
+        if source is ReportSource.MANUAL_COLOUR:
             self.stop_curves()
         self._sent_since_abandon = None
         if self._waiting and self._waiting.repeat:
@@ -413,10 +418,7 @@ class LightCommandSlot:
 
     @callback
     def detach(self, entry_id: str) -> bool:
-        """Forget a bridge and return whether another one still has the light.
-
-        That one sends what waits. Without one it is kept for a replacement.
-        """
+        """Detach a bridge and return whether another sender remains."""
         self.drop_curve(entry_id)
         del self._senders[entry_id]
         if self._senders:
@@ -471,34 +473,28 @@ class LightCommandSlot:
 
     @callback
     def stop_curves(self) -> None:
-        """End adaptive lighting on every bridge, a person chose a colour."""
+        """Stop all schedules for this light after a manual colour change."""
         for sender in self._senders.values():
             sender.stop_curve()
 
+    def _can_send_in_parallel(self) -> bool:
+        """Plain lights may overlap independent writes up to the shared limit."""
+        return (
+            not self._abandoned
+            and len(self._active_calls) < MAX_ABANDONED_CALLS
+            and not any(sent.ordered for sent in self._active_calls.values())
+        )
+
     @callback
     def submit(self, command: LightCommand, *, parallel: bool = False) -> None:
-        """Allow independent plain writes until an ordered write needs the slot."""
-        if (
-            parallel
-            and self._senders
-            and not (
-                self.reservations
-                or self._waiting
-                or self._abandoned
-                or any(sent.ordered for sent in self._active_calls.values())
-                or len(self._active_calls) >= MAX_ABANDONED_CALLS
-            )
-        ):
-            self.start_call(command, parallel=True)
-            return
-        if (
-            self.available
-            and not self.reservations
-            and not self._waiting
-            and self._senders
-        ):
-            self.start_call(command)
-            return
+        """Dispatch immediately if possible, otherwise coalesce pending writes."""
+        if self.attached and not self.reservations and self._waiting is None:
+            if parallel and self._can_send_in_parallel():
+                self.start_call(command, parallel=True)
+                return
+            if self.available:
+                self.start_call(command)
+                return
         self._waiting = self._merge(self._waiting, command)
         if command.curve and self._waiting.curve:
             self._cancel_expiry()
@@ -530,7 +526,7 @@ class LightCommandSlot:
 
     @callback
     def drop_curve(self, entry_id: str | None = None) -> None:
-        """Forget the temperature of the curve, or of one bridge's, that waits."""
+        """Drop the queued curve point, optionally scoped to one bridge."""
         waiting = self._waiting
         if (
             waiting is None
@@ -631,9 +627,9 @@ class LightCommandSlot:
         if self._abandoned and self._curve_backoff and command.curve:
             # No more curve calls pile up on a light that has not answered.
             self._discard_curve()
-            if (person := command.without_curve()) is None:
+            if (manual := command.without_curve()) is None:
                 return None
-            command = person
+            command = manual
         if command.turn_on_token == self.turn_on_token:
             self.pending_turn_on.restart()
             self.on_in_flight.restart()
@@ -663,11 +659,7 @@ class LightCommandSlot:
         self.release()
 
     def _send_again(self, *, overwrote_newer: bool) -> None:
-        """Repeat what was asked since a call that has only now landed.
-
-        A call of the newest request leaves the light as asked, which is what
-        ends the repeats.
-        """
+        """Correct a stale completion without overriding later queued requests."""
         intent = self._sent_since_abandon
         if not self._abandoned:
             self._sent_since_abandon = None
@@ -681,8 +673,7 @@ class LightCommandSlot:
                 if (intent := self._after_group(intent, member)) is None:
                     return
         if (waiting := self._waiting) is not None:
-            # What waits is newer than what is repeated. A request is still one
-            # to count, a curve point is not.
+            # Only a new manual request should emit a HomeKit event.
             intent = replace(
                 self._merge(intent, waiting),
                 repeat=waiting.repeat or waiting.curve_only,
@@ -711,7 +702,7 @@ class LightCommandSlot:
     def _merge(
         self, waiting: LightCommand | None, command: LightCommand
     ) -> LightCommand:
-        """Keep the newest intent of the waiting command and the new one."""
+        """Merge writes with manual colour and power taking priority over the curve."""
         if command.service == LightService.TURN_OFF:
             if waiting is not None and waiting.curve:
                 self._discard_curve()
@@ -727,46 +718,29 @@ class LightCommandSlot:
 
         char_values = dict(waiting.char_values)
         curve = waiting.curve
-        person = {
-            char: value
-            for char, value in command.char_values.items()
-            if not (command.curve and char == CHAR_COLOR_TEMPERATURE)
-        }
+        manual_keys = command.char_values.keys() - (
+            {CHAR_COLOR_TEMPERATURE} if command.curve else set()
+        )
         if command.curve and (
             char_values.keys() & {CHAR_HUE, CHAR_SATURATION}
             or (CHAR_COLOR_TEMPERATURE in char_values and not curve)
         ):
-            # The colour of the person is newer than the curve's point.
             self._discard_curve()
-            if command.curve_only:
+            if (manual := command.without_curve()) is None:
                 return waiting
-            command = LightCommand(
-                command.service,
-                command.entry_id,
-                person,
-                turn_on_token=command.turn_on_token,
-            )
-        elif waiting.curve and person.keys() & (COLOR_ONLY_CHARS | {CHAR_BRIGHTNESS}):
-            # The person replaced what the point was computed for.
+            command = manual
+        elif waiting.curve and manual_keys & (COLOR_ONLY_CHARS | {CHAR_BRIGHTNESS}):
             if not command.curve:
                 self._discard_curve()
             char_values.pop(CHAR_COLOR_TEMPERATURE, None)
             curve = False
 
-        if CHAR_COLOR_TEMPERATURE in char_values and (
-            CHAR_SATURATION in command.char_values or CHAR_HUE in command.char_values
-        ):
-            del char_values[CHAR_COLOR_TEMPERATURE]
-            curve = False
         if CHAR_COLOR_TEMPERATURE in command.char_values:
-            char_values.pop(CHAR_HUE, None)
-            char_values.pop(CHAR_SATURATION, None)
             curve = command.curve
-        # The colour depends on the settings of the bridge it came from.
         keeps_colour = bool(char_values.keys() & COLOR_ONLY_CHARS) and not (
             command.char_values.keys() & COLOR_ONLY_CHARS
         )
-        char_values.update(command.char_values)
+        merge_characteristics(char_values, command.char_values)
         return LightCommand(
             command.service,
             waiting.entry_id if keeps_colour else command.entry_id,
