@@ -86,6 +86,14 @@ class NewBackup:
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
+class ExternalBackup:
+    """A backup that another integration created without the backup manager."""
+
+    backup_id: str
+    size: int | None
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
 class AgentBackupStatus:
     """Agent specific backup attributes."""
 
@@ -348,6 +356,15 @@ class BackupManagerExceptionGroup(BackupManagerError, ExceptionGroup):
     """Raised when multiple exceptions occur."""
 
     error_code = "multiple_errors"
+
+
+def _retrieve_task_exception(task: asyncio.Task[Any]) -> None:
+    """Mark the exception of a task as retrieved.
+
+    The failed create event already reports it, also when the caller is gone.
+    """
+    if not task.cancelled():
+        task.exception()
 
 
 class BackupManager:
@@ -1144,6 +1161,45 @@ class BackupManager:
             with_automatic_settings=True,
         )
 
+    async def async_track_external_backup(
+        self,
+        create_backup: Callable[[], Coroutine[Any, Any, ExternalBackup]],
+        *,
+        include_homeassistant: bool,
+    ) -> ExternalBackup:
+        """Store a backup that another integration creates as a manual backup.
+
+        For example the hassio backup actions, which create the backup in the
+        Supervisor. Only a backup that holds Home Assistant and starts while the
+        manager is idle is stored. No backup events are sent, so automations
+        that start such a backup after a backup event do not trigger again.
+        """
+        if not include_homeassistant or self.state is not BackupManagerState.IDLE:
+            return await create_backup()
+
+        # The backup can go on when the caller is cancelled, for example when an
+        # automation stops, so the result must still be stored. asyncio.wait
+        # does not cancel the task when the caller is cancelled.
+        task = self.hass.async_create_background_task(
+            self._async_track_external_backup(create_backup),
+            "backup_manager_track_external_backup",
+        )
+        task.add_done_callback(_retrieve_task_exception)
+        await asyncio.wait({task})
+        return task.result()
+
+    async def _async_track_external_backup(
+        self, create_backup: Callable[[], Coroutine[Any, Any, ExternalBackup]]
+    ) -> ExternalBackup:
+        """Create an external backup and store its result."""
+        self.config.data.last_attempted_manual_backup = dt_util.now()
+        self.store.save()
+        backup = await create_backup()
+        self.config.data.last_completed_manual_backup = dt_util.now()
+        self.config.data.last_completed_manual_backup_size = backup.size
+        self.store.save()
+        return backup
+
     async def async_initiate_backup(
         self,
         *,
@@ -1165,6 +1221,9 @@ class BackupManager:
 
         if with_automatic_settings:
             self.config.data.last_attempted_automatic_backup = dt_util.now()
+            self.store.save()
+        elif include_homeassistant:
+            self.config.data.last_attempted_manual_backup = dt_util.now()
             self.store.save()
 
         self.async_on_backup_event(
@@ -1344,6 +1403,12 @@ class BackupManager:
                     # last_completed_automatic_backup
                     self.config.data.last_completed_automatic_backup = dt_util.now()
                     self.config.data.last_completed_automatic_backup_size = (
+                        written_backup.backup.size
+                    )
+                    self.store.save()
+                elif written_backup.backup.homeassistant_included:
+                    self.config.data.last_completed_manual_backup = dt_util.now()
+                    self.config.data.last_completed_manual_backup_size = (
                         written_backup.backup.size
                     )
                     self.store.save()

@@ -5,6 +5,7 @@
   "codeowners": ["@lawtancool", "@davidrecordon"],
   "config_flow": true,
   "connectivity": ["network"],
+  "dhcp": [{ "registered_devices": true }],
   "documentation": "https://www.home-assistant.io/integrations/control4",
   "integration_type": "hub",
   "iot_class": "local_polling",
