@@ -359,6 +359,79 @@ async def test_async_create_backup(
     assert create_backup.call_args == call(**expected_writer_kwargs)
 
 
+@pytest.mark.usefixtures("mock_ha_version")
+@pytest.mark.parametrize(
+    (
+        "include_homeassistant",
+        "with_automatic_settings",
+        "expected_time",
+        "expected_size",
+    ),
+    [
+        pytest.param(
+            True,
+            False,
+            "2025-01-30T05:42:12-08:00",
+            1024,
+            id="manual_with_homeassistant",
+        ),
+        pytest.param(False, False, None, None, id="manual_without_homeassistant"),
+        pytest.param(True, True, None, None, id="automatic"),
+    ],
+)
+async def test_create_backup_last_manual_backup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+    include_homeassistant: bool,
+    with_automatic_settings: bool,
+    expected_time: str | None,
+    expected_size: int | None,
+) -> None:
+    """Test a manual backup that holds Home Assistant is stored as the last one."""
+    await setup_backup_integration(hass)
+    manager = hass.data[DATA_MANAGER]
+    freezer.move_to("2025-01-30 13:42:12+00:00")
+
+    backup_task = AsyncMock(
+        return_value=WrittenBackup(
+            addon_errors={},
+            backup=replace(
+                TEST_BACKUP_ABC123,
+                homeassistant_included=include_homeassistant,
+                size=1024,
+            ),
+            folder_errors={},
+            open_stream=AsyncMock(),
+            release_stream=AsyncMock(),
+        ),
+    )()  # call it so that it can be awaited
+
+    with patch(
+        "homeassistant.components.backup.manager.CoreBackupReaderWriter.async_create_backup",
+        return_value=(NewBackup(backup_job_id="time-123"), backup_task),
+    ):
+        await manager.async_create_backup(
+            agent_ids=[LOCAL_AGENT_ID],
+            include_addons=None,
+            include_all_addons=False,
+            include_database=True,
+            include_folders=None,
+            include_homeassistant=include_homeassistant,
+            name=None,
+            password=None,
+            with_automatic_settings=with_automatic_settings,
+        )
+
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    config = hass_storage[DOMAIN]["data"]["config"]
+    assert config["last_attempted_manual_backup"] == expected_time
+    assert config["last_completed_manual_backup"] == expected_time
+    assert config["last_completed_manual_backup_size"] == expected_size
+
+
 async def test_create_backup_when_busy(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -1376,6 +1449,7 @@ async def test_create_backup_failure_raises_issue(
         assert issue.translation_placeholders == issue_data["translation_placeholders"]
 
 
+@pytest.mark.usefixtures("freezer")
 @pytest.mark.parametrize(
     "exception", [BackupReaderWriterError("Boom!"), BaseException("Boom!")]
 )
@@ -1466,7 +1540,14 @@ async def test_initiate_backup_non_agent_upload_error(
     result = await ws_client.receive_json()
     assert result["event"] == {"manager_state": BackupManagerState.IDLE}
 
-    assert DOMAIN not in hass_storage
+    # The attempt is stored, but the failed backup is not completed
+    attempted = dt_util.now().isoformat()
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    config = hass_storage[DOMAIN]["data"]["config"]
+    assert config["last_attempted_manual_backup"] == attempted
+    assert config["last_completed_manual_backup"] is None
+    assert config["last_completed_manual_backup_size"] is None
 
 
 @pytest.mark.parametrize(
@@ -4408,6 +4489,9 @@ def _rename_agent_storage(
                 "last_attempted_automatic_backup": None,
                 "last_completed_automatic_backup": None,
                 "last_completed_automatic_backup_size": None,
+                "last_attempted_manual_backup": None,
+                "last_completed_manual_backup": None,
+                "last_completed_manual_backup_size": None,
                 "retention": {"copies": None, "days": None},
                 "schedule": {
                     "days": [],

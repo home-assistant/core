@@ -1649,6 +1649,28 @@ async def test_web_get_url_missing_data(
     assert req.status == HTTPStatus.BAD_REQUEST
 
 
+@pytest.mark.parametrize(
+    ("setup", "engine_id"),
+    [
+        ("mock_setup", "unknown"),
+        ("mock_config_entry_setup", "tts.unknown"),
+    ],
+    indirect=["setup"],
+)
+async def test_web_get_url_unknown_engine(
+    hass_client: ClientSessionGenerator, setup: str, engine_id: str
+) -> None:
+    """Test requesting a url for an unknown engine returns a bad request."""
+    client = await hass_client()
+
+    req = await client.post(
+        "/api/tts_get_url",
+        json={"engine_id": engine_id, "message": "There is someone at the door."},
+    )
+    assert req.status == HTTPStatus.BAD_REQUEST
+    assert await req.json() == {"message": f"Provider {engine_id} not found"}
+
+
 async def test_tags_with_wave() -> None:
     """Set up a TTS platform and call service and receive voice."""
 

@@ -1,4 +1,14 @@
 {
+  "entity": {
+    "binary_sensor": {
+      "secure_mode": {
+        "default": "mdi:shield-lock-open",
+        "state": {
+          "on": "mdi:shield-lock"
+        }
+      }
+    }
+  },
   "services": {
     "capture_smartcam": {
       "service": "mdi:camera"
