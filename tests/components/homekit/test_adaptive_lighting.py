@@ -307,6 +307,29 @@ async def test_rgbww_schedule_uses_the_range_of_its_white_channels(
     )
 
 
+async def test_manual_rgbww_temperature_preserves_brightness(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Manual RGBWW writes apply brightness separately from the white mix."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW]},
+    )
+    acc = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(acc)
+    acc.run()
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 250, "brightness": 60})
+    (call,) = calls
+    assert call.data[LightServiceArgument.BRIGHTNESS_PCT] == 60
+    _, _, _, cold, warm = call.data[LightServiceArgument.RGBWW_COLOR]
+    assert min(cold, warm) > 0
+    assert max(cold, warm) == 255
+
+
 async def test_a_schedule_is_restored_after_a_restart(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
@@ -802,26 +825,10 @@ async def test_latest_power_write_wins_across_batches(
     assert not off_calls
 
 
-@pytest.mark.parametrize(
-    ("homekit_mode", "off", "new_mode"),
-    [
-        pytest.param(HOMEKIT_MODE_BRIDGE, {"on": 0}, ColorMode.COLOR_TEMP, id="bridge"),
-        pytest.param(
-            HOMEKIT_MODE_ACCESSORY,
-            {"brightness": 0},
-            ColorMode.ONOFF,
-            id="accessory-loses-dimming",
-        ),
-    ],
-)
-async def test_accessory_reload_preserves_write_order(
-    hass: HomeAssistant,
-    hk_driver: HomeDriver,
-    homekit_mode: str,
-    off: dict[str, int],
-    new_mode: ColorMode,
-) -> None:
-    """Same-bridge replacement waits for an in-flight write and keeps an accepted Off."""
+async def _setup_reload(
+    hass: HomeAssistant, hk_driver: HomeDriver, homekit_mode: str
+) -> HomeKit:
+    """Set up an adaptive light for accessory replacement."""
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
     entity_id = "light.demo"
@@ -852,16 +859,55 @@ async def test_accessory_reload_preserves_write_order(
             LightEntityStateAttribute.BRIGHTNESS: 255,
         },
     )
+    return homekit
+
+
+async def test_bridge_reload_preserves_write_order(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A bridged replacement retains the schedule and the pending Off."""
+    homekit = await _setup_reload(hass, hk_driver, HOMEKIT_MODE_BRIDGE)
+    homekit.bridge = HomeBridge(hass, hk_driver, "Test HomeKit")
+    hk_driver.add_accessory(homekit.bridge)
+    state = hass.states.get("light.demo")
+    assert state is not None
+    acc = homekit.add_bridge_accessory(state)
+    assert isinstance(acc, Light)
+    await _reload_with_pending_off(
+        hass, hk_driver, homekit, acc, {"on": 0}, ColorMode.COLOR_TEMP
+    )
+    assert homekit.bridge.accessories[acc.aid] is not acc
+    assert STATE_KEY in hk_driver.accessory_state(acc.aid)
+
+
+async def test_accessory_reload_loses_dimming(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Losing dimming preserves a pending Off but clears the schedule."""
+    homekit = await _setup_reload(hass, hk_driver, HOMEKIT_MODE_ACCESSORY)
+    acc = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(acc)
+    await _reload_with_pending_off(
+        hass, hk_driver, homekit, acc, {"brightness": 0}, ColorMode.ONOFF
+    )
+    assert hk_driver.accessory is not acc
+    assert STATE_KEY not in hk_driver.accessory_state(acc.aid)
+
+
+async def _reload_with_pending_off(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    homekit: HomeKit,
+    acc: Light,
+    off: dict[str, int],
+    new_mode: ColorMode,
+) -> None:
+    """Replace the light while a scheduled write blocks a subsequent Off."""
+    entity_id = acc.entity_id
     state = hass.states.get(entity_id)
     assert state is not None
-    if homekit_mode == HOMEKIT_MODE_BRIDGE:
-        homekit.bridge = HomeBridge(hass, hk_driver, "Test HomeKit")
-        hk_driver.add_accessory(homekit.bridge)
-        acc = homekit.add_bridge_accessory(state)
-    else:
-        acc = Light(hass, hk_driver, "Light", entity_id, 1, config)
-        hk_driver.add_accessory(acc)
-    assert isinstance(acc, Light)
     acc.run()
     release = asyncio.Event()
     started = asyncio.Event()
@@ -882,6 +928,7 @@ async def test_accessory_reload_preserves_write_order(
     await asyncio.sleep(0)
     try:
         assert started.is_set()
+        assert STATE_KEY in hk_driver.accessory_state(acc.aid)
         await _send_chars(hk_driver, acc, off)
         _fire_light_coalesce(hass)
         await asyncio.sleep(0)
@@ -895,12 +942,6 @@ async def test_accessory_reload_preserves_write_order(
         )
         with patch.object(hk_driver, "async_update_advertisement"):
             await homekit.async_reload_accessories([entity_id])
-        replacement = (
-            homekit.bridge.accessories[acc.aid]
-            if homekit.bridge
-            else hk_driver.accessory
-        )
-        assert replacement is not acc
         await asyncio.sleep(0)
         assert not completed
     finally:

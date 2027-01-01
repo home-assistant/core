@@ -302,7 +302,7 @@ class Light(HomeAccessory):
         self._async_drain_writes()
         if self.adaptive_lighting:
             self.adaptive_lighting.restore()
-        elif not self.config.get(CONF_ADAPTIVE_LIGHTING):
+        else:
             self._clear_saved_schedule()
 
     @override
@@ -560,6 +560,12 @@ class Light(HomeAccessory):
             if not brightness_pct:
                 params[LightServiceArgument.BRIGHTNESS] = brightness
 
+        if self.adaptive_lighting and (
+            rgbww := params.get(LightServiceArgument.RGBWW_COLOR)
+        ):
+            # RGBWW integrations that derive brightness from the highest channel
+            # apply brightness separately from the ratio of the white channels.
+            params[LightServiceArgument.RGBWW_COLOR] = match_max_scale((255,), rgbww)
         if brightness_pct:
             params[LightServiceArgument.BRIGHTNESS_PCT] = brightness_pct
         return params
@@ -584,10 +590,6 @@ class Light(HomeAccessory):
         self, temperature: int, state: State
     ) -> dict[str, Any]:
         params = self._temperature_params(temperature, None)
-        if rgbww := params.get(LightServiceArgument.RGBWW_COLOR):
-            # RGBWW integrations that derive brightness from the highest channel
-            # apply brightness separately from the ratio of the white channels.
-            params[LightServiceArgument.RGBWW_COLOR] = match_max_scale((255,), rgbww)
         if LightServiceArgument.BRIGHTNESS_PCT in params and (
             brightness := state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
         ):
