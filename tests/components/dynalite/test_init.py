@@ -176,14 +176,16 @@ async def test_service_config_entry_id(
         chosen_request.assert_called_once_with(*request_args)
         chosen_request.reset_mock()
 
-        with pytest.raises(ServiceValidationError) as exc_info:
-            await hass.services.async_call(
-                dynalite.DOMAIN,
-                service,
-                {"config_entry_id": "unknown", **service_data},
-                blocking=True,
-            )
-        assert exc_info.value.translation_key == "service_config_entry_not_found"
+        # An empty ID, such as from a template, must not reach every gateway
+        for entry_id in ("unknown", ""):
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await hass.services.async_call(
+                    dynalite.DOMAIN,
+                    service,
+                    {"config_entry_id": entry_id, **service_data},
+                    blocking=True,
+                )
+            assert exc_info.value.translation_key == "service_config_entry_not_found"
 
         # Only one way to choose the gateway
         with pytest.raises(MultipleInvalid):

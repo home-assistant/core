@@ -31,7 +31,8 @@ class DynaliteServiceArgument(StrEnum):
 @callback
 def _get_bridges(service_call: ServiceCall) -> list[DynaliteBridge]:
     """Return the bridges to send to: that of the host, or all of them."""
-    if entry_id := service_call.data.get(DynaliteServiceArgument.CONFIG_ENTRY_ID):
+    entry_id = service_call.data.get(DynaliteServiceArgument.CONFIG_ENTRY_ID)
+    if entry_id is not None:
         entry: DynaliteConfigEntry = service.async_get_config_entry(
             service_call.hass, DOMAIN, entry_id
         )
