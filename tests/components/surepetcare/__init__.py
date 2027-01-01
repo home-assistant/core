@@ -30,6 +30,7 @@ MOCK_FEEDER = {
         "signal": {"device_rssi": 60, "hub_rssi": 65},
         "online": True,
     },
+    "tags": [{"id": PET_TAG_ID, "index": 1, "profile": 2}],
 }
 
 MOCK_FELAQUA = {
@@ -77,6 +78,7 @@ MOCK_PET_FLAP = {
         "signal": {"device_rssi": 70, "hub_rssi": 65},
         "online": True,
     },
+    "tags": [{"id": PET_TAG_ID, "index": 1, "profile": 2}],
 }
 
 MOCK_PET = {

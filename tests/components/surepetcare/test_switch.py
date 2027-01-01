@@ -1,17 +1,30 @@
 """The tests for the Sure Petcare switch platform."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Callable, Generator, Iterable
 from copy import deepcopy
-from unittest.mock import MagicMock, patch
+from itertools import repeat
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
-from surepy.exceptions import SurePetcareError
+from pytest_homeassistant.common import async_capture_events, async_fire_time_changed
+from surepy.exceptions import SurePetcareConnectionError, SurePetcareError
 
 from homeassistant.components.surepetcare.coordinator import SCAN_INTERVAL
+from homeassistant.components.surepetcare.switch import (
+    CONFIRM_INTERVAL,
+    CONFIRM_TIMEOUT,
+)
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import (
+    ATTR_ASSUMED_STATE,
+    EVENT_STATE_CHANGED,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -36,6 +49,13 @@ def api_data() -> Generator[dict]:
         yield data
 
 
+@pytest.fixture(autouse=True)
+def mock_sleep() -> Generator[AsyncMock]:
+    """Skip the wait between two updates while a change is pending."""
+    with patch("homeassistant.components.surepetcare.switch.sleep") as mock:
+        yield mock
+
+
 def _pet(api_data: dict) -> dict:
     return next(p for p in api_data["pets"] if p["id"] == MOCK_PET["id"])
 
@@ -48,10 +68,45 @@ def _cat_flap_tags(api_data: dict) -> list[dict]:
     return _cat_flap(api_data)["tags"]
 
 
-async def test_switch_created_per_pet_and_flap(
+@pytest.fixture
+def flap_reports(
+    api_data: dict, freezer: FrozenDateTimeFactory, mock_sleep: AsyncMock
+) -> Callable[[Iterable[int]], None]:
+    """Set the profiles the API reports, one per update while a change is pending."""
+    tag = next(t for t in _cat_flap_tags(api_data) if t["id"] == PET_TAG_ID)
+
+    def _flap_reports(profiles: Iterable[int]) -> None:
+        reports = iter(profiles)
+
+        async def _report_next(delay: float) -> None:
+            # Yield, so that another change could be sent while this one waits.
+            await asyncio.sleep(0)
+            freezer.tick(delay)
+            tag["profile"] = next(reports)
+
+        mock_sleep.side_effect = _report_next
+
+    return _flap_reports
+
+
+async def _call_switch(hass: HomeAssistant, service: SwitchService) -> None:
+    await hass.services.async_call(
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+
+
+async def _scheduled_update(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_switch_created_per_pet_and_cat_flap(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Switches are created only for pet tags registered on a flap."""
+    """Switches are created only for pet tags registered on a cat flap."""
     switches = hass.states.async_entity_ids(SWITCH_DOMAIN)
     assert switches == [ENTITY_ID]
 
@@ -66,58 +121,128 @@ async def test_switch_created_per_pet_and_flap(
 
 async def test_turn_on_and_off(
     hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    api_data: dict,
     surepetcare: MagicMock,
+    mock_sleep: AsyncMock,
+    flap_reports: Callable[[Iterable[int]], None],
 ) -> None:
-    """Turning the switch on sets the indoor profile, off the outdoor one."""
-    tag = next(t for t in _cat_flap_tags(api_data) if t["id"] == PET_TAG_ID)
+    """The new state is assumed until the API reports the new profile."""
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
 
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SwitchService.TURN_ON,
-        {TargetKey.ENTITY_ID: ENTITY_ID},
-        blocking=True,
-    )
+    flap_reports([2, 2, 3])
+    await _call_switch(hass, SwitchService.TURN_ON)
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], PET_TAG_ID, 3
     )
-    # The API still reports profile 2; the switch keeps the new state.
-    await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).state == STATE_ON
-
-    # Once the flap has applied it, the next update reports profile 3 too.
-    tag["profile"] = 3
-    freezer.tick(SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).state == STATE_ON
+    assert mock_sleep.await_count == 3
 
     surepetcare.set_device_tag_profile.reset_mock()
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SwitchService.TURN_OFF,
-        {TargetKey.ENTITY_ID: ENTITY_ID},
-        blocking=True,
-    )
+    flap_reports([3, 2])
+    await _call_switch(hass, SwitchService.TURN_OFF)
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], PET_TAG_ID, 2
     )
-    await hass.async_block_till_done()
+
+    states = [event.data["new_state"] for event in events]
+    assert [
+        (state.state, ATTR_ASSUMED_STATE in state.attributes)
+        for state in states
+        if state.entity_id == ENTITY_ID
+    ] == [(STATE_ON, True), (STATE_ON, False), (STATE_OFF, True), (STATE_OFF, False)]
+
+
+async def test_changes_are_sent_one_at_a_time(
+    hass: HomeAssistant,
+    surepetcare: MagicMock,
+    mock_sleep: AsyncMock,
+    flap_reports: Callable[[Iterable[int]], None],
+) -> None:
+    """A second change is sent only after the flap has confirmed the first."""
+    flap_reports([2, 3, 3, 2])
+    calls = MagicMock()
+    calls.attach_mock(surepetcare.set_device_tag_profile, "send")
+    calls.attach_mock(mock_sleep, "wait")
+
+    await asyncio.gather(
+        _call_switch(hass, SwitchService.TURN_ON),
+        _call_switch(hass, SwitchService.TURN_OFF),
+    )
+
+    assert calls.mock_calls == [
+        call.send(MOCK_CAT_FLAP["id"], PET_TAG_ID, 3),
+        call.wait(CONFIRM_INTERVAL),
+        call.wait(CONFIRM_INTERVAL),
+        call.send(MOCK_CAT_FLAP["id"], PET_TAG_ID, 2),
+        call.wait(CONFIRM_INTERVAL),
+        call.wait(CONFIRM_INTERVAL),
+    ]
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+async def test_turn_on_without_answer(
+    hass: HomeAssistant,
+    surepetcare: MagicMock,
+    flap_reports: Callable[[Iterable[int]], None],
+) -> None:
+    """A change whose request got no answer succeeds if the flap confirms it."""
+    surepetcare.set_device_tag_profile.side_effect = SurePetcareConnectionError
+    flap_reports([2, 3])
+
+    await _call_switch(hass, SwitchService.TURN_ON)
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(None, "indoor_mode_not_confirmed", id="answered"),
+        pytest.param(
+            SurePetcareConnectionError, "indoor_mode_no_answer", id="no_answer"
+        ),
+    ],
+)
+async def test_turn_on_not_confirmed(
+    hass: HomeAssistant,
+    surepetcare: MagicMock,
+    mock_sleep: AsyncMock,
+    flap_reports: Callable[[Iterable[int]], None],
+    error: type[Exception] | None,
+    translation_key: str,
+) -> None:
+    """Without a confirmation the switch returns to the state the API reports."""
+    surepetcare.set_device_tag_profile.side_effect = error
+    flap_reports(repeat(2))
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call_switch(hass, SwitchService.TURN_ON)
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"pet_name": "Pet"}
+    assert mock_sleep.await_count == CONFIRM_TIMEOUT / CONFIRM_INTERVAL
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+async def test_failed_update_does_not_confirm(
+    hass: HomeAssistant,
+    surepetcare: MagicMock,
+    flap_reports: Callable[[Iterable[int]], None],
+) -> None:
+    """A change to the last known state is not confirmed while the API is down."""
+    flap_reports(repeat(2))
+    surepetcare.call = AsyncMock(side_effect=SurePetcareConnectionError)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call_switch(hass, SwitchService.TURN_OFF)
+    assert exc_info.value.translation_key == "indoor_mode_not_confirmed"
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
 async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> None:
     """An API error is raised to the caller and the state is kept."""
     surepetcare.set_device_tag_profile.side_effect = SurePetcareError("boom")
 
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(
-            SWITCH_DOMAIN,
-            SwitchService.TURN_ON,
-            {TargetKey.ENTITY_ID: ENTITY_ID},
-            blocking=True,
-        )
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call_switch(hass, SwitchService.TURN_ON)
+    assert exc_info.value.translation_key == "set_indoor_mode_failed"
+    assert exc_info.value.translation_placeholders == {"pet_name": "Pet"}
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
@@ -125,6 +250,7 @@ async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> Non
     "change",
     [
         pytest.param({"tags": []}, id="tag_removed"),
+        pytest.param({"tags": None}, id="no_tags"),
         pytest.param(
             {"status": MOCK_CAT_FLAP["status"] | {"online": False}}, id="flap_offline"
         ),
@@ -138,15 +264,11 @@ async def test_unavailable_until_restored(
     original = deepcopy(flap)
 
     flap.update(change)
-    freezer.tick(SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _scheduled_update(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     flap.update(original)
-    freezer.tick(SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _scheduled_update(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
@@ -155,29 +277,23 @@ async def test_follows_new_pet_tag(
     freezer: FrozenDateTimeFactory,
     api_data: dict,
     surepetcare: MagicMock,
+    mock_sleep: AsyncMock,
 ) -> None:
     """The switch follows the pet to a new tag, and goes unavailable without one."""
     new_tag_id = PET_TAG_ID + 1
+    new_tag = {"id": new_tag_id, "index": 3, "profile": 3}
     _pet(api_data)["tag_id"] = new_tag_id
-    _cat_flap_tags(api_data).append({"id": new_tag_id, "index": 3, "profile": 3})
+    _cat_flap_tags(api_data).append(new_tag)
 
-    freezer.tick(SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _scheduled_update(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SwitchService.TURN_OFF,
-        {TargetKey.ENTITY_ID: ENTITY_ID},
-        blocking=True,
-    )
+    mock_sleep.side_effect = lambda _: new_tag.update(profile=2)
+    await _call_switch(hass, SwitchService.TURN_OFF)
     surepetcare.set_device_tag_profile.assert_awaited_once_with(
         MOCK_CAT_FLAP["id"], new_tag_id, 2
     )
 
     del _pet(api_data)["tag_id"]
-    freezer.tick(SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _scheduled_update(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE

@@ -32,6 +32,12 @@
     }
   },
   "exceptions": {
+    "indoor_mode_no_answer": {
+      "message": "Sure Petcare did not answer, and the flap did not confirm the new indoor mode for {pet_name}. The displayed state may be outdated."
+    },
+    "indoor_mode_not_confirmed": {
+      "message": "The flap did not confirm the new indoor mode for {pet_name} in time. The displayed state may be outdated."
+    },
     "invalid_flap_id": {
       "message": "Unknown Sure Petcare flap ID: {flap_id}"
     },
@@ -39,7 +45,7 @@
       "message": "Unknown Sure Petcare pet: {pet_name}"
     },
     "set_indoor_mode_failed": {
-      "message": "Failed to set the pet's indoor mode on the flap."
+      "message": "Failed to set the indoor mode for {pet_name} on the flap."
     }
   },
   "services": {
