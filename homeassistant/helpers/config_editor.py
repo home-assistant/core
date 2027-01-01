@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from hashlib import sha256
+import logging
 import os
 from typing import Any, cast, override
 import uuid
@@ -18,6 +19,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import dump, load_yaml
 from homeassistant.util.yaml.loader import JSON_TYPE
+
+_LOGGER = logging.getLogger(__name__)
 
 ACTION_CREATE_UPDATE = "create_update"
 ACTION_DELETE = "delete"
@@ -88,7 +91,16 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         if (lock := self._hook_locks.get(lock_key)) is None:
             lock = self._hook_locks[lock_key] = asyncio.Lock()
         async with lock:
-            await self.post_write_hook(action, key)
+            try:
+                await self.post_write_hook(action, key)
+            except HomeAssistantError as err:
+                # Nobody has to wait for the hook, so the error would be lost
+                _LOGGER.error(
+                    "The change of %s in %s is saved but could not be applied: %s",
+                    key,
+                    self.path,
+                    err,
+                )
 
     async def async_get(self, key: str) -> Config | None:
         """Return the stored config, or None if the item does not exist."""

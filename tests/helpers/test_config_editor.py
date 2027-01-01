@@ -229,6 +229,28 @@ async def test_post_write_hooks_per_key(
     assert not editor._hook_locks
 
 
+async def test_post_write_hook_error(
+    hass: HomeAssistant,
+    editor: KeyBasedConfigEditor,
+    config_file: Path,
+    post_write_hook: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an error of the hook is logged and the next hook runs."""
+    post_write_hook.side_effect = [HomeAssistantError("Invalid configuration"), None]
+
+    task = await editor.async_save("sun", {})
+    await task
+    assert (
+        f"The change of sun in {config_file.name} is saved but could not be "
+        "applied: Invalid configuration"
+    ) in caplog.text
+
+    await (await editor.async_save("moon", {}))
+    assert post_write_hook.await_count == 2
+    assert yaml_util.parse_yaml(config_file.read_text()) == {"sun": {}, "moon": {}}
+
+
 async def test_expected_hash(
     hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
 ) -> None:
