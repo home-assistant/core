@@ -502,9 +502,7 @@ class MQTT:
         self._cleanup_on_unload: list[Callable[[], None]] = []
 
         self._connection_lock = asyncio.Lock()
-        self._pending_operations: dict[int, asyncio.Future[None]] = {}
-        # The topics of each SUBSCRIBE that has no SUBACK yet, by mid
-        self._subscribing_topics: dict[int, list[str]] = {}
+        self._pending_operations: dict[int, asyncio.Future[list[mqtt.ReasonCode]]] = {}
         self._subscribe_debouncer = EnsureJobAfterCooldown(
             INITIAL_SUBSCRIBE_COOLDOWN, self._async_perform_subscriptions
         )
@@ -1513,29 +1511,21 @@ class MQTT:
         _properties: mqtt.Properties | None,
     ) -> None:
         """Subscribe / Unsubscribe callback."""
-        if refused := [
-            f"{topic} ({reason_code.getName()})"  # type: ignore[no-untyped-call]
-            for topic, reason_code in zip(
-                self._subscribing_topics.pop(mid, ()), reason_codes, strict=False
-            )
-            if reason_code.is_failure
-        ]:
-            _LOGGER.warning(
-                "The MQTT server refused the subscription to: %s", ", ".join(refused)
-            )
-        self._async_mqtt_on_callback(mid)
+        self._async_mqtt_on_callback(mid, reason_codes)
 
     @callback
-    def _async_mqtt_on_callback(self, mid: int) -> None:
+    def _async_mqtt_on_callback(
+        self, mid: int, reason_codes: list[mqtt.ReasonCode] | None = None
+    ) -> None:
         """Publish / Subscribe / Unsubscribe callback."""
         future = self._async_get_mid_future(mid)
         if future.done() and (future.cancelled() or future.exception()):
             # Timed out or cancelled
             return
-        future.set_result(None)
+        future.set_result(reason_codes or [])
 
     @callback
-    def _async_get_mid_future(self, mid: int) -> asyncio.Future[None]:
+    def _async_get_mid_future(self, mid: int) -> asyncio.Future[list[mqtt.ReasonCode]]:
         """Get the future for a mid."""
         if future := self._pending_operations.get(mid):
             return future
@@ -1580,16 +1570,13 @@ class MQTT:
         )
 
     @callback
-    def _async_timeout_mid(self, future: asyncio.Future[None]) -> None:
+    def _async_timeout_mid(self, future: asyncio.Future[list[mqtt.ReasonCode]]) -> None:
         """Timeout waiting for a mid."""
         if not future.done():
             future.set_exception(asyncio.TimeoutError)
 
     async def _async_wait_for_mid_or_raise(
-        self,
-        mid: int | None,
-        result_code: int,
-        subscribe_topics: list[str] | None = None,
+        self, mid: int | None, result_code: int, topics: Iterable[str] = ()
     ) -> None:
         """Wait for ACK from broker or raise on error."""
         if result_code != 0:
@@ -1606,8 +1593,6 @@ class MQTT:
         if TYPE_CHECKING:
             assert mid is not None
         future = self._async_get_mid_future(mid)
-        if subscribe_topics:
-            self._subscribing_topics[mid] = subscribe_topics
         loop = self.hass.loop
         timer_handle = loop.call_later(TIMEOUT_ACK, self._async_timeout_mid, future)
         try:
@@ -1616,15 +1601,20 @@ class MQTT:
             _LOGGER.warning(
                 "No ACK from MQTT server in %s seconds (mid: %s)", TIMEOUT_ACK, mid
             )
-            if topics := self._subscribing_topics.get(mid):
+        else:
+            refused = [
+                f"{topic} ({reason_code})"
+                for topic, reason_code in zip(topics, future.result(), strict=False)
+                if reason_code.is_failure
+            ]
+            if refused:
                 _LOGGER.warning(
-                    "The MQTT server did not confirm the subscription to: %s",
-                    ", ".join(topics),
+                    "The MQTT server refused the subscription to: %s",
+                    ", ".join(refused),
                 )
         finally:
             timer_handle.cancel()
             del self._pending_operations[mid]
-            self._subscribing_topics.pop(mid, None)
 
     async def _discovery_cooldown(self) -> None:
         """Wait until all discovery and subscriptions are processed."""
