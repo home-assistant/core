@@ -206,6 +206,33 @@ async def test_create_conversation_agent_no_control(
     }
 
 
+@pytest.mark.parametrize(
+    "optional_data",
+    [
+        pytest.param({}, id="missing"),
+        pytest.param({CONF_LLM_HASS_API: None}, id="null"),
+    ],
+)
+async def test_conversation_init_without_tools(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    optional_data: dict[str, None],
+) -> None:
+    """Test defensive handling of initial data outside form validation."""
+    await setup_integration(hass, mock_config_entry, mock_openai_client)
+
+    # pylint: disable-next=home-assistant-tests-user-flow-no-data
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_USER},
+        data={CONF_MODEL: "Mistral-Nemo-Instruct-2407", **optional_data},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_MODEL: "Mistral-Nemo-Instruct-2407"}
+
+
 async def test_create_ai_task_agent(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
