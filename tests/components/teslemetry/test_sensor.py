@@ -92,7 +92,7 @@ LOCAL_COMPONENTS_KEYS = (
     "pv_power",
 )
 
-LOCAL_UNIT_KEYS = ("energy_remaining", "full_pack_energy")
+LOCAL_UNIT_KEYS = ("energy_remaining", "full_pack_energy", "percentage_charged")
 LEADER_DIN = "1707000-30-L--TG10000000000A"
 # Powerwalls are keyed by DIN and expansions by serial number.
 LOCAL_UNIT_IDS = (LEADER_DIN, "TG10000000002C", "TG10000000003D")
@@ -1866,6 +1866,52 @@ async def test_local_unit_sensors(
         assert device.via_device_id == site.id
 
 
+@pytest.mark.parametrize(
+    ("remaining", "full_pack", "expected"),
+    [
+        pytest.param(7.21, 14.42, "50.0", id="half"),
+        pytest.param(None, 14.42, STATE_UNKNOWN, id="remaining_missing"),
+        pytest.param(7.21, None, STATE_UNKNOWN, id="full_pack_missing"),
+        pytest.param(7.21, 0, STATE_UNKNOWN, id="full_pack_zero"),
+        pytest.param(0, 14.42, "0.0", id="empty"),
+    ],
+)
+async def test_local_unit_percentage_charged(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    mock_powerwall_components: AsyncMock,
+    remaining: float | None,
+    full_pack: float | None,
+    expected: str,
+) -> None:
+    """Test a unit's percentage charged is its remaining energy over its full pack."""
+    await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{SITE_ID}-{LEADER_DIN}-percentage_charged"
+    )
+    assert (state := hass.states.get(entity_id))
+    assert state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+    components = deepcopy(POWERWALL_COMPONENTS)
+    bms = components["components"]["bms"][0]
+    values = {
+        "BMS_nominalEnergyRemaining": remaining,
+        "BMS_nominalFullPackEnergy": full_pack,
+    }
+    bms["signals"] = [
+        {**signal, "value": values.get(signal["name"], signal["value"])}
+        for signal in bms["signals"]
+    ]
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+    freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == expected
+
+
 async def test_local_unit_sensors_unpaired(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -2057,7 +2103,7 @@ async def test_local_unit_added_while_running(
     assert not device_registry.async_get_device_by_identifier(
         identifier, entry.entry_id
     )
-    assert len(_local_unit_entity_ids(entity_registry)) == 4
+    assert len(_local_unit_entity_ids(entity_registry)) == 6
 
     mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
     freezer.tick(LOCAL_COMPONENTS_INTERVAL)
@@ -2068,7 +2114,7 @@ async def test_local_unit_added_while_running(
     entity_ids = _local_unit_entity_ids(entity_registry)
     assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
     assert hass.states.get(entity_ids[0]).state == "10.54"
-    assert hass.states.get(entity_ids[5]).state == "14.38"
+    assert hass.states.get(entity_ids[7]).state == "14.38"
 
 
 async def test_local_unit_sensors_follow_reordered_units(
@@ -2138,14 +2184,14 @@ async def test_local_unit_kept_without_capacity(
             (DOMAIN, f"{SITE_ID}-{LOCAL_UNIT_IDS[2]}"), entry.entry_id
         )
         assert _local_unit_entity_ids(entity_registry) == entity_ids
-        assert hass.states.get(entity_ids[5]).state == STATE_UNAVAILABLE
+        assert hass.states.get(entity_ids[7]).state == STATE_UNAVAILABLE
 
         mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
         freezer.tick(LOCAL_COMPONENTS_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(entity_ids[5]).state == "14.38"
+    assert hass.states.get(entity_ids[7]).state == "14.38"
 
 
 async def test_local_unit_without_serial_skipped(
