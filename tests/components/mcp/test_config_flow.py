@@ -2160,7 +2160,7 @@ async def test_options_flow(
 async def test_options_flow_switch_mode(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Test switching the mode starts with an empty selection."""
+    """Test the selection does not carry over to the other mode."""
     hass.config_entries.async_update_entry(
         config_entry,
         options={CONF_TOOL_MODE: ToolMode.BLOCK, CONF_TOOLS: ["save_memory"]},

@@ -529,7 +529,7 @@ def _options_schema(entry: ModelContextProtocolConfigEntry) -> probatio.Schema:
             )
         )
     }
-    # Each mode has its own field, so switching the mode clears the selection
+    # Each mode has its own field, so the selection does not carry over
     for mode in ToolMode:
         schema[
             data_entry_flow.Optional(

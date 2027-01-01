@@ -75,7 +75,7 @@
         "data_description": {
           "allow": "All other tools are turned off, including tools that the server adds later.",
           "block": "All other tools can be used, including tools that the server adds later.",
-          "tool_mode": "When you switch this, you start with an empty selection."
+          "tool_mode": "Your selection doesn't carry over when you switch."
         },
         "description": "Choose which tools of this MCP server can be used. Your choice applies to every conversation agent that uses the server."
       }
