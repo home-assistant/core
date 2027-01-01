@@ -9,6 +9,7 @@ from zha.application.const import (
     ATTR_ATTRIBUTE,
     ATTR_CLUSTER_ID,
     ATTR_CLUSTER_TYPE,
+    ATTR_DEVICE_IEEE,
     ATTR_ENDPOINT_ID,
     ATTR_IEEE,
     ATTR_MANUFACTURER,
@@ -514,8 +515,9 @@ async def websocket_reconfigure_node(
         return
 
     async def forward_messages(data):
-        """Forward events to websocket."""
-        connection.send_message(websocket_api.event_message(msg["id"], data))
+        """Forward the events of the device to websocket."""
+        if data[ATTR_DEVICE_IEEE] == str(ieee):
+            connection.send_message(websocket_api.event_message(msg["id"], data))
 
     remove_dispatcher_function = async_dispatcher_connect(
         hass, SIGNAL_DEVICE_RECONFIGURE_EVENT, forward_messages

@@ -557,6 +557,43 @@ async def test_reconfigure_device_end_not_reported(
 
 
 @pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_other_device_configured(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the end of the configuration of another device is ignored."""
+    other = EUI64.convert(IEEE_SWITCH)
+    proxy = get_zha_gateway_proxy(hass).device_proxies[other]
+
+    async def reinterview(_: EUI64) -> None:
+        proxy.handle_zha_cluster_bind(
+            ClusterBindEvent(
+                device_ieee=other,
+                endpoint_id=1,
+                cluster_id=6,
+                cluster_name="On/Off",
+                success=True,
+            )
+        )
+        proxy.handle_zha_device_configured(DeviceConfiguredEvent(device_ieee=other))
+
+    with (
+        patch.object(
+            get_zha_gateway(hass), "async_reinterview_device", side_effect=reinterview
+        ),
+        patch("homeassistant.components.zha.llm_api._RECONFIGURE_TIMEOUT", 0.01),
+        patch("homeassistant.components.zha.llm_api._CONFIGURED_TIMEOUT", 0.05),
+    ):
+        result = await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+        )
+        async with asyncio.timeout(1):
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["completed"] is False
+    assert result["bindings"] == []
+
+
+@pytest.mark.usefixtures("zha_devices")
 async def test_reconfigure_device_fails_after_timeout(
     hass: HomeAssistant,
     hass_admin_user: MockUser,

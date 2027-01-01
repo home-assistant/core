@@ -629,6 +629,7 @@ class ZHADeviceProxy(EventBase):
             SIGNAL_DEVICE_RECONFIGURE_EVENT,
             {
                 "type": "zha_channel_bind",
+                ATTR_DEVICE_IEEE: str(event.device_ieee),
                 "zha_channel_msg_data": {
                     "cluster_name": event.cluster_name,
                     "cluster_id": event.cluster_id,
@@ -647,6 +648,7 @@ class ZHADeviceProxy(EventBase):
             SIGNAL_DEVICE_RECONFIGURE_EVENT,
             {
                 "type": "zha_channel_configure_reporting",
+                ATTR_DEVICE_IEEE: str(event.device_ieee),
                 "zha_channel_msg_data": {
                     "cluster_name": event.cluster_name,
                     "cluster_id": event.cluster_id,
@@ -661,7 +663,10 @@ class ZHADeviceProxy(EventBase):
         async_dispatcher_send(
             self.gateway_proxy.hass,
             SIGNAL_DEVICE_RECONFIGURE_EVENT,
-            {"type": "zha_channel_cfg_done"},
+            {
+                "type": "zha_channel_cfg_done",
+                ATTR_DEVICE_IEEE: str(event.device_ieee),
+            },
         )
 
     @callback

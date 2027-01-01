@@ -1796,6 +1796,10 @@ async def test_websocket_reconfigure(
     zha_device_proxy = get_zha_gateway_proxy(hass).get_device_proxy(zha_device.ieee)
 
     async def mock_reinterview(ieee: EUI64) -> None:
+        # An event of another device is not forwarded
+        zha_device_proxy.handle_zha_device_configured(
+            DeviceConfiguredEvent(device_ieee=EUI64.convert(IEEE_GROUPABLE_DEVICE))
+        )
         zha_device_proxy.handle_zha_cluster_configure_reporting(
             ClusterConfigureReportingEvent(
                 device_ieee=zha_device_proxy.device.ieee,
@@ -1868,6 +1872,9 @@ async def test_websocket_reconfigure(
         "zha_channel_configure_reporting",
         "zha_channel_bind",
         "zha_channel_cfg_done",
+    }
+    assert {m["event"]["device_ieee"] for m in messages[1:]} == {
+        str(zha_device_proxy.device.ieee)
     }
 
 

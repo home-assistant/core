@@ -7,6 +7,7 @@ import logging
 from typing import Any, override
 
 import probatio
+from zha.application.const import ATTR_DEVICE_IEEE
 from zigpy.types import EUI64
 
 from homeassistant.config_entries import ConfigEntryState
@@ -368,6 +369,8 @@ class ReconfigureDeviceTool(Tool):
         @callback
         def handle_event(event: dict[str, Any]) -> None:
             """Collect the progress of the reconfiguration."""
+            if event[ATTR_DEVICE_IEEE] != str(device.ieee):
+                return
             if event["type"] == "zha_channel_cfg_done":
                 configured.set()
                 return
