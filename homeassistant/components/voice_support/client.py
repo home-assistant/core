@@ -163,6 +163,7 @@ class AudioRun:
 
         self._websocket = websocket
         self._source = audio
+        self._input_complete = False
         self._verifies_wake_word = verifies_wake_word
         self._chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._error: Exception | None = None
@@ -174,6 +175,15 @@ class AudioRun:
         )
         self._reader = hass.async_create_background_task(
             self._async_read_answers(), "voice_support run answers", eager_start=True
+        )
+
+    @property
+    def interrupted(self) -> bool:
+        """Whether the app stopped listening before the command or input ended."""
+        return (
+            not self.listening
+            and self.speech_ended_ms is None
+            and not self._input_complete
         )
 
     async def async_wake_word(self) -> WakeWordAccepted | WakeWordRejected | None:
@@ -232,6 +242,8 @@ class AudioRun:
             async for chunk in self._source:
                 self._chunks.put_nowait(chunk)
                 await self._async_send(self._websocket.send_bytes, chunk)
+            # The app can close while the final send is still pending.
+            self._input_complete = self.listening and not self._websocket.closed
             await self._async_send(self._websocket.send_json, {"type": "audio-end"})
             try:
                 async with asyncio.timeout(FINAL_EVENT_TIMEOUT):

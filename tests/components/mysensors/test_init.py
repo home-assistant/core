@@ -1,7 +1,7 @@
 """Test function in __init__.py."""
 
 from collections.abc import Callable
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from mysensors import BaseSyncGateway
 from mysensors.sensor import Sensor
@@ -15,20 +15,6 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
-
-
-async def test_gateway_setup_failed(
-    hass: HomeAssistant, serial_entry: MockConfigEntry
-) -> None:
-    """Test setup fails when the gateway can't be set up."""
-    serial_entry.add_to_hass(hass)
-
-    with patch("homeassistant.components.mysensors.setup_gateway", return_value=None):
-        await hass.config_entries.async_setup(serial_entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert serial_entry.state is ConfigEntryState.SETUP_ERROR
-    assert serial_entry.reason == "Gateway setup failed"
 
 
 async def test_load_unload(
@@ -149,9 +135,11 @@ async def test_remove_config_entry_device(
     integration: MockConfigEntry,
     gateway: BaseSyncGateway,
     hass_ws_client: WebSocketGenerator,
+    receive_message: Callable[[str], None],
 ) -> None:
-    """Test that a device can be removed ok."""
+    """Test that a device can be removed ok, and discovered again."""
     entity_id = "sensor.gps_sensor_1_1"
+    battery_entity_id = "sensor.gps_sensor_1_battery"
     node_id = 1
     config_entry = integration
     assert await async_setup_component(hass, "config", {})
@@ -179,6 +167,56 @@ async def test_remove_config_entry_device(
     )
     assert not entity_registry.async_get(entity_id)
     assert not hass.states.get(entity_id)
+    assert not entity_registry.async_get(battery_entity_id)
+    assert not hass.states.get(battery_entity_id)
+
+    receive_message("1;255;0;0;17;2.3.2\n")
+    receive_message("1;255;3;0;11;GPS Sensor\n")
+    receive_message("1;1;0;0;38;\n")
+    receive_message("1;1;1;0;49;40.741894,-73.989311,12\n")
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "40.741894,-73.989311,12"
+    assert entity_registry.async_get(battery_entity_id)
+    assert hass.states.get(battery_entity_id)
+
+
+@pytest.mark.usefixtures("cover_node_binary")
+async def test_remove_config_entry_device_cover(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    integration: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    receive_message: Callable[[str], None],
+) -> None:
+    """Test that a cover is discovered again after its device was removed."""
+    entity_id = "cover.cover_node_1_1"
+    assert await async_setup_component(hass, "config", {})
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{integration.entry_id}-1"), integration.entry_id
+    )
+    assert device_entry
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device_entry.id)
+    assert response["success"]
+    await hass.async_block_till_done()
+    assert not hass.states.get(entity_id)
+
+    receive_message("1;255;0;0;17;2.3.2\n")
+    receive_message("1;255;3;0;11;Cover Node\n")
+    receive_message("1;1;0;0;5;\n")
+    receive_message("1;1;1;0;2;1\n")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "open"
 
 
 async def test_remove_config_entry_device_rejects_child_device(
@@ -322,3 +360,25 @@ async def test_remove_config_entry_device_stale_device_entry_not_loaded(
 
     assert response["success"]
     assert not device_registry.async_get(stale_device.id)
+
+
+@pytest.mark.parametrize("config_entry", ["1.4"], indirect=True)
+@pytest.mark.usefixtures("text_node")
+async def test_persistent_child_with_unknown_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a persistent child with a type the protocol version does not know."""
+    assert integration.state is ConfigEntryState.LOADED
+    # S_INFO (36) is not in protocol 1.4.
+    assert "Child type 36 is not supported" in [
+        record.getMessage() for record in caplog.get_records("setup")
+    ]
+    assert [
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+    ] == [f"{integration.entry_id}-1-battery"]

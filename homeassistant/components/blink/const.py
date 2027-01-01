@@ -8,14 +8,9 @@ DOMAIN = "blink"
 # it on migration/reauth so blinkpy can mint a per-install UUID instead.
 LEGACY_HARDWARE_ID = "Home Assistant"
 
-CONF_MIGRATE = "migrate"
-CONF_CAMERA = "camera"
-CONF_ALARM_CONTROL_PANEL = "alarm_control_panel"
 DEFAULT_BRAND = "Blink"
 DEFAULT_ATTRIBUTION = "Data provided by immedia-semi.com"
 DEFAULT_SCAN_INTERVAL = 300
-DEFAULT_OFFSET = 1
-SIGNAL_UPDATE_BLINK = "blink_update"
 
 TYPE_CAMERA_ARMED = "motion_enabled"
 TYPE_MOTION_DETECTED = "motion_detected"

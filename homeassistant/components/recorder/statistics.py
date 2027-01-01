@@ -442,7 +442,7 @@ def _get_display_to_statistic_unit_converter_func(
 
 
 def _get_unit_converter_func(
-    unit_class: str | None, from_unit: str, to_unit: str
+    unit_class: str | None, from_unit: str | None, to_unit: str | None
 ) -> Callable[[float | None], float | None] | None:
     """Prepare a converter from a unit to another unit."""
     if (conv := _get_unit_converter(unit_class, from_unit)) is not None:
@@ -1035,20 +1035,12 @@ def async_update_statistics_metadata(
     new_unit_class: str | Undefined | None = Undefined,
     new_unit_of_measurement: str | Undefined | None = Undefined,
     on_done: Callable[[], None] | None = None,
-    _called_from_ws_api: bool = False,
 ) -> None:
     """Update statistics metadata for a statistic_id."""
     if new_unit_of_measurement is not Undefined and new_unit_class is Undefined:
-        if not _called_from_ws_api:
-            raise HomeAssistantError(
-                "new_unit_class must be specified with new_unit_of_measurement"
-            )
-
-        unit = new_unit_of_measurement
-        if unit in STATISTIC_UNIT_TO_UNIT_CONVERTER:
-            new_unit_class = STATISTIC_UNIT_TO_UNIT_CONVERTER[unit].UNIT_CLASS
-        else:
-            new_unit_class = None
+        raise HomeAssistantError(
+            "new_unit_class must be specified with new_unit_of_measurement"
+        )
 
     if TYPE_CHECKING:
         # After the above check, new_unit_class is guaranteed to not be Undefined
@@ -1161,8 +1153,6 @@ def _flatten_list_statistic_ids_metadata_result(
         {
             "statistic_id": _id,
             "display_unit_of_measurement": info["display_unit_of_measurement"],
-            "has_mean": info["mean_type"]
-            == StatisticMeanType.ARITHMETIC,  # Can be removed with 2026.4
             "mean_type": info["mean_type"],
             "has_sum": info["has_sum"],
             "name": info.get("name"),
@@ -2794,12 +2784,8 @@ def update_statistics_issues(hass: HomeAssistant) -> None:
                 )
 
 
-def _validate_metadata_keys(
-    metadata: StatisticMetaData, called_from_ws_api: bool
-) -> None:
+def _validate_metadata_keys(metadata: StatisticMetaData) -> None:
     """Raise if the metadata misses mean_type or unit_class."""
-    if called_from_ws_api:
-        return
     for key in ("mean_type", "unit_class"):
         if key not in metadata:
             raise HomeAssistantError(f"Statistics metadata must specify {key}")
@@ -2812,24 +2798,6 @@ def _async_import_statistics(
     statistics: Iterable[StatisticData],
 ) -> None:
     """Validate timestamps and insert an import_statistics job in the queue."""
-    if "mean_type" not in metadata:
-        metadata["mean_type"] = (  # type: ignore[unreachable]
-            StatisticMeanType.ARITHMETIC
-            if metadata.pop("has_mean", False)
-            else StatisticMeanType.NONE
-        )
-
-    # If unit class is not set, we try to set it based on the unit of measurement
-    # Note: This can't happen from the type checker's perspective, but we need
-    # to guard against custom integrations that have not been updated to set
-    # the unit_class.
-    if "unit_class" not in metadata:
-        unit = metadata["unit_of_measurement"]  # type: ignore[unreachable]
-        if unit in STATISTIC_UNIT_TO_UNIT_CONVERTER:
-            metadata["unit_class"] = STATISTIC_UNIT_TO_UNIT_CONVERTER[unit].UNIT_CLASS
-        else:
-            metadata["unit_class"] = None
-
     if (unit_class := metadata["unit_class"]) is not None:
         if (converter := UNIT_CLASS_TO_UNIT_CONVERTER.get(unit_class)) is None:
             raise HomeAssistantError(f"Unsupported unit_class: '{unit_class}'")
@@ -2872,8 +2840,6 @@ def async_import_statistics(
     hass: HomeAssistant,
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
-    *,
-    _called_from_ws_api: bool = False,
 ) -> None:
     """Import hourly statistics from an internal source.
 
@@ -2886,7 +2852,7 @@ def async_import_statistics(
     if not metadata["source"] or metadata["source"] != DOMAIN:
         raise HomeAssistantError("Invalid source")
 
-    _validate_metadata_keys(metadata, _called_from_ws_api)
+    _validate_metadata_keys(metadata)
 
     _async_import_statistics(hass, metadata, statistics)
 
@@ -2896,8 +2862,6 @@ def async_add_external_statistics(
     hass: HomeAssistant,
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
-    *,
-    _called_from_ws_api: bool = False,
 ) -> None:
     """Add hourly statistics from an external source.
 
@@ -2912,7 +2876,7 @@ def async_add_external_statistics(
     if not metadata["source"] or metadata["source"] != domain:
         raise HomeAssistantError("Invalid source")
 
-    _validate_metadata_keys(metadata, _called_from_ws_api)
+    _validate_metadata_keys(metadata)
 
     _async_import_statistics(hass, metadata, statistics)
 
@@ -3053,7 +3017,7 @@ def adjust_statistics(
     statistic_id: str,
     start_time: datetime,
     sum_adjustment: float,
-    adjustment_unit: str,
+    adjustment_unit: str | None,
 ) -> bool:
     """Process an add_statistics job."""
 
@@ -3119,8 +3083,8 @@ def _change_statistics_unit_for_table(
 def change_statistics_unit(
     instance: Recorder,
     statistic_id: str,
-    new_unit: str,
-    old_unit: str,
+    new_unit: str | None,
+    old_unit: str | None,
 ) -> None:
     """Change statistics unit for a statistic_id."""
     statistics_meta_manager = instance.statistics_meta_manager
@@ -3167,8 +3131,8 @@ async def async_change_statistics_unit(
     hass: HomeAssistant,
     statistic_id: str,
     *,
-    new_unit_of_measurement: str,
-    old_unit_of_measurement: str,
+    new_unit_of_measurement: str | None,
+    old_unit_of_measurement: str | None,
 ) -> None:
     """Change statistics unit for a statistic_id."""
     metadatas = await get_instance(hass).async_add_executor_job(

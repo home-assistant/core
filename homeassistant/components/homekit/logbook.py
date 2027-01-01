@@ -8,10 +8,16 @@ from homeassistant.components.logbook import (
     LOGBOOK_ENTRY_MESSAGE,
     LOGBOOK_ENTRY_NAME,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SERVICE
 from homeassistant.core import Event, HomeAssistant, callback
 
-from .const import ATTR_DISPLAY_NAME, ATTR_VALUE, DOMAIN, EVENT_HOMEKIT_CHANGED
+from .const import (
+    ATTR_DISPLAY_NAME,
+    ATTR_ENTITY_ID,
+    ATTR_SERVICE,
+    ATTR_VALUE,
+    DOMAIN,
+    EVENT_HOMEKIT_CHANGED,
+)
 
 
 @callback

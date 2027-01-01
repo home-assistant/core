@@ -13,7 +13,7 @@ from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
 from homeassistant.components.homeassistant import scene
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
-from homeassistant.core import HomeAssistant, callback, split_entity_id
+from homeassistant.core import HomeAssistant, callback, split_entity_id, valid_entity_id
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
@@ -110,6 +110,8 @@ class Searcher:
     def async_search(self, item_type: ItemType, item_id: str) -> dict[str, set[str]]:
         """Find results."""
         _LOGGER.debug("Searching for %s/%s", item_type, item_id)
+        if item_type is ItemType.ENTITY and not valid_entity_id(item_id):
+            return {}
         getattr(self, f"_async_search_{item_type}")(item_id)
 
         # Remove the original requested item from the results (if present)

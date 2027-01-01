@@ -28,7 +28,6 @@ from homeassistant.components.recorder import (
 )
 from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import (
-    ATTR_DOMAIN,
     BASE_PLATFORMS,
     EntityStateAttribute,
     __version__ as HA_VERSION,
@@ -70,6 +69,7 @@ from .const import (
     ATTR_CONFIGURED,
     ATTR_CUSTOM_INTEGRATIONS,
     ATTR_DIAGNOSTICS,
+    ATTR_DOMAIN,
     ATTR_ENERGY,
     ATTR_ENGINE,
     ATTR_HEALTHY,
@@ -248,7 +248,9 @@ class Analytics:
 
         self._session = async_get_clientsession(hass)
         self._data = AnalyticsData(False, {})
-        self._store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = Store[dict[str, Any]](
+            hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
+        )
         self._basic_scheduled: CALLBACK_TYPE | None = None
         self._snapshot_scheduled: CALLBACK_TYPE | None = None
 

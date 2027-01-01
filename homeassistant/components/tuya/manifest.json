@@ -2,7 +2,7 @@
   "domain": "tuya",
   "name": "Tuya",
   "categories": ["hubs_protocols.smart_home_hubs"],
-  "codeowners": ["@Tuya", "@zlinoliver"],
+  "codeowners": ["@tuya", "@zlinoliver"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dependencies": ["ffmpeg"],

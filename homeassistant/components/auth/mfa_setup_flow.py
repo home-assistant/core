@@ -1,7 +1,7 @@
 """Helpers to setup multi-factor auth module."""
 
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 
@@ -9,11 +9,18 @@ from homeassistant import data_entry_flow
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowContext
+from homeassistant.helpers import config_validation as cv
 from homeassistant.util.hass_dict import HassKey
 
 DATA_SETUP_FLOW_MGR: HassKey[MfaFlowManager] = HassKey("auth_mfa_setup_flow_manager")
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class MfaFlowContext(FlowContext, total=False):
+    """Typed context dict for MFA setup flow."""
+
+    user_id: str
 
 
 class MfaFlowManager(data_entry_flow.FlowManager):
@@ -24,16 +31,17 @@ class MfaFlowManager(data_entry_flow.FlowManager):
         self,
         handler_key: str,
         *,
-        context: FlowContext | None,
-        data: dict[str, Any],
+        context: MfaFlowContext | None,
+        data: dict[str, Any] | None,
     ) -> data_entry_flow.FlowHandler:
         """Create a setup flow. handler is a mfa module."""
         mfa_module = self.hass.auth.get_auth_mfa_module(handler_key)
         if mfa_module is None:
             raise ValueError(f"Mfa module {handler_key} is not found")
 
-        user_id = data.pop("user_id")
-        return await mfa_module.async_setup_flow(user_id)
+        if TYPE_CHECKING:
+            assert context is not None
+        return await mfa_module.async_setup_flow(context["user_id"])
 
     @override
     async def async_finish_flow(
@@ -98,7 +106,7 @@ def websocket_setup_mfa(
             return
 
         result = await flow_manager.async_init(
-            mfa_module_id, data={"user_id": connection.user.id}
+            mfa_module_id, context=MfaFlowContext(user_id=connection.user.id)
         )
 
         connection.send_message(
@@ -154,6 +162,8 @@ def _prepare_result_json(result: data_entry_flow.FlowResult) -> dict[str, Any]:
     if (schema := result["data_schema"]) is None:
         data["data_schema"] = []
     else:
-        data["data_schema"] = probatio.to_field_list(schema)
+        data["data_schema"] = probatio.to_field_list(
+            schema, custom_serializer=cv.custom_serializer
+        )
 
     return data

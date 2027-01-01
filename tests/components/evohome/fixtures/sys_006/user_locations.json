@@ -2,7 +2,7 @@
   {
     "locationInfo": {
       "locationId": "0001001",
-      "name": "My Home 1",
+      "name": "My Home",
       "streetAddress": "1 Rue de la Loi",
       "city": "Auderghem",
       "country": "Belgium",
@@ -112,7 +112,7 @@
   {
     "locationInfo": {
       "locationId": "0002001",
-      "name": "My Home 2",
+      "name": "The Office",
       "streetAddress": "-REDACTED-",
       "city": "Auderghem",
       "country": "Belgium",

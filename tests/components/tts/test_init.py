@@ -1649,6 +1649,28 @@ async def test_web_get_url_missing_data(
     assert req.status == HTTPStatus.BAD_REQUEST
 
 
+@pytest.mark.parametrize(
+    ("setup", "engine_id"),
+    [
+        ("mock_setup", "unknown"),
+        ("mock_config_entry_setup", "tts.unknown"),
+    ],
+    indirect=["setup"],
+)
+async def test_web_get_url_unknown_engine(
+    hass_client: ClientSessionGenerator, setup: str, engine_id: str
+) -> None:
+    """Test requesting a url for an unknown engine returns a bad request."""
+    client = await hass_client()
+
+    req = await client.post(
+        "/api/tts_get_url",
+        json={"engine_id": engine_id, "message": "There is someone at the door."},
+    )
+    assert req.status == HTTPStatus.BAD_REQUEST
+    assert await req.json() == {"message": f"Provider {engine_id} not found"}
+
+
 async def test_tags_with_wave() -> None:
     """Set up a TTS platform and call service and receive voice."""
 
@@ -2515,6 +2537,33 @@ async def test_audio_stream_ffmpeg_input(
     assert "-f mp3" in command
 
 
+async def test_audio_stream_gain(hass: HomeAssistant) -> None:
+    """Test a gain converts PCM audio that is already in the preferred format."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    stream = tts.async_create_audio_stream(
+        hass, options={**_PCM_WAV_OPTIONS, TextToSpeechCommonOption.PREFERRED_GAIN: 6}
+    )
+
+    mock_process = MagicMock()
+    mock_process.stdin.drain = AsyncMock()
+    mock_process.stdout.read = AsyncMock(side_effect=[b"louder audio", b""])
+    mock_process.wait = AsyncMock(return_value=0)
+
+    with patch(
+        "asyncio.create_subprocess_exec", return_value=mock_process
+    ) as mock_create_subprocess_exec:
+        stream.async_set_audio_stream(
+            tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
+            _async_chunks(b"\x01\x02"),
+        )
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    assert result_data == b"louder audio"
+    command = " ".join(mock_create_subprocess_exec.call_args.args)
+    assert "-af aresample=16000,volume=6dB,alimiter=level=false:latency=true" in command
+
+
 async def test_audio_stream_unsupported_options(hass: HomeAssistant) -> None:
     """Test a stream of audio only supports the preferred format options."""
     assert await async_setup_component(hass, DOMAIN, {})
@@ -2781,6 +2830,74 @@ async def test_stream_conversion_keeps_options_handled_by_engine(
     assert mock_convert_audio.call_args.kwargs["to_bitrate"] == 48
 
 
+async def test_stream_preferred_gain(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test that a gain is applied by ffmpeg and has its own cache entry."""
+    mock_tts_entity.get_tts_audio = Mock(return_value=("mp3", MOCK_DATA))
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    stream = tts.async_create_stream(
+        hass,
+        mock_tts_entity.entity_id,
+        options={TextToSpeechCommonOption.PREFERRED_GAIN: 6},
+    )
+    stream_no_gain = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    async def converted_audio() -> AsyncGenerator[bytes]:
+        yield b"louder audio"
+
+    with patch(
+        "homeassistant.components.tts.ffmpeg.async_convert_audio",
+        return_value=converted_audio(),
+    ) as mock_convert_audio:
+        stream.async_set_message("beer")
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    assert result_data == b"louder audio"
+    # The format of the engine is the preferred format, so only the gain
+    # needs ffmpeg
+    mock_convert_audio.assert_called_once()
+    assert mock_convert_audio.call_args.kwargs["gain_db"] == 6.0
+    assert mock_convert_audio.call_args.kwargs["to_extension"] == "mp3"
+    # The engine does not support the option, so it does not get it
+    assert mock_tts_entity.get_tts_audio.call_args.kwargs["options"] == {}
+
+    # The same message without a gain does not use the louder audio
+    with patch("asyncio.create_subprocess_exec") as mock_create_subprocess_exec:
+        stream_no_gain.async_set_message("beer")
+        result_data = b"".join(
+            [chunk async for chunk in stream_no_gain.async_stream_result()]
+        )
+
+    mock_create_subprocess_exec.assert_not_called()
+    assert result_data == MOCK_DATA
+    assert (
+        stream._result_cache.result().cache_key
+        != stream_no_gain._result_cache.result().cache_key
+    )
+
+
+async def test_stream_preferred_gain_handled_by_engine(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test that a gain the engine handles itself does not trigger ffmpeg."""
+    options = {TextToSpeechCommonOption.PREFERRED_GAIN: 6}
+    mock_tts_entity._supported_options = list(options)
+    mock_tts_entity.get_tts_audio = Mock(return_value=("mp3", MOCK_DATA))
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id, options=options)
+    stream.async_set_message("beer")
+
+    with patch("asyncio.create_subprocess_exec") as mock_create_subprocess_exec:
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    mock_create_subprocess_exec.assert_not_called()
+    assert result_data == MOCK_DATA
+    assert mock_tts_entity.get_tts_audio.call_args.kwargs["options"] == options
+
+
 async def test_stream_override(
     hass: HomeAssistant, mock_tts_entity: MockTTSEntity
 ) -> None:
@@ -2813,6 +2930,125 @@ async def test_stream_override(
         assert wav_reader.readframes(wav_reader.getnframes()) == bytes(
             16000 * 2
         )  # 1 second @ 16Khz/mono
+
+
+@pytest.mark.parametrize(
+    ("end_stream", "expected"),
+    [
+        pytest.param(lambda stream, path: stream.delete(), b"", id="delete"),
+        pytest.param(
+            lambda stream, path: stream.async_override_result(path),
+            b"acknowledge",
+            id="override",
+        ),
+    ],
+)
+async def test_stream_ends_without_message(
+    hass: HomeAssistant,
+    mock_tts_entity: MockTTSEntity,
+    tmp_path: Path,
+    end_stream: Callable[[tts.ResultStream, Path], None],
+    expected: bytes,
+) -> None:
+    """Test a consumer that waits for the message is released without one."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    media_path = tmp_path / "acknowledge.mp3"
+    media_path.write_bytes(b"acknowledge")
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    async def read_stream() -> bytes:
+        return b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    consumer = hass.async_create_task(read_stream())
+    await asyncio.sleep(0)
+    end_stream(stream, media_path)
+
+    async with asyncio.timeout(1):
+        assert await consumer == expected
+
+
+@pytest.mark.parametrize(
+    ("end_stream", "expected_status", "expected_body"),
+    [
+        pytest.param(
+            lambda stream, path: stream.delete(),
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            b"",
+            id="delete",
+        ),
+        pytest.param(
+            lambda stream, path: stream.async_override_result(path),
+            HTTPStatus.OK,
+            b"acknowledge",
+            id="override",
+        ),
+    ],
+)
+async def test_waiting_request_ends_without_message(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_tts_entity: MockTTSEntity,
+    tmp_path: Path,
+    end_stream: Callable[[tts.ResultStream, Path], None],
+    expected_status: HTTPStatus,
+    expected_body: bytes,
+) -> None:
+    """Test a request made before the message is set gets a response."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    media_path = tmp_path / "acknowledge.mp3"
+    media_path.write_bytes(b"acknowledge")
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+    client = await hass_client()
+    waiting = asyncio.Event()
+    stream_result = stream.async_stream_result
+
+    def async_stream_result() -> AsyncGenerator[bytes]:
+        waiting.set()
+        return stream_result()
+
+    with patch.object(stream, "async_stream_result", async_stream_result):
+        request = hass.async_create_task(client.get(stream.url))
+        async with asyncio.timeout(5):
+            await waiting.wait()
+            await asyncio.sleep(0)
+            end_stream(stream, media_path)
+            response = await request
+
+    assert response.status == expected_status
+    assert await response.read() == expected_body
+
+
+async def test_stream_override_after_consumer_left(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity, tmp_path: Path
+) -> None:
+    """Test an overridden result is available after a waiting consumer left."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    media_path = tmp_path / "acknowledge.mp3"
+    media_path.write_bytes(b"acknowledge")
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    async def read_stream() -> bytes:
+        return b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    consumer = hass.async_create_task(read_stream())
+    await asyncio.sleep(0)
+    consumer.cancel()
+    await asyncio.sleep(0)
+    stream.async_override_result(media_path)
+
+    assert await read_stream() == b"acknowledge"
+
+
+async def test_deleted_stream_has_no_media_path(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test a stream deleted without a message has no file on disk."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    stream.delete()
+
+    assert stream.async_get_media_path() is None
 
 
 async def test_stream_override_with_conversion(

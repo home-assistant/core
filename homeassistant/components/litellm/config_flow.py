@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 import logging
+import re
 from typing import Any, override
 
 from openai import AsyncOpenAI, AuthenticationError, OpenAIError, PermissionDeniedError
@@ -19,6 +20,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     CONF_API_KEY,
+    CONF_HEADERS,
     CONF_LLM_HASS_API,
     CONF_MODEL,
     CONF_PROMPT,
@@ -31,6 +33,7 @@ from homeassistant.helpers.field_visibility import FieldCondition
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    ObjectSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -39,18 +42,34 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_REASONING_EFFORT,
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
+    CONF_TTS_PREFERRED_FORMAT,
     CONF_TTS_VOICE,
     CONF_WEB_SEARCH,
+    DEFAULT_TTS_FORMAT,
     DOMAIN,
     PLACEHOLDER_API_KEY,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    SUPPORTED_TTS_FORMATS,
 )
 from .coordinator import LiteLLMConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+REASONING_EFFORT_UNSET = "unset"
+
+# Values OpenAI compatible proxies accept for reasoning_effort
+REASONING_EFFORT_OPTIONS = [
+    REASONING_EFFORT_UNSET,
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+]
 
 OPENAI_VOICES = [
     "alloy",
@@ -78,6 +97,11 @@ class InvalidAuth(HomeAssistantError):
     """Error to indicate the API key is invalid."""
 
 
+HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+# Printable ASCII plus horizontal tab: httpx rejects other characters
+HEADER_VALUE = re.compile(r"[\t\x20-\x7e]*")
+
+
 def _normalize_url(url: str) -> str:
     """Normalize the proxy URL, ensuring it ends with the OpenAI `/v1` path."""
     parsed = URL(url.strip())
@@ -87,11 +111,31 @@ def _normalize_url(url: str) -> str:
     return str(parsed.with_path(path))
 
 
+def _validate_headers(headers: Any) -> dict[str, str] | None:
+    """Validate custom HTTP headers, returning None when any is malformed."""
+    if headers is None:
+        return {}
+    if not isinstance(headers, dict):
+        return None
+    validated: dict[str, str] = {}
+    for name, value in headers.items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            return None
+        # Check the raw strings: stripping first would hide a trailing line
+        # break in the value or a control character around the name
+        if not HEADER_NAME.fullmatch(name) or not HEADER_VALUE.fullmatch(value):
+            return None
+        validated[name] = value.strip()
+    return validated
+
+
 async def _get_models(
     hass: HomeAssistant,
     url: str,
     api_key: str | None,
     modes: frozenset[str] | None = None,
+    *,
+    headers: dict[str, str] | None = None,
 ) -> list[str]:
     """Fetch the available model names from the LiteLLM proxy.
 
@@ -103,6 +147,7 @@ async def _get_models(
         base_url=url,
         api_key=api_key or PLACEHOLDER_API_KEY,
         http_client=get_async_client(hass),
+        default_headers=headers,
     ).with_options(timeout=10.0)
     try:
         models = [model.id async for model in client.models.list()]
@@ -135,6 +180,15 @@ async def _get_models(
     ]
 
 
+CONNECTION_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_URL): str,
+        probatio.Optional(probatio.Secret(CONF_API_KEY)): str,
+        probatio.Optional(CONF_HEADERS): ObjectSelector(),
+    }
+)
+
+
 class LiteLLMConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for LiteLLM."""
 
@@ -154,10 +208,15 @@ class LiteLLMConfigFlow(ConfigFlow, domain=DOMAIN):
             "tts": TTSFlowHandler,
         }
 
-    async def _async_validate(self, url: str, api_key: str | None) -> dict[str, str]:
+    async def _async_validate(
+        self,
+        url: str,
+        api_key: str | None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, str]:
         """Validate the proxy connection and return any errors."""
         try:
-            await _get_models(self.hass, url, api_key)
+            await _get_models(self.hass, url, api_key, headers=headers)
         except InvalidAuth:
             return {"base": "invalid_auth"}
         except CannotConnect:
@@ -167,6 +226,25 @@ class LiteLLMConfigFlow(ConfigFlow, domain=DOMAIN):
             return {"base": "unknown"}
         return {}
 
+    async def _async_process_input(
+        self, user_input: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        """Validate the submitted connection settings and build the entry data."""
+        url = _normalize_url(user_input[CONF_URL])
+        api_key = user_input.get(CONF_API_KEY)
+        headers = _validate_headers(user_input.get(CONF_HEADERS))
+        if headers is None:
+            return {}, {"base": "invalid_headers"}
+        self._async_abort_entries_match({CONF_URL: url})
+        if errors := await self._async_validate(url, api_key, headers):
+            return {}, errors
+        data: dict[str, Any] = {CONF_URL: url}
+        if api_key:
+            data[CONF_API_KEY] = api_key
+        if headers:
+            data[CONF_HEADERS] = headers
+        return data, {}
+
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -174,24 +252,39 @@ class LiteLLMConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            url = _normalize_url(user_input[CONF_URL])
-            api_key = user_input.get(CONF_API_KEY)
-            self._async_abort_entries_match({CONF_URL: url})
-            if not (errors := await self._async_validate(url, api_key)):
-                data = {CONF_URL: url}
-                if api_key:
-                    data[CONF_API_KEY] = api_key
+            data, errors = await self._async_process_input(user_input)
+            if not errors:
                 return self.async_create_entry(
-                    title=URL(url).host or url,
+                    title=URL(data[CONF_URL]).host or data[CONF_URL],
                     data=data,
                 )
         return self.async_show_form(
             step_id="user",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_URL): str,
-                    probatio.Optional(probatio.Secret(CONF_API_KEY)): str,
-                }
+            data_schema=CONNECTION_SCHEMA,
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguring the proxy connection."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data, errors = await self._async_process_input(user_input)
+            if not errors:
+                # A loaded entry reloads through its update listener, but the
+                # listener only fires when the data changes. Reload here when
+                # there is no listener or the submitted data is unchanged.
+                reload = not entry.update_listeners or dict(entry.data) == data
+                result = self.async_update_and_abort(entry, data=data)
+                if reload:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return result
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                CONNECTION_SCHEMA, entry.data
             ),
             errors=errors,
         )
@@ -212,7 +305,9 @@ class LiteLLMConfigFlow(ConfigFlow, domain=DOMAIN):
             api_key = user_input[CONF_API_KEY]
             if not (
                 errors := await self._async_validate(
-                    reauth_entry.data[CONF_URL], api_key
+                    reauth_entry.data[CONF_URL],
+                    api_key,
+                    reauth_entry.data.get(CONF_HEADERS),
                 )
             ):
                 # A loaded entry is reloaded by its update listener when data changes
@@ -255,7 +350,15 @@ class LiteLLMSubentryFlowHandler(ConfigSubentryFlow):
             entry.data[CONF_URL],
             entry.data.get(CONF_API_KEY),
             self.model_modes,
+            headers=entry.data.get(CONF_HEADERS),
         )
+
+    def _get_reconfigure_title(self, model: str) -> str:
+        """Return the title for a reconfigured subentry, keeping a custom name."""
+        subentry = self._get_reconfigure_subentry()
+        if subentry.title != subentry.data[CONF_MODEL]:
+            return subentry.title
+        return model
 
 
 class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
@@ -297,6 +400,8 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
         if user_input is not None:
             if user_input.get(CONF_LLM_HASS_API) is None:
                 user_input.pop(CONF_LLM_HASS_API, None)
+            if user_input.get(CONF_REASONING_EFFORT) == REASONING_EFFORT_UNSET:
+                user_input.pop(CONF_REASONING_EFFORT, None)
             if self._is_new:
                 return self.async_create_entry(
                     title=user_input[CONF_MODEL], data=user_input
@@ -304,7 +409,7 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 
@@ -354,6 +459,19 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
                             )
                         },
                     ): TemplateSelector(),
+                    probatio.Optional(
+                        CONF_REASONING_EFFORT,
+                        default=self.options.get(
+                            CONF_REASONING_EFFORT, REASONING_EFFORT_UNSET
+                        ),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=REASONING_EFFORT_OPTIONS,
+                            translation_key=CONF_REASONING_EFFORT,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            sort=False,
+                        )
+                    ),
                     probatio.Optional(
                         CONF_LLM_HASS_API,
                         default=self.options.get(
@@ -428,7 +546,7 @@ class STTFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=self.options[CONF_MODEL],
+                title=self._get_reconfigure_title(self.options[CONF_MODEL]),
                 data=self.options,
             )
 
@@ -497,7 +615,10 @@ class TTSFlowHandler(LiteLLMSubentryFlowHandler):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """User flow to create a TTS entity."""
-        self.options = {CONF_TTS_VOICE: DEFAULT_VOICE}
+        self.options = {
+            CONF_TTS_VOICE: DEFAULT_VOICE,
+            CONF_TTS_PREFERRED_FORMAT: DEFAULT_TTS_FORMAT,
+        }
         return await self.async_step_init(user_input)
 
     async def async_step_reconfigure(
@@ -522,7 +643,7 @@ class TTSFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 
@@ -558,6 +679,17 @@ class TTSFlowHandler(LiteLLMSubentryFlowHandler):
                         SelectSelectorConfig(
                             options=OPENAI_VOICES,
                             custom_value=True,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    probatio.Required(
+                        CONF_TTS_PREFERRED_FORMAT,
+                        default=self.options.get(
+                            CONF_TTS_PREFERRED_FORMAT, DEFAULT_TTS_FORMAT
+                        ),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=SUPPORTED_TTS_FORMATS,
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
@@ -598,7 +730,7 @@ class EvaluationFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 

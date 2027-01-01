@@ -9,7 +9,7 @@
   "version_bootloader": "NB6VAC-BOOTLOADER-R4.0.8",
   "version_dsldriver": "NB6VAC-XDSL-A2pv6F039p",
   "current_datetime": "202212282233",
-  "refclient": "",
+  "refclient": "12345678",
   "idur": "RP3P85K",
   "alimvoltage": 12251,
   "temperature": 27560,

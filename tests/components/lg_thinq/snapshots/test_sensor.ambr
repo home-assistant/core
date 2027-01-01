@@ -1,4 +1,64 @@
 # serializer version: 1
+# name: test_sensor_entities[air_conditioner][sensor.test_air_conditioner_current_status-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'normal',
+        'error',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('lg_thinq', 'MW2-2E247F93-B570-46A6-B827-920E9E10F966')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.test_air_conditioner_current_status',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current status',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Current status',
+    'platform': 'lg_thinq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': <Property.CURRENT_STATE: 'current_state'>,
+    'unique_id': 'MW2-2E247F93-B570-46A6-B827-920E9E10F966_current_state',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor_entities[air_conditioner][sensor.test_air_conditioner_current_status-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test air conditioner Current status',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'normal',
+        'error',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.test_air_conditioner_current_status',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'normal',
+  })
+# ---
 # name: test_sensor_entities[air_conditioner][sensor.test_air_conditioner_energy_last_month-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -663,6 +723,56 @@
     'state': '2024-10-10T13:14:00+00:00',
   })
 # ---
+# name: test_sensor_entities[kimchi_refrigerator][sensor.test_kimchi_refrigerator_bottom_temperature-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('lg_thinq', 'MW2-FD94EF23-EF86-4D65-92AB-5399A90C228F')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.test_kimchi_refrigerator_bottom_temperature',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'bottom temperature',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Bottom temperature',
+    'platform': 'lg_thinq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'target_temperature_for_location',
+    'unique_id': 'MW2-FD94EF23-EF86-4D65-92AB-5399A90C228F_bottom_target_temperature',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor_entities[kimchi_refrigerator][sensor.test_kimchi_refrigerator_bottom_temperature-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator Bottom temperature',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.test_kimchi_refrigerator_bottom_temperature',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'kimchi',
+  })
+# ---
 # name: test_sensor_entities[kimchi_refrigerator][sensor.test_kimchi_refrigerator_energy_last_month-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -928,7 +1038,7 @@
     }),
     'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
     'original_icon': None,
-    'original_name': 'middle temperature',
+    'original_name': 'Middle temperature',
     'platform': 'lg_thinq',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -942,7 +1052,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator middle temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator Middle temperature',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'kimchi',
         'meat_fish',
@@ -984,7 +1094,7 @@
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'top temperature',
+    'original_name': 'Top temperature',
     'platform': 'lg_thinq',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -997,7 +1107,7 @@
 # name: test_sensor_entities[kimchi_refrigerator][sensor.test_kimchi_refrigerator_top_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator top temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator Top temperature',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,

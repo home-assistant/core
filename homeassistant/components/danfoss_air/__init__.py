@@ -129,7 +129,6 @@ class DanfossAir:
         self._data[ReadCommand.battery_percent] = self._client.command(
             ReadCommand.battery_percent
         )
-        self._data[ReadCommand.bypass] = self._client.command(ReadCommand.bypass)
         self._data[ReadCommand.automatic_bypass] = self._client.command(
             ReadCommand.automatic_bypass
         )

@@ -5,17 +5,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http import HTTPStatus
 import re
-from types import TracebackType
+from types import MappingProxyType, TracebackType
 from typing import Any
 from unittest import mock
 from urllib.parse import parse_qs
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, hdrs, multipart
 from aiohttp.client_exceptions import (
     ClientConnectionError,
     ClientError,
     ClientResponseError,
 )
+from aiohttp.client_reqrep import ContentDisposition
 from aiohttp.streams import StreamReader
 from multidict import CIMultiDict
 from yarl import URL
@@ -261,6 +262,24 @@ class AiohttpClientMockResponse:
     def content_type(self):
         """Return yarl of URL."""
         return self._headers.get("content-type")
+
+    @property
+    def content_length(self) -> int | None:
+        """Return the Content-Length header, if it is set."""
+        length = self._headers.get(hdrs.CONTENT_LENGTH)
+        return None if length is None else int(length)
+
+    @property
+    def content_disposition(self) -> ContentDisposition | None:
+        """Return the parsed Content-Disposition header, if it is set."""
+        if (raw := self._headers.get(hdrs.CONTENT_DISPOSITION)) is None:
+            return None
+        disposition_type, params = multipart.parse_content_disposition(raw)
+        return ContentDisposition(
+            disposition_type,
+            MappingProxyType(params),
+            multipart.content_disposition_filename(params),
+        )
 
     @property
     def content(self):
