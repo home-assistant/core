@@ -1,7 +1,7 @@
 """Helpers to help coordinate updates."""
 
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 import random
@@ -14,6 +14,7 @@ from pyoverkiz.enums import (
     EventName,
     ExecutionState,
     FailureType,
+    OverkizCommandParam,
     OverkizState,
     Protocol,
 )
@@ -102,6 +103,14 @@ class OverkizDeviceCommand:
     command_name: str
 
 
+@dataclass(eq=False)
+class OverkizPendingSend:
+    """Commands on their way to the API, which has not yet returned an id."""
+
+    # Executions registered for the device in the meantime, which may be ours
+    registered: set[str] = field(default_factory=set)
+
+
 @dataclass
 class OverkizSentCommands:
     """The latest commands sent to a device, kept in case they need a retry."""
@@ -111,9 +120,11 @@ class OverkizSentCommands:
     attempt: int
     # Loop time of the original command, which retries inherit
     started: float
+    # States which change when the device moves
+    position_states: tuple[OverkizState, ...]
     cancel_retry: CALLBACK_TYPE | None = None
-    # Position while waiting to retry, to notice the device being moved
-    position: int | None = None
+    # Their values while waiting to retry, to notice the device being moved
+    positions: tuple[int | None, ...] | None = None
 
 
 class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
@@ -149,8 +160,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.executions: dict[str, set[OverkizDeviceCommand]] = {}
         # Failed commands in a row, by device URL
         self.command_failures: dict[str, int] = {}
-        # Devices whose failed commands may be sent again, and what was last sent
-        self.retryable_device_urls: set[str] = set()
+        # The latest send in flight, and the latest commands which may be retried
+        self.pending_sends: dict[str, OverkizPendingSend] = {}
         self.sent_commands: dict[str, OverkizSentCommands] = {}
         config_entry.async_on_unload(self.async_drop_all_retries)
         # A gateway reports its devices' states from cache while it is
@@ -231,8 +242,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         # Taken after the whole batch, which includes states reported on failure
         for device_url, sent in self.sent_commands.items():
-            if sent.cancel_retry and sent.position is None:
-                sent.position = self._position(device_url)
+            if sent.cancel_retry and sent.positions is None:
+                sent.positions = self._positions(device_url, sent.position_states)
 
         if self.reload_requested:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
@@ -264,29 +275,52 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         return areas
 
     @callback
+    def async_sending(self, device_url: str) -> OverkizPendingSend:
+        """Replace what was last sent to a device with commands about to be sent."""
+        self.async_drop_retry(device_url)
+        pending = self.pending_sends[device_url] = OverkizPendingSend()
+        return pending
+
+    @callback
+    def async_send_failed(self, device_url: str, pending: OverkizPendingSend) -> None:
+        """Forget commands the API did not accept."""
+        if self.pending_sends.get(device_url) is pending:
+            del self.pending_sends[device_url]
+
+    @callback
     def async_execution_started(
         self,
         exec_id: str,
         actions: list[Action],
+        pending: OverkizPendingSend,
+        *,
+        retry: bool,
+        position_states: tuple[OverkizState, ...],
         attempt: int = 1,
         started: float | None = None,
     ) -> None:
         """Track a new execution, show its in-progress state and poll fast."""
         for action in actions:
+            # A slow response must not replace what was sent to the device since
+            if self.pending_sends.get(action.device_url) is not pending:
+                continue
+            del self.pending_sends[action.device_url]
             self.async_drop_retry(action.device_url)
-            if (
-                self.client.server_config.api_type == APIType.LOCAL
-                and action.device_url in self.retryable_device_urls
-            ):
-                # A new command gets its full set of attempts
-                if attempt == 1:
-                    self.command_failures.pop(action.device_url, None)
-                self.sent_commands[action.device_url] = OverkizSentCommands(
-                    exec_id,
-                    action.commands,
-                    attempt,
-                    self.hass.loop.time() if started is None else started,
-                )
+            if not retry or self.client.server_config.api_type != APIType.LOCAL:
+                continue
+            # A new command gets its full set of attempts
+            if attempt == 1:
+                self.command_failures.pop(action.device_url, None)
+            # Something else was sent to the device while waiting for the response
+            if pending.registered - {exec_id}:
+                continue
+            self.sent_commands[action.device_url] = OverkizSentCommands(
+                exec_id,
+                action.commands,
+                attempt,
+                self.hass.loop.time() if started is None else started,
+                position_states,
+            )
         # ExecutionRegisteredEvent only arrives with the next event poll, so
         # track the execution now for entities to reflect it straight away.
         self.register_execution(exec_id, actions)
@@ -337,23 +371,36 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 self.hass, self._async_retry(device_url, sent)
             )
 
-        sent.position = None
+        sent.positions = None
         sent.cancel_retry = async_call_later(self.hass, delay, _retry)
 
-    def _position(self, device_url: str) -> int | None:
-        """Return how far a device is closed or deployed, if it reports it."""
-        if device := self.devices.get(device_url):
-            for name in (OverkizState.CORE_CLOSURE, OverkizState.CORE_DEPLOYMENT):
-                if state := device.states.get(name):
-                    return state.value_as_int
-        return None
+    def _positions(
+        self, device_url: str, position_states: tuple[OverkizState, ...]
+    ) -> tuple[int | None, ...]:
+        """Return the positions a device reports, None where it is not known."""
+        device = self.devices.get(device_url)
+        positions: list[int | None] = []
+        for name in position_states:
+            state = device.states.get(name) if device else None
+            value = state.value_as_int if state else None
+            # Values above 100 stand for "my position" or an unknown position
+            positions.append(value if value is not None and value <= 100 else None)
+        return tuple(positions)
 
     def _moved(self, device_url: str, sent: OverkizSentCommands) -> bool:
         """Return if a device has moved since its retry was scheduled."""
-        position = self._position(device_url)
-        if position is None or sent.position is None:
+        if sent.positions is None:
             return False
-        return abs(position - sent.position) > COMMAND_RETRY_POSITION_TOLERANCE
+        return any(
+            before is not None
+            and now is not None
+            and abs(now - before) > COMMAND_RETRY_POSITION_TOLERANCE
+            for before, now in zip(
+                sent.positions,
+                self._positions(device_url, sent.position_states),
+                strict=True,
+            )
+        )
 
     async def _async_retry(self, device_url: str, sent: OverkizSentCommands) -> None:
         """Send the commands to a device again."""
@@ -363,16 +410,18 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         # A remote or app may move it without reporting an execution
         if self._moved(device_url, sent):
-            LOGGER.debug(
-                "Not retrying, moved from %s to %s",
-                sent.position,
-                self._position(device_url),
-            )
+            LOGGER.debug("Not retrying, the device has moved")
+            self.async_drop_retry(device_url)
+            return
+
+        # The retry may run much later than planned, such as after a suspend
+        if self.hass.loop.time() - sent.started > COMMAND_RETRY_TIMEOUT:
             self.async_drop_retry(device_url)
             return
 
         LOGGER.debug("Retrying command, attempt %s", sent.attempt + 1)
         actions = [Action(device_url=device_url, commands=sent.commands)]
+        pending = self.pending_sends[device_url] = OverkizPendingSend()
         try:
             exec_id = await self.client.execute_action_group(
                 label="Home Assistant", actions=actions
@@ -384,12 +433,18 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             ServerDisconnectedError,
         ) as exception:
             LOGGER.warning("Failed to retry command: %s", exception)
+            self.async_send_failed(device_url, pending)
             return
 
-        if self.sent_commands.get(device_url) is sent:
-            self.async_execution_started(
-                exec_id, actions, sent.attempt + 1, sent.started
-            )
+        self.async_execution_started(
+            exec_id,
+            actions,
+            pending,
+            retry=True,
+            position_states=sent.position_states,
+            attempt=sent.attempt + 1,
+            started=sent.started,
+        )
 
     def set_update_interval(self, update_interval: timedelta) -> None:
         """Set the update interval and store this value."""
@@ -481,6 +536,13 @@ async def on_device_state_changed(
 
     for state in event.device_states:
         device = coordinator.devices[event.device_url]
+        # A change back to available is a recovery, like DeviceAvailableEvent
+        if (
+            state.name == OverkizState.CORE_STATUS
+            and state.value == OverkizCommandParam.AVAILABLE
+            and device.states.get_value(state.name) != state.value
+        ):
+            coordinator.command_failures.pop(event.device_url, None)
         device.states[state.name] = state
 
 
@@ -508,8 +570,16 @@ async def on_execution_registered(
 ) -> None:
     """Handle execution registered event."""
     # An execution started elsewhere replaces what Home Assistant was retrying
-    if event.exec_id not in coordinator.executions:
-        for action in event.actions or []:
+    ours = {
+        command.device_url for command in coordinator.executions.get(event.exec_id, ())
+    }
+    for action in event.actions or []:
+        if action.device_url in ours:
+            continue
+        # It may be our own, registered before the API returned its id
+        if pending := coordinator.pending_sends.get(action.device_url):
+            pending.registered.add(event.exec_id)
+        else:
             coordinator.async_drop_retry(action.device_url)
 
     # Also covers executions started outside Home Assistant (e.g. the TaHoma app)
@@ -536,8 +606,12 @@ def _count_command_failures(
                 coordinator.async_drop_retry(device_url)
     elif event.new_state is ExecutionState.FAILED:
         # An execution can cover several devices, of which only some failed
+        # pyoverkiz passes this payload through as received. Its test data spells
+        # the key deviceURL, but a TaHoma local API has been seen sending deviceUrl
         failed = {
-            command.get("deviceUrl"): command.get("failureType")
+            command.get("deviceURL") or command.get("deviceUrl"): command.get(
+                "failureType"
+            )
             for command in event.failed_commands or []
         }
         if not failed:

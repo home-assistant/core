@@ -788,7 +788,15 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
         self._attr_supported_features = supported_features
 
         if self.device_class in RETRY_DEVICE_CLASSES:
-            coordinator.retryable_device_urls.add(device_url)
+            self.executor.retry_commands = True
+            self.executor.position_states = tuple(
+                state
+                for state in (
+                    description.current_position_state,
+                    description.current_tilt_position_state,
+                )
+                if state
+            )
 
     @property
     @override
@@ -800,9 +808,13 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
             self.coordinator.client.server_config.api_type == APIType.LOCAL
             and self.device.identifier.gateway_id
             not in self.coordinator.unreachable_gateways
-            and self.coordinator.command_failures.get(self.device_url, 0)
-            < MAX_COMMAND_FAILURES
         ):
+            # Repeated failures count for more than what the gateway reports
+            if (
+                self.coordinator.command_failures.get(self.device_url, 0)
+                >= MAX_COMMAND_FAILURES
+            ):
+                return False
             return self.coordinator.last_update_success
         return super().available
 

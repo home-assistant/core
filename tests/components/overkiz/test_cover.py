@@ -1,5 +1,6 @@
 """Tests for the Overkiz cover platform."""
 
+import asyncio
 from collections.abc import Generator
 from datetime import timedelta
 from pathlib import Path
@@ -34,10 +35,12 @@ from homeassistant.components.overkiz.const import (
     UPDATE_INTERVAL_ALL_ASSUMED_STATE,
     OverkizServiceArgument,
 )
+from homeassistant.components.overkiz.executor import OverkizExecutor
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STARTED,
     SERVICE_CLOSE_COVER,
+    SERVICE_STOP_COVER,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -2269,6 +2272,16 @@ async def _async_close_local_shutter(
     )
 
 
+async def _async_close(hass: HomeAssistant) -> None:
+    """Close the shutter."""
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        SERVICE_CLOSE_COVER,
+        {ATTR_ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+
+
 async def _async_fail(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -2387,7 +2400,13 @@ async def test_no_retry_after_timeout(
 
 
 @pytest.mark.parametrize(
-    "interruption", ["new command", "external command", "moved", "rain lock"]
+    ("interruption", "sent"),
+    [
+        ("new command", 2),
+        ("external command", 1),
+        ("moved", 1),
+        ("rain lock", 1),
+    ],
 )
 async def test_failed_command_is_not_retried(
     hass: HomeAssistant,
@@ -2395,13 +2414,18 @@ async def test_failed_command_is_not_retried(
     mock_client: MockOverkizClient,
     freezer: FrozenDateTimeFactory,
     interruption: str,
+    sent: int,
 ) -> None:
     """Test a replaced or declined command is not sent again."""
     await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
     failure_type = (
         "PRIORITY_LOCK__RAIN" if interruption == "rain lock" else "ACTUATORNOANSWER"
     )
-    await _async_fail(hass, freezer, mock_client, "exec-1", failure_type)
+    with patch(
+        "homeassistant.components.overkiz.coordinator.random.uniform",
+        return_value=1.2,
+    ):
+        await _async_fail(hass, freezer, mock_client, "exec-1", failure_type)
 
     if interruption == "new command":
         await hass.services.async_call(
@@ -2416,7 +2440,7 @@ async def test_failed_command_is_not_retried(
             freezer,
             mock_client,
             [execution_registered_event("app", SHUTTER.device_url, "open")],
-            update_interval=timedelta(seconds=5),
+            update_interval=timedelta(seconds=2),
         )
 
     elif interruption == "moved":
@@ -2437,10 +2461,9 @@ async def test_failed_command_is_not_retried(
                         ],
                     )
                 ],
-                update_interval=timedelta(seconds=1),
+                update_interval=timedelta(seconds=2),
             )
 
-    sent = mock_client.execute_action_group.await_count
     await _async_wait(hass, freezer, 600)
     assert mock_client.execute_action_group.await_count == sent
 
@@ -2453,15 +2476,229 @@ async def test_new_command_gets_all_attempts(
 ) -> None:
     """Test failures of earlier commands don't shorten a new one."""
     await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
-    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.coordinator
-
+    send = mock_client.execute_action_group
     await _async_fail(hass, freezer, mock_client, "exec-1")
-    assert coordinator.command_failures[SHUTTER.device_url] == 1
 
+    await _async_close(hass)
+    for attempt, delay in enumerate(COMMAND_RETRY_DELAYS, start=2):
+        await _async_fail(hass, freezer, mock_client, f"exec-{attempt}")
+        assert hass.states.get(SHUTTER.entity_id).state != STATE_UNAVAILABLE
+        await _async_wait(hass, freezer, int(delay * 1.2) + 1)
+        assert send.await_count == attempt + 1
+
+    await _async_fail(hass, freezer, mock_client, f"exec-{MAX_COMMAND_FAILURES + 1}")
+    assert hass.states.get(SHUTTER.entity_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("key", ["deviceURL", "deviceUrl"])
+async def test_failed_command_key_spellings(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    key: str,
+) -> None:
+    """Test the failed device is found however the API spells its key."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                "exec-1",
+                ExecutionState.FAILED,
+                ExecutionState.IN_PROGRESS,
+                failed_commands=[
+                    {key: SHUTTER.device_url, "failureType": "ACTUATORNOANSWER"}
+                ],
+            )
+        ],
+        update_interval=timedelta(seconds=5),
+    )
+    await _async_wait(hass, freezer, 10)
+    assert mock_client.execute_action_group.await_count == 2
+
+
+async def test_late_response_does_not_replace_newer_command(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a slow response to an old command is not retried."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    send = mock_client.execute_action_group
+    release = asyncio.Event()
+
+    async def _respond(**kwargs: Any) -> str:
+        if send.await_count == 2:
+            await release.wait()
+            return "exec-slow"
+        return "exec-stop"
+
+    send.side_effect = _respond
+    slow = hass.async_create_task(_async_close(hass))
+    while send.await_count < 2:
+        await asyncio.sleep(0)
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
+        SERVICE_STOP_COVER,
         {ATTR_ENTITY_ID: SHUTTER.entity_id},
         blocking=True,
     )
-    assert SHUTTER.device_url not in coordinator.command_failures
+    release.set()
+    await slow
+
+    await _async_fail(hass, freezer, mock_client, "exec-slow")
+    await _async_wait(hass, freezer, 600)
+    assert send.await_count == 3
+
+
+@pytest.mark.parametrize(
+    ("early_exec_id", "sent"), [("exec-2", 3), ("app", 2)], ids=["own", "external"]
+)
+async def test_execution_registered_before_response(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    early_exec_id: str,
+    sent: int,
+) -> None:
+    """Test only another execution stops the retries while a retry is sent."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    send = mock_client.execute_action_group
+    release = asyncio.Event()
+
+    async def _respond(**kwargs: Any) -> str:
+        exec_id = f"exec-{send.await_count}"
+        if send.await_count == 2:
+            await release.wait()
+        return exec_id
+
+    send.side_effect = _respond
+    await _async_fail(hass, freezer, mock_client, "exec-1")
+    freezer.tick(timedelta(seconds=7))
+    async_fire_time_changed(hass)
+    while send.await_count < 2:
+        await asyncio.sleep(0)
+    mock_client.queue_events(
+        [execution_registered_event(early_exec_id, SHUTTER.device_url, "close")]
+    )
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    release.set()
+    await hass.async_block_till_done()
+
+    await _async_fail(hass, freezer, mock_client, "exec-2")
+    await _async_wait(hass, freezer, 30)
+    assert send.await_count == sent
+
+
+async def test_identify_is_not_retried(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test only cover movements are sent again, not other commands."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await OverkizExecutor(
+        SHUTTER.device_url, entry.runtime_data.coordinator
+    ).async_execute_command("identify")
+
+    await _async_fail(hass, freezer, mock_client, "exec-2")
+    await _async_wait(hass, freezer, 600)
+    assert mock_client.execute_action_group.await_count == 2
+
+
+@pytest.mark.parametrize("position", [108, 124])
+async def test_special_position_is_not_movement(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    position: int,
+) -> None:
+    """Test a "my position" or unknown value does not stop a retry."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    with patch(
+        "homeassistant.components.overkiz.coordinator.random.uniform",
+        return_value=1.2,
+    ):
+        await _async_fail(hass, freezer, mock_client, "exec-1")
+    for value in (10, position):
+        await async_deliver_events(
+            hass,
+            freezer,
+            mock_client,
+            [
+                device_state_changed_event(
+                    device_url=SHUTTER.device_url,
+                    device_states=[
+                        {
+                            "name": OverkizState.CORE_CLOSURE.value,
+                            "type": 1,
+                            "value": value,
+                        }
+                    ],
+                )
+            ],
+            update_interval=timedelta(seconds=2),
+        )
+    await _async_wait(hass, freezer, 10)
+    assert mock_client.execute_action_group.await_count == 2
+
+
+async def test_status_recovery_resets_failures(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a cover returns once its status is available again."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    for attempt, delay in enumerate(COMMAND_RETRY_DELAYS, start=1):
+        await _async_fail(hass, freezer, mock_client, f"exec-{attempt}")
+        await _async_wait(hass, freezer, int(delay * 1.2) + 1)
+    await _async_fail(hass, freezer, mock_client, f"exec-{MAX_COMMAND_FAILURES}")
+    # The status still says available, which does not outweigh the failures
+    assert hass.states.get(SHUTTER.entity_id).state == STATE_UNAVAILABLE
+
+    for value in (OverkizCommandParam.UNAVAILABLE, OverkizCommandParam.AVAILABLE):
+        await async_deliver_events(
+            hass,
+            freezer,
+            mock_client,
+            [
+                device_state_changed_event(
+                    device_url=SHUTTER.device_url,
+                    device_states=[
+                        {
+                            "name": OverkizState.CORE_STATUS.value,
+                            "type": 3,
+                            "value": value.value,
+                        }
+                    ],
+                )
+            ],
+            update_interval=timedelta(seconds=60),
+        )
+    assert hass.states.get(SHUTTER.entity_id).state != STATE_UNAVAILABLE
+
+
+async def test_overdue_retry_is_not_sent(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a retry which runs long after it was due is dropped."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    await _async_fail(hass, freezer, mock_client, "exec-1")
+    await _async_wait(hass, freezer, COMMAND_RETRY_TIMEOUT + 10)
+    assert mock_client.execute_action_group.await_count == 1
