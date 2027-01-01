@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from jsonrpc_base.jsonrpc import ProtocolError, TransportError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.kodi.browse_media import (
@@ -85,35 +86,6 @@ async def test_channel_folder_lists_its_channels(
         channel_group_id=group,
         properties=["thumbnail", "channeltype", "channel", "broadcastnow"],
     )
-
-
-@pytest.mark.parametrize(
-    ("image", "url"),
-    [
-        pytest.param(
-            "image://pvrchannel_tv%40zdf/",
-            "http://1.1.1.1:8080/image/image://pvrchannel_tv%40zdf/",
-            id="with_image",
-        ),
-        pytest.param("", None, id="without_image"),
-    ],
-)
-async def test_channel_asked_for_by_id_carries_its_thumbnail(
-    image: str, url: str | None
-) -> None:
-    """The image of a single channel takes one request without the channel list."""
-    library = create_media_library()
-    library.get_channel_details = AsyncMock(
-        return_value={"channeldetails": {"channelid": 902, "thumbnail": image}}
-    )
-
-    thumbnail, _, _ = await get_media_info(library, "902", MediaType.CHANNEL)
-
-    assert thumbnail == url
-    library.get_channel_details.assert_awaited_once_with(
-        channel_id=902, properties=["thumbnail"]
-    )
-    library.get_channels.assert_not_awaited()
 
 
 async def test_episode_asked_for_by_id_carries_its_thumbnail() -> None:
@@ -848,6 +820,51 @@ async def test_image_of_media_not_found(
     )
 
     assert response.status == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("image", "status", "content"),
+    [
+        pytest.param("image://logo/", HTTPStatus.OK, b"logo", id="with_image"),
+        pytest.param("", HTTPStatus.NOT_FOUND, b"", id="without_image"),
+    ],
+)
+@pytest.mark.usefixtures("mock_connection")
+async def test_image_of_a_channel(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    image: str,
+    status: HTTPStatus,
+    content: bytes,
+) -> None:
+    """Test the image of a channel takes one request without the channel list."""
+    mock_kodi.get_channel_details.return_value = {
+        "channeldetails": {"channelid": 7, "label": "Example Radio", "thumbnail": image}
+    }
+    mock_kodi.thumbnail_url.side_effect = lambda thumbnail: (
+        f"http://1.1.1.1:8080/image/{thumbnail}" if thumbnail else None
+    )
+    aioclient_mock.get(
+        "http://1.1.1.1:8080/image/image://logo/",
+        content=b"logo",
+        headers={"Content-Type": "image/png"},
+    )
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_client()
+
+    response = await client.get(
+        f"/api/media_player_proxy/{ENTITY_ID}/browse_media/channel/7"
+    )
+
+    assert response.status == status
+    assert await response.read() == content
+    mock_kodi.get_channel_details.assert_awaited_once_with(
+        channel_id=7, properties=["thumbnail"]
+    )
+    mock_kodi.get_channels.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("mock_connection")
