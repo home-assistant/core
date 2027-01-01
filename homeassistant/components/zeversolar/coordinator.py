@@ -40,4 +40,7 @@ class ZeversolarCoordinator(DataUpdateCoordinator[zeversolar.ZeverSolarData]):
         try:
             return await self.hass.async_add_executor_job(self._client.get_data)
         except zeversolar.ZeverSolarError as err:
-            raise UpdateFailed(err) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+            ) from err
