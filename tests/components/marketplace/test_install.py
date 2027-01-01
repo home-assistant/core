@@ -970,6 +970,44 @@ async def test_remove_during_an_install_is_refused(
     )
 
 
+@pytest.mark.parametrize(
+    ("command", "method"),
+    [
+        pytest.param("install", "async_install_repository", id="install"),
+        pytest.param("uninstall", "uninstall", id="uninstall"),
+    ],
+)
+async def test_command_refused_when_the_repository_gets_busy(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    command: str,
+    method: str,
+) -> None:
+    """Test the busy answer when another install starts after the first check."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository.data, "installed", True),
+        patch.object(repository, "update_repository"),
+        patch.object(
+            repository,
+            method,
+            side_effect=RepositoryBusyError(repository.data.full_name),
+        ),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": f"marketplace/repository/{command}",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            }
+        )
+        response = await client.receive_json()
+
+    assert response["error"]["code"] == "repository_busy"
+
+
 async def test_valid_release_updates_the_integration(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
