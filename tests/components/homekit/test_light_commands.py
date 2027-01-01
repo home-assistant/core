@@ -13,6 +13,7 @@ from homeassistant.components.homekit.const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
     CHAR_HUE,
+    CHAR_ON,
 )
 from homeassistant.components.homekit.light_commands import (
     CURVE_HOLD_AFTER_OFF,
@@ -765,4 +766,39 @@ async def test_removing_an_unloaded_entry_forgets_its_queue(
     async_drop_light_commands(hass, "entry", keep_in_use=False)
 
     assert not hass.data[DATA_LIGHT_COMMANDS]
+    await light.finish_all()
+
+
+async def test_manual_on_does_not_extend_curve_expiry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """Only the manual On survives when a queued temperature expires."""
+    slot.submit(_brightness(10))
+    slot.submit(_curve_point(300))
+    await _pass_time(hass, freezer, LIGHT_COMMAND_WAIT_TIMEOUT - 1)
+    slot.submit(_person(**{CHAR_ON: 1}))
+    await _pass_time(hass, freezer, 2)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10), _person(**{CHAR_ON: 1})]
+
+
+async def test_queue_waits_for_last_direct_call(
+    hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """Direct calls can finish in any order before the queued Off."""
+    for level in (10, 20):
+        command = _brightness(level)
+        slot.track(
+            hass.async_create_task(light.run(command), eager_start=True),
+            command.service,
+        )
+    slot.submit(_turn_off())
+    await light.finish(1)
+    assert light.sent == [_brightness(10), _brightness(20)]
+    await light.finish(0)
+    assert light.sent[-1] == _turn_off()
     await light.finish_all()
