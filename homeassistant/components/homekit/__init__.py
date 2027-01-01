@@ -105,7 +105,6 @@ from .const import (
     STATUS_WAIT,
 )
 from .iidmanager import AccessoryIIDStorage
-from .light_commands import async_drop_light_commands
 from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
 from .models import HomeKitConfigEntry, HomeKitEntryData
 from .services import async_setup_services
@@ -278,9 +277,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
     entry_data = entry.runtime_data
     homekit = entry_data.homekit
     await homekit.async_stop()
-    # A reload is an unload followed by a setup, so what is still on its way
-    # stays for the accessory that replaces this one.
-    async_drop_light_commands(hass, entry.entry_id, keep_in_use=True)
 
     logged_shutdown_wait = False
     for _ in range(SHUTDOWN_TIMEOUT):
@@ -296,7 +292,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Remove a config entry."""
-    async_drop_light_commands(hass, entry.entry_id, keep_in_use=False)
     await hass.async_add_executor_job(
         remove_state_files_for_entry_id, hass, entry.entry_id
     )
