@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.axis.const import CONF_COMPANION
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.const import (
     CONF_HOST,
     CONF_MODEL,
@@ -72,7 +72,7 @@ async def test_no_restart_button_on_companion(hass: HomeAssistant) -> None:
 async def _press(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         BUTTON_DOMAIN,
-        SERVICE_PRESS,
+        ButtonService.PRESS,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
