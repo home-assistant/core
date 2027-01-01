@@ -2142,7 +2142,7 @@ async def test_options_flow(
         ToolMode.ALLOW: [],
     }
     assert result["data_schema"].schema[ToolMode.BLOCK].config["options"] == [
-        {"label": "Search memory", "value": "search_memory"},
+        {"label": "Search memory (search_memory)", "value": "search_memory"},
         {"label": "save_memory", "value": "save_memory"},
     ]
 

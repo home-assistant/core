@@ -500,6 +500,47 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         return await self.async_step_auth()
 
 
+def _options_schema(entry: ModelContextProtocolConfigEntry) -> probatio.Schema:
+    """Return the schema for the options flow, filled with the saved options."""
+    saved_mode = entry.options.get(CONF_TOOL_MODE, ToolMode.BLOCK)
+    saved_tools = entry.options.get(CONF_TOOLS, [])
+    titles = {tool.name: tool.title or tool.name for tool in entry.runtime_data.data}
+    # Keep saved tools that the server does not list right now
+    titles |= {name: name for name in saved_tools if name not in titles}
+    tool_selector = SelectSelector(
+        SelectSelectorConfig(
+            options=[
+                SelectOptionDict(
+                    # Several tools can have the same title
+                    label=f"{title} ({name})" if title != name else name,
+                    value=name,
+                )
+                for name, title in titles.items()
+            ],
+            multiple=True,
+        )
+    )
+    schema: dict[probatio.Marker, Any] = {
+        probatio.Required(CONF_TOOL_MODE, default=saved_mode): SelectSelector(
+            SelectSelectorConfig(
+                options=list(ToolMode),
+                mode=SelectSelectorMode.LIST,
+                translation_key=CONF_TOOL_MODE,
+            )
+        )
+    }
+    # Each mode has its own field, so switching the mode clears the selection
+    for mode in ToolMode:
+        schema[
+            data_entry_flow.Optional(
+                mode,
+                default=saved_tools if mode == saved_mode else [],
+                visible={"field": CONF_TOOL_MODE, "value": mode},
+            )
+        ] = tool_selector
+    return probatio.Schema(schema)
+
+
 class ModelContextProtocolOptionsFlow(OptionsFlow):
     """Handle an options flow to select which tools can be used."""
 
@@ -512,59 +553,24 @@ class ModelContextProtocolOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             mode = user_input[CONF_TOOL_MODE]
+            # The selected tools are in the field named after the mode
             tools = user_input[mode]
-            if tools or mode == ToolMode.BLOCK:
+            if mode == ToolMode.ALLOW and not tools:
+                errors[mode] = "no_tools_selected"
+            else:
                 # A reload would remove the LLM API until the server answers
                 return self.async_create_entry(
                     data={CONF_TOOL_MODE: mode, CONF_TOOLS: tools}
                 )
-            errors[mode] = "no_tools_selected"
 
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
-
-        selected_mode = self.config_entry.options.get(CONF_TOOL_MODE, ToolMode.BLOCK)
-        selected_tools = self.config_entry.options.get(CONF_TOOLS, [])
-        labels = {
-            tool.name: tool.title or tool.name
-            for tool in self.config_entry.runtime_data.data
-        }
-        # Keep selected tools that the server does not list right now
-        labels |= {name: name for name in selected_tools if name not in labels}
-        tool_selector = SelectSelector(
-            SelectSelectorConfig(
-                options=[
-                    SelectOptionDict(label=label, value=name)
-                    for name, label in labels.items()
-                ],
-                multiple=True,
-            )
-        )
-
-        schema: dict[probatio.Marker, Any] = {
-            probatio.Required(CONF_TOOL_MODE, default=selected_mode): SelectSelector(
-                SelectSelectorConfig(
-                    options=list(ToolMode),
-                    mode=SelectSelectorMode.LIST,
-                    translation_key=CONF_TOOL_MODE,
-                )
-            )
-        }
-        # Each mode has its own field, so switching the mode clears the selection
-        for tool_mode in ToolMode:
-            schema[
-                data_entry_flow.Optional(
-                    tool_mode,
-                    default=selected_tools if tool_mode == selected_mode else [],
-                    visible={"field": CONF_TOOL_MODE, "value": tool_mode},
-                )
-            ] = tool_selector
 
         return self.async_show_form(
             step_id="init",
             # Show the submitted values again after an error
             data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(schema), user_input
+                _options_schema(self.config_entry), user_input
             ),
             errors=errors,
         )
