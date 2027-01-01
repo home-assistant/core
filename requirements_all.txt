@@ -264,7 +264,7 @@ aioeafm==0.1.2
 aioeagle==1.2.0
 
 # homeassistant.components.ecosmart
-aioecosmart==0.1.0
+aioecosmart==0.2.0
 
 # homeassistant.components.ecowitt
 aioecowitt==2026.6.0
