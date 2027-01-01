@@ -70,6 +70,8 @@ class AnthropicConversationEntity(
                 options.get(CONF_LLM_HASS_API),
                 options.get(CONF_PROMPT),
                 user_input.extra_system_prompt,
+                # Anthropic has its own tool search
+                code_mode=False,
             )
         except conversation.ConverseError as err:
             return err.as_conversation_result()
