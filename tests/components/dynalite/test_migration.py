@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.dynalite.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -17,6 +17,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
+from homeassistant.setup import async_setup_component
 
 ROOM = {"template": "room", "room_on": "1", "room_off": "4", "nodefault": True}
 ON_OFF = {"1": {"name": "On"}, "4": {"name": "Off"}}
@@ -536,7 +537,44 @@ async def test_leftover_devices_with_disabled_user(
     await setup_entry(hass, old.entry)
     assert old.dev_reg.async_get(leftover)
 
+    # Automations or scripts that are not loaded at all are unknown too
     old.ent_reg.async_update_entity(user.entity_id, disabled_by=None)
+    assert await hass.config_entries.async_reload(old.entry.entry_id)
+    await hass.async_block_till_done()
+    assert old.dev_reg.async_get(leftover)
+
+    assert await async_setup_component(hass, domain, {})
+    assert await hass.config_entries.async_reload(old.entry.entry_id)
+    await hass.async_block_till_done()
+    assert old.dev_reg.async_get(leftover) is None
+
+
+@pytest.mark.parametrize(
+    ("domain", "config"),
+    [
+        (
+            "automation",
+            {"id": "1", "alias": "Broken", "actions": [{"action": "not valid"}]},
+        ),
+        ("script", {"broken": {"sequence": [{"action": "not valid"}]}}),
+    ],
+)
+async def test_leftover_devices_with_invalid_user(
+    hass: HomeAssistant, domain: str, config: dict[str, Any]
+) -> None:
+    """Test old devices stay while an automation or script is not valid."""
+    old = OldLayout(hass, create_entry(hass))
+    old.add("switch", "area_150_preset_1", "Gate On")
+    old.add("switch", "area_150_preset_4", "Gate Off")
+    leftover = old.device_ids["area_150_preset_4"]
+    assert await async_setup_component(hass, domain, {domain: config})
+    await hass.async_block_till_done()
+    assert hass.states.get(f"{domain}.broken").state == STATE_UNAVAILABLE
+    await setup_entry(hass, old.entry)
+    assert old.dev_reg.async_get(leftover)
+
+    with patch("homeassistant.config.load_yaml_config_file", return_value={}):
+        await hass.services.async_call(domain, "reload", blocking=True)
     assert await hass.config_entries.async_reload(old.entry.entry_id)
     await hass.async_block_till_done()
     assert old.dev_reg.async_get(leftover) is None

@@ -12,7 +12,7 @@ from homeassistant.components.automation import (
     automations_with_device,
 )
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, scripts_with_device
-from homeassistant.const import CONF_NAME
+from homeassistant.const import ATTR_RESTORED, CONF_NAME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -124,6 +124,26 @@ def async_remove_unconfigured_entities(
         ent_reg.async_remove(entity.entity_id)
 
 
+def _has_unknown_references(hass: HomeAssistant) -> bool:
+    """Return if the devices that an automation or script uses are unknown.
+
+    That is one that is disabled in the entity registry, or that is not valid. One
+    that was deleted can stay in the entity registry, and doesn't count.
+    """
+    domains = (AUTOMATION_DOMAIN, SCRIPT_DOMAIN)
+    return any(
+        entity.disabled and entity.domain in domains
+        for entity in er.async_get(hass).entities.values()
+    ) or any(
+        state.state == STATE_UNAVAILABLE
+        and not (
+            state.attributes.get(ATTR_RESTORED)
+            and state.domain in hass.config.components
+        )
+        for state in hass.states.async_all(domains)
+    )
+
+
 @callback
 def async_remove_leftover_devices(
     hass: HomeAssistant, entry: DynaliteConfigEntry
@@ -132,15 +152,11 @@ def async_remove_leftover_devices(
 
     Ones that an automation or script uses are kept until the user deletes them,
     so the user can see what the automation was for. This can only run once
-    automations and scripts are loaded. One that is disabled in the entity
-    registry is not, and then it is unknown which devices it uses.
+    automations and scripts are loaded.
     """
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
-    if any(
-        entity.disabled and entity.domain in (AUTOMATION_DOMAIN, SCRIPT_DOMAIN)
-        for entity in ent_reg.entities.values()
-    ):
+    if _has_unknown_references(hass):
         return
     for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
         if (
