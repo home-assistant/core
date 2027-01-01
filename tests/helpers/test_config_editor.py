@@ -246,6 +246,51 @@ async def test_cancelled_save_write_failure(
     post_write_hook.assert_not_called()
 
 
+async def test_cancelled_save_hook_in_write_order(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a cancelled save waits for the hooks before it."""
+    started = threading.Event()
+    release_write = threading.Event()
+    release_hook = asyncio.Event()
+    write = config_editor._write
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {key}")
+        if key == "sun":
+            await release_hook.wait()
+        events.append(f"end {key}")
+
+    post_write_hook.side_effect = _hook
+
+    def _slow_write(path: str, data: dict[str, Config]) -> None:
+        started.set()
+        release_write.wait()
+        write(path, data)
+
+    await editor.async_save("sun", {})
+
+    # A mock would run in the event loop and not in the executor
+    with patch("homeassistant.helpers.config_editor._write", _slow_write):
+        task = hass.async_create_task(editor.async_save("moon", {}))
+        try:
+            assert await hass.async_add_executor_job(started.wait, 5)
+            task.cancel()
+        finally:
+            release_write.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert events == ["start sun"]
+
+    release_hook.set()
+    await hass.async_block_till_done()
+    assert events == ["start sun", "end sun", "start moon", "end moon"]
+
+
 async def test_post_write_hooks_in_write_order(
     hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
 ) -> None:
