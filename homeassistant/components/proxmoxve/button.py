@@ -13,7 +13,7 @@ from aioproxmox.exceptions import (
     ProxmoxTimeoutError,
 )
 from aioproxmox.model.pve import ContainerResource, QemuResource
-from aioproxmox.privileges import Check, Privileges, required_privileges
+from aioproxmox.privileges import Check, required_privileges
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -34,8 +34,6 @@ from .helpers import has_privileges
 PARALLEL_UPDATES = 1
 
 NODE_POWER_CHECK = required_privileges("POST", "nodes/{node}/status")
-# For all guests of a node. No ACL exists on this path, so what /vms propagates counts
-ALL_GUESTS_POWER_CHECK = Check((Privileges("/vms/{node}", ("VM.PowerMgmt",)),))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -86,7 +84,7 @@ NODE_BUTTONS: tuple[ProxmoxNodeButtonNodeEntityDescription, ...] = (
     ProxmoxNodeButtonNodeEntityDescription(
         key="start_all",
         translation_key="start_all",
-        check=ALL_GUESTS_POWER_CHECK,
+        check=required_privileges("POST", "nodes/{node}/startall"),
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(
             node
         ).startall(),
@@ -95,7 +93,7 @@ NODE_BUTTONS: tuple[ProxmoxNodeButtonNodeEntityDescription, ...] = (
     ProxmoxNodeButtonNodeEntityDescription(
         key="stop_all",
         translation_key="stop_all",
-        check=ALL_GUESTS_POWER_CHECK,
+        check=required_privileges("POST", "nodes/{node}/stopall"),
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(
             node
         ).stopall(),
@@ -104,7 +102,7 @@ NODE_BUTTONS: tuple[ProxmoxNodeButtonNodeEntityDescription, ...] = (
     ProxmoxNodeButtonNodeEntityDescription(
         key="suspend_all",
         translation_key="suspend_all",
-        check=ALL_GUESTS_POWER_CHECK,
+        check=required_privileges("POST", "nodes/{node}/suspendall"),
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(
             node
         ).suspendall(),
@@ -155,7 +153,9 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.suspend(todisk=1)
         ),
-        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/suspend"),
+        check=required_privileges(
+            "POST", "nodes/{node}/qemu/{vmid}/status/suspend", params={"todisk": 1}
+        ),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxVMButtonEntityDescription(
