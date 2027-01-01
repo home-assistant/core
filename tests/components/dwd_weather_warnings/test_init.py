@@ -29,7 +29,6 @@ from homeassistant.components.dwd_weather_warnings.const import (
 from homeassistant.components.dwd_weather_warnings.coordinator import (
     DwdWeatherWarningsCoordinator,
 )
-from homeassistant.components.dwd_weather_warnings.exceptions import EntityNotFoundError
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntityCapabilityAttribute,
@@ -630,11 +629,9 @@ async def test_device_tracker_missing_during_update(
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == "position_error"
-    cause = coordinator.last_exception.__cause__
-    assert isinstance(cause, EntityNotFoundError)
-    assert cause.translation_domain == DOMAIN
-    assert cause.translation_key == "entity_not_found"
-    assert cause.translation_placeholders == {"entity_id": "device_tracker.test_gps"}
+    assert str(coordinator.last_exception.__cause__) == (
+        "The device tracker entity device_tracker.test_gps could not be found"
+    )
     for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
         entity_id = entity_registry.async_get_entity_id(
             "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"
