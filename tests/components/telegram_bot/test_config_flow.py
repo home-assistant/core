@@ -228,6 +228,93 @@ async def test_reconfigure_flow_webhooks(
     ]
 
 
+async def test_reconfigure_flow_outdated_unique_id(
+    hass: HomeAssistant,
+    mock_register_webhook: None,
+    mock_external_calls: None,
+    mock_webhooks_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfigure flow corrects a unique ID that is not the current API key."""
+    mock_webhooks_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_webhooks_config_entry, unique_id="old mock api key"
+    )
+    await hass.config_entries.async_setup(mock_webhooks_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # test: without the webhooks step
+
+    result = await mock_webhooks_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_PLATFORM: PLATFORM_BROADCAST,
+            SECTION_ADDITIONAL_SETTINGS: {},
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_webhooks_config_entry.data[CONF_API_KEY] == "mock api key"
+    assert mock_webhooks_config_entry.unique_id == "mock api key"
+
+    # test: with the webhooks step
+
+    hass.config_entries.async_update_entry(
+        mock_webhooks_config_entry, unique_id="old mock api key"
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_webhooks_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_PLATFORM: PLATFORM_WEBHOOKS,
+            SECTION_ADDITIONAL_SETTINGS: {},
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "webhooks"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_URL: "https://test",
+            CONF_TRUSTED_NETWORKS: "149.154.160.0/20",
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_webhooks_config_entry.unique_id == "mock api key"
+
+
+async def test_reconfigure_flow_duplicate_api_key(
+    hass: HomeAssistant, mock_webhooks_config_entry: MockConfigEntry
+) -> None:
+    """Test reconfigure flow when another entry uses the same API key."""
+    mock_webhooks_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_webhooks_config_entry, unique_id="old mock api key"
+    )
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="mock api key",
+        data={CONF_API_KEY: "mock api key"},
+    ).add_to_hass(hass)
+
+    result = await mock_webhooks_config_entry.start_reconfigure_flow(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_webhooks_config_entry.unique_id == "old mock api key"
+
+
 @pytest.mark.parametrize(
     ("side_effect", "expected_error", "expected_description_placeholders"),
     [
@@ -529,6 +616,32 @@ async def test_reauth_flow(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert mock_webhooks_config_entry.data[CONF_API_KEY] == "new mock api key"
+    assert mock_webhooks_config_entry.unique_id == "new mock api key"
+
+
+async def test_reauth_flow_duplicate_api_key(
+    hass: HomeAssistant, mock_webhooks_config_entry: MockConfigEntry
+) -> None:
+    """Test reauthentication with the API key of another entry."""
+    mock_webhooks_config_entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="other mock api key",
+        data={CONF_API_KEY: "other mock api key"},
+    ).add_to_hass(hass)
+
+    result = await mock_webhooks_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "other mock api key"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_webhooks_config_entry.data[CONF_API_KEY] == "mock api key"
+    assert mock_webhooks_config_entry.unique_id == "mock api key"
 
 
 async def test_subentry_flow(
