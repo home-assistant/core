@@ -34,6 +34,11 @@ async def async_setup_entry(
                 WhirlpoolMicrowaveStopButton(microwave)
                 for microwave in appliances_manager.microwaves
             ),
+            *(
+                WhirlpoolMicrowaveKitchenTimerCancelButton(microwave)
+                for microwave in appliances_manager.microwaves
+                if microwave.get_kitchen_timer().get_state() is not None
+            ),
         ]
     )
 
@@ -70,4 +75,22 @@ class WhirlpoolMicrowaveStopButton(WhirlpoolEntity, ButtonEntity):
         """Stop cooking."""
         WhirlpoolMicrowaveStopButton._check_service_request(
             await self._appliance.stop_cook()
+        )
+
+
+class WhirlpoolMicrowaveKitchenTimerCancelButton(WhirlpoolEntity, ButtonEntity):
+    """Button to cancel the microwave kitchen timer."""
+
+    _appliance: Microwave
+    _attr_translation_key = "microwave_kitchen_timer_cancel"
+
+    def __init__(self, appliance: Microwave) -> None:
+        """Initialize the kitchen timer cancel button."""
+        super().__init__(appliance, unique_id_suffix="-kitchen_timer_cancel")
+
+    @override
+    async def async_press(self) -> None:
+        """Cancel the kitchen timer."""
+        WhirlpoolMicrowaveKitchenTimerCancelButton._check_service_request(
+            await self._appliance.get_kitchen_timer().cancel_timer()
         )

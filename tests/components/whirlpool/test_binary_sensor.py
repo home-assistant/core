@@ -77,3 +77,22 @@ async def test_microwave_door_sensor(hass: HomeAssistant, mock_microwave_api) ->
     state = hass.states.get("binary_sensor.microwave_door")
     assert state is not None
     assert state.state == STATE_UNKNOWN
+
+
+async def test_microwave_turntable_sensor(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test the microwave turntable sensor."""
+    await init_integration(hass)
+
+    mock_microwave_api.get_turntable_enabled.return_value = True
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("binary_sensor.microwave_turntable")
+    assert state is not None
+    assert state.state == STATE_ON
+
+    mock_microwave_api.get_turntable_enabled.return_value = False
+    await trigger_attr_callback(hass, mock_microwave_api)
+    state = hass.states.get("binary_sensor.microwave_turntable")
+    assert state is not None
+    assert state.state == STATE_OFF

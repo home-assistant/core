@@ -13,6 +13,7 @@ from whirlpool.oven import (
     Cavity as OvenCavity,
     CavityState as OvenCavityState,
     CookMode,
+    KitchenTimerState,
     Oven,
 )
 from whirlpool.washer import MachineState as WasherMachineState, Washer
@@ -24,7 +25,13 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import Platform, UnitOfTemperature
+from homeassistant.const import (
+    EntityCategory,
+    Platform,
+    UnitOfPower,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -127,6 +134,19 @@ MICROWAVE_CAVITY_STATE = {
     MicrowaveCavityState.TurningOff: "turning_off",
 }
 
+MICROWAVE_COOK_TIMER_STATE = {
+    MicrowaveCookTimerState.Idle: "idle",
+    MicrowaveCookTimerState.Running: "running",
+    MicrowaveCookTimerState.Paused: "paused",
+    MicrowaveCookTimerState.Completed: "completed",
+}
+
+MICROWAVE_KITCHEN_TIMER_STATE = {
+    KitchenTimerState.Standby: "standby",
+    KitchenTimerState.Running: "running",
+    KitchenTimerState.Completed: "completed",
+}
+
 
 def washer_state(washer: Washer) -> str | None:
     """Determine correct states for a washer."""
@@ -170,7 +190,7 @@ class WhirlpoolSensorEntityDescription[_ApplianceT: Washer | Dryer | Microwave](
 ):
     """Describes a Whirlpool sensor entity."""
 
-    value_fn: Callable[[_ApplianceT], str | None]
+    value_fn: Callable[[_ApplianceT], StateType]
 
 
 WASHER_STATE_OPTIONS = [
@@ -229,6 +249,14 @@ WASHER_DRYER_TIME_SENSORS: tuple[SensorEntityDescription] = (
     ),
 )
 
+
+def _microwave_kitchen_timer_state(microwave: Microwave) -> str | None:
+    """Return the kitchen timer state, if the microwave reports one."""
+    if (state := microwave.get_kitchen_timer().get_state()) is None:
+        return None
+    return MICROWAVE_KITCHEN_TIMER_STATE.get(state)
+
+
 MICROWAVE_SENSORS: tuple[WhirlpoolSensorEntityDescription[Microwave], ...] = (
     WhirlpoolSensorEntityDescription(
         key="state",
@@ -241,6 +269,92 @@ MICROWAVE_SENSORS: tuple[WhirlpoolSensorEntityDescription[Microwave], ...] = (
             else None
         ),
     ),
+    WhirlpoolSensorEntityDescription(
+        key="cook_timer_state",
+        translation_key="microwave_cook_timer_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(MICROWAVE_COOK_TIMER_STATE.values()),
+        value_fn=lambda microwave: (
+            MICROWAVE_COOK_TIMER_STATE.get(state)
+            if (state := microwave.get_cook_timer_state()) is not None
+            else None
+        ),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="cook_time_remaining",
+        translation_key="microwave_cook_time_remaining",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda microwave: microwave.get_cook_time_remaining(),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="cook_time_elapsed",
+        translation_key="microwave_cook_time_elapsed",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda microwave: microwave.get_cook_time_elapsed(),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="cook_timer_total",
+        translation_key="microwave_cook_timer_total",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda microwave: microwave.get_cook_timer_total_seconds(),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="delay_time_remaining",
+        translation_key="microwave_delay_time_remaining",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda microwave: microwave.get_delay_time_remaining(),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="current_temperature",
+        translation_key="microwave_current_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value_fn=lambda microwave: microwave.get_display_temperature(),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="cycle_count",
+        translation_key="microwave_cycle_count",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda microwave: microwave.get_cycle_count(),
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="kitchen_timer_state",
+        translation_key="microwave_kitchen_timer_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(MICROWAVE_KITCHEN_TIMER_STATE.values()),
+        value_fn=_microwave_kitchen_timer_state,
+    ),
+    WhirlpoolSensorEntityDescription(
+        key="kitchen_timer_remaining",
+        translation_key="microwave_kitchen_timer_remaining",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda microwave: microwave.get_kitchen_timer().get_remaining_time(),
+    ),
+)
+
+MICROWAVE_POWER_WATTS_SENSOR = WhirlpoolSensorEntityDescription(
+    key="cook_power_watts",
+    translation_key="microwave_cook_power_watts",
+    device_class=SensorDeviceClass.POWER,
+    state_class=SensorStateClass.MEASUREMENT,
+    native_unit_of_measurement=UnitOfPower.WATT,
+    value_fn=lambda microwave: microwave.get_cook_power_watts(),
+)
+
+MICROWAVE_POWER_LEVEL_SENSOR = WhirlpoolSensorEntityDescription(
+    key="cook_power_level",
+    translation_key="microwave_cook_power_level",
+    native_unit_of_measurement="%",
+    state_class=SensorStateClass.MEASUREMENT,
+    value_fn=lambda microwave: microwave.get_mwo_power_level(),
 )
 
 
@@ -362,11 +476,20 @@ async def async_setup_entry(
         for sensor in _build_oven_cavity_sensors(hass, entity_registry, oven, cavity)
     ]
 
-    microwave_sensors = [
+    microwave_sensors: list[SensorEntity] = [
         WhirlpoolSensor(microwave, description)
         for microwave in appliances_manager.microwaves
         for description in MICROWAVE_SENSORS
     ]
+    for microwave in appliances_manager.microwaves:
+        if microwave.get_cook_power_watts() is not None:
+            microwave_sensors.append(
+                WhirlpoolSensor(microwave, MICROWAVE_POWER_WATTS_SENSOR)
+            )
+        elif microwave.get_mwo_power_level() is not None:
+            microwave_sensors.append(
+                WhirlpoolSensor(microwave, MICROWAVE_POWER_LEVEL_SENSOR)
+            )
 
     microwave_time_sensors = [
         MicrowaveTimeSensor(microwave, description)

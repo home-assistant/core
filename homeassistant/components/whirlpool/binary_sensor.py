@@ -60,10 +60,14 @@ async def async_setup_entry(
         for description in WASHER_DRYER_SENSORS
     ]
 
-    microwave_binary_sensors = [
+    microwave_binary_sensors: list[BinarySensorEntity] = [
         WhirlpoolMicrowaveDoorSensor(microwave)
         for microwave in appliances_manager.microwaves
     ]
+    microwave_binary_sensors.extend(
+        WhirlpoolMicrowaveTurntableSensor(microwave)
+        for microwave in appliances_manager.microwaves
+    )
 
     async_add_entities(
         [*washer_binary_sensors, *dryer_binary_sensors, *microwave_binary_sensors]
@@ -109,3 +113,20 @@ class WhirlpoolMicrowaveDoorSensor(WhirlpoolEntity, BinarySensorEntity):
         if door_status is None:
             return None
         return door_status is MicrowaveDoorStatus.Open
+
+
+class WhirlpoolMicrowaveTurntableSensor(WhirlpoolEntity, BinarySensorEntity):
+    """Turntable sensor for a Whirlpool microwave."""
+
+    _appliance: Microwave
+    _attr_translation_key = "microwave_turntable"
+
+    def __init__(self, appliance: Microwave) -> None:
+        """Initialize the microwave turntable sensor."""
+        super().__init__(appliance, unique_id_suffix="-turntable")
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return true if the turntable is enabled."""
+        return self._appliance.get_turntable_enabled()

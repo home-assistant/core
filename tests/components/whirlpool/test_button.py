@@ -64,6 +64,21 @@ async def test_microwave_stop_button_press(
     mock_microwave_api.stop_cook.assert_called_once_with()
 
 
+async def test_microwave_kitchen_timer_cancel_button(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test pressing the kitchen timer cancel button."""
+    await init_integration(hass)
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.microwave_cancel_kitchen_timer"},
+        blocking=True,
+    )
+    mock_microwave_api.get_kitchen_timer.return_value.cancel_timer.assert_called_once_with()
+
+
 async def test_stop_button_press(
     hass: HomeAssistant,
     oven_button_entity: tuple[str, str, whirlpool.oven.Cavity],
