@@ -495,7 +495,11 @@ def async_get_config_editor(hass: HomeAssistant) -> KeyBasedConfigEditor:
         if entity_id is None:
             return
 
+        entity = hass.data[DOMAIN].get_entity(entity_id)
         ent_reg.async_remove(entity_id)
+        if entity is not None:
+            # The registry only starts the removal of the entity
+            await entity.async_remove()
 
     return KeyBasedConfigEditor(
         hass,

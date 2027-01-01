@@ -12,7 +12,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.config_editor import ACTION_DELETE, IdBasedConfigEditor
 from homeassistant.helpers.singleton import singleton
 
-from .const import DOMAIN, STATES, SceneService
+from .const import DATA_COMPONENT, DOMAIN, STATES, SceneService
 
 
 def _hass_domain_validator(config: dict[str, Any]) -> dict[str, Any]:
@@ -87,7 +87,11 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
         if entity_id is None:
             return
 
+        entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
         ent_reg.async_remove(entity_id)
+        if entity is not None:
+            # The registry only starts the removal of the entity
+            await entity.async_remove()
 
     return IdBasedConfigEditor(
         hass,

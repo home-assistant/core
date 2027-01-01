@@ -50,6 +50,7 @@ from .const import (
     CONF_INITIAL_STATE,
     CONF_TRACE,
     CONF_TRIGGER_VARIABLES,
+    DATA_COMPONENT,
     DOMAIN,
     LOGGER,
     AutomationService,
@@ -531,7 +532,11 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
         if entity_id is None:
             return
 
+        entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
         ent_reg.async_remove(entity_id)
+        if entity is not None:
+            # The registry only starts the removal of the entity
+            await entity.async_remove()
 
     return IdBasedConfigEditor(
         hass,
