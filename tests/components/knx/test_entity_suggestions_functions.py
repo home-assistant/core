@@ -2283,6 +2283,36 @@ def test_command_object_reporting_its_changes() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "role", [pytest.param("", id="empty"), pytest.param(_GUID, id="guid")]
+)
+def test_second_temperature_input_is_no_setpoint(role: str) -> None:
+    """Test a controller's second temperature input doesn't compete with the setpoint."""
+    logic = _com_object("3/0/6", write=True, read=True, transmit=True, device="1.1.9")
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # a sensor sends the room temperature to the controller
+            "O-1": _com_object("3/0/1", write=False, device="1.1.5"),
+            "O-2": _com_object("3/0/1", write=True, transmit=True, device="1.1.1"),
+            # the controller receives the setpoint
+            "O-3": _com_object("3/0/2", write=True, device="1.1.1"),
+            # and a second temperature on an input object with the transmit flag,
+            # written by a logic sending on another address
+            "O-4": _com_object("3/0/6", write=True, transmit=True, device="1.1.1"),
+            "O-5": {**logic, "group_address_links": ["9/0/1", "3/0/6"]},
+        },
+    }
+    function = _function(
+        "Heating", "FT-9", "P-2", ("3/0/1", role), ("3/0/2", role), ("3/0/6", role)
+    )
+    assert _function_roles(project, function).addresses == {
+        "TempRoom": "3/0/1",
+        "TempRoomSetpoint": "3/0/2",
+    }
+    assert _build_platform_suggestion(project, function) is not None
+
+
 def test_deprecated_dimmable_light_on_a_push_button() -> None:
     """Test a brightness an actuator reports doesn't make its display an actuator."""
     project = {

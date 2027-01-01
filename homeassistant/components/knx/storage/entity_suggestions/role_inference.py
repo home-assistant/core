@@ -697,6 +697,27 @@ def _unique_points(
             for address, points in fitting.items():
                 if role in points and address not in measurements:
                     points.remove(role)
+    # a command only an actuator's object also sending it tells yields to one the
+    # actuator receives without sending (a controller's second temperature input
+    # is no setpoint)
+    if known.actuators:
+        reporting = {
+            address
+            for address in fitting
+            if known.directions[address] is _Direction.COMMAND
+            and not view.linked.only_receivers.get(address, set()) & known.actuators
+        }
+        received = {
+            role
+            for address in fitting.keys() - reporting
+            if known.directions[address] is _Direction.COMMAND
+            for role in fitting[address]
+            if view.is_command(role)
+        }
+        for address in reporting:
+            fitting[address] = [
+                role for role in fitting[address] if role not in received
+            ]
     # a point that several addresses fit would be a guess as well, also when
     # another of them fits further points or is only sent by a sensor - but an
     # address of the point's subtype beats one of only its main number (a lock
