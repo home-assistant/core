@@ -47,6 +47,7 @@ class FytaCoordinator(DataUpdateCoordinator[dict[int, Plant]]):
         )
         self.fyta = fyta
         self._plants_last_update: set[int] = set()
+        self._plants_with_data: set[int] = set()
         self.new_device_callbacks: list[Callable[[int], None]] = []
 
     @override
@@ -75,25 +76,7 @@ class FytaCoordinator(DataUpdateCoordinator[dict[int, Plant]]):
 
     def _async_add_remove_devices(self) -> None:
         """Add new devices, remove non-existing devices."""
-        # Plants without a sensor are listed, but have no data. They are
-        # added as soon as the first data is available.
-        current_plants = {
-            plant_id
-            for plant_id in self.fyta.plant_list
-            if plant_id in self.data or plant_id in self._plants_last_update
-        }
-
-        if not self._plants_last_update:
-            self._plants_last_update = current_plants
-
-        if current_plants == self._plants_last_update:
-            return
-
-        _LOGGER.debug(
-            "Check for new and removed plant(s): old plants: %s; new plants: %s",
-            ", ".join(map(str, self._plants_last_update)),
-            ", ".join(map(str, current_plants)),
-        )
+        current_plants = set(self.fyta.plant_list)
 
         # remove old plants
         if removed_plants := self._plants_last_update - current_plants:
@@ -108,15 +91,19 @@ class FytaCoordinator(DataUpdateCoordinator[dict[int, Plant]]):
                     device_registry.async_remove_device(device.id)
                     _LOGGER.debug("Device removed from device registry: %s", device.id)
 
-        # add new devices
-        if new_plants := current_plants - self._plants_last_update:
+        self._plants_last_update = current_plants
+
+        # Plants without a sensor are listed, but have no data. They are
+        # added as soon as the first data is available.
+        self._plants_with_data &= current_plants
+        if new_plants := current_plants & self.data.keys() - self._plants_with_data:
             _LOGGER.debug("New plant(s) found: %s", ", ".join(map(str, new_plants)))
             for plant_id in new_plants:
                 for callback in self.new_device_callbacks:
                     callback(plant_id)
                     _LOGGER.debug("Device added: %s", plant_id)
 
-        self._plants_last_update = current_plants
+        self._plants_with_data |= new_plants
 
     async def renew_authentication(self) -> bool:
         """Renew access token for FYTA API."""
