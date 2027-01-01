@@ -88,7 +88,7 @@ class OpenAIUsageSensor(RestoreSensor):
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_state_class = SensorStateClass.TOTAL
     _attr_native_value: int = 0
 
     def __init__(
