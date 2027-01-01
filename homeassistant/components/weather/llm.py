@@ -166,10 +166,15 @@ def async_get_tools(
             hass, llm_context.assistant, state.entity_id
         ):
             continue
-        states.append(state)
         entity_entry = entity_registry.async_get(state.entity_id)
-        names.extend(intent.async_get_entity_aliases(hass, entity_entry, state=state))
+        # An entity without names cannot be selected, so it adds no forecast types
+        if not (
+            aliases := intent.async_get_entity_aliases(hass, entity_entry, state=state)
+        ):
+            continue
+        states.append(state)
+        names.extend(aliases)
 
-    if not names:
+    if not states:
         return None
     return LLMTools(tools=[WeatherGetForecastTool(states, names)])

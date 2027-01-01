@@ -121,6 +121,23 @@ async def test_no_tool_without_names(
     assert weather_llm.async_get_tools(hass, _llm_context(), "assist") is None
 
 
+async def test_tool_skips_entity_without_names(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a weather entity without names adds no forecast types."""
+    _set_weather(hass, ENTITY_ID, "Home", WeatherEntityFeature.FORECAST_DAILY)
+    entity_registry.async_get_or_create(
+        weather.DOMAIN, "test", "cabin", suggested_object_id="cabin"
+    )
+    entity_registry.async_update_entity(OTHER_ENTITY_ID, aliases=[])
+    _set_weather(hass, OTHER_ENTITY_ID, "Cabin", WeatherEntityFeature.FORECAST_HOURLY)
+
+    tool = await _get_tool(hass)
+
+    assert tool.parameters.schema["weather"].container == ["Home"]
+    assert tool.parameters.schema["type"].container == ["daily"]
+
+
 async def test_no_tool_for_other_api(hass: HomeAssistant) -> None:
     """Test the platform returns None for an unsupported API."""
     _set_weather(hass, ENTITY_ID, "Home", WeatherEntityFeature.FORECAST_DAILY)
