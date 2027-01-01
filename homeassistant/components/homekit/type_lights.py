@@ -627,17 +627,17 @@ class Light(HomeAccessory):
     async def _async_run_light_command(self, command: LightCommand) -> bool:
         """Send a command to the light and report an error while building it."""
         try:
-            return await self._async_send_light_command(command)
+            succeeded = await self._async_send_light_command(command)
         except Exception:
-            # Nothing reads the result of the task that runs this.
             _LOGGER.exception(
                 "%s: could not send light.%s", self.entity_id, command.service
             )
-            self._async_settle_power_request(
-                False, command.turn_on_token, command.turn_off_token
-            )
             self._async_discard_curve()
-            return False
+            succeeded = False
+        self._async_settle_power_request(
+            succeeded, command.turn_on_token, command.turn_off_token
+        )
+        return succeeded
 
     async def _async_send_light_command(self, command: LightCommand) -> bool:
         """Send a command to the light, built from the newest state."""
@@ -679,15 +679,15 @@ class Light(HomeAccessory):
                 char_values,
                 params,
             )
-        succeeded = await self._async_call_light_service(
+        succeeded = await self.async_call_service_and_wait(
+            LIGHT_DOMAIN,
             command.service,
             params,
             description,
-            command.sets_colour,
-            command.turn_on_token,
-            command.turn_off_token,
             fire_event=not command.curve_only,
         )
+        if not succeeded and command.sets_colour:
+            self._async_discard_curve()
         if (
             not succeeded
             and curve_temperature is not None
@@ -788,26 +788,6 @@ class Light(HomeAccessory):
             params[LightServiceArgument.BRIGHTNESS_PCT] = brightness_pct
 
         return params, events
-
-    async def _async_call_light_service(
-        self,
-        service: str,
-        params: dict[str, Any],
-        value: str,
-        sets_colour: bool,
-        turn_on_token: int | None = None,
-        turn_off_token: int | None = None,
-        *,
-        fire_event: bool = True,
-    ) -> bool:
-        """Call the light service and let adaptive lighting know if it failed."""
-        succeeded = await self.async_call_service_and_wait(
-            LIGHT_DOMAIN, service, params, value, fire_event=fire_event
-        )
-        self._async_settle_power_request(succeeded, turn_on_token, turn_off_token)
-        if not succeeded and sets_colour and self.adaptive_lighting:
-            self.adaptive_lighting.discard_applied()
-        return succeeded
 
     @callback
     def _async_settle_power_request(
