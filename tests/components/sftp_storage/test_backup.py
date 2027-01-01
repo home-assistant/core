@@ -1,7 +1,7 @@
 """Test the Backup SFTP Location platform."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from io import BytesIO, StringIO
 import json
 from typing import Any
@@ -12,7 +12,11 @@ from asyncssh.misc import ConnectionLost
 from asyncssh.sftp import SFTPError, SFTPNoSuchFile, SFTPPermissionDenied
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    get_fixture_path,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.backup import (
@@ -31,6 +35,7 @@ from homeassistant.components.sftp_storage.const import (
     DOMAIN,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .asyncssh_mock import SFTPOpenMock, SSHClientConnectionMock, async_context_manager
 from .conftest import (
@@ -448,6 +453,7 @@ async def test_agents_upload_source_fail(
 ) -> None:
     """Test that an error reading the backup is not reported as an SFTP error."""
     agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
+    mock_ssh_connection._sftp._mock_exists.return_value = False
 
     resp = await upload_backup_via_http(
         await hass_client(),
@@ -494,6 +500,7 @@ async def test_agents_upload_fail_deletes_files(
     """Test the files of a failed upload are deleted over a new connection."""
     agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
     sftp = mock_ssh_connection._sftp
+    sftp._mock_exists.return_value = False
     sftp._mock_open._mock_write.side_effect = write_results
     sftp._mock_unlink.side_effect = unlink_results
 
@@ -535,19 +542,45 @@ async def test_agents_upload_open_fail_deletes_nothing(
     sftp._mock_unlink.assert_not_awaited()
 
 
-async def never_respond(*args: Any) -> None:
-    """Mock a server which stopped responding."""
-    await asyncio.Event().wait()
+async def test_agents_upload_fail_keeps_listed_backup(
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_ssh_connection: SSHClientConnectionMock,
+) -> None:
+    """Test the archive is kept if metadata of an earlier upload still lists it."""
+    agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
+    sftp = mock_ssh_connection._sftp
+    sftp.open = Mock(
+        side_effect=[
+            SFTPOpenMock(),
+            SFTPPermissionDenied("Permission denied"),
+        ]
+    )
+
+    resp = await upload_backup_via_http(
+        await hass_client(), agent_id, TEST_AGENT_BACKUP, [b"test"]
+    )
+
+    assert resp.status == 201
+    assert (
+        f"Upload failed for {agent_id}: "
+        f"Failed to upload backup {TEST_AGENT_BACKUP.backup_id}" in caplog.messages
+    )
+    assert [c.args[0] for c in sftp.open.call_args_list] == [
+        ARCHIVE_PATH,
+        METADATA_PATH,
+    ]
+    sftp._mock_exists.assert_awaited_once_with(METADATA_PATH)
+    sftp._mock_unlink.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
-    ("reconnect_result", "unlink_result", "cleanup_timeout"),
+    ("reconnect_result", "unlink_result"),
     [
-        pytest.param(OSError("Network unreachable"), None, 60, id="cannot_connect"),
+        pytest.param(OSError("Network unreachable"), None, id="cannot_connect"),
         pytest.param(
-            None, SFTPPermissionDenied("Permission denied"), 60, id="cannot_delete"
+            None, SFTPPermissionDenied("Permission denied"), id="cannot_delete"
         ),
-        pytest.param(None, never_respond, 0, id="timeout"),
     ],
 )
 async def test_agents_upload_fail_cleanup_fail(
@@ -555,8 +588,7 @@ async def test_agents_upload_fail_cleanup_fail(
     caplog: pytest.LogCaptureFixture,
     mock_ssh_connection: SSHClientConnectionMock,
     reconnect_result: Exception | None,
-    unlink_result: Exception | Callable[..., Awaitable[None]] | None,
-    cleanup_timeout: int,
+    unlink_result: Exception | None,
 ) -> None:
     """Test a failed cleanup is logged and does not hide the upload error."""
     agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
@@ -564,15 +596,51 @@ async def test_agents_upload_fail_cleanup_fail(
     sftp._mock_open._mock_write.side_effect = ConnectionLost("Connection lost")
     # Each connection changes to the backup location when it is opened
     sftp._mock_chdir.side_effect = [None, reconnect_result]
+    sftp._mock_exists.return_value = False
     sftp._mock_unlink.side_effect = unlink_result
-    client = await hass_client()
 
-    with patch.object(sftp_client, "CLEANUP_TIMEOUT", cleanup_timeout):
-        resp = await upload_backup_via_http(
-            client, agent_id, TEST_AGENT_BACKUP, [b"test"]
-        )
+    resp = await upload_backup_via_http(
+        await hass_client(), agent_id, TEST_AGENT_BACKUP, [b"test"]
+    )
 
     assert resp.status == 201
+    assert (
+        f"Upload failed for {agent_id}: "
+        f"Failed to upload backup {TEST_AGENT_BACKUP.backup_id}" in caplog.messages
+    )
+    assert (
+        "Failed to delete a partially uploaded backup, manual deletion from the SFTP"
+        f" server may be required: {ARCHIVE_PATH}" in caplog.messages
+    )
+
+
+async def test_agents_upload_fail_cleanup_timeout(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_ssh_connection: SSHClientConnectionMock,
+) -> None:
+    """Test the cleanup gives up on a server which stops responding."""
+    agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
+    sftp = mock_ssh_connection._sftp
+
+    async def stalled_unlink(*args: Any) -> None:
+        async_fire_time_changed(
+            hass,
+            dt_util.utcnow() + timedelta(seconds=sftp_client.CLEANUP_TIMEOUT + 1),
+        )
+        await asyncio.Event().wait()
+
+    sftp._mock_open._mock_write.side_effect = ConnectionLost("Connection lost")
+    sftp._mock_exists.return_value = False
+    sftp._mock_unlink.side_effect = stalled_unlink
+
+    resp = await upload_backup_via_http(
+        await hass_client(), agent_id, TEST_AGENT_BACKUP, [b"test"]
+    )
+
+    assert resp.status == 201
+    sftp._mock_unlink.assert_called_once_with(ARCHIVE_PATH)
     assert (
         f"Upload failed for {agent_id}: "
         f"Failed to upload backup {TEST_AGENT_BACKUP.backup_id}" in caplog.messages
@@ -594,6 +662,7 @@ async def test_agents_upload_cancelled_deletes_files(
         writing.set()
         await asyncio.Event().wait()
 
+    sftp._mock_exists.return_value = False
     sftp._mock_open._mock_write.side_effect = blocked_write
     agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
 
