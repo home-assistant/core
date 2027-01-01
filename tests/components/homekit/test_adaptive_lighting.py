@@ -7,7 +7,7 @@ from datetime import timedelta
 import gc
 import time
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 from uuid import uuid4
 
 from freezegun.api import FrozenDateTimeFactory
@@ -1730,7 +1730,7 @@ async def test_on_with_zero_brightness_does_not_arm_the_turn_on_guard(
 
     assert len(call_turn_off) == 1
     assert not call_turn_on
-    assert acc.turn_on_pending is False
+    assert not hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
     # A colour-only write while the light is off must not turn it on.
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
@@ -1754,7 +1754,7 @@ async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
     await _write_chars(hass, hk_driver, acc, {"on": 1})
 
     assert len(calls) == 1
-    assert acc.turn_on_pending is False
+    assert not hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
     # The failed On=1 must not let a colour-only write turn the light on.
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
@@ -2753,7 +2753,7 @@ async def test_a_command_that_cannot_be_built_is_logged_and_leaves_no_guard(
     assert not call_turn_on
     assert "light.demo: could not send light.turn_on" in caplog.text
     assert "no such temperature" in caplog.text
-    assert not acc.turn_on_pending
+    assert not hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
 
 async def test_an_off_waits_for_the_calls_sent_before_the_option_was_on(
@@ -2905,7 +2905,7 @@ async def test_an_on_that_supersedes_a_pending_off_keeps_the_colour_write_that_f
     await _write_chars(hass, hk_driver, acc, {"on": 0})
     await _write_chars(hass, hk_driver, acc, {"on": 1})
     assert len(call_turn_on) == 1
-    assert acc.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
     # The off arrives late, after both requests were sent.
     hass.states.async_set(
@@ -2967,7 +2967,7 @@ async def test_a_colour_write_after_a_reload_keeps_the_turn_on_of_the_old_access
     assert len(call_turn_on) == 1
 
     new = await _reload_light(hass, hk_driver, old)
-    assert new.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][new.entity_id].turn_on_unconfirmed
     await _write_chars(hass, hk_driver, new, {"color_temp": 300})
 
     assert len(call_turn_on) == 2
@@ -3376,7 +3376,7 @@ async def test_a_reload_keeps_the_turn_on_the_entity_has_not_confirmed_yet(
     assert len(call_turn_on) == 1
 
     new = await _reload_light(hass, hk_driver, old)
-    assert new.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][new.entity_id].turn_on_unconfirmed
 
     # The off arrives late, after the reload.
     hass.states.async_set(
@@ -3416,10 +3416,10 @@ async def test_the_state_the_entity_reports_confirms_the_pending_requests(
     assert not acc.turn_off_pending
 
     await _write_chars(hass, hk_driver, acc, {"on": 1})
-    assert acc.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
     hass.states.async_set("light.demo", STATE_ON, attributes)
     await hass.async_block_till_done()
-    assert not acc.turn_on_pending
+    assert not hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
 
 async def _setup_plain_light(hass: HomeAssistant, hk_driver: HomeDriver) -> Light:
@@ -3679,7 +3679,7 @@ async def test_a_brightness_update_of_a_light_already_on_does_not_confirm_a_turn
         {**attributes, LightEntityStateAttribute.BRIGHTNESS: 128},
     )
     await hass.async_block_till_done()
-    assert acc.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
     # The off arrives late, and the colour write that follows is still wanted.
     hass.states.async_set("light.demo", STATE_OFF, attributes)
@@ -3702,13 +3702,13 @@ async def test_a_light_coming_on_confirms_the_turn_on_even_from_an_unavailable_s
     }
 
     await _write_chars(hass, hk_driver, acc, {"on": 1})
-    assert acc.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
     hass.states.async_set("light.demo", STATE_UNAVAILABLE, attributes)
     await hass.async_block_till_done()
     hass.states.async_set("light.demo", STATE_ON, attributes)
     await hass.async_block_till_done()
 
-    assert not acc.turn_on_pending
+    assert not hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
 
 async def _switch_the_light_off_elsewhere(hass: HomeAssistant) -> None:
@@ -4371,7 +4371,7 @@ async def test_repeating_on_keeps_a_turn_on_that_is_not_confirmed(
 
     await _write_chars(hass, hk_driver, acc, {"on": 1})
 
-    assert acc.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
 
 
 async def test_an_on_that_replaces_an_unsent_off_leaves_nothing_pending(
@@ -4389,7 +4389,7 @@ async def test_an_on_that_replaces_an_unsent_off_leaves_nothing_pending(
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
-    assert not acc.turn_on_pending
+    assert not hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
     held.set()
     await hass.async_block_till_done()
 
@@ -4469,7 +4469,7 @@ async def test_an_on_report_does_not_confirm_an_on_that_was_not_sent(
     _report_the_light(hass, STATE_ON)
     await asyncio.sleep(0)
 
-    assert acc.turn_on_pending
+    assert hass.data[DATA_LIGHT_COMMANDS][acc.entity_id].turn_on_unconfirmed
     off_returns.set()
     await hass.async_block_till_done()
 
@@ -4763,3 +4763,126 @@ async def test_the_tile_keeps_its_temperature_when_a_waiting_point_is_dropped(
     await hass.async_block_till_done()
 
     assert acc.char_color_temp.value == shown
+
+
+async def test_a_colour_chosen_while_a_bridge_reloads_ends_its_schedule(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """The bridge that was away does not restore the curve over that colour."""
+    hk_driver.entry_id = "first"
+    run_driver.entry_id = "second"
+    first = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, first, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    second = await _add_to_a_bridge(hass, run_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    first.async_stop()
+
+    await _write_chars(hass, run_driver, second, {"color_temp": 300})
+    back = await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+
+    assert _active_transitions(back) == 0
+
+
+async def test_the_report_of_an_off_does_not_confirm_the_one_queued_behind_it(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light that reports on again is not written to before the newest Off."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    first_gate = asyncio.Event()
+    second_gate = asyncio.Event()
+    gates = [first_gate, second_gate]
+
+    async def turn_off(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    for _ in range(2):
+        await _send_chars(hk_driver, acc, {"on": 0})
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+    _report_the_light(hass, STATE_OFF)
+    first_gate.set()
+    second_gate.set()
+    await hass.async_block_till_done()
+    call_turn_on.clear()
+    # A polled light can still say it is on after both calls ended.
+    _report_the_light(hass, STATE_ON)
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+
+    assert not call_turn_on
+
+
+async def test_the_white_channels_are_mixed_with_the_limits_of_the_moment(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Limits the light does not publish may change without a new state."""
+    light = _NarrowRgbwwLight("demo", STATE_ON, {ColorMode.RGBWW})
+    setup_test_component_platform(hass, LIGHT_DOMAIN, [light])
+    assert await async_setup_component(
+        hass, LIGHT_DOMAIN, {LIGHT_DOMAIN: {"platform": "test"}}
+    )
+    await hass.async_block_till_done()
+    acc = Light(
+        hass, hk_driver, "Light", light.entity_id, 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(acc)
+
+    with patch.object(
+        _NarrowRgbwwLight,
+        "min_color_temp_kelvin",
+        new_callable=PropertyMock,
+        return_value=2200,
+    ):
+        await _write_chars(hass, hk_driver, acc, {"color_temp": 370})
+
+    _, data = light.last_call("turn_on")
+    assert data[LightServiceArgument.RGBWW_COLOR] == color_temperature_to_rgbww(
+        2702, 255, 2200, 6500
+    )
+
+
+@pytest.mark.parametrize(
+    ("reported", "shown", "sent"),
+    [
+        pytest.param(1, 1, 1, id="dimmer than one percent"),
+        pytest.param(100, 39, 100, id="between two percentages"),
+        pytest.param(100, 80, 204, id="older than what HomeKit shows"),
+    ],
+)
+async def test_a_colour_write_keeps_the_exact_level_of_the_light(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    reported: int,
+    shown: int,
+    sent: int,
+) -> None:
+    """A point of the curve does not brighten a dim light."""
+    light = _NarrowRgbwwLight("demo", STATE_ON, {ColorMode.RGBWW})
+    setup_test_component_platform(hass, LIGHT_DOMAIN, [light])
+    assert await async_setup_component(
+        hass, LIGHT_DOMAIN, {LIGHT_DOMAIN: {"platform": "test"}}
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        light.entity_id,
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
+            LightEntityStateAttribute.BRIGHTNESS: reported,
+        },
+    )
+    acc = Light(
+        hass, hk_driver, "Light", light.entity_id, 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(acc)
+    acc.char_brightness.set_value(shown)
+    calls = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert round(calls[0].data[LightServiceArgument.BRIGHTNESS_PCT] * 255 / 100) == sent

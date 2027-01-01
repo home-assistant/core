@@ -3,7 +3,9 @@
 import asyncio
 from dataclasses import replace
 from datetime import timedelta
+import gc
 from unittest.mock import Mock
+import weakref
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -802,3 +804,20 @@ async def test_queue_waits_for_last_direct_call(
     await light.finish(0)
     assert light.sent[-1] == _turn_off()
     await light.finish_all()
+
+
+async def test_a_bridge_that_left_with_nothing_waiting_is_let_go(
+    hass: HomeAssistant,
+) -> None:
+    """The queue does not hold on to an accessory it has nothing to send with."""
+    leaving = _SlowLight()
+    slot = _expose(hass, "leaving", leaving)
+    _expose(hass, "staying", _SlowLight())
+    reference = weakref.ref(leaving)
+
+    async_drop_light_commands(hass, "leaving", keep_in_use=True)
+    del leaving
+    gc.collect()
+
+    assert reference() is None
+    assert slot.is_attached("staying")

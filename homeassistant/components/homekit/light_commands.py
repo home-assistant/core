@@ -62,6 +62,10 @@ class LightCommand:
     sets_colour: bool = False
     turn_on_token: int | None = None
     turn_off_token: int | None = None
+    # How the bridge it was written on sends it, once that bridge has left.
+    run: Callable[[LightCommand], Coroutine[Any, Any, bool]] | None = field(
+        default=None, compare=False, repr=False
+    )
 
     @property
     def curve_only(self) -> bool:
@@ -134,8 +138,10 @@ class LightCommandSlot:
         """Create the slot of a light."""
         self._hass = hass
         self._senders: dict[str, _Sender] = {}
-        # How a bridge that left, to be replaced, sends what was written on it.
-        self._left: dict[str, Callable[[LightCommand], Coroutine[Any, Any, bool]]] = {}
+        # Bridges that left and may come back, and those of them that did not
+        # hear of a colour chosen meanwhile.
+        self._away: set[str] = set()
+        self._missed_colour: set[str] = set()
         # Set while what waits is still worth sending for a replacement.
         self._kept_for_replacement = _ExpiringFlag(hass, UNLOADED_QUEUE_LIFETIME)
         # Set while no bridge is loaded: the last one, and the end of the wait.
@@ -187,11 +193,17 @@ class LightCommandSlot:
         return bool(self.curve_hold or self.off_in_flight)
 
     @property
+    def turn_off_waits(self) -> bool:
+        """Whether the newest turn-off still waits for its turn."""
+        return (
+            self._waiting is not None and self._waiting.service == LightService.TURN_OFF
+        )
+
+    @property
     def holds_unsent_turn_off_only(self) -> bool:
         """Whether a turn-off waits for its turn and none is on its way."""
         return (
-            self._waiting is not None
-            and self._waiting.service == LightService.TURN_OFF
+            self.turn_off_waits
             and LightService.TURN_OFF not in self._active_calls.values()
             and LightService.TURN_OFF not in self._late_calls.values()
         )
@@ -299,7 +311,7 @@ class LightCommandSlot:
         if self.unloaded_entry_id is not None and not self._kept_for_replacement:
             # Nothing replaced the accessory in time, what waited is stale.
             self._set_waiting(None)
-        self._left.pop(entry_id, None)
+        self._away.discard(entry_id)
         self._senders[entry_id] = _Sender(run, discard_curve, stop_curve)
         self.unloaded_entry_id = None
         if self._cancel_forget:
@@ -321,7 +333,9 @@ class LightCommandSlot:
         """
         self.drop_curve(entry_id)
         if sender := self._senders.pop(entry_id, None):
-            self._left[entry_id] = sender.run
+            self._away.add(entry_id)
+            if (waiting := self._waiting) and waiting.entry_id == entry_id:
+                self._waiting = replace(waiting, run=sender.run)
         if self._senders:
             return True
         self.unloaded_entry_id = entry_id
@@ -331,7 +345,10 @@ class LightCommandSlot:
     @callback
     def forget_bridge(self, entry_id: str) -> None:
         """Let another bridge send what was written on a removed one."""
-        self._left.pop(entry_id, None)
+        self._away.discard(entry_id)
+        self._missed_colour.discard(entry_id)
+        if (waiting := self._waiting) and waiting.entry_id == entry_id:
+            self._waiting = replace(waiting, run=None)
 
     @callback
     def forget_later(self, forget: Callable[[], None]) -> None:
@@ -367,7 +384,7 @@ class LightCommandSlot:
         if sender := self._senders.get(command.entry_id):
             return sender.run(command)
         other = next(iter(self._senders.values())).run
-        return self._left.get(command.entry_id, other)(command)
+        return (command.run or other)(command)
 
     def _discard_curve(self) -> None:
         """Let the curves send again a point that did not reach the light."""
@@ -377,8 +394,16 @@ class LightCommandSlot:
     @callback
     def stop_curves(self) -> None:
         """End adaptive lighting on every bridge, a person chose a colour."""
+        self._missed_colour.update(self._away)
         for sender in self._senders.values():
             sender.stop_curve()
+
+    @callback
+    def take_missed_colour(self, entry_id: str) -> bool:
+        """Whether a colour was chosen while the bridge was away, once."""
+        missed = entry_id in self._missed_colour
+        self._missed_colour.discard(entry_id)
+        return missed
 
     @callback
     def submit(self, command: LightCommand) -> None:
@@ -521,6 +546,7 @@ class LightCommandSlot:
                 if command.turn_on_token is not None
                 else waiting.turn_on_token
             ),
+            run=waiting.run if keeps_colour else command.run,
         )
 
 

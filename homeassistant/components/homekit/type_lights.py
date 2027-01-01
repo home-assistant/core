@@ -219,15 +219,6 @@ class Light(HomeAccessory):
             entity_min_mireds, entity_max_mireds = get_min_max(
                 entity_min_mireds, entity_max_mireds
             )
-            # Mixing the white channels uses the range of the light, whatever
-            # HomeKit is offered. The warm colour needs it, but keeps the slider.
-            mix_warmest, mix_coldest = self._entity_kelvin_range(
-                attributes, (*limit_options, CONF_RGB_BELOW_KELVIN)
-            )
-            self._entity_min_mireds, self._entity_max_mireds = get_min_max(
-                color_temperature_kelvin_to_mired(mix_coldest),
-                color_temperature_kelvin_to_mired(mix_warmest),
-            )
 
             # Mireds run opposite to kelvin; an override that inverts them is ignored.
             min_kelvin = self.config.get(CONF_MIN_COLOR_TEMP_KELVIN)
@@ -333,6 +324,31 @@ class Light(HomeAccessory):
             ),
         )
 
+    def _mixing_kelvin_range(self) -> tuple[int, int]:
+        """Return the range the white channels are mixed with.
+
+        It is the range of the light, whatever HomeKit is offered: the warm
+        colour needs it but keeps the slider. Read at each write, as a light may
+        change limits it does not publish without reporting a new state.
+        """
+        state = self.hass.states.get(self.entity_id)
+        warmest_kelvin, coldest_kelvin = self._entity_kelvin_range(
+            state.attributes if state else {},
+            (
+                CONF_MIN_COLOR_TEMP_KELVIN,
+                CONF_MAX_COLOR_TEMP_KELVIN,
+                CONF_RGB_BELOW_KELVIN,
+            ),
+        )
+        min_mireds, max_mireds = get_min_max(
+            color_temperature_kelvin_to_mired(coldest_kelvin),
+            color_temperature_kelvin_to_mired(warmest_kelvin),
+        )
+        return (
+            color_temperature_mired_to_kelvin(max_mireds),
+            color_temperature_mired_to_kelvin(min_mireds),
+        )
+
     def _reload_values(self, attributes: Mapping[str, Any]) -> list[Any]:
         """Return the values whose change calls for a new accessory."""
         return [attributes.get(name) for name in self._reload_on_change_attrs]
@@ -356,7 +372,7 @@ class Light(HomeAccessory):
             if new_state.state == STATE_ON:
                 if not self._light_commands.holds_unsent_turn_on_only:
                     self._light_commands.forget_turn_on()
-            elif not self._light_commands.holds_unsent_turn_off_only:
+            elif not self._light_commands.turn_off_waits:
                 self._light_commands.pending_turn_off.clear()
                 self._light_commands.curve_hold.clear()
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -387,6 +403,8 @@ class Light(HomeAccessory):
         if self.adaptive_lighting:
             self.adaptive_lighting.start()
             self.adaptive_lighting.schedule_restore()
+            if self._light_commands.take_missed_colour(self.driver.entry_id):
+                self._async_stop_curve()
         elif self.aid is not None and not self.config.get(CONF_ADAPTIVE_LIGHTING):
             # Only turning the option off drops the schedule, missing modes do not.
             accessory_state = self.driver.accessory_state(self.aid)
@@ -458,11 +476,6 @@ class Light(HomeAccessory):
     def turn_off_pending(self) -> bool:
         """Whether the curve still has to wait after a requested turn-off."""
         return self._light_commands.turn_off_blocks_curve
-
-    @property
-    def turn_on_pending(self) -> bool:
-        """Whether a requested turn-on still waits for the entity to confirm."""
-        return self._light_commands.turn_on_unconfirmed
 
     @callback
     def async_set_adaptive_color_temperature(self, mireds: int) -> None:
@@ -760,8 +773,7 @@ class Light(HomeAccessory):
                 params[LightServiceArgument.RGBWW_COLOR] = color_temperature_to_rgbww(
                     color_temperature_mired_to_kelvin(temp),
                     255 if full_scale_colour else bright_val,
-                    color_temperature_mired_to_kelvin(self._entity_max_mireds),
-                    color_temperature_mired_to_kelvin(self._entity_min_mireds),
+                    *self._mixing_kelvin_range(),
                 )
             elif self.rgbw_supported:
                 params[LightServiceArgument.RGBW_COLOR] = (*(0,) * 3, bright_val)
@@ -783,11 +795,29 @@ class Light(HomeAccessory):
         if full_scale_colour and not brightness_pct:
             # The colour is full scale. Without a brightness some integrations
             # apply it as is and raise a dimmed bulb to full output.
-            brightness_pct = self.char_brightness.value
+            brightness_pct = self._brightness_pct_to_keep()
         if brightness_pct and not brightness_in_colour:
             params[LightServiceArgument.BRIGHTNESS_PCT] = brightness_pct
 
         return params, events
+
+    def _brightness_pct_to_keep(self) -> float:
+        """Return the brightness to send when no new one is asked for.
+
+        The percentage HomeKit keeps is too coarse for a dim light, so the level
+        of the light is used while it is the one HomeKit shows. One that does
+        not match is older than what was last written.
+        """
+        state = self.hass.states.get(self.entity_id)
+        level = state and state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        shown: float = self.char_brightness.value
+        if (
+            level
+            and max(1, round(level / 255 * 100)) == shown
+            and round(shown * 255 / 100) != level
+        ):
+            return float(level) * 100 / 255
+        return shown
 
     @callback
     def _async_settle_power_request(
