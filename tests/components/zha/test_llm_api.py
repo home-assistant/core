@@ -489,8 +489,9 @@ async def test_reconfigure_devices_in_parallel(
             )
             for ieee in (IEEE_PLUG, IEEE_SWITCH)
         )
-        while reinterview_mock.call_count < 2:
-            await asyncio.sleep(0)
+        async with asyncio.timeout(1):
+            while reinterview_mock.call_count < 2:
+                await asyncio.sleep(0)
 
         _reinterview_answered(hass, IEEE_SWITCH)
         switch = await switch_call
