@@ -252,3 +252,83 @@ def test_build_interaction_request_logs_ignored_thinking_budget(
     )
     assert "thinking_budget" not in request["generation_config"]
     assert "Ignoring thinking_budget for models/gemini-2.5-flash" in caplog.text
+
+
+def test_format_tools_empty_and_combined() -> None:
+    """Test empty tool list, empty schema, and combining tools with Google Search."""
+    assert format_tools_for_interactions() == []
+
+    class EmptyTool(llm.Tool):
+        name = "ping"
+        description = "Ping tool"
+        parameters = probatio.Schema({})
+
+        @override
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: llm.ToolInput,
+            llm_context: llm.LLMContext,
+        ) -> llm.ToolResult:
+            return llm.ToolResult(data={})
+
+    formatted = format_tools_for_interactions(
+        tools=[EmptyTool()],
+        enable_google_search=True,
+    )
+    assert len(formatted) == 2
+    assert isinstance(formatted[0], interactions.Function)
+    assert formatted[0].parameters is None
+    assert isinstance(formatted[1], interactions.GoogleSearch)
+
+
+def test_format_custom_serializer_forwarding() -> None:
+    """Test custom_serializer is forwarded for tools and response_format."""
+    seen: list[object] = []
+
+    def _serializer(value: object) -> object:
+        seen.append(value)
+        return {"type": "string"}
+
+    schema = probatio.Schema({"x": int})
+
+    class CustomTool(llm.Tool):
+        name = "custom"
+        description = "Custom tool"
+        parameters = schema
+
+        @override
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: llm.ToolInput,
+            llm_context: llm.LLMContext,
+        ) -> llm.ToolResult:
+            return llm.ToolResult(data={})
+
+    format_tools_for_interactions(tools=[CustomTool()], custom_serializer=_serializer)
+    assert seen
+    seen.clear()
+
+    format_response_format(schema, custom_serializer=_serializer)
+    assert seen
+
+
+def test_build_interaction_request_defaults_and_stream_false() -> None:
+    """Test default_max_tokens fallback, CONF_MAX_TOKENS override, and stream=False."""
+    req_default = build_interaction_request(
+        model=RECOMMENDED_CHAT_MODEL,
+        input_content="Hi",
+        default_max_tokens=1234,
+        stream=False,
+    )
+    assert req_default["stream"] is False
+    assert req_default["generation_config"]["max_output_tokens"] == 1234
+
+    req_override = build_interaction_request(
+        model=RECOMMENDED_CHAT_MODEL,
+        input_content="Hi",
+        options={CONF_MAX_TOKENS: 999},
+        default_max_tokens=1234,
+    )
+    assert req_override["generation_config"]["max_output_tokens"] == 999

@@ -245,6 +245,14 @@ def resolve_thinking_level(model: str, thinking_level: str | None) -> str | None
     return thinking_level if thinking_level in allowed else None
 
 
+_THINKING_LEVEL_MAP: dict[str, ThinkingLevel] = {
+    "minimal": ThinkingLevel.MINIMAL,
+    "low": ThinkingLevel.LOW,
+    "medium": ThinkingLevel.MEDIUM,
+    "high": ThinkingLevel.HIGH,
+}
+
+
 def _create_thinking_config(
     model: str,
     thinking_budget: int,
@@ -263,17 +271,11 @@ def _create_thinking_config(
             "minimal", "low", "medium", "high".
 
     """
-    level_map: dict[str, ThinkingLevel] = {
-        "minimal": ThinkingLevel.MINIMAL,
-        "low": ThinkingLevel.LOW,
-        "medium": ThinkingLevel.MEDIUM,
-        "high": ThinkingLevel.HIGH,
-    }
     resolved_level = resolve_thinking_level(model, thinking_level)
 
     if _is_gemma_4_model(model):
         if resolved_level is not None:
-            return ThinkingConfig(thinking_level=level_map[resolved_level])
+            return ThinkingConfig(thinking_level=_THINKING_LEVEL_MAP[resolved_level])
         return None
 
     if not _is_thinking_model(model):
@@ -283,7 +285,7 @@ def _create_thinking_config(
         if resolved_level is not None:
             return ThinkingConfig(
                 include_thoughts=True,
-                thinking_level=level_map[resolved_level],
+                thinking_level=_THINKING_LEVEL_MAP[resolved_level],
             )
         return ThinkingConfig(include_thoughts=True)
 

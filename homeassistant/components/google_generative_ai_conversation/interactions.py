@@ -51,9 +51,13 @@ def format_tools_for_interactions(
             interactions.Function(
                 name=tool.name,
                 description=tool.description,
-                parameters=probatio.to_openapi(
-                    tool.parameters,
-                    custom_serializer=serializer,
+                parameters=(
+                    probatio.to_openapi(
+                        tool.parameters,
+                        custom_serializer=serializer,
+                    )
+                    if tool.parameters.schema
+                    else None
                 ),
             )
             for tool in tools
