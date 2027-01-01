@@ -536,8 +536,6 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(title=self._username, data=data)
 
         entry = await self.async_set_unique_id(self.unique_id)
-        if self._removed:
-            raise UnknownFlow
         self.hass.config_entries.async_update_entry(entry, data=data)
         await self.hass.config_entries.async_reload(entry.entry_id)
         return self.async_abort(reason="reauth_successful")
