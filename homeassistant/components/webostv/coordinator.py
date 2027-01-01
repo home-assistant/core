@@ -28,6 +28,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.trigger import PluggableAction
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -80,12 +81,23 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
         )
 
         @callback
+        def on_started(_hass: HomeAssistant) -> None:
+            self._async_update_wake_issues()
+
+        remove_start_listener = async_at_started(self.hass, on_started)
+
+        @callback
         def remove() -> None:
             self._turn_on_registered = False
+            remove_start_listener()
             remove_state_listener()
             remove_listener()
             unregister()
             self._async_cancel_wake_check()
+            if self.config_entry.state is ConfigEntryState.LOADED:
+                entry_id = self.config_entry.entry_id
+                ir.async_delete_issue(self.hass, DOMAIN, f"missing_mac_{entry_id}")
+                ir.async_delete_issue(self.hass, DOMAIN, f"wake_timeout_{entry_id}")
 
         return remove
 
@@ -110,10 +122,10 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
         if (
             self._turn_on_registered
+            and self._cancel_wake_check is None
             and not self.turn_on
             and not (self.client.is_connected() and self.client.tv_state.is_on)
         ):
-            self._async_cancel_wake_check()
             self._cancel_wake_check = async_call_later(
                 self.hass, 30, self._async_check_wake
             )

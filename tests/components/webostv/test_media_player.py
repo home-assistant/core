@@ -52,6 +52,7 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     CONF_CLIENT_SECRET,
     ENTITY_MATCH_NONE,
+    EVENT_HOMEASSISTANT_STARTED,
     STATE_OFF,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
@@ -1751,6 +1752,13 @@ async def test_wake_timeout_repair(
     await hass.async_block_till_done()
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    assert client.turn_on.await_count == 2
     freezer.tick(1)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -1863,3 +1871,40 @@ async def test_disabled_media_player_missing_mac(
     assert (
         issue_registry.async_get_issue(DOMAIN, f"missing_mac_{entry.entry_id}") is None
     )
+
+
+async def test_missing_mac_after_startup(
+    hass: HomeAssistant, client: MagicMock, issue_registry: ir.IssueRegistry
+) -> None:
+    """Check wake support when startup completes even without polling."""
+    hass.set_state(CoreState.starting)
+    client.mac_addresses = {}
+    entry = await setup_webostv(hass, pref_disable_polling=True)
+    issue_id = f"missing_mac_{entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_disable_media_player_clears_repair(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Disabling the media player clears its existing wake repair."""
+    client.mac_addresses = {}
+    entry = await setup_webostv(hass)
+    issue_id = f"missing_mac_{entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    entity_registry.async_update_entity(
+        ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(ENTITY_ID) is None
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
