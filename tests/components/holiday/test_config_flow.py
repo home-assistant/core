@@ -1,11 +1,12 @@
 """Test the Holiday config flow."""
 
 from datetime import datetime
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from holidays import CATHOLIC, UNOFFICIAL
+from holidays import CATHOLIC, UNOFFICIAL, HolidayBase, country_holidays
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
@@ -22,6 +23,7 @@ from homeassistant.const import CONF_COUNTRY, STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.async_ import run_callback_threadsafe
 
 
 async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
@@ -852,6 +854,67 @@ async def test_options_province_removed_while_open(hass: HomeAssistant) -> None:
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
+
+
+@pytest.mark.parametrize(
+    ("province", "expected_result"),
+    [
+        pytest.param(None, (FlowResultType.CREATE_ENTRY, None), id="province_removed"),
+        pytest.param(
+            "BY",
+            (FlowResultType.ABORT, "already_configured"),
+            id="same_as_other_entry",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_options_reconfigured_during_lookup(
+    hass: HomeAssistant,
+    province: str | None,
+    expected_result: tuple[FlowResultType, str | None],
+) -> None:
+    """Test the options are checked against the entry as it is after the lookup."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BW",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
+        version=1,
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Germany, BY",
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BY"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True},
+        version=1,
+        minor_version=3,
+    ).add_to_hass(hass)
+
+    def reconfigure_during_lookup(country: str) -> HolidayBase:
+        """Reconfigure the entry in another window while the defaults are looked up."""
+        run_callback_threadsafe(
+            hass.loop,
+            partial(
+                hass.config_entries.async_update_entry,
+                entry,
+                data={CONF_COUNTRY: "DE", CONF_PROVINCE: province},
+            ),
+        ).result()
+        return country_holidays(country)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    with patch(
+        "homeassistant.components.holiday.config_flow.country_holidays",
+        side_effect=reconfigure_during_lookup,
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True}
+        )
+
+    assert (result["type"], result.get("reason")) == expected_result
     assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
 
 

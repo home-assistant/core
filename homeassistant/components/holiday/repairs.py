@@ -17,7 +17,7 @@ from homeassistant.helpers.selector import CountrySelector, CountrySelectorConfi
 from .config_flow import (
     SUPPORTED_COUNTRIES,
     async_unmigrated_entry_exists,
-    get_entry_name,
+    get_entry_name_and_defaults,
     get_entry_options,
     get_options_errors,
     get_options_schema,
@@ -85,13 +85,16 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
             province: str | None = user_input.get(CONF_PROVINCE)
             data = {CONF_COUNTRY: self.country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
-            title = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, self.country, province
+            title, defaults = await self.hass.async_add_executor_job(
+                get_entry_name_and_defaults,
+                self.hass.config.language,
+                self.country,
+                province,
             )
             # Like the config flows, don't create a second calendar for the same holidays
             match = {**data, **options}.items()
-            if await async_unmigrated_entry_exists(
-                self.hass, {**data, **options}, self.entry
+            if async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, defaults, self.entry
             ) or any(
                 all(
                     item in other.data.items() or item in other.options.items()

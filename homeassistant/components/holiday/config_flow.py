@@ -135,9 +135,11 @@ def get_entry_defaults(country: str) -> dict[str, Any]:
     }
 
 
-async def async_unmigrated_entry_exists(
+@callback
+def async_unmigrated_entry_exists(
     hass: HomeAssistant,
     settings: dict[str, Any],
+    defaults: dict[str, Any],
     current_entry: ConfigEntry | None = None,
 ) -> bool:
     """Return if an entry that misses some settings matches with the defaults for them.
@@ -151,11 +153,6 @@ async def async_unmigrated_entry_exists(
         if entry is not current_entry
         and not settings.keys() <= {**entry.data, **entry.options}.keys()
     ]
-    if not entries:
-        return False
-    defaults = await hass.async_add_executor_job(
-        get_entry_defaults, settings[CONF_COUNTRY]
-    )
     for entry in entries:
         entry_settings = {**defaults, **entry.data, **entry.options}
         # Reconfiguring in an older version can remove the province but keep the option
@@ -216,6 +213,13 @@ def get_entry_name(language: str, country: str, province: str | None) -> str:
     return f"{country_str}{province_str}"
 
 
+def get_entry_name_and_defaults(
+    language: str, country: str, province: str | None
+) -> tuple[str, dict[str, Any]]:
+    """Return the entity name and the settings that an entry has by default."""
+    return get_entry_name(language, country, province), get_entry_defaults(country)
+
+
 class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Holiday."""
 
@@ -251,7 +255,10 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
 
             data = {CONF_COUNTRY: selected_country, CONF_PROVINCE: None}
             options = get_entry_options({})
-            if await async_unmigrated_entry_exists(self.hass, {**data, **options}):
+            defaults = await self.hass.async_add_executor_job(
+                get_entry_defaults, selected_country
+            )
+            if async_unmigrated_entry_exists(self.hass, {**data, **options}, defaults):
                 return self.async_abort(reason="already_configured")
             self._async_abort_entries_match({**data, **options})
 
@@ -289,10 +296,13 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
             data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
 
-            name = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, country, province
+            name, defaults = await self.hass.async_add_executor_job(
+                get_entry_name_and_defaults,
+                self.hass.config.language,
+                country,
+                province,
             )
-            if await async_unmigrated_entry_exists(self.hass, {**data, **options}):
+            if async_unmigrated_entry_exists(self.hass, {**data, **options}, defaults):
                 return self.async_abort(reason="already_configured")
             self._async_abort_entries_match({**data, **options})
             return self.async_create_entry(title=name, data=data, options=options)
@@ -320,11 +330,14 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
             data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
 
-            name = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, country, province
+            name, defaults = await self.hass.async_add_executor_job(
+                get_entry_name_and_defaults,
+                self.hass.config.language,
+                country,
+                province,
             )
-            if await async_unmigrated_entry_exists(
-                self.hass, {**data, **options}, reconfigure_entry
+            if async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, defaults, reconfigure_entry
             ):
                 return self.async_abort(reason="already_configured")
             self._async_abort_entries_match({**data, **options})
@@ -358,12 +371,17 @@ class HolidayOptionsFlowHandler(OptionsFlowWithReload):
         # Saving the entry in an older version removes the province if none is set
         data: dict[str, Any] = {CONF_PROVINCE: None, **self.config_entry.data}
         if user_input is not None:
+            defaults = await self.hass.async_add_executor_job(
+                get_entry_defaults, data[CONF_COUNTRY]
+            )
+            # The entry can be reconfigured during the lookup
+            data = {CONF_PROVINCE: None, **self.config_entry.data}
             options = get_entry_options(user_input)
             if data[CONF_PROVINCE] is None:
                 # The province can be removed while the form is open
                 options[CONF_LOCAL_ONLY] = False
-            if await async_unmigrated_entry_exists(
-                self.hass, {**data, **options}, self.config_entry
+            if async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, defaults, self.config_entry
             ):
                 return self.async_abort(reason="already_configured")
             self._async_abort_entries_match({**data, **options})
