@@ -625,6 +625,21 @@ class Light(HomeAccessory):
         )
 
     async def _async_run_light_command(self, command: LightCommand) -> bool:
+        """Send a command to the light and report an error while building it."""
+        try:
+            return await self._async_send_light_command(command)
+        except Exception:
+            # Nothing reads the result of the task that runs this.
+            _LOGGER.exception(
+                "%s: could not send light.%s", self.entity_id, command.service
+            )
+            self._async_settle_power_request(
+                False, command.turn_on_token, command.turn_off_token
+            )
+            self._async_discard_curve()
+            return False
+
+    async def _async_send_light_command(self, command: LightCommand) -> bool:
         """Send a command to the light, built from the newest state."""
         previous_temperature = curve_temperature = None
         if command.service == LightService.TURN_OFF:
@@ -789,6 +804,16 @@ class Light(HomeAccessory):
         succeeded = await self.async_call_service_and_wait(
             LIGHT_DOMAIN, service, params, value, fire_event=fire_event
         )
+        self._async_settle_power_request(succeeded, turn_on_token, turn_off_token)
+        if not succeeded and sets_colour and self.adaptive_lighting:
+            self.adaptive_lighting.discard_applied()
+        return succeeded
+
+    @callback
+    def _async_settle_power_request(
+        self, succeeded: bool, turn_on_token: int | None, turn_off_token: int | None
+    ) -> None:
+        """Update the guards of a power request whose call is over."""
         # Only the newest turn-off may end its guards: an older Off that ends
         # after a newer one was accepted must not unblock the curve.
         if (
@@ -807,9 +832,6 @@ class Light(HomeAccessory):
                 self._light_commands.turn_on_returned()
             else:
                 self._light_commands.forget_turn_on()
-        if not succeeded and sets_colour and self.adaptive_lighting:
-            self.adaptive_lighting.discard_applied()
-        return succeeded
 
     def _warm_rgb_color(self, mireds: int) -> tuple[int, ...] | None:
         """Return the colour for a temperature below the white channel's floor.

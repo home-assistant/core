@@ -2721,6 +2721,41 @@ async def test_what_waited_for_a_replacement_that_came_too_late_is_not_sent(
     assert len(landed) == 1
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="queued"),
+        pytest.param({}, id="sent at once"),
+    ],
+)
+async def test_a_command_that_cannot_be_built_is_logged_and_leaves_no_guard(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    caplog: pytest.LogCaptureFixture,
+    config: dict[str, bool],
+) -> None:
+    """The error is reported at once and the light is not expected to turn on."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_OFF,
+        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP]},
+    )
+    acc = await _add_to_a_bridge(hass, hk_driver, config)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    with patch(
+        "homeassistant.components.homekit.type_lights"
+        ".color_temperature_mired_to_kelvin",
+        side_effect=ValueError("no such temperature"),
+    ):
+        await _write_chars(hass, hk_driver, acc, {"on": 1, "color_temp": 300})
+
+    assert not call_turn_on
+    assert "light.demo: could not send light.turn_on" in caplog.text
+    assert "no such temperature" in caplog.text
+    assert not acc.turn_on_pending
+
+
 async def test_an_off_waits_for_the_calls_sent_before_the_option_was_on(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
