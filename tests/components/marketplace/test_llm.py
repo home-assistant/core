@@ -912,6 +912,32 @@ async def test_remove_custom_repository_installed(
     assert marketplace.repositories.get_by_id(repository.data.id) is repository
 
 
+async def test_remove_custom_repository_busy(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a custom repository that is being installed stays in the list."""
+    added = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        ADD_CUSTOM_REPOSITORY_TOOL,
+        {"repository": REPOSITORY_CUSTOM},
+    )
+    repository = marketplace.repositories.get_by_id(added["repository"]["id"])
+
+    with (
+        patch.object(type(repository), "installing", PropertyMock(return_value=True)),
+        pytest.raises(HomeAssistantError, match="is being installed"),
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            REMOVE_CUSTOM_REPOSITORY_TOOL,
+            {"repository_id": repository.data.id},
+        )
+
+    assert marketplace.repositories.get_by_id(repository.data.id) is repository
+
+
 async def test_remove_custom_repository_from_the_catalog(
     hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
 ) -> None:

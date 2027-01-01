@@ -727,6 +727,9 @@ class RemoveCustomRepositoryTool(Tool):
                 translation_key="repository_not_custom",
                 translation_placeholders=placeholders,
             )
+        # The install would finish for a repository that is no longer listed
+        if repository.installing:
+            raise RepositoryBusyError(repository.data.full_name)
         # Forgetting it would leave its files running, without updates
         if repository.data.installed:
             raise HomeAssistantError(
