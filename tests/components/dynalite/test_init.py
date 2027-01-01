@@ -10,7 +10,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.dynalite import const as dynalite
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, Platform
+from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -130,6 +130,77 @@ async def test_service_request_channel_level(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
         assert mock_req_chan_lvl.mock_calls == [call(4, 5), call(4, 5)]
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data", "request_args"),
+    [
+        ("request_area_preset", {"area": 2}, (2, None)),
+        ("request_channel_level", {"area": 2, "channel": 3}, (2, 3)),
+    ],
+)
+async def test_service_config_entry_id(
+    hass: HomeAssistant,
+    service: str,
+    service_data: dict[str, int],
+    request_args: tuple[int, int | None],
+) -> None:
+    """Test sending to one of two gateways on the same host."""
+    entries = [
+        MockConfigEntry(
+            domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4", CONF_PORT: port}
+        )
+        for port in (1111, 2222)
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entries[0].entry_id)
+        await hass.async_block_till_done()
+    assert entries[1].state is ConfigEntryState.LOADED
+
+    other, chosen = (entry.runtime_data.dynalite_devices for entry in entries)
+    with (
+        patch.object(other, service) as other_request,
+        patch.object(chosen, service) as chosen_request,
+    ):
+        await hass.services.async_call(
+            dynalite.DOMAIN,
+            service,
+            {"config_entry_id": entries[1].entry_id, **service_data},
+            blocking=True,
+        )
+        chosen_request.assert_called_once_with(*request_args)
+        chosen_request.reset_mock()
+
+        # An empty ID, such as from a template, must not reach every gateway
+        for entry_id in ("unknown", ""):
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await hass.services.async_call(
+                    dynalite.DOMAIN,
+                    service,
+                    {"config_entry_id": entry_id, **service_data},
+                    blocking=True,
+                )
+            assert exc_info.value.translation_key == "service_config_entry_not_found"
+
+        # Only one way to choose the gateway
+        with pytest.raises(MultipleInvalid):
+            await hass.services.async_call(
+                dynalite.DOMAIN,
+                service,
+                {
+                    "config_entry_id": entries[1].entry_id,
+                    "host": "1.2.3.4",
+                    **service_data,
+                },
+                blocking=True,
+            )
+        chosen_request.assert_not_called()
+        other_request.assert_not_called()
 
 
 @pytest.mark.parametrize(

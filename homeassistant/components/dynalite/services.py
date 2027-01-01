@@ -6,9 +6,9 @@ import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, service
 
-from .bridge import DynaliteBridge
+from .bridge import DynaliteBridge, DynaliteConfigEntry
 from .const import DOMAIN, LOGGER
 
 
@@ -22,6 +22,7 @@ class DynaliteService(StrEnum):
 class DynaliteServiceArgument(StrEnum):
     """Store keys for Dynalite service arguments."""
 
+    CONFIG_ENTRY_ID = "config_entry_id"
     HOST = "host"
     AREA = "area"
     CHANNEL = "channel"
@@ -30,6 +31,12 @@ class DynaliteServiceArgument(StrEnum):
 @callback
 def _get_bridges(service_call: ServiceCall) -> list[DynaliteBridge]:
     """Return the bridges to send to: that of the host, or all of them."""
+    entry_id = service_call.data.get(DynaliteServiceArgument.CONFIG_ENTRY_ID)
+    if entry_id is not None:
+        entry: DynaliteConfigEntry = service.async_get_config_entry(
+            service_call.hass, DOMAIN, entry_id
+        )
+        return [entry.runtime_data]
     host = service_call.data.get(DynaliteServiceArgument.HOST, "")
     bridges = [
         entry.runtime_data
@@ -78,7 +85,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _request_area_preset,
         probatio.Schema(
             {
-                probatio.Optional(DynaliteServiceArgument.HOST): cv.string,
+                probatio.Exclusive(
+                    DynaliteServiceArgument.CONFIG_ENTRY_ID, "network"
+                ): cv.string,
+                probatio.Exclusive(DynaliteServiceArgument.HOST, "network"): cv.string,
                 probatio.Required(DynaliteServiceArgument.AREA): int,
                 probatio.Optional(DynaliteServiceArgument.CHANNEL): int,
             }
@@ -91,7 +101,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _request_channel_level,
         probatio.Schema(
             {
-                probatio.Optional(DynaliteServiceArgument.HOST): cv.string,
+                probatio.Exclusive(
+                    DynaliteServiceArgument.CONFIG_ENTRY_ID, "network"
+                ): cv.string,
+                probatio.Exclusive(DynaliteServiceArgument.HOST, "network"): cv.string,
                 probatio.Required(DynaliteServiceArgument.AREA): int,
                 probatio.Required(DynaliteServiceArgument.CHANNEL): int,
             }

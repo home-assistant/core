@@ -8,6 +8,7 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import config_validation as cv
 
 from .const import DEFAULT_PORT, DOMAIN, LOGGER
@@ -28,10 +29,11 @@ class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
-            self._async_abort_entries_match({CONF_HOST: host})
-            if await _async_can_connect(host, user_input[CONF_PORT]):
-                # A reconfigure flow can have taken the host while connecting
-                self._async_abort_entries_match({CONF_HOST: host})
+            port = user_input[CONF_PORT]
+            self._abort_if_configured(host, port)
+            if await _async_can_connect(host, port):
+                # A reconfigure flow can have taken the address while connecting
+                self._abort_if_configured(host, port)
                 LOGGER.debug("Creating entry for the bridge - %s", user_input)
                 return self.async_create_entry(title=host, data=user_input)
             errors["base"] = "cannot_connect"
@@ -48,6 +50,16 @@ class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    def _abort_if_configured(self, host: str, port: int) -> None:
+        """Abort if another entry uses this address. Old entries can lack a port."""
+        if any(
+            (host, port)
+            == (entry.data[CONF_HOST], entry.data.get(CONF_PORT, DEFAULT_PORT))
+            for entry in self._async_current_entries()
+            if entry.entry_id != self.context.get("entry_id")
+        ):
+            raise AbortFlow("already_configured")
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -58,8 +70,8 @@ class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
             host = user_input[CONF_HOST]
             port = user_input[CONF_PORT]
             if await _async_can_connect(host, port):
-                # Checked after connecting, so no other flow can take the host first
-                self._async_abort_entries_match({CONF_HOST: host})
+                # Checked after connecting, so no other flow can take it first
+                self._abort_if_configured(host, port)
                 # Keep a title the user chose, but follow the host if it is the default
                 title = host if entry.title == entry.data[CONF_HOST] else entry.title
                 data_updates = {CONF_HOST: host, CONF_PORT: port}

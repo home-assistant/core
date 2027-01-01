@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import (
     ATTR_AREA,
+    ATTR_ENTRY_ID,
     ATTR_HOST,
     ATTR_PACKET,
     ATTR_PRESET,
@@ -35,9 +36,11 @@ type DynaliteConfigEntry = ConfigEntry[DynaliteBridge]
 class DynaliteBridge:
     """Manages a single Dynalite bridge."""
 
-    def __init__(self, hass: HomeAssistant, config: dict[str, Any]) -> None:
-        """Initialize the system based on host parameter."""
+    def __init__(self, hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
+        """Initialize the bridge for a config entry."""
+        config = convert_config(entry.data)
         self.hass = hass
+        self.entry_id = entry.entry_id
         self.async_add_devices: dict[str, Callable] = {}
         self.waiting_devices: dict[str, list[DynaliteBaseDevice]] = {}
         self.host = config[CONF_HOST]
@@ -71,9 +74,9 @@ class DynaliteBridge:
     def update_signal(self, device: DynaliteBaseDevice | None = None) -> str:
         """Create signal to use to trigger entity update."""
         if device:
-            signal = f"dynalite-update-{self.host}-{device.unique_id}"
+            signal = f"dynalite-update-{self.entry_id}-{device.unique_id}"
         else:
-            signal = f"dynalite-update-{self.host}"
+            signal = f"dynalite-update-{self.entry_id}"
         return signal
 
     @callback
@@ -98,6 +101,7 @@ class DynaliteBridge:
             self.hass.bus.async_fire(
                 "dynalite_packet",
                 {
+                    ATTR_ENTRY_ID: self.entry_id,
                     ATTR_HOST: self.host,
                     ATTR_PACKET: notification.data[NOTIFICATION_PACKET],
                 },
@@ -106,6 +110,7 @@ class DynaliteBridge:
             self.hass.bus.async_fire(
                 "dynalite_preset",
                 {
+                    ATTR_ENTRY_ID: self.entry_id,
                     ATTR_HOST: self.host,
                     ATTR_AREA: notification.data[dyn_CONF_AREA],
                     ATTR_PRESET: notification.data[dyn_CONF_PRESET],

@@ -42,10 +42,10 @@ async def test_update_device(hass: HomeAssistant) -> None:
     device = Mock()
     device.unique_id = "abcdef"
     wide_func = Mock()
-    async_dispatcher_connect(hass, f"dynalite-update-{host}", wide_func)
+    async_dispatcher_connect(hass, f"dynalite-update-{entry.entry_id}", wide_func)
     specific_func = Mock()
     async_dispatcher_connect(
-        hass, f"dynalite-update-{host}-{device.unique_id}", specific_func
+        hass, f"dynalite-update-{entry.entry_id}-{device.unique_id}", specific_func
     )
     update_device_func()
     await hass.async_block_till_done()
@@ -146,6 +146,7 @@ async def test_notifications(hass: HomeAssistant) -> None:
     event_listener1.assert_called_once()
     my_event = event_listener1.mock_calls[0][1][0]
     assert my_event.data[ATTR_HOST] == host
+    assert my_event.data["entry_id"] == entry.entry_id
     assert my_event.data[ATTR_PACKET] == packet
     event_listener2 = Mock()
     hass.bus.async_listen("dynalite_preset", event_listener2)
@@ -158,6 +159,7 @@ async def test_notifications(hass: HomeAssistant) -> None:
     event_listener2.assert_called_once()
     my_event = event_listener2.mock_calls[0][1][0]
     assert my_event.data[ATTR_HOST] == host
+    assert my_event.data["entry_id"] == entry.entry_id
     assert my_event.data[ATTR_AREA] == 7
     assert my_event.data[ATTR_PRESET] == 2
 
