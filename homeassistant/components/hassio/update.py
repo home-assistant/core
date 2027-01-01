@@ -167,9 +167,14 @@ class SupervisorAddonUpdateEntity(HassioAddonEntity, UpdateEntity):
     @override
     async def async_release_notes(self) -> str | None:
         """Return the release notes for the update."""
-        if (
-            changelog := await self.coordinator.get_changelog(self._addon_slug)
-        ) is None:
+        try:
+            changelog = await self.coordinator.get_changelog(self._addon_slug)
+        except SupervisorError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="release_notes_error",
+            ) from err
+        if changelog is None:
             return None
 
         if self.latest_version is None or self.installed_version is None:
