@@ -1,0 +1,5 @@
+{
+  "domain": "dropair",
+  "name": "Dropair",
+  "iot_standards": ["matter"]
+}
