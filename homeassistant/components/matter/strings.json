@@ -370,6 +370,7 @@
               "mindful_breathing": "Mindful breathing",
               "morning_fog": "Morning fog",
               "mothers_day": "Mother's Day",
+              "music_sync": "Music sync",
               "natural_sunset": "Natural sunset",
               "nebula": "Nebula",
               "neon": "Neon",
@@ -1334,9 +1335,6 @@
       },
       "livestream_privacy": {
         "name": "Livestream privacy"
-      },
-      "music_sync": {
-        "name": "Music sync"
       },
       "one_touch_locking": {
         "name": "One-touch locking"

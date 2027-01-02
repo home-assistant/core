@@ -7,10 +7,12 @@ from chip.clusters import Objects as clusters
 from chip.clusters.Objects import NullValue
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
+from matter_server.common.helpers.util import create_attribute_path_from_attribute
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import EFFECT_OFF, ColorMode
+from homeassistant.components.light import EFFECT_OFF, ColorMode, LightEntityFeature
+from homeassistant.components.matter.light import EFFECT_MUSIC_SYNC
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -642,7 +644,10 @@ async def test_dimmable_light_without_level_range(
     )
 
 
-@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+@pytest.mark.parametrize(
+    ("node_fixture", "attributes"),
+    [("aqara_led_strip_t2", {"1/291503119/19": False})],
+)
 async def test_aqara_led_strip_t2_effects(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -654,6 +659,7 @@ async def test_aqara_led_strip_t2_effects(
     state = hass.states.get(entity_id)
     assert state
     assert state.attributes["effect"] == EFFECT_OFF
+    assert state.attributes["effect_list"][0] == EFFECT_MUSIC_SYNC
     assert "sunset" in state.attributes["effect_list"]
 
     # Activate a built-in effect
@@ -664,6 +670,7 @@ async def test_aqara_led_strip_t2_effects(
         blocking=True,
     )
 
+    assert matter_client.write_attribute.call_count == 0
     assert matter_client.send_device_command.call_args_list == [
         call(
             node_id=matter_node.node_id,
@@ -729,6 +736,9 @@ async def test_aqara_led_strip_t2_effects(
     state = hass.states.get(entity_id)
     assert state
     assert "Party Mode" in state.attributes["effect_list"]
+    assert state.attributes["effect_list"][1:] == sorted(
+        state.attributes["effect_list"][1:], key=str.casefold
+    )
     assert state.attributes["effect"] == "Party Mode"
 
     # Activate the custom effect
@@ -775,6 +785,7 @@ async def test_aqara_led_strip_t2_effects(
         blocking=True,
     )
 
+    assert matter_client.write_attribute.call_count == 0
     assert matter_client.send_device_command.call_args_list == [
         call(
             node_id=matter_node.node_id,
@@ -806,12 +817,113 @@ async def test_aqara_led_strip_t2_effects(
 
 
 @pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+async def test_aqara_led_strip_t2_music_sync_effect(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test Aqara music sync exposed as a light effect."""
+    entity_id = "light.aqara_led_strip_t2"
+    music_sync_path = create_attribute_path_from_attribute(
+        endpoint_id=1,
+        attribute=custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
+    )
+
+    # Fixture starts with EnableMusicSync=True
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect_list"][0] == EFFECT_MUSIC_SYNC
+    assert state.attributes["effect"] == EFFECT_MUSIC_SYNC
+
+    # Switching from music sync to another effect does not write EnableMusicSync
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": "sunset"},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_count == 0
+    assert matter_client.send_device_command.call_args_list[0] == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(effectID=19),
+    )
+    matter_client.send_device_command.reset_mock()
+
+    # Disabling music sync with EFFECT_OFF disables EnableMusicSync
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": EFFECT_OFF},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            attribute_path=music_sync_path,
+            value=False,
+        ),
+    ]
+    assert matter_client.send_device_command.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.OnOff.Commands.On(),
+        ),
+    ]
+    matter_client.write_attribute.reset_mock()
+    matter_client.send_device_command.reset_mock()
+
+    # Report EnableMusicSync=False from device
+    set_node_attribute(matter_node, 1, 291503119, 19, False)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect"] == EFFECT_OFF
+
+    # Activating music sync writes EnableMusicSync=True and turns light on
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": EFFECT_MUSIC_SYNC},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            attribute_path=music_sync_path,
+            value=True,
+        ),
+    ]
+    assert matter_client.send_device_command.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.OnOff.Commands.On(),
+        ),
+    ]
+
+    # Music sync takes precedence over CurrentEffectID when both are reported
+    set_node_attribute(matter_node, 1, 291503119, 6, 19)
+    set_node_attribute(matter_node, 1, 291503119, 19, True)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect"] == EFFECT_MUSIC_SYNC
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "attributes"),
+    [("aqara_led_strip_t2", {"1/291503119/19": False})],
+)
 async def test_aqara_led_strip_t2_duplicate_effect_names(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test Aqara custom effect names colliding with built-in or other custom effects."""
+    """Test Aqara custom effect names colliding with built-in, music sync, or other custom effects."""
     entity_id = "light.aqara_led_strip_t2"
 
     set_node_attribute(
@@ -823,6 +935,7 @@ async def test_aqara_led_strip_t2_duplicate_effect_names(
             {"0": 100, "1": "sunset"},
             {"0": 101, "1": "Party Mode"},
             {"0": 102, "1": "Party Mode"},
+            {"0": 103, "1": EFFECT_MUSIC_SYNC},
         ],
     )
     set_node_attribute(matter_node, 1, 291503119, 6, 100)
@@ -830,10 +943,12 @@ async def test_aqara_led_strip_t2_duplicate_effect_names(
 
     state = hass.states.get(entity_id)
     assert state
+    assert state.attributes["effect_list"][0] == EFFECT_MUSIC_SYNC
     assert "sunset" in state.attributes["effect_list"]
     assert "sunset (100)" in state.attributes["effect_list"]
     assert "Party Mode" in state.attributes["effect_list"]
     assert "Party Mode (102)" in state.attributes["effect_list"]
+    assert f"{EFFECT_MUSIC_SYNC} (103)" in state.attributes["effect_list"]
     assert state.attributes["effect"] == "sunset (100)"
 
     # Built-in effect remains reachable under its original name
@@ -864,6 +979,21 @@ async def test_aqara_led_strip_t2_duplicate_effect_names(
     )
     matter_client.send_device_command.reset_mock()
 
+    # Colliding custom effect named music_sync is reachable under its disambiguated name
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": f"{EFFECT_MUSIC_SYNC} (103)"},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_count == 0
+    assert matter_client.send_device_command.call_args_list[0] == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(effectID=103),
+    )
+    matter_client.send_device_command.reset_mock()
+
     # Reporting the built-in effect ID reports the built-in name
     set_node_attribute(matter_node, 1, 291503119, 6, 19)
     await trigger_subscription_callback(hass, matter_client)
@@ -891,3 +1021,73 @@ async def test_aqara_led_strip_t2_duplicate_effect_names(
     state = hass.states.get(entity_id)
     assert state
     assert state.attributes["effect"] == "Party Mode (102)"
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "attributes"),
+    [("extended_color_light", {"1/291503119/19": False})],
+)
+async def test_aqara_music_sync_only_light(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test a light exposing EnableMusicSync without Aqara lighting effects."""
+    entity_id = "light.mock_extended_color_light"
+    music_sync_path = create_attribute_path_from_attribute(
+        endpoint_id=1,
+        attribute=custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
+    )
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["supported_features"] & LightEntityFeature.EFFECT
+    assert state.attributes["effect_list"] == [EFFECT_MUSIC_SYNC]
+    assert state.attributes["effect"] == EFFECT_OFF
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": EFFECT_MUSIC_SYNC},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            attribute_path=music_sync_path,
+            value=True,
+        ),
+    ]
+
+    with pytest.raises(ServiceValidationError, match="Invalid effect"):
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": entity_id, "effect": "sunset"},
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "attributes"),
+    [
+        (
+            "extended_color_light",
+            {
+                "1/291503119/5": [{"0": 19, "1": 37}],
+                "1/291503119/6": None,
+            },
+        )
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_aqara_effects_without_music_sync(
+    hass: HomeAssistant,
+) -> None:
+    """Test a light with Aqara effects but without EnableMusicSync."""
+    entity_id = "light.mock_extended_color_light"
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect_list"] == ["sunset"]
+    assert state.attributes["effect"] == EFFECT_OFF

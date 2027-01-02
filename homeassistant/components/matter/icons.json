@@ -56,6 +56,17 @@
         }
       }
     },
+    "light": {
+      "light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "music_sync": "mdi:music"
+            }
+          }
+        }
+      }
+    },
     "number": {
       "all_buttons_led_off_white_tone": {
         "default": "mdi:palette-outline"
@@ -328,12 +339,6 @@
         "state": {
           "off": "mdi:video",
           "on": "mdi:video-off"
-        }
-      },
-      "music_sync": {
-        "default": "mdi:music",
-        "state": {
-          "off": "mdi:music-off"
         }
       },
       "one_touch_locking": {

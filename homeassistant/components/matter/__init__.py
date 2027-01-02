@@ -13,6 +13,7 @@ from matter_server.client.exceptions import (
     ServerVersionTooNew,
     ServerVersionTooOld,
 )
+from matter_server.common import custom_clusters
 from matter_server.common.errors import MatterError, NodeNotExists
 from yarl import URL
 
@@ -24,7 +25,7 @@ from homeassistant.components.hassio import (
     get_supervisor_client,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_URL, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_URL, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -101,6 +102,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> 
     if entry.version == 1 and entry.minor_version < 3:
         _async_migrate_eve_trv_child_lock(hass, entry)
         hass.config_entries.async_update_entry(entry, minor_version=3)
+    if entry.version == 1 and entry.minor_version < 4:
+        _async_remove_aqara_music_sync_switch(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=4)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> None:
@@ -308,6 +312,21 @@ def _async_migrate_eve_trv_child_lock(
                 reg_entry.entity_id,
                 new_unique_id=reg_entry.unique_id.removesuffix(old_suffix) + new_suffix,
             )
+
+
+@callback
+def _async_remove_aqara_music_sync_switch(
+    hass: HomeAssistant, entry: MatterConfigEntry
+) -> None:
+    """Remove legacy Aqara music sync switch entities."""
+    attr = custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync
+    old_suffix = f"-AqaraLedStripMusicSyncEnabled-{attr.cluster_id}-{attr.attribute_id}"
+    entity_registry = er.async_get(hass)
+    for reg_entry in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if reg_entry.domain == Platform.SWITCH and reg_entry.unique_id.endswith(
+            old_suffix
+        ):
+            entity_registry.async_remove(reg_entry.entity_id)
 
 
 def _derive_ble_proxy_url(matter_ws_url: str) -> str | None:

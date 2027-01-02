@@ -673,19 +673,6 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SWITCH,
         entity_description=MatterNumericSwitchEntityDescription(
-            key="AqaraLedStripMusicSyncEnabled",
-            translation_key="music_sync",
-            entity_category=EntityCategory.CONFIG,
-        ),
-        entity_class=MatterNumericSwitch,
-        required_attributes=(
-            custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
-        ),
-        vendor_id=(4447,),
-    ),
-    MatterDiscoverySchema(
-        platform=Platform.SWITCH,
-        entity_description=MatterNumericSwitchEntityDescription(
             key="HeimanIndicatorEnable",
             entity_category=EntityCategory.CONFIG,
             translation_key="led_indicator",
