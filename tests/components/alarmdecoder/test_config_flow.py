@@ -548,6 +548,7 @@ async def test_reconfigure_keeps_custom_title(
         domain=DOMAIN,
         title="Alarm panel",
         data={CONF_PROTOCOL: PROTOCOL_SOCKET, CONF_HOST: "old", CONF_PORT: 10000},
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -578,7 +579,7 @@ async def test_reconfigure_errors(
 ) -> None:
     """Test a failed connection test leaves the entry alone and can be retried."""
     old = {CONF_PROTOCOL: PROTOCOL_SOCKET, CONF_HOST: "old", CONF_PORT: 10000}
-    entry = MockConfigEntry(domain=DOMAIN, title="old:10000", data=old)
+    entry = MockConfigEntry(domain=DOMAIN, title="old:10000", data=old, minor_version=2)
     entry.add_to_hass(hass)
 
     result = await entry.start_reconfigure_flow(hass)
@@ -619,6 +620,7 @@ async def test_reconfigure_to_other_entrys_device(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_PROTOCOL: PROTOCOL_SOCKET, CONF_HOST: "mine", CONF_PORT: 10000},
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
