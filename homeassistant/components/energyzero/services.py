@@ -20,8 +20,8 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import selector, service
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
-from .coordinator import EnergyZeroConfigEntry, EnergyZeroDataUpdateCoordinator
+from .const import DOMAIN, GAS_TIME_ZONE
+from .coordinator import EnergyZeroConfigEntry, EnergyZeroDataUpdateCoordinator, gas_day
 
 
 class EnergyZeroService(StrEnum):
@@ -191,6 +191,10 @@ async def __get_prices(
             else PriceType.ALL_IN_EXCL_VAT
         )
 
+    if price_type is ServicePriceType.GAS:
+        start_date = gas_day(filter_start)
+        end_date = gas_day(filter_end - timedelta.resolution)
+
     price_data: list[EnergyPrices] = []
     for day_offset in range((end_date - start_date).days + 1):
         request_date = start_date + timedelta(days=day_offset)
@@ -199,7 +203,7 @@ async def __get_prices(
                 start_date=request_date,
                 end_date=request_date,
                 price_type=selected_price_type,
-                local_tz=local_tz,
+                local_tz=GAS_TIME_ZONE,
             )
         else:
             prices = coordinator.energyzero.get_electricity_prices(
