@@ -11,9 +11,14 @@ from radios import FilterBy, Order, RadioBrowserConnectionError, RadioBrowserErr
 from homeassistant.components import media_source
 from homeassistant.components.media_player import BrowseError, SearchMediaQuery
 from homeassistant.components.media_source import MediaSource, MediaSourceItem
-from homeassistant.components.radio_browser.media_source import async_get_media_source
+from homeassistant.components.radio_browser.continents import CONTINENT_BY_COUNTRY
+from homeassistant.components.radio_browser.media_source import (
+    CONTINENTS,
+    async_get_media_source,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.generated.countries import COUNTRIES
 from homeassistant.setup import async_setup_component
 
 DOMAIN = "radio_browser"
@@ -51,6 +56,7 @@ async def test_browsing_local(
 
     assert item.children[3].title == "Local stations"
     assert item.children[4].title == "By Country"
+    source.radios.countries.assert_not_awaited()
 
     item_child = await media_source.async_browse_media(
         hass, item.children[3].media_content_id
@@ -85,10 +91,21 @@ async def test_browsing_local(
     "exception",
     [RadioBrowserConnectionError, RadioBrowserError],
 )
+@pytest.mark.parametrize(
+    ("identifier", "method"),
+    [
+        ("popular", "stations"),
+        ("country", "countries"),
+        ("continent/europe", "countries"),
+        ("country/PL", "stations"),
+    ],
+)
 async def test_browsing_exceptions(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     exception: Exception,
+    identifier: str,
+    method: str,
 ) -> None:
     """Test browsing exceptions."""
 
@@ -103,10 +120,10 @@ async def test_browsing_exceptions(
 
         assert mock_config_entry.state is ConfigEntryState.LOADED
 
-        mock_browser.return_value.stations.side_effect = exception
+        getattr(mock_browser.return_value, method).side_effect = exception
         with pytest.raises(BrowseError) as exc_info:
             await media_source.async_browse_media(
-                hass, f"{media_source.URI_SCHEME}{DOMAIN}/popular"
+                hass, f"{media_source.URI_SCHEME}{DOMAIN}/{identifier}"
             )
         assert exc_info.value.translation_key == "radio_browser_error"
 
@@ -318,6 +335,7 @@ async def test_resolve_media_unknown_stream_type(
     ("identifier", "filter_by", "filter_term"),
     [
         ("country/US", FilterBy.COUNTRY_CODE_EXACT, "US"),
+        ("country/PL", FilterBy.COUNTRY_CODE_EXACT, "PL"),
         ("language/dutch", FilterBy.LANGUAGE_EXACT, "dutch"),
         ("tag/jazz", FilterBy.TAG_EXACT, "jazz"),
     ],
@@ -345,6 +363,7 @@ async def test_browsing_stations_by_category(
         order=Order.NAME,
         reverse=False,
     )
+    source.radios.countries.assert_not_awaited()
     assert [child.identifier for child in item.children] == ["1", "2", "3", "4", "5"]
     assert item.children[0].can_play is True
     assert item.children[0].media_content_type == "audio/mpeg"
@@ -355,7 +374,7 @@ async def test_browsing_countries(
     init_integration: MockConfigEntry,
     patch_radios: Callable[[MediaSource], None],
 ) -> None:
-    """Test browsing the list of countries."""
+    """Test browsing the countries by continent."""
     source = await async_get_media_source(hass)
     patch_radios(source)
 
@@ -363,10 +382,83 @@ async def test_browsing_countries(
         hass, f"{media_source.URI_SCHEME}{DOMAIN}/country"
     )
 
+    assert [child.identifier for child in item.children] == ["continent/north_america"]
+    assert item.children[0].title == "North America"
+    assert item.children[0].can_expand is True
+
+    item = await media_source.async_browse_media(
+        hass, item.children[0].media_content_id
+    )
+
     source.radios.countries.assert_awaited_with(order=Order.NAME)
     assert [child.identifier for child in item.children] == ["country/US"]
     assert item.children[0].title == "United States"
     assert item.children[0].can_expand is True
+
+
+@pytest.mark.parametrize(
+    ("continent", "expected"),
+    [
+        ("europe", ["country/CY", "country/RU", "country/TR"]),
+        ("asia", ["country/JP"]),
+        ("other", ["country/AQ", "country/ZZ"]),
+    ],
+)
+async def test_browsing_continent(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    patch_radios: Callable[[MediaSource], None],
+    mock_radios: MagicMock,
+    continent: str,
+    expected: list[str],
+) -> None:
+    """Test the countries end up in the right continent, keeping their order."""
+    mock_radios.countries.return_value = [
+        SimpleNamespace(code=code, name=code, favicon="fake.png")
+        for code in ("AQ", "CY", "JP", "RU", "TR", "ZZ")
+    ]
+    source = await async_get_media_source(hass)
+    patch_radios(source)
+
+    item = await media_source.async_browse_media(
+        hass, f"{media_source.URI_SCHEME}{DOMAIN}/country"
+    )
+
+    # Continents without countries are left out
+    assert [child.identifier for child in item.children] == [
+        "continent/asia",
+        "continent/europe",
+        "continent/other",
+    ]
+
+    item = await media_source.async_browse_media(
+        hass, f"{media_source.URI_SCHEME}{DOMAIN}/continent/{continent}"
+    )
+
+    assert [child.identifier for child in item.children] == expected
+
+
+async def test_browsing_unknown_continent(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    patch_radios: Callable[[MediaSource], None],
+) -> None:
+    """Test browsing an unknown continent does not call the API."""
+    source = await async_get_media_source(hass)
+    patch_radios(source)
+
+    item = await media_source.async_browse_media(
+        hass, f"{media_source.URI_SCHEME}{DOMAIN}/continent/unknown"
+    )
+
+    assert item.children == []
+    source.radios.countries.assert_not_awaited()
+
+
+def test_continent_mapping_is_complete() -> None:
+    """Test all countries, except for Antarctica, are mapped to a continent."""
+    assert (COUNTRIES | {"XK"}) - CONTINENT_BY_COUNTRY.keys() == {"AQ"}
+    assert set(CONTINENT_BY_COUNTRY.values()) == set(CONTINENTS) - {"other"}
 
 
 async def test_browsing_languages(
