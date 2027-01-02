@@ -43,6 +43,7 @@ from .const import (
     DOMAIN,
     InstanceMode,
 )
+from .deebot_patch.authentication import AccountAuthenticator
 from .util import get_client_device_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -162,7 +163,7 @@ class EcovacsConfigFlow(ConfigFlow, domain=DOMAIN):
         self._input = user_input
         self_hosted = CONF_OVERRIDE_REST_URL in user_input
         self._device_id = get_client_device_id(self.hass, self_hosted, user_input)
-        self._authenticator = Authenticator(
+        self._authenticator = AccountAuthenticator(
             create_rest_config(
                 aiohttp_client.async_get_clientsession(self.hass),
                 device_id=self._device_id,
@@ -171,6 +172,7 @@ class EcovacsConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             user_input[CONF_USERNAME],
             md5(user_input[CONF_PASSWORD]),
+            password=None if self_hosted else user_input[CONF_PASSWORD],
         )
         return self._authenticator
 
