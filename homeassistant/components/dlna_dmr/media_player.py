@@ -743,7 +743,12 @@ class DlnaDmrEntity(MediaPlayerEntity):
             )
 
         # Stop current playing media
-        if self._device.can_stop:
+        if self._device.can_stop and self._device.transport_state in (
+            TransportState.PLAYING,
+            TransportState.TRANSITIONING,
+            TransportState.PAUSED_PLAYBACK,
+            TransportState.PAUSED_RECORDING,
+        ):
             await self.async_media_stop()
 
         # Queue media
