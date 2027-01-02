@@ -29,16 +29,31 @@
     },
     "operations": [
       {
-        "name": "startActiveVentilation"
+        "name": "startActiveVentilation",
+        "vehicleDependentParameters": [],
+        "requiresSpin": false
       },
       {
-        "name": "stopActiveVentilation"
+        "name": "stopActiveVentilation",
+        "vehicleDependentParameters": [],
+        "requiresSpin": false
       },
       {
-        "name": "startAuxiliaryHeating"
+        "name": "startAuxiliaryHeating",
+        "vehicleDependentParameters": [
+          {
+            "name": "targetTemperature"
+          },
+          {
+            "name": "startMode"
+          }
+        ],
+        "requiresSpin": true
       },
       {
-        "name": "stopAuxiliaryHeating"
+        "name": "stopAuxiliaryHeating",
+        "vehicleDependentParameters": [],
+        "requiresSpin": false
       }
     ]
   }

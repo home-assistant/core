@@ -12,6 +12,7 @@ from homeassistant.const import CONF_API_KEY
 
 VIN = "TMBJM7NP2M1TMP511"
 API_KEY = "test-api-key"
+SPIN = "1234"
 
 
 @pytest.fixture
@@ -24,13 +25,20 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
+def entry_options() -> dict[str, str]:
+    """Return the options of the mock config entry, by default without an S-PIN."""
+    return {}
+
+
+@pytest.fixture
+def mock_config_entry(entry_options: dict[str, str]) -> MockConfigEntry:
     """Return a mock Škoda config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Škoda Enyaq Coupé",
         unique_id=VIN,
         data={CONF_VIN: VIN, CONF_API_KEY: API_KEY},
+        options=entry_options,
     )
 
 
