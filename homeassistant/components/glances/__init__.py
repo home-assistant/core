@@ -69,7 +69,7 @@ async def get_api(hass: HomeAssistant, entry_data: dict[str, Any]) -> Glances:
     httpx_client = create_async_httpx_client(
         hass, verify_ssl=entry_data[CONF_VERIFY_SSL], timeout=DEFAULT_TIMEOUT
     )
-    for version in (4, 3):
+    for version in (5, 4, 3):
         api = Glances(
             host=entry_data[CONF_HOST],
             port=entry_data[CONF_PORT],
@@ -86,7 +86,7 @@ async def get_api(hass: HomeAssistant, entry_data: dict[str, Any]) -> Glances:
             continue
         _LOGGER.debug("Connected to Glances API v%s", version)
         return api
-    raise ServerVersionMismatch("Could not connect to Glances API version 3 or 4")
+    raise ServerVersionMismatch("Could not connect to Glances API version 3, 4 or 5")
 
 
 class ServerVersionMismatch(HomeAssistantError):
