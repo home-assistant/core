@@ -6,21 +6,26 @@ import dataclasses
 from enum import IntFlag
 from functools import partial
 import logging
+import time
 from typing import Any, override
 
 from propcache.api import cached_property
-from zha.application.platforms import EntityStateChangedEvent
+from zha.application.platforms import (
+    DEFAULT_UPDATE_GROUP_FROM_CHILD_DELAY,
+    EntityStateChangedEvent,
+)
 from zha.mixins import LogMixin
 
 from homeassistant.const import EntityCategory
-from homeassistant.core import State, callback
+from homeassistant.core import Context, State, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import (
     CONNECTION_ZIGBEE,
     ChildDeviceInfo,
     DeviceInfo,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity import CONTEXT_RECENT_TIME_SECONDS, Entity
 from homeassistant.helpers.group import IntegrationSpecificGroup
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import Undefined
@@ -37,6 +42,15 @@ from .helpers import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# The library tells every listener about a member change before emit() returns.
+# The group listener does not refresh immediately. It schedules that work
+# DEFAULT_UPDATE_GROUP_FROM_CHILD_DELAY later, on the event loop. The member's
+# Home Assistant callback therefore forwards its context before the refresh is
+# queued. The extra second covers that scheduling. A handoff older than this
+# missed the refresh it belonged to, because the group state did not change,
+# and a later group update must not reuse it.
+_MEMBER_CONTEXT_HANDOFF_SECONDS = DEFAULT_UPDATE_GROUP_FROM_CHILD_DELAY + 1
+
 
 class ZHAEntity(LogMixin, RestoreEntity, Entity):
     """ZHA eitity."""
@@ -48,6 +62,15 @@ class ZHAEntity(LogMixin, RestoreEntity, Entity):
     def __init__(self, entity_data: EntityData, *args, **kwargs) -> None:
         """Init ZHA entity."""
         super().__init__(*args, **kwargs)
+        # A command aimed at this entity sets these. A member handoff must not
+        # replace that command while Home Assistant still treats it as current.
+        self._context_from_member = False
+        self._service_context_set: float | None = None
+        self._pending_member_context: Context | None = None
+        self._pending_member_context_set: float | None = None
+        # The library replays current state when the subscription starts.
+        # That replay is not a member commanding the group.
+        self._forward_member_context = False
         self.entity_data: EntityData = entity_data
         self._unsubs: list[Callable[[], None]] = []
         self._zha_state = self.entity_data.entity.state
@@ -164,12 +187,129 @@ class ZHAEntity(LogMixin, RestoreEntity, Entity):
         """Re-derive capability `_attr_*` attributes from the cached state."""
 
     @callback
+    @override
+    def async_set_context(self, context: Context) -> None:
+        """Remember a command aimed at this entity.
+
+        The ZHA library reports a group change with no context. A member
+        handoff must not wipe a command that was just sent to the group.
+        """
+        self._context_from_member = False
+        self._service_context_set = time.time()
+        super().async_set_context(context)
+
+    @callback
+    def async_accept_member_context(self, context: Context) -> None:
+        """Hold a member context until this group's refresh is written."""
+        self._pending_member_context = context
+        self._pending_member_context_set = time.time()
+
+    @callback
+    def _async_apply_member_context(self) -> None:
+        """Use the member context that caused this group refresh.
+
+        The library recomputes the group on its own and emits a new event.
+        The member entity recorded the originating context before that, and
+        handed the same object here. Sharing it is what lets the activity
+        log say who turned the member on.
+        """
+        context = self._pending_member_context
+        noted_at = self._pending_member_context_set
+        self._pending_member_context = None
+        self._pending_member_context_set = None
+        if context is None or noted_at is None:
+            return
+        if time.time() - noted_at > _MEMBER_CONTEXT_HANDOFF_SECONDS:
+            return
+
+        # A report caused by a command to the group has no user of its own.
+        # Keep the command while Home Assistant still treats it as current.
+        if (
+            context.user_id is None
+            and not self._context_from_member
+            and self._context is not None
+            and self._service_context_set is not None
+            and time.time() - self._service_context_set <= CONTEXT_RECENT_TIME_SECONDS
+        ):
+            return
+
+        # Bypass async_set_context so this stays marked as a member handoff.
+        super().async_set_context(context)
+        self._context_from_member = True
+
+    @callback
+    def _async_forward_context_to_groups(self) -> None:
+        """Give this member's recorded context to the groups it belongs to."""
+        if (
+            not self._forward_member_context
+            or self.entity_data.is_group_entity
+            or self.hass is None
+            or self.entity_id is None
+            or (state := self.hass.states.get(self.entity_id)) is None
+            or (component := self.hass.data.get(self.entity_data.entity.PLATFORM))
+            is None
+        ):
+            return
+
+        platform = self.entity_data.entity.PLATFORM
+        member_unique_id = self.entity_data.entity.unique_id
+        registry = er.async_get(self.hass)
+        for (
+            group_proxy
+        ) in self.entity_data.device_proxy.gateway_proxy.group_proxies.values():
+            if not any(
+                entity.unique_id == member_unique_id
+                for entity in group_proxy.group.get_platform_entities(platform)
+            ):
+                continue
+            group_library = next(
+                (
+                    entity
+                    for entity in group_proxy.group.group_entities.values()
+                    if platform == entity.PLATFORM
+                ),
+                None,
+            )
+            if (
+                group_library is None
+                or (
+                    group_entity_id := registry.async_get_entity_id(
+                        platform, DOMAIN, group_library.unique_id
+                    )
+                )
+                is None
+            ):
+                continue
+            group_entity = component.get_entity(group_entity_id)
+            if isinstance(group_entity, ZHAEntity):
+                group_entity.async_accept_member_context(state.context)
+
+    @callback
     def _handle_zha_entity_state_changed(self, event: EntityStateChangedEvent) -> None:
         """Handle a state change reported by the ZHA library entity."""
         self.debug("Handling event from entity: %s", event)
         self._zha_state = dataclasses.replace(self._zha_state, **event.state_diff)
         self._update_capability_attrs()
+        if self.entity_data.is_group_entity:
+            self._async_apply_member_context()
+            self.async_write_ha_state()
+            return
+        previous = (
+            self.hass.states.get(self.entity_id)
+            if self.hass is not None and self.entity_id is not None
+            else None
+        )
         self.async_write_ha_state()
+        # An unchanged state keeps its previous context object. Forwarding
+        # that would replace a real member cause with a stale one.
+        if self.hass is None or self.entity_id is None:
+            return
+        current = self.hass.states.get(self.entity_id)
+        if current is None or (
+            previous is not None and previous.last_updated == current.last_updated
+        ):
+            return
+        self._async_forward_context_to_groups()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -214,6 +354,7 @@ class ZHAEntity(LogMixin, RestoreEntity, Entity):
                 self._handle_zha_entity_state_changed
             )
         )
+        self._forward_member_context = True
 
     @callback
     @override
