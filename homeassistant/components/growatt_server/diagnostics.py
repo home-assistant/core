@@ -18,6 +18,7 @@ TO_REDACT = {
     "user_id",
     "deviceSn",
     "device_sn",
+    "serialNum",
 }
 
 # Allowlist of safe telemetry fields from the total coordinator.

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import json
+from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import growattServer
@@ -700,6 +701,70 @@ async def test_v1_api_unsupported_device_type(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     # Verify warning was logged for unsupported device
     assert "Device UNK999999 with type 3 not supported in Open API V1" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("devices", "inverter_fetched", "min_fetched"),
+    [
+        pytest.param(
+            [{"device_sn": "DUP123456", "type": 1}],
+            True,
+            False,
+            id="classic_only",
+        ),
+        pytest.param(
+            [
+                {"device_sn": "DUP123456", "type": 7},
+                {"device_sn": "DUP123456", "type": 1},
+            ],
+            False,
+            True,
+            id="classic_and_supported_type",
+        ),
+        pytest.param(
+            [
+                {"device_sn": "DUP123456", "type": 1},
+                {"device_sn": "DUP123456", "type": 3},
+            ],
+            False,
+            False,
+            id="classic_and_unsupported_type",
+        ),
+    ],
+)
+async def test_v1_api_classic_inverter_listed_twice(
+    hass: HomeAssistant,
+    mock_growatt_v1_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    devices: list[dict[str, str | int]],
+    inverter_fetched: bool,
+    min_fetched: bool,
+) -> None:
+    """Test the classic entry is ignored for a serial listed under another type."""
+    mock_growatt_v1_api.device_list.return_value = {"devices": devices}
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    assert mock_growatt_v1_api.inverter_energy.called is inverter_fetched
+    assert mock_growatt_v1_api.min_energy.called is min_fetched
+
+    # The periodic device scan applies the same rule
+    mock_growatt_v1_api.device_list.reset_mock()
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_growatt_v1_api.device_list.assert_called_once()
+    assert mock_growatt_v1_api.inverter_energy.called is inverter_fetched
+    assert mock_growatt_v1_api.min_energy.called is min_fetched
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "DUP123456"), mock_config_entry.entry_id
+    )
+    assert (device is not None) is (inverter_fetched or min_fetched)
 
 
 async def test_v1_api_max_device_type_mapped_to_max(

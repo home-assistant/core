@@ -49,3 +49,22 @@ async def test_diagnostics_classic_api(
     # Verify credentials are redacted
     assert result["config_entry"]["data"]["password"] == "**REDACTED**"
     assert result["config_entry"]["data"]["username"] == "**REDACTED**"
+
+
+async def test_diagnostics_classic_inverter_v1_api(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_growatt_v1_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the serial number of a classic inverter is redacted with the V1 API."""
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [{"device_sn": "INV123456", "type": 1}]
+    }
+    await setup_integration(hass, mock_config_entry)
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert result["devices"][0]["device_type"] == "inverter"
+    assert result["devices"][0]["data"]["serialNum"] == "**REDACTED**"

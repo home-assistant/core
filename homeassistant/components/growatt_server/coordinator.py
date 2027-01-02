@@ -31,6 +31,7 @@ from .const import (
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
     RATE_LIMIT_RETRY_AFTER,
+    V1_CLASSIC_INVERTER_TYPE,
     V1_DEVICE_TYPES,
 )
 from .models import GrowattRuntimeData
@@ -44,6 +45,31 @@ SCAN_INTERVAL = dt.timedelta(minutes=5)
 _MAX_POWER_READING_AGE = dt.timedelta(minutes=10)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def supported_v1_devices(devices: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Return the supported devices from an Open API V1 device list.
+
+    Growatt lists some inverters (e.g. MAX) twice: as a classic inverter and
+    under their own type. The classic entry is ignored for those.
+    """
+    other_type_serials = {
+        device.get("device_sn")
+        for device in devices
+        if device.get("type") != V1_CLASSIC_INVERTER_TYPE
+    }
+    return [
+        {
+            "deviceSn": device.get("device_sn", ""),
+            "deviceType": V1_DEVICE_TYPES[device["type"]],
+        }
+        for device in devices
+        if device.get("type") in V1_DEVICE_TYPES
+        and not (
+            device["type"] == V1_CLASSIC_INVERTER_TYPE
+            and device.get("device_sn") in other_type_serials
+        )
+    ]
 
 
 def _latest_power_value(
@@ -150,15 +176,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.api_version == "v1":
             try:
                 devices_dict = self.api.device_list(self.plant_id)
-                devices = devices_dict.get("devices", [])
-                self.device_list = [
-                    {
-                        "deviceSn": device.get("device_sn", ""),
-                        "deviceType": V1_DEVICE_TYPES[device.get("type")],
-                    }
-                    for device in devices
-                    if device.get("type") in V1_DEVICE_TYPES
-                ]
+                self.device_list = supported_v1_devices(devices_dict.get("devices", []))
             except growattServer.GrowattV1ApiError as err:
                 if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
                     raise ConfigEntryAuthFailed(
@@ -338,7 +356,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Total info for plant %s: %r", self.plant_id, total_info)
             self.data = total_info
         elif self.device_type == "inverter":
-            self.data = self.api.inverter_detail(self.device_id)
+            self.data = self._sync_fetch_inverter_data()
         elif self.device_type == "min":
             self.data = self._sync_update_min_data()
         elif self.device_type == "max":
@@ -433,6 +451,28 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
         return self.data
+
+    def _sync_fetch_inverter_data(self) -> dict[str, Any]:
+        """Fetch classic inverter data from the Classic or Open API V1."""
+        if self.api_version == "classic":
+            return self.api.inverter_detail(self.device_id)
+        # The latest-data endpoint uses the same field names as the classic API
+        try:
+            inverter_info = self.api.inverter_energy(self.device_id)
+        except growattServer.GrowattV1ApiError as err:
+            if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                    translation_placeholders={"error": err.error_msg or str(err)},
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="fetch_data_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        _LOGGER.debug("inverter_info for device %s: %r", self.device_id, inverter_info)
+        return inverter_info
 
     @override
     async def _async_update_data(self) -> dict[str, Any]:

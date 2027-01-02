@@ -67,7 +67,7 @@ from .const import (
     V1_DEVICE_TYPES,
     V1_SUPPORTED_DEVICE_TYPES,
 )
-from .coordinator import GrowattConfigEntry, GrowattCoordinator
+from .coordinator import GrowattConfigEntry, GrowattCoordinator, supported_v1_devices
 from .models import GrowattRuntimeData
 from .services import async_setup_services
 
@@ -319,14 +319,7 @@ def get_device_list_v1(
             },
         ) from e
     devices = devices_dict.get("devices", [])
-    supported_devices = [
-        {
-            "deviceSn": device.get("device_sn", ""),
-            "deviceType": V1_DEVICE_TYPES[device.get("type")],
-        }
-        for device in devices
-        if device.get("type") in V1_DEVICE_TYPES
-    ]
+    supported_devices = supported_v1_devices(devices)
 
     supported_serials = {device["deviceSn"] for device in supported_devices}
 
