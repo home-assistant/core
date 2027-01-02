@@ -6,6 +6,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to the Control4 director at {host}",
+      "cloud_cannot_connect": "Error communicating with the Control4 cloud service",
       "controller_not_found": "No Control4 controller found on this account",
       "director_auth_failed": "The Control4 director rejected the authentication token",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",

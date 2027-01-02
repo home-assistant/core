@@ -8,7 +8,12 @@ from aiohttp.client_exceptions import ClientError
 import probatio
 from pyControl4.account import C4Account
 from pyControl4.director import C4Director
-from pyControl4.error_handling import BadCredentials, NotFound, Unauthorized
+from pyControl4.error_handling import (
+    BadCredentials,
+    C4Exception,
+    NotFound,
+    Unauthorized,
+)
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
@@ -68,6 +73,9 @@ class Control4ConfigFlow(ConfigFlow, domain=DOMAIN):
             return errors, data, description_placeholders
         except NotFound:
             errors["base"] = "controller_not_found"
+            return errors, data, description_placeholders
+        except ClientError, TimeoutError, C4Exception:
+            errors["base"] = "cloud_cannot_connect"
             return errors, data, description_placeholders
         except Exception:
             _LOGGER.exception(

@@ -3,7 +3,12 @@
 from unittest.mock import AsyncMock
 
 from aiohttp.client_exceptions import ClientError
-from pyControl4.error_handling import BadCredentials, NotFound, Unauthorized
+from pyControl4.error_handling import (
+    BadCredentials,
+    C4Exception,
+    NotFound,
+    Unauthorized,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -73,6 +78,9 @@ async def test_full_flow(
         (BadCredentials("Invalid username or password"), "invalid_auth"),
         (Unauthorized("Permission denied"), "invalid_auth"),
         (NotFound("something"), "controller_not_found"),
+        (ClientError, "cloud_cannot_connect"),
+        (TimeoutError, "cloud_cannot_connect"),
+        (C4Exception("something"), "cloud_cannot_connect"),
         (Exception("Some other exception"), "unknown"),
     ],
 )
@@ -251,6 +259,13 @@ async def test_reauth_flow(
             NotFound("something"),
             "controller_not_found",
             id="controller_not_found",
+        ),
+        pytest.param(
+            "mock_c4_account",
+            "get_account_bearer_token",
+            TimeoutError,
+            "cloud_cannot_connect",
+            id="cloud_timeout",
         ),
         pytest.param(
             "mock_c4_account",
