@@ -513,6 +513,9 @@ aiotractive==2.1.2
 # homeassistant.components.trimlight
 aiotrimlight==0.4.0
 
+# homeassistant.components.truenas
+aiotruenas==1.11.1
+
 # homeassistant.components.ubus
 aioubus==0.9.0
 

@@ -2127,6 +2127,8 @@ AGENTS.md @home-assistant/core
 /tests/components/trimlight/ @spdevpro @bsholy
 /homeassistant/components/trmnl/ @joostlek
 /tests/components/trmnl/ @joostlek
+/homeassistant/components/truenas/ @kayl-codes
+/tests/components/truenas/ @kayl-codes
 /homeassistant/components/tts/ @home-assistant/core
 /tests/components/tts/ @home-assistant/core
 /homeassistant/components/tuya/ @tuya @zlinoliver
