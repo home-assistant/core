@@ -311,12 +311,17 @@ async def test_malformed_season_id_returns_not_found(search_id: str) -> None:
     library.get_season_details.assert_not_awaited()
 
 
-async def test_unknown_bare_season_id_returns_not_found() -> None:
-    """Kodi JSON-RPC -32602 Invalid params on an unknown seasonid maps to not found."""
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ProtocolError(-32602, "Invalid params."), id="kodi_21"),
+        pytest.param(ProtocolError(-32098, "Not found."), id="kodi_22"),
+    ],
+)
+async def test_unknown_bare_season_id_returns_not_found(error: ProtocolError) -> None:
+    """The error of Kodi for an unknown seasonid maps to not found."""
     library = create_media_library()
-    library.get_season_details = AsyncMock(
-        side_effect=ProtocolError(-32602, "Invalid params.")
-    )
+    library.get_season_details = AsyncMock(side_effect=error)
     library.get_episodes = AsyncMock()
 
     thumbnail, title, media = await get_media_info(library, "999", MediaType.SEASON)
@@ -326,7 +331,7 @@ async def test_unknown_bare_season_id_returns_not_found() -> None:
 
 
 async def test_unexpected_protocol_error_on_season_propagates() -> None:
-    """Protocol errors other than -32602 are not swallowed."""
+    """Protocol errors other than an unknown ID are not swallowed."""
     library = create_media_library()
     library.get_season_details = AsyncMock(
         side_effect=ProtocolError(-32603, "Internal error.")
@@ -695,6 +700,49 @@ async def test_kodi_error_keeps_the_credentials_out_of_the_log(
     assert not response["success"]
     assert "Running async_browse_media on name failed" in caplog.text
     assert "dXNlcjpwYXNz" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("media_type", "media_id", "can_play", "children"),
+    [
+        pytest.param(MediaType.TVSHOW, "", False, [("4", True)], id="tv_shows"),
+        pytest.param(MediaType.TVSHOW, "4", True, [("4/1", True)], id="tv_show"),
+        pytest.param(MediaType.SEASON, "4/1", True, [("11", True)], id="season"),
+    ],
+)
+@pytest.mark.usefixtures("mock_connection")
+async def test_tv_shows_and_seasons_can_be_played(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    media_type: str,
+    media_id: str,
+    can_play: bool,
+    children: list[tuple[str, bool]],
+) -> None:
+    """Test a TV show and a season can be played, but not the list of TV shows."""
+    show = {"tvshowid": 4, "label": "Example Show", "art": {}}
+    season = {
+        "seasonid": 25,
+        "tvshowid": 4,
+        "season": 1,
+        "label": "Season 1",
+        "art": {},
+    }
+    mock_kodi.get_tv_shows.return_value = {"tvshows": [show]}
+    mock_kodi.get_tv_show_details.return_value = {"tvshowdetails": show}
+    mock_kodi.get_seasons.return_value = {"seasons": [season]}
+    mock_kodi.get_episodes.return_value = {
+        "episodes": [{"episodeid": 11, "label": "1x01. Pilot", "art": {}}]
+    }
+    await setup_integration(hass, mock_config_entry)
+
+    result = await browse_media(hass, media_type, media_id)
+
+    assert result["can_play"] is can_play
+    assert [
+        (child["media_content_id"], child["can_play"]) for child in result["children"]
+    ] == children
 
 
 INVALID_MEDIA = [

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from zeversolar.exceptions import (
+    ZeverSolarConnectionError,
     ZeverSolarHTTPError,
     ZeverSolarHTTPNotFound,
     ZeverSolarTimeout,
@@ -39,6 +40,10 @@ async def test_form(hass: HomeAssistant, mock_zeversolar_client: MagicMock) -> N
         ),
         (
             ZeverSolarHTTPError,
+            {"base": "cannot_connect"},
+        ),
+        (
+            ZeverSolarConnectionError,
             {"base": "cannot_connect"},
         ),
         (

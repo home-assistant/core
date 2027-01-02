@@ -353,6 +353,13 @@ class LiteLLMSubentryFlowHandler(ConfigSubentryFlow):
             headers=entry.data.get(CONF_HEADERS),
         )
 
+    def _get_reconfigure_title(self, model: str) -> str:
+        """Return the title for a reconfigured subentry, keeping a custom name."""
+        subentry = self._get_reconfigure_subentry()
+        if subentry.title != subentry.data[CONF_MODEL]:
+            return subentry.title
+        return model
+
 
 class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
     """Handle conversation subentry flow."""
@@ -402,7 +409,7 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 
@@ -539,7 +546,7 @@ class STTFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=self.options[CONF_MODEL],
+                title=self._get_reconfigure_title(self.options[CONF_MODEL]),
                 data=self.options,
             )
 
@@ -636,7 +643,7 @@ class TTSFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 
@@ -723,7 +730,7 @@ class EvaluationFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 

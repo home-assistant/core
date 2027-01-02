@@ -141,17 +141,21 @@ async def async_setup_entry(
         return coordinator.last_update_success and mac in coordinator.data
 
     @callback
+    def _async_add_trackers(macs: list[str]) -> None:
+        data.owners.update(dict.fromkeys(macs, entry_id))
+        async_add_entities(
+            UbusScannerEntity(hass, entry_id, mac, data.clients.get(mac))
+            for mac in macs
+        )
+
+    @callback
     def _async_update_devices() -> None:
         # The platform is reset before the unload callbacks stop this listener.
         if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
             return
         clients = data.clients
-        new_macs = [mac for mac in clients if _is_new_tracker(mac)]
-        data.owners.update(dict.fromkeys(new_macs, entry_id))
-        if new_macs:
-            async_add_entities(
-                UbusScannerEntity(hass, entry_id, mac, clients[mac]) for mac in new_macs
-            )
+        if new_macs := [mac for mac in clients if _is_new_tracker(mac)]:
+            _async_add_trackers(new_macs)
         # Rename here, as trackers are disabled by default and get no updates.
         for mac, name in clients.items():
             if (
@@ -165,6 +169,13 @@ async def async_setup_entry(
             ):
                 device_registry.async_update_device(device_entry.id, name=name)
 
+    # Clients which are away are only known from the entity registry.
+    _async_add_trackers(
+        [
+            entry.unique_id
+            for entry in er.async_entries_for_config_entry(entity_registry, entry_id)
+        ]
+    )
     config_entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_CLIENTS_UPDATED, _async_update_devices)
     )

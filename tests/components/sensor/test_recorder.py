@@ -5644,6 +5644,14 @@ async def async_record_states(
             "bar",
             "Pa, atm, bar, cbar, hPa, inHg, inH₂O, kPa, mPa, mbar, mmHg, psi",
         ),
+        (
+            METRIC_SYSTEM,
+            {"device_class": "carbon_monoxide", "state_class": "measurement"},
+            "carbon_monoxide",
+            "ppm",
+            "mg/m³",
+            "mg/m³, ppb, ppm, μg/m³",
+        ),
     ],
 )
 async def test_validate_unit_change_convertible(
@@ -5661,8 +5669,6 @@ async def test_validate_unit_change_convertible(
     This tests what happens if a sensor is first recorded in a unit which supports unit
     conversion, and the unit is then changed to a unit which can and cannot be
     converted to the original unit.
-
-    The test also asserts that the sensor's device class is ignored.
     """
 
     now = get_start_time(dt_util.utcnow())
@@ -5786,6 +5792,226 @@ async def test_validate_unit_change_convertible(
 
 
 @pytest.mark.parametrize(
+    ("initial_attributes", "initial_unit_class", "new_attributes"),
+    [
+        pytest.param(
+            {},
+            "unitless",
+            {"device_class": "carbon_monoxide"},
+            id="device_class_added",
+        ),
+        pytest.param(
+            {"device_class": "carbon_monoxide"},
+            "carbon_monoxide",
+            {},
+            id="device_class_removed",
+        ),
+    ],
+)
+async def test_validate_unit_change_device_class_changed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    initial_attributes: dict[str, str],
+    initial_unit_class: str,
+    new_attributes: dict[str, str],
+) -> None:
+    """Test validate_statistics when both the device class and the unit change.
+
+    Only one of the unit class in metadata and the unit class of the state supports
+    converting between the units.
+    """
+    now = get_start_time(dt_util.utcnow())
+
+    await async_setup_component(hass, DOMAIN, {})
+    await async_recorder_block_till_done(hass)
+    client = await hass_ws_client()
+
+    # Statistics compiled with the initial device class
+    hass.states.async_set(
+        "sensor.test",
+        10,
+        attributes={
+            "state_class": "measurement",
+            "unit_of_measurement": "ppm",
+            **initial_attributes,
+        },
+        timestamp=now.timestamp(),
+    )
+    await async_recorder_block_till_done(hass)
+    do_adhoc_statistics(hass, start=now)
+    await async_recorder_block_till_done(hass)
+    await assert_validation_result(hass, client, {}, {})
+    metadata = get_metadata(hass, statistic_ids={"sensor.test"})["sensor.test"][1]
+    assert metadata["unit_class"] == initial_unit_class
+    assert metadata["unit_of_measurement"] == "ppm"
+
+    # Device class and unit changed, units are compatible - empty response
+    hass.states.async_set(
+        "sensor.test",
+        12,
+        attributes={
+            "state_class": "measurement",
+            "unit_of_measurement": "mg/m³",
+            **new_attributes,
+        },
+        timestamp=now.timestamp() + 1,
+    )
+    await async_recorder_block_till_done(hass)
+    await assert_validation_result(hass, client, {}, {})
+
+    # Statistics runs again - empty response
+    start = now + timedelta(hours=1)
+    do_adhoc_statistics(hass, start=start)
+    await async_recorder_block_till_done(hass)
+    await assert_validation_result(hass, client, {}, {})
+    metadata = get_metadata(hass, statistic_ids={"sensor.test"})["sensor.test"][1]
+    assert metadata["unit_class"] == "carbon_monoxide"
+    assert metadata["unit_of_measurement"] == "ppm"
+    stats = statistics_during_period(
+        hass, start, period="5minute", units={"carbon_monoxide": "mg/m³"}
+    )
+    assert [stat["mean"] for stat in stats["sensor.test"]] == [pytest.approx(12)]
+
+
+async def test_validate_unit_change_different_unit_class(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test validate_statistics when the unit changes to a unit of another unit class.
+
+    Both units support unit conversion, but not to each other.
+    """
+    now = get_start_time(dt_util.utcnow())
+
+    await async_setup_component(hass, DOMAIN, {})
+    await async_recorder_block_till_done(hass)
+    client = await hass_ws_client()
+
+    hass.states.async_set(
+        "sensor.test",
+        10,
+        attributes={**POWER_SENSOR_ATTRIBUTES, "unit_of_measurement": "W"},
+        timestamp=now.timestamp(),
+    )
+    await async_recorder_block_till_done(hass)
+    do_adhoc_statistics(hass, start=now)
+    await async_recorder_block_till_done(hass)
+    await assert_validation_result(hass, client, {}, {})
+
+    hass.states.async_set(
+        "sensor.test",
+        12,
+        attributes={**TEMPERATURE_SENSOR_ATTRIBUTES, "unit_of_measurement": "°C"},
+        timestamp=now.timestamp(),
+    )
+    await async_recorder_block_till_done(hass)
+    expected = {
+        "sensor.test": [
+            {
+                "data": {
+                    "metadata_unit": "W",
+                    "metadata_unit_class": "power",
+                    "state_unit": "°C",
+                    "state_unit_class": "temperature",
+                    "statistic_id": "sensor.test",
+                    "supported_unit": "BTU/h, GW, MW, TW, W, kW, mW",
+                },
+                "type": UNITS_CHANGED_ISSUE,
+            }
+        ],
+    }
+    await assert_validation_result(hass, client, expected, {UNITS_CHANGED_ISSUE})
+
+
+@pytest.mark.parametrize(
+    "metadata_unit_class",
+    [
+        pytest.param("unknown", id="unknown_unit_class"),
+        pytest.param(None, id="no_unit_class"),
+        pytest.param("power", id="unit_class_not_matching_unit"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("statistics_unit", "state_attributes", "state_value", "unit_class"),
+    [
+        pytest.param(
+            "dogs",
+            {"unit_of_measurement": "dogs"},
+            12,
+            None,
+            id="unit_without_converter",
+        ),
+        pytest.param(
+            "g/m³",
+            {"device_class": "carbon_monoxide", "unit_of_measurement": "mg/m³"},
+            12000,
+            "concentration",
+            id="unit_not_supported_by_state_unit_class",
+        ),
+    ],
+)
+async def test_unusable_unit_class_in_metadata(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    metadata_unit_class: str | None,
+    statistics_unit: str,
+    state_attributes: dict[str, str],
+    state_value: float,
+    unit_class: str | None,
+) -> None:
+    """Test the unit class is determined from the unit if unusable in metadata."""
+    now = get_start_time(dt_util.utcnow())
+
+    await async_setup_component(hass, DOMAIN, {})
+    await async_recorder_block_till_done(hass)
+    client = await hass_ws_client()
+
+    hass.states.async_set(
+        "sensor.test",
+        10,
+        attributes={
+            "state_class": "measurement",
+            "unit_of_measurement": statistics_unit,
+        },
+        timestamp=now.timestamp(),
+    )
+    await async_recorder_block_till_done(hass)
+    do_adhoc_statistics(hass, start=now)
+    await async_recorder_block_till_done(hass)
+    # Call the recorder directly, the statistics API rejects invalid unit classes
+    get_instance(hass).async_update_statistics_metadata(
+        "sensor.test",
+        new_unit_class=metadata_unit_class,
+        new_unit_of_measurement=statistics_unit,
+    )
+    await async_recorder_block_till_done(hass)
+    metadata = get_metadata(hass, statistic_ids={"sensor.test"})["sensor.test"][1]
+    assert metadata["unit_class"] == metadata_unit_class
+
+    hass.states.async_set(
+        "sensor.test",
+        state_value,
+        attributes={"state_class": "measurement", **state_attributes},
+        timestamp=now.timestamp() + 1,
+    )
+    await async_recorder_block_till_done(hass)
+    await assert_validation_result(hass, client, {}, {})
+
+    # Statistics are compiled in the unit in metadata, with a matching unit class
+    start = now + timedelta(hours=1)
+    do_adhoc_statistics(hass, start=start)
+    await async_recorder_block_till_done(hass)
+    await assert_validation_result(hass, client, {}, {})
+    metadata = get_metadata(hass, statistic_ids={"sensor.test"})["sensor.test"][1]
+    assert metadata["unit_class"] == unit_class
+    assert metadata["unit_of_measurement"] == statistics_unit
+    stats = statistics_during_period(
+        hass, start, period="5minute", units={"concentration": "g/m³"}
+    )
+    assert [stat["mean"] for stat in stats["sensor.test"]] == [pytest.approx(12)]
+
+
+@pytest.mark.parametrize(
     ("units", "attributes"),
     [
         (US_CUSTOMARY_SYSTEM, POWER_SENSOR_ATTRIBUTES),
@@ -5799,7 +6025,7 @@ async def test_validate_statistics_unit_ignore_device_class(
 ) -> None:
     """Test validate_statistics.
 
-    The test asserts that the sensor's device class is ignored.
+    The test asserts that a device class which doesn't support the unit is ignored.
     """
     now = get_start_time(dt_util.utcnow())
 

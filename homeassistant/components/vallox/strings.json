@@ -2,10 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
-      "unique_id_mismatch": "The Vallox unit at this address could not be matched to this entry. Check the address. If it is correct, remove the entry and add the unit again.",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "unique_id_mismatch": "The Vallox unit at this address could not be matched to this entry. Check the address. If it is correct, remove the entry and add the unit again."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",

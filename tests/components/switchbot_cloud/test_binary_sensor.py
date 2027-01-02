@@ -9,6 +9,7 @@ from pytest_homeassistant.common import (
     async_load_json_array_fixture,
     snapshot_platform,
 )
+from pytest_homeassistant.typing import ClientSessionGenerator
 from switchbot_api import Device
 from syrupy.assertion import SnapshotAssertion
 
@@ -17,8 +18,9 @@ from homeassistant.components.switchbot_cloud.binary_sensor import (
 )
 from homeassistant.components.switchbot_cloud.const import DEFAULT_SCAN_INTERVAL, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import CONF_WEBHOOK_ID, STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import entity_registry as er
 
 from . import configure_integration
@@ -50,6 +52,72 @@ async def test_unsupported_device_type(
     # Assert no binary sensor entities were created for unsupported device type
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     assert len([e for e in entities if e.domain == "binary_sensor"]) == 0
+
+
+@pytest.mark.usefixtures("mock_setup_webhook")
+@pytest.mark.parametrize("device_model", ["Plug Mini (EU)", "Plug Mini (IT)"])
+@pytest.mark.parametrize(
+    ("overload", "over_temperature", "overload_state", "over_temperature_state"),
+    [
+        (True, False, STATE_ON, STATE_OFF),
+        (False, True, STATE_OFF, STATE_ON),
+        ("Warming", "Warming", STATE_ON, STATE_ON),
+        ("Normal", "Normal", STATE_OFF, STATE_OFF),
+    ],
+)
+async def test_plug_mini_warning_values(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    device_model: str,
+    overload: bool | str,
+    over_temperature: bool | str,
+    overload_state: str,
+    over_temperature_state: str,
+) -> None:
+    """Test the warnings accept the documented booleans and the text value."""
+    device_id = "AABBCCDDEEFF"
+    mock_list_devices.return_value = [
+        Device(
+            deviceId=device_id,
+            deviceName="Plug",
+            deviceType=device_model,
+            hubDeviceId=None,
+        )
+    ]
+    mock_get_status.return_value = {"deviceId": device_id, "switchStatus": 1}
+    await async_process_ha_core_config(hass, {"external_url": "https://example.com"})
+    mock_get_webook_configuration.return_value = {"urls": []}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    client = await hass_client_no_auth()
+    response = await client.post(
+        f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "deviceMac": device_id,
+                "deviceType": device_model,
+                "online": True,
+                "overTemperature": over_temperature,
+                "overload": overload,
+                "switchStatus": 1,
+            },
+        },
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.plug_overload").state == overload_state
+    assert (
+        hass.states.get("binary_sensor.plug_overtemperature").state
+        == over_temperature_state
+    )
 
 
 async def test_motion_sensor_light_off_when_dim(
@@ -242,3 +310,73 @@ async def test_coordinator_data(
     )
     for target in BINARY_SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES[device_model]:
         assert f"test-device-id-1_{target.key}" in unique_id_list
+
+
+@pytest.mark.usefixtures("mock_setup_webhook")
+@pytest.mark.parametrize("device_model", ["Plug Mini (EU)", "Plug Mini (IT)"])
+async def test_plug_mini_warnings_survive_polling(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    device_model: str,
+) -> None:
+    """Keep the webhook-only warnings on after a poll until a webhook clears them."""
+    device_id = "AABBCCDDEEFF"
+    mock_list_devices.return_value = [
+        Device(
+            deviceId=device_id,
+            deviceName="Plug",
+            deviceType=device_model,
+            hubDeviceId=None,
+        )
+    ]
+    mock_get_status.return_value = {
+        "deviceId": device_id,
+        "deviceType": device_model,
+        "switchStatus": 1,
+    }
+    await async_process_ha_core_config(hass, {"external_url": "https://example.com"})
+    mock_get_webook_configuration.return_value = {"urls": []}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    client = await hass_client_no_auth()
+
+    async def send_webhook(warning: str) -> None:
+        response = await client.post(
+            f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
+            json={
+                "eventType": "changeReport",
+                "eventVersion": "1",
+                "context": {
+                    "deviceMac": device_id,
+                    "deviceType": device_model,
+                    "online": True,
+                    "switchStatus": 1,
+                    "overload": warning,
+                    "overTemperature": warning,
+                },
+            },
+        )
+        assert response.status == 200
+        await hass.async_block_till_done()
+
+    def assert_warnings(state: str) -> None:
+        assert hass.states.get("binary_sensor.plug_overload").state == state
+        assert hass.states.get("binary_sensor.plug_overtemperature").state == state
+
+    await send_webhook("Warming")
+    assert_warnings(STATE_ON)
+
+    mock_get_status.reset_mock()
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_status.assert_awaited_once()
+    assert_warnings(STATE_ON)
+
+    await send_webhook("Normal")
+    assert_warnings(STATE_OFF)
