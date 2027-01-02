@@ -117,12 +117,10 @@ class ScreenLogicPushEntity(ScreenLogicEntity):
         """Initialize of the entity."""
         super().__init__(coordinator, entity_description)
         self._subscription_code = entity_description.subscription_code
-        self._last_update_success = True
 
     @callback
     def _async_data_updated(self) -> None:
         """Handle data updates."""
-        self._last_update_success = self.coordinator.last_update_success
         self.async_write_ha_state()
 
     @override
@@ -135,15 +133,6 @@ class ScreenLogicPushEntity(ScreenLogicEntity):
                 self._subscription_code,
             )
         )
-
-    @callback
-    @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        # For push entities, only take updates from the
-        # coordinator if availability changes.
-        if self.coordinator.last_update_success != self._last_update_success:
-            self._async_data_updated()
 
 
 class ScreenLogicSwitchingEntity(ScreenLogicEntity):
