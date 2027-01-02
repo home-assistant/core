@@ -26,8 +26,11 @@ def test_build_mapping() -> None:
         "002": {"_contains": ["NG"]},
         "142": {"_contains": ["CY", "TR", "JP"]},
         "150": {"_contains": ["DE"]},
-        "003": {"_contains": ["US"]},
-        "009": {"_contains": ["AU"]},
+        "003": {"_contains": ["021"]},
+        "021": {"_contains": ["US"]},
+        "009": {"_contains": ["053", "QO"]},
+        "053": {"_contains": ["AU"]},
+        "QO": {"_contains": ["AQ"]},
         "005": {"_contains": ["BR"]},
     }
 
