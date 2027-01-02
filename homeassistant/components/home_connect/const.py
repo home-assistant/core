@@ -1,5 +1,7 @@
 """Constants for the Home Connect integration."""
 
+from datetime import timedelta
+
 from aiohomeconnect.model import (
     ApplianceType,
     EventKey,
@@ -19,6 +21,9 @@ API_DEFAULT_RETRY_AFTER = 60
 # The API blocks all requests for 10 minutes
 # after 10 successive failed requests within 10 minutes.
 UNKNOWN_APPLIANCE_RETRY_AFTER = 600
+# Failed requests count for the API limit of 1000 requests per day.
+FAILED_REFRESH_RETRY_INITIAL_INTERVAL = timedelta(minutes=5)
+FAILED_REFRESH_RETRY_MAX_INTERVAL = timedelta(minutes=30)
 
 APPLIANCES_WITH_PROGRAMS = (
     ApplianceType.AIR_CONDITIONER,

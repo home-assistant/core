@@ -16,7 +16,10 @@ from homeassistant.helpers import (
     floor_registry as fr,
     label_registry as lr,
 )
-from homeassistant.helpers.entity import EntityInfo
+from homeassistant.helpers.entity import (
+    EntityInfo,
+    entity_sources as get_entity_sources,
+)
 from homeassistant.setup import async_setup_component
 
 
@@ -764,7 +767,18 @@ async def test_search(
         ItemType.SCRIPT: {"script.nested"},
     }
     assert search(ItemType.ENTITY, "group.wled_hue") == {
+        ItemType.AREA: {bedroom_area.id, living_room_area.id, kitchen_area.id},
         ItemType.AUTOMATION: {"automation.group"},
+        ItemType.CONFIG_ENTRY: {wled_config_entry.entry_id, hue_config_entry.entry_id},
+        ItemType.DEVICE: {wled_device.id, hue_device.id},
+        ItemType.ENTITY: {
+            wled_segment_1_entity.entity_id,
+            wled_segment_2_entity.entity_id,
+            hue_segment_1_entity.entity_id,
+            hue_segment_2_entity.entity_id,
+        },
+        ItemType.FLOOR: {first_floor.floor_id, second_floor.floor_id},
+        ItemType.INTEGRATION: {"hue", "wled"},
         ItemType.SCRIPT: {"script.group"},
     }
     assert search(ItemType.ENTITY, person_paulus_entity.entity_id) == {
@@ -1111,6 +1125,63 @@ async def test_search(
             ["scene.scene_hue_seg_1", scene_wled_hue_entity.entity_id]
         ),
         ItemType.SCRIPT: unordered(["script.device", "script.hue"]),
+    }
+
+
+@pytest.mark.parametrize(
+    ("domain", "action"),
+    [
+        pytest.param("light", "light.turn_on", id="members_in_state"),
+        pytest.param("lock", "lock.lock", id="members_in_group_registry"),
+    ],
+)
+async def test_search_helper_group_members(
+    hass: HomeAssistant, domain: str, action: str
+) -> None:
+    """Test the members of a group that is not in the group domain are found."""
+    group_entity_id = f"{domain}.living_room"
+    members = {f"{domain}.one", f"{domain}.two"}
+    for member in members:
+        hass.states.async_set(member, "on")
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass,
+        domain,
+        {
+            domain: {
+                "platform": "group",
+                "name": "Living room",
+                "entities": sorted(members),
+            }
+        },
+    )
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "alias": "group",
+                "trigger": {"platform": "template", "value_template": "true"},
+                "action": {"service": action, "target": {"entity_id": group_entity_id}},
+            }
+        },
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    entity_sources = get_entity_sources(hass)
+
+    assert Searcher(hass, entity_sources).async_search(
+        ItemType.ENTITY, group_entity_id
+    ) == {
+        ItemType.AUTOMATION: {"automation.group"},
+        ItemType.ENTITY: members,
+        ItemType.INTEGRATION: {"group"},
+    }
+    assert Searcher(hass, entity_sources).async_search(
+        ItemType.AUTOMATION, "automation.group"
+    ) == {
+        ItemType.ENTITY: {group_entity_id, *members},
+        ItemType.INTEGRATION: {"automation", "group"},
     }
 
 
@@ -1692,3 +1763,20 @@ async def test_search_related_real_device_action_registry_ids(
     response = await client.receive_json()
     assert response["success"], response
     assert response["result"][ItemType.ENTITY] == unordered([entity.entity_id])
+
+
+async def test_search_related_invalid_entity_id(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test an entity ID that is not valid has no related items."""
+    assert await async_setup_component(hass, "person", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {"type": "search/related", "item_type": "entity", "item_id": "invalid"}
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == {}

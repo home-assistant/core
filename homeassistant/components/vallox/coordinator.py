@@ -1,5 +1,6 @@
 """Coordinator for Vallox ventilation units."""
 
+from datetime import timedelta
 import logging
 from typing import override
 
@@ -10,9 +11,11 @@ from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, STATE_SCAN_INTERVAL
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+SCAN_INTERVAL = timedelta(minutes=1)
 
 type ValloxConfigEntry = ConfigEntry[ValloxDataUpdateCoordinator]
 
@@ -34,7 +37,7 @@ class ValloxDataUpdateCoordinator(DataUpdateCoordinator[MetricData]):
             _LOGGER,
             config_entry=config_entry,
             name=f"{config_entry.data[CONF_NAME]} DataUpdateCoordinator",
-            update_interval=STATE_SCAN_INTERVAL,
+            update_interval=SCAN_INTERVAL,
         )
         self.client = client
 

@@ -239,7 +239,7 @@
       "message": "{repository} is archived."
     },
     "repository_busy": {
-      "message": "{repository} is being installed, try again once that is done."
+      "message": "{repository} is being installed or uninstalled, try again once that is done."
     },
     "repository_exists": {
       "message": "{repository} is already in the Marketplace."

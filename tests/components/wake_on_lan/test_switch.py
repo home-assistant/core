@@ -15,6 +15,44 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 
+@pytest.mark.parametrize(
+    ("name_config", "entity_id", "expected_name"),
+    [
+        pytest.param({}, "switch.wake_on_lan", "Wake on LAN", id="default_name"),
+        pytest.param({"name": "My PC"}, "switch.my_pc", "My PC", id="custom_name"),
+    ],
+)
+async def test_entity_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    name_config: dict[str, str],
+    entity_id: str,
+    expected_name: str,
+) -> None:
+    """Test the switch is named after the configured name."""
+    assert await async_setup_component(
+        hass,
+        switch.DOMAIN,
+        {
+            "switch": {
+                "platform": "wake_on_lan",
+                "mac": "00-01-02-03-04-05",
+                **name_config,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.name == expected_name
+
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.has_entity_name
+    assert entry.original_name == expected_name
+
+
 async def test_valid_hostname(
     hass: HomeAssistant, mock_send_magic_packet: AsyncMock
 ) -> None:

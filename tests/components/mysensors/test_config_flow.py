@@ -35,9 +35,6 @@ GATEWAY_TYPE_TO_STEP = {
     CONF_GATEWAY_TYPE_SERIAL: "gw_serial",
     CONF_GATEWAY_TYPE_MQTT: "gw_mqtt",
 }
-# Use protocol version 2.3 in tests that create a gateway. Importing the 2.4
-# constants in pymysensors changes the shared 2.2 child types, which breaks
-# later tests of 2.3 cover nodes.
 VALID_INPUT = {
     CONF_DEVICE: "127.0.0.1",
     CONF_PERSISTENCE_FILE: "asdf.json",

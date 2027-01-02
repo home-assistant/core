@@ -28,6 +28,9 @@ _LOGGER = getLogger(__name__)
 
 type Status = dict[str, Any] | None
 
+# Plug Mini warnings that only webhooks report, never the status API.
+WEBHOOK_ONLY_KEYS = ("overload", "overTemperature")
+
 
 class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     """SwitchBot Cloud coordinator."""
@@ -158,6 +161,11 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                     translation_key="update_connection_error",
                 ) from err
             raise
+        if status and self.data:
+            # Keep the last warnings until a webhook changes them.
+            status = {
+                key: self.data[key] for key in WEBHOOK_ONLY_KEYS if key in self.data
+            } | status
         if self._discard_stale_poll and self._webhook_revision != current_revision:
             return self.data
         if self._discard_stale_poll and request_seq < self._applied_status_seq:

@@ -1,0 +1,34 @@
+{
+  "washer": {
+    "notification": {
+      "push": ["ERROR_DURING_WASHING", "WASHING_IS_COMPLETE"]
+    },
+    "property": {
+      "runState": {
+        "currentState": {
+          "mode": ["r"],
+          "type": "enum",
+          "value": {
+            "r": ["POWER_OFF", "INITIAL", "RUNNING", "PAUSE", "END", "ERROR"]
+          }
+        }
+      }
+    }
+  },
+  "dryer": {
+    "notification": {
+      "push": ["DRYING_IS_COMPLETE", "DRYING_FAILED"]
+    },
+    "property": {
+      "runState": {
+        "currentState": {
+          "mode": ["r"],
+          "type": "enum",
+          "value": {
+            "r": ["POWER_OFF", "INITIAL", "RUNNING", "PAUSE", "END", "ERROR"]
+          }
+        }
+      }
+    }
+  }
+}

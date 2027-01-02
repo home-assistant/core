@@ -1294,7 +1294,10 @@ def _tool_specs() -> list[_ToolSpec]:
             "(functional blocks of device channels, building functions) and from "
             "entities already configured for similar channels. Each suggestion "
             "has a ready-made configuration per platform it can be created as: "
-            "its `knx` options and the `registry` options it suggests.",
+            "its `knx` options and the `registry` options it suggests. "
+            "Suggestions listed in `overlapping_suggestion_ids` may control the "
+            "same channel - usually only one of them is wanted; they can be on "
+            "another page.",
             probatio.Schema(
                 {
                     probatio.Optional(
