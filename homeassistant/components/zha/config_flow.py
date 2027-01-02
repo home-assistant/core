@@ -402,6 +402,11 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
     ) -> ConfigFlowResult:
         """Recommended migration strategy: automatically migrate everything."""
 
+        # Without a backup there is nothing to migrate automatically, so let the user
+        # choose how to set up the new adapter
+        if not self._radio_mgr.backups:
+            return await self.async_step_choose_formation_strategy()
+
         # Assume the most recent backup is the correct one
         self._radio_mgr.chosen_backup = self._radio_mgr.backups[0]
         return await self.async_step_maybe_reset_old_radio()
@@ -556,11 +561,17 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
         else:
             strategies.append(FORMATION_FORM_NEW_NETWORK)
 
-        # Automatically form a new network if we're onboarding with a brand new radio
-        if not onboarding.async_is_onboarded(self.hass) and set(strategies) == {
-            FORMATION_UPLOAD_MANUAL_BACKUP,
-            FORMATION_FORM_INITIAL_NETWORK,
-        }:
+        # Automatically form a new network if we're onboarding with a brand new radio,
+        # but not when migrating: forming a network deletes the existing ZHA database
+        if (
+            not onboarding.async_is_onboarded(self.hass)
+            and not self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+            and set(strategies)
+            == {
+                FORMATION_UPLOAD_MANUAL_BACKUP,
+                FORMATION_FORM_INITIAL_NETWORK,
+            }
+        ):
             return await self.async_step_form_initial_network()
 
         # Otherwise, let the user choose

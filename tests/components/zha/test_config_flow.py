@@ -695,6 +695,92 @@ async def test_migration_strategy_recommended(hass: HomeAssistant, backup) -> No
     mock_restore_backup.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("onboarded", "load_network_info_error", "menu_options"),
+    [
+        pytest.param(
+            True,
+            None,
+            [
+                config_flow.FORMATION_REUSE_SETTINGS,
+                config_flow.FORMATION_UPLOAD_MANUAL_BACKUP,
+                config_flow.FORMATION_FORM_NEW_NETWORK,
+            ],
+            id="adapter_with_network",
+        ),
+        pytest.param(
+            False,
+            NetworkNotFormed(),
+            [
+                config_flow.FORMATION_UPLOAD_MANUAL_BACKUP,
+                config_flow.FORMATION_FORM_INITIAL_NETWORK,
+            ],
+            id="blank_adapter_not_onboarded",
+        ),
+    ],
+)
+@patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
+@patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+async def test_migration_strategy_recommended_no_backups(
+    hass: HomeAssistant,
+    mock_app: AsyncMock,
+    onboarded: bool,
+    load_network_info_error: Exception | None,
+    menu_options: list[str],
+) -> None:
+    """Test recommended migration without any backup lets the user choose."""
+    mock_app.load_network_info.side_effect = load_network_info_error
+
+    MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB0",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "znp",
+        },
+    ).add_to_hass(hass)
+
+    discovery_info = UsbServiceInfo(
+        device="/dev/ttyZIGBEE",
+        pid="AAAA",
+        vid="AAAA",
+        serial_number="1234",
+        description="zigbee radio",
+        manufacturer="test",
+    )
+    result_init = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USB}, data=discovery_info
+    )
+
+    result_confirm = await hass.config_entries.flow.async_configure(
+        result_init["flow_id"], user_input={}
+    )
+
+    assert result_confirm["type"] is FlowResultType.MENU
+    assert result_confirm["step_id"] == "choose_migration_strategy"
+
+    with patch(
+        "homeassistant.components.onboarding.async_is_onboarded",
+        return_value=onboarded,
+    ):
+        result_migrate = await hass.config_entries.flow.async_configure(
+            result_confirm["flow_id"],
+            user_input={"next_step_id": config_flow.MIGRATION_STRATEGY_RECOMMENDED},
+        )
+
+    assert result_migrate["type"] is FlowResultType.MENU
+    assert result_migrate["step_id"] == "choose_formation_strategy"
+    assert result_migrate["menu_options"] == menu_options
+    mock_app.form_network.assert_not_called()
+    mock_app.reset_network_info.assert_not_called()
+    mock_app.backups.restore_backup.assert_not_called()
+
+
 @patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
 async def test_migration_strategy_recommended_cannot_write(
