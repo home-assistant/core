@@ -152,6 +152,7 @@ class IcloudBackupAgent(BackupAgent):
         # A backup has more than one copy if a replaced upload was not deleted
         self._cache: dict[str, list[_StoredBackup]] = {}
         self._cache_expiration = 0.0
+        self._cache_version = 0
         self._pcs_unavailable = False
 
     async def _async_call[*_Ts, _R](
@@ -259,11 +260,19 @@ class IcloudBackupAgent(BackupAgent):
         The caller holds the lock.
         """
         if monotonic() >= self._cache_expiration:
+            version = self._cache_version
             self._cache = await self._async_call(
                 OPERATION_TIMEOUT, self._stored_backups
             )
-            self._cache_expiration = monotonic() + CACHE_TTL
+            # An upload can end while the folder is read, as it does not hold the lock
+            if version == self._cache_version:
+                self._cache_expiration = monotonic() + CACHE_TTL
         return self._cache
+
+    def _invalidate_cache(self) -> None:
+        """Have the folder read again for the next request."""
+        self._cache_version += 1
+        self._cache_expiration = 0.0
 
     async def _async_stored_backup(self, backup_id: str) -> list[_StoredBackup]:
         """Return the copies of a backup. The caller holds the lock."""
@@ -323,7 +332,7 @@ class IcloudBackupAgent(BackupAgent):
         except BackupAgentError:
             _LOGGER.warning("Could not remove the incomplete upload %s", names[0])
         finally:
-            self._cache_expiration = 0.0
+            self._invalidate_cache()
 
     @staticmethod
     def _delete(copies: list[_StoredBackup]) -> None:
@@ -341,7 +350,7 @@ class IcloudBackupAgent(BackupAgent):
         try:
             await self._async_call(OPERATION_TIMEOUT, self._delete, copies)
         except BackupAgentError:
-            self._cache_expiration = 0.0
+            self._invalidate_cache()
             raise
         if self._cache.get(backup_id) is copies:
             del self._cache[backup_id]
@@ -413,7 +422,7 @@ class IcloudBackupAgent(BackupAgent):
         finally:
             # Also stops the upload in the executor if this task is cancelled
             await reader.aclose()
-            self._cache_expiration = 0.0
+            self._invalidate_cache()
             if not uploaded:
                 # In the background, so a slow cleanup does not hold back the error
                 self._entry.async_create_background_task(
@@ -425,7 +434,7 @@ class IcloudBackupAgent(BackupAgent):
         if previous is not None:
             async with self._lock:
                 await self._async_delete(backup.backup_id, previous)
-                self._cache_expiration = 0.0
+                self._invalidate_cache()
 
     @override
     async def async_delete_backup(

@@ -81,6 +81,9 @@ class MockDriveNode:
         self.failing_upload = 0
         self.failing_listing = 0
         self.uploads = 0
+        self.listing_started = threading.Event()
+        self.listing_released = threading.Event()
+        self.listing_released.set()
         self.upload_read = threading.Event()
         self.upload_released = threading.Event()
         self.upload_released.set()
@@ -107,7 +110,10 @@ class MockDriveNode:
         self.listings += 1
         if self.listings == self.failing_listing:
             raise RequestsConnectionError
-        return list(self.children)
+        children = list(self.children)
+        self.listing_started.set()
+        self.listing_released.wait()
+        return children
 
     def mkdir(self, folder: str) -> None:
         """Create a folder."""
@@ -469,6 +475,48 @@ async def test_agents_cancelled_upload_is_removed_after_it_ended(
     assert cleanup_listings == 0
     await hass.async_block_till_done(wait_background_tasks=True)
     assert backup_folder.names() == [METADATA_NAME, ARCHIVE_NAME]
+
+
+async def test_agents_upload_ending_during_a_listing(
+    hass: HomeAssistant,
+    devices_config_entry: MockConfigEntry,
+    backup_folder: MockDriveNode,
+) -> None:
+    """Test a listing that an upload overtook is not kept in the cache."""
+
+    async def open_stream() -> AsyncIterator[bytes]:
+        async def stream() -> AsyncIterator[bytes]:
+            yield BACKUP_DATA
+
+        return stream()
+
+    agent = devices_config_entry.runtime_data.backup_agent
+    now = 0.0
+    with patch("homeassistant.components.icloud.backup.monotonic", lambda: now):
+        backup_folder.upload_released.clear()
+        upload = hass.async_create_task(
+            agent.async_upload_backup(
+                open_stream=open_stream,
+                backup=AgentBackup.from_dict(BACKUP_METADATA | {"backup_id": "new"}),
+                on_progress=lambda **kwargs: None,
+            )
+        )
+        await hass.async_add_executor_job(backup_folder.upload_read.wait)
+
+        # The listing of the upload's preparation has expired
+        now = 1000.0
+        backup_folder.listing_started.clear()
+        backup_folder.listing_released.clear()
+        listing = hass.async_create_task(agent.async_list_backups())
+        await hass.async_add_executor_job(backup_folder.listing_started.wait)
+
+        backup_folder.upload_released.set()
+        await upload
+        backup_folder.listing_released.set()
+        assert [backup.backup_id for backup in await listing] == ["23e64aec"]
+
+        backups = await agent.async_list_backups()
+    assert sorted(backup.backup_id for backup in backups) == ["23e64aec", "new"]
 
 
 async def test_agents_upload_does_not_share_file_names(
