@@ -591,19 +591,20 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
 
         if target_temperature is not None:
             # single setpoint control
-            if self.native_target_temperature != target_temperature:
-                if self._uses_cooling_setpoint(current_mode):
-                    matter_attribute = (
-                        clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
-                    )
-                else:
-                    matter_attribute = (
-                        clusters.Thermostat.Attributes.OccupiedHeatingSetpoint
-                    )
-                await self.write_attribute(
-                    value=round(target_temperature * TEMPERATURE_SCALING_FACTOR),
-                    matter_attribute=matter_attribute,
+            # Always write: the current value is stale while an earlier write
+            # is still in progress, so comparing with it can drop a change.
+            if self._uses_cooling_setpoint(current_mode):
+                matter_attribute = (
+                    clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
                 )
+            else:
+                matter_attribute = (
+                    clusters.Thermostat.Attributes.OccupiedHeatingSetpoint
+                )
+            await self.write_attribute(
+                value=round(target_temperature * TEMPERATURE_SCALING_FACTOR),
+                matter_attribute=matter_attribute,
+            )
             return
 
         if target_temperature_low is not None:
