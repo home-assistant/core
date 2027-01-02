@@ -950,6 +950,52 @@ async def test_get_image_http_fail(hass: HomeAssistant) -> None:
     assert state.state == STATE_UNAVAILABLE
 
 
+async def test_get_image_none_keeps_entity_available(hass: HomeAssistant) -> None:
+    """Test that a ``None`` screencap clears the image without disconnecting."""
+    patch_key, entity_id, config_entry = _setup(CONFIG_ANDROID_DEFAULT)
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SCREENCAP_INTERVAL: 2}
+    )
+
+    with (
+        patchers.patch_connect(True)[patch_key],
+        patchers.patch_shell(SHELL_RESPONSE_OFF)[patch_key],
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    with (
+        patchers.patch_shell("11")[patch_key],
+        patchers.PATCH_SCREENCAP,
+    ):
+        await async_update_entity(hass, entity_id)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert "entity_picture" in state.attributes
+
+    next_update = utcnow() + timedelta(minutes=2)
+    with (
+        patchers.patch_shell("11")[patch_key],
+        patch(
+            "androidtv.basetv.basetv_async.BaseTVAsync.adb_screencap",
+            return_value=None,
+        ),
+        patch(
+            "homeassistant.components.androidtv.media_player.utcnow",
+            return_value=next_update,
+        ),
+    ):
+        async_fire_time_changed(hass, next_update, True)
+        await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+    assert "entity_picture" not in state.attributes
+
+
 async def test_get_image_disabled(hass: HomeAssistant) -> None:
     """Test that the screencap option can disable entity_picture."""
     patch_key, entity_id, config_entry = _setup(CONFIG_ANDROID_DEFAULT)
