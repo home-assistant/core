@@ -11,7 +11,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 import zipfile
 
-from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
+from aiogithubapi import (
+    GitHubAuthenticationException,
+    GitHubRatelimitException,
+    GitHubReleaseAssetModel,
+)
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
 from aiogithubapi.models.release import GitHubReleaseModel
 from aiohttp import ClientError
@@ -2472,6 +2476,27 @@ async def test_repository_object_with_a_bad_token(
     )
 
 
+@pytest.mark.parametrize("github_token", ["token"])
+async def test_repository_object_rate_limited_with_a_connected_account(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a connected rate limit is reported as such, not as a generic error."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+
+    with (
+        patch.object(
+            marketplace.githubapi.repos,
+            "get",
+            side_effect=GitHubRatelimitException("API rate limit exceeded"),
+        ),
+        pytest.raises(GitHubRateLimitError) as exc_info,
+    ):
+        await repository.async_get_repository_object()
+
+    assert exc_info.value.translation_key == "rate_limited"
+    assert marketplace.system.disabled_reason == DisabledReason.RATE_LIMIT
+
+
 @pytest.mark.parametrize(
     ("download_error", "raised"),
     [
@@ -4165,6 +4190,58 @@ async def test_update_that_fails_is_not_an_update(
         ),
     ):
         assert await repository.common_update() is False
+
+
+@pytest.mark.parametrize(
+    ("ignore_issues", "raised"),
+    [
+        pytest.param(False, True, id="foreground"),
+        pytest.param(True, False, id="background"),
+    ],
+)
+async def test_update_rate_limited_with_a_connected_account(
+    marketplace: MarketplaceManager, ignore_issues: bool, raised: bool
+) -> None:
+    """Test a connected rate limit reaches the caller, background keeps stale data."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = False
+
+    with patch.object(
+        repository, "common_update_data", side_effect=GitHubRateLimitError
+    ):
+        if raised:
+            with pytest.raises(GitHubRateLimitError):
+                await repository.common_update(ignore_issues=ignore_issues)
+        else:
+            assert await repository.common_update(ignore_issues=ignore_issues) is False
+
+
+@pytest.mark.parametrize(
+    ("ignore_issues", "raised"),
+    [
+        pytest.param(False, True, id="foreground"),
+        pytest.param(True, False, id="background"),
+    ],
+)
+async def test_update_repository_object_rate_limited(
+    marketplace: MarketplaceManager, ignore_issues: bool, raised: bool
+) -> None:
+    """Test a connected rate limit fetching the repository object."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+
+    with patch.object(
+        repository, "async_get_repository_object", side_effect=GitHubRateLimitError
+    ):
+        if raised:
+            with pytest.raises(GitHubRateLimitError):
+                await repository._async_update_repository_object(
+                    ignore_issues=ignore_issues, force=False
+                )
+        else:
+            with pytest.raises(GitHubRateLimitError):
+                await repository._async_update_repository_object(
+                    ignore_issues=ignore_issues, force=False
+                )
 
 
 async def test_update_of_an_unchanged_repository_is_not_an_update(
