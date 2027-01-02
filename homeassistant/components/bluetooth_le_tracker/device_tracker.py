@@ -1,44 +1,60 @@
 """Tracking for bluetooth low energy devices."""
 
+import asyncio
 from datetime import datetime, timedelta
 import logging
-from uuid import UUID
+from typing import override
 
 from bleak import BleakClient, BleakError
+from bleak.backends.device import BLEDevice
 import probatio
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import BluetoothCallbackMatcher
 from homeassistant.components.device_tracker import (
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
+    BaseScannerEntity,
     SourceType,
 )
 from homeassistant.components.device_tracker.legacy import (
+    ATTR_BATTERY,
     CONF_TRACK_NEW,
     YAML_DEVICES,
     AsyncSeeCallback,
     async_load_config,
 )
-from homeassistant.const import CONF_SCAN_INTERVAL, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.const import (
+    CONF_ADDRESS,
+    CONF_SCAN_INTERVAL,
+    EVENT_HOMEASSISTANT_STOP,
+)
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+
+from .const import (
+    BATTERY_CHARACTERISTIC_UUID,
+    CONF_TRACK_BATTERY,
+    DOMAIN,
+    MIN_SEEN_NEW,
+    SIGNAL_DEVICE_ADDED,
+    SUBENTRY_DEVICE,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-# Base UUID: 00000000-0000-1000-8000-00805F9B34FB
-# Battery characteristic: 0x2a19 (https://www.bluetooth.com/specifications/gatt/characteristics/)
-BATTERY_CHARACTERISTIC_UUID = UUID("00002a19-0000-1000-8000-00805f9b34fb")
-CONF_TRACK_BATTERY = "track_battery"
 CONF_TRACK_BATTERY_INTERVAL = "track_battery_interval"
 DEFAULT_TRACK_BATTERY_INTERVAL = timedelta(days=1)
 DATA_BLE = "BLE"
 DATA_BLE_ADAPTER = "ADAPTER"
 BLE_PREFIX = "BLE_"
 SCAN_INTERVAL = timedelta(seconds=12)
-MIN_SEEN_NEW = 5
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
@@ -57,6 +73,19 @@ async def async_setup_scanner(  # noqa: C901
     discovery_info: DiscoveryInfoType | None = None,
 ) -> bool:
     """Set up the Bluetooth LE Scanner."""
+
+    if not await async_setup_component(hass, DOMAIN, {}):
+        return False
+
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "deprecated_yaml",
+        breaks_in_ha_version="2027.5.0",
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+    )
 
     new_devices: dict[str, dict] = {}
 
@@ -234,3 +263,148 @@ async def async_setup_scanner(  # noqa: C901
     _async_refresh_ble(dt_util.now())
 
     return True
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up a tracker for a configured Bluetooth device."""
+
+    @callback
+    def _async_add_device(subentry: ConfigSubentry) -> None:
+        async_add_entities(
+            [BluetoothLETracker(entry, subentry)],
+            config_subentry_id=subentry.subentry_id,
+        )
+
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_DEVICE_ADDED, _async_add_device)
+    )
+    for subentry in entry.get_subentries_of_type(SUBENTRY_DEVICE):
+        _async_add_device(subentry)
+
+
+class BluetoothLETracker(BaseScannerEntity):
+    """Track a configured Bluetooth device."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_source_type = SourceType.BLUETOOTH_LE
+
+    def __init__(self, entry: ConfigEntry, subentry: ConfigSubentry) -> None:
+        """Initialize the tracker."""
+        self._entry = entry
+        self._address = subentry.data[CONF_ADDRESS]
+        self._track_battery = subentry.data.get(CONF_TRACK_BATTERY, False)
+        self._battery_task: asyncio.Task[None] | None = None
+        self._cancel_battery_timer: CALLBACK_TYPE | None = None
+        self._attr_name = subentry.title
+        self._attr_extra_state_attributes = {}
+        self._attr_unique_id = subentry.unique_id
+        self._connected = False
+
+    @property
+    @override
+    def is_connected(self) -> bool:
+        """Return whether the device is in range."""
+        return self._connected
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to Bluetooth events."""
+        await super().async_added_to_hass()
+        self._connected = bluetooth.async_address_present(
+            self.hass, self._address, connectable=False
+        )
+        self.async_on_remove(
+            bluetooth.async_register_callback(
+                self.hass,
+                self._async_seen,
+                BluetoothCallbackMatcher(address=self._address, connectable=False),
+                bluetooth.BluetoothScanningMode.PASSIVE,
+            )
+        )
+        if self._track_battery:
+            self.async_on_remove(self._cancel_pending_battery)
+            self._async_check_battery()
+        self.async_on_remove(
+            bluetooth.async_track_unavailable(
+                self.hass, self._async_unavailable, self._address, connectable=False
+            )
+        )
+
+    @callback
+    def _async_seen(
+        self,
+        service_info: bluetooth.BluetoothServiceInfoBleak,
+        change: bluetooth.BluetoothChange,
+    ) -> None:
+        """Mark the device present."""
+        if not self._connected:
+            self._connected = True
+            self.async_write_ha_state()
+        self._async_check_battery()
+
+    @callback
+    def _async_unavailable(
+        self, service_info: bluetooth.BluetoothServiceInfoBleak
+    ) -> None:
+        """Mark the device away."""
+        self._connected = False
+        self.async_write_ha_state()
+
+    @callback
+    def _cancel_pending_battery(self) -> None:
+        """Cancel pending battery work."""
+        if self._battery_task is not None:
+            self._battery_task.cancel()
+            self._battery_task = None
+        if self._cancel_battery_timer is not None:
+            cancel_battery_timer = self._cancel_battery_timer
+            self._cancel_battery_timer = None
+            cancel_battery_timer()
+
+    @callback
+    def _async_check_battery(self) -> None:
+        """Start a battery read when the device is connectable."""
+        if (
+            not self._track_battery
+            or self._cancel_battery_timer is not None
+            or (self._battery_task is not None and not self._battery_task.done())
+        ):
+            return
+        if device := bluetooth.async_ble_device_from_address(
+            self.hass, self._address, connectable=True
+        ):
+            self._cancel_battery_timer = async_call_later(
+                self.hass,
+                DEFAULT_TRACK_BATTERY_INTERVAL,
+                self._async_battery_interval_elapsed,
+            )
+            self._battery_task = self._entry.async_create_background_task(
+                self.hass,
+                self._async_read_battery(device),
+                "read BLE battery",
+            )
+
+    @callback
+    def _async_battery_interval_elapsed(self, now: datetime) -> None:
+        """Check the battery after the polling interval."""
+        self._cancel_battery_timer = None
+        self._async_check_battery()
+
+    async def _async_read_battery(self, device: BLEDevice) -> None:
+        """Read and update the battery attribute."""
+        try:
+            async with asyncio.timeout(30), BleakClient(device) as client:
+                value = await client.read_gatt_char(BATTERY_CHARACTERISTIC_UUID)
+        except (BleakError, TimeoutError) as err:
+            _LOGGER.debug("Could not read battery for %s: %s", self._address, err)
+            return
+        if len(value) != 1 or value[0] > 100:
+            _LOGGER.warning("Invalid battery value from %s: %s", self._address, value)
+            return
+        self._attr_extra_state_attributes[ATTR_BATTERY] = value[0]
+        self.async_write_ha_state()
