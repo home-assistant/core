@@ -688,6 +688,7 @@ async def test_migration_from_1_1(
         "version": fr.STORAGE_VERSION_MAJOR,
         "minor_version": fr.STORAGE_VERSION_MINOR,
         "key": fr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "floors": [
                 {

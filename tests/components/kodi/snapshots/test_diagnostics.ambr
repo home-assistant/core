@@ -19,6 +19,7 @@
     'version': dict({
       'major': 21,
       'minor': 2,
+      'tag': 'stable',
     }),
   })
 # ---

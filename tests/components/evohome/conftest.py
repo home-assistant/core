@@ -247,15 +247,22 @@ async def setup_evohome(
 
 
 @pytest.fixture
+def setup_time() -> str:
+    """Return the time evohome is set up, as its schedules are relative to it."""
+    return "2024-07-10T12:00:00Z"
+
+
+@pytest.fixture
 async def evohome(
     hass: HomeAssistant,
     config: ConfigType,
     freezer: FrozenDateTimeFactory,
     install: str,
+    setup_time: str,
 ) -> AsyncGenerator[MagicMock]:
     """Return the mocked evohome client for this install fixture."""
 
-    freezer.move_to("2024-07-10T12:00:00Z")  # so schedules are as expected
+    freezer.move_to(setup_time)  # so schedules are as expected
 
     async for mock_client in setup_evohome(hass, config, install=install):
         yield mock_client

@@ -2,8 +2,7 @@
 
 from abc import abstractmethod
 import asyncio
-from collections.abc import Callable, Coroutine
-import copy
+from collections.abc import Callable, Coroutine, Sequence
 from datetime import datetime
 import struct
 from typing import Any, cast, override
@@ -257,16 +256,14 @@ class ModbusStructEntity(ModbusBaseEntity, RestoreEntity):
 
     def unpack_structure_result(
         self,
-        registers: list[int],
+        registers: Sequence[int],
         scale: float = DEFAULT_SCALE,
         offset: float = DEFAULT_OFFSET,
     ) -> str | None:
         """Convert registers to proper result."""
 
         if self._swap:
-            registers = self._swap_registers(
-                copy.deepcopy(registers), self._slave_count
-            )
+            registers = self._swap_registers(list(registers), self._slave_count)
         byte_string = b"".join([x.to_bytes(2, byteorder="big") for x in registers])
         if self._data_type == DataType.STRING:
             return byte_string.decode()

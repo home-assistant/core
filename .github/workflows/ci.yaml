@@ -39,7 +39,7 @@ on:
 env:
   CACHE_VERSION: 1
   MYPY_CACHE_VERSION: 1
-  HA_SHORT_VERSION: "2027.1"
+  HA_SHORT_VERSION: "2027.2"
   ADDITIONAL_PYTHON_VERSIONS: "[]"
   # LTS versions: 10.3, 10.6, 10.11, 11.4, 11.8, 12.3
   # - 10.3 and 10.6 are the versions currently phased out until 2027.3
@@ -295,13 +295,13 @@ jobs:
           echo "::add-matcher::.github/workflows/matchers/check-executables-have-shebangs.json"
           echo "::add-matcher::.github/workflows/matchers/codespell.json"
       - name: Run prek
-        uses: j178/prek-action@v3.1.2
+        uses: j178/prek-action@v3.1.3
         env:
           PREK_SKIP: no-commit-to-branch,mypy,pylint,gen_requirements_all,hassfest,hassfest-metadata,hassfest-mypy-config,zizmor
           RUFF_OUTPUT_FORMAT: github
 
   lint-hadolint:
-    name: Check ${{ matrix.file }}
+    name: Check Dockerfiles
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -310,13 +310,6 @@ jobs:
       github.event.inputs.pylint-only != 'true'
       && github.event.inputs.mypy-only != 'true'
       && github.event.inputs.audit-licenses-only != 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        file:
-          - Dockerfile
-          - Dockerfile.dev
-          - script/hassfest/docker/Dockerfile
     steps:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
@@ -325,10 +318,10 @@ jobs:
       - name: Register hadolint problem matcher
         run: |
           echo "::add-matcher::.github/workflows/matchers/hadolint.json"
-      - name: Check ${{ matrix.file }}
+      - name: Check Dockerfiles
         uses: hadolint/hadolint-action@v3.5.0
         with:
-          dockerfile: ${{ matrix.file }}
+          dockerfile: Dockerfile Dockerfile.dev script/hassfest/docker/Dockerfile
           no-color: true
 
   base:
@@ -764,7 +757,7 @@ jobs:
           uv-cache-dir: ${{ env.UV_CACHE_DIR }}
           apt-cache-version: ${{ env.APT_CACHE_VERSION }}
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v5.8.1
+        uses: CodSpeedHQ/action@v5.8.3
         with:
           mode: simulation,memory
           # No token: auth uses the OIDC id-token minted by the job permissions.
@@ -1504,7 +1497,7 @@ jobs:
           pattern: coverage-*
       - name: Upload coverage to Codecov
         if: needs.info.outputs.test_full_suite == 'true'
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           fail_ci_if_error: true
           flags: full-suite
@@ -1654,7 +1647,7 @@ jobs:
           pattern: coverage-*
       - name: Upload coverage to Codecov
         if: needs.info.outputs.test_full_suite == 'false'
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
@@ -1682,7 +1675,7 @@ jobs:
         with:
           pattern: test-results-*
       - name: Upload test results to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           report_type: test_results
           fail_ci_if_error: true

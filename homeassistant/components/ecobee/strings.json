@@ -92,6 +92,9 @@
     },
     "sensor_lookup_failed": {
       "message": "There was an error getting the sensor IDs from sensor names. Try reloading the ecobee integration."
+    },
+    "update_failed": {
+      "message": "Failed to communicate with the ecobee API"
     }
   },
   "issues": {

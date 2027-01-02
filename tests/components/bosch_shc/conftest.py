@@ -27,6 +27,7 @@ from boschshcpy import (
     SHCHeatingCircuit,
     SHCInformation,
     SHCIntrusionSystem,
+    SHCLight,
     SHCLightControl,
     SHCLightSwitch,
     SHCLightSwitchBSM,
@@ -118,6 +119,8 @@ _EMPTY_DEVICE_BUCKETS: dict[str, Any] = {
         "camera_outdoor_gen2",
         "climate_controls",
         "heating_circuits",
+        "hue_lights",
+        "ledvance_lights",
         "light_switches_bsm",
         "micromodule_blinds",
         "micromodule_dimmers",
@@ -328,6 +331,8 @@ def shutter_control_device(
     level: float = 1.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
     calibrated: bool = True,
+    reference_moving_time_top_to_bottom_ms: int | None = None,
+    reference_moving_time_bottom_to_top_ms: int | None = None,
 ) -> SHCShutterControl:
     """Build a minimal device double for the shutter_controls/micromodule_shutter_controls buckets."""
     device = create_autospec(SHCShutterControl, instance=True, spec_set=True)
@@ -343,6 +348,12 @@ def shutter_control_device(
     device.level = level
     device.operation_state = operation_state
     device.calibrated = calibrated
+    device.reference_moving_time_top_to_bottom_ms = (
+        reference_moving_time_top_to_bottom_ms
+    )
+    device.reference_moving_time_bottom_to_top_ms = (
+        reference_moving_time_bottom_to_top_ms
+    )
     return device
 
 
@@ -352,6 +363,8 @@ def micromodule_shutter_control_device(
     communication_quality: CommunicationQualityService.State = (
         CommunicationQualityService.State.GOOD
     ),
+    reference_moving_time_top_to_bottom_ms: int | None = None,
+    reference_moving_time_bottom_to_top_ms: int | None = None,
 ) -> SHCMicromoduleShutterControl:
     """Build a minimal device double for the micromodule_shutter_controls bucket."""
     device = create_autospec(SHCMicromoduleShutterControl, instance=True, spec_set=True)
@@ -365,6 +378,12 @@ def micromodule_shutter_control_device(
     device.deleted = False
     device.status = "AVAILABLE"
     device.communicationquality = communication_quality
+    device.reference_moving_time_top_to_bottom_ms = (
+        reference_moving_time_top_to_bottom_ms
+    )
+    device.reference_moving_time_bottom_to_top_ms = (
+        reference_moving_time_bottom_to_top_ms
+    )
     return device
 
 
@@ -378,6 +397,8 @@ def micromodule_blinds_device(
     communication_quality: CommunicationQualityService.State = (
         CommunicationQualityService.State.GOOD
     ),
+    reference_moving_time_top_to_bottom_ms: int | None = None,
+    reference_moving_time_bottom_to_top_ms: int | None = None,
 ) -> SHCMicromoduleBlinds:
     """Build a minimal device double for the micromodule_blinds bucket."""
     device = create_autospec(SHCMicromoduleBlinds, instance=True, spec_set=True)
@@ -395,6 +416,12 @@ def micromodule_blinds_device(
     device.operation_state = operation_state
     device.calibrated = calibrated
     device.communicationquality = communication_quality
+    device.reference_moving_time_top_to_bottom_ms = (
+        reference_moving_time_top_to_bottom_ms
+    )
+    device.reference_moving_time_bottom_to_top_ms = (
+        reference_moving_time_bottom_to_top_ms
+    )
     return device
 
 
@@ -428,6 +455,8 @@ def smart_plug_device(
     device.device_services = []
     device.deleted = False
     device.status = "AVAILABLE"
+    device.profile = None
+    device.supported_profiles = []
     device.switchstate = PowerSwitchService.State.OFF
     device.routing = routing
     device.supports_energy_saving_mode = supports_energy_saving_mode
@@ -477,6 +506,8 @@ def smart_plug_compact_device(
     device.device_services = []
     device.deleted = False
     device.status = "AVAILABLE"
+    device.profile = None
+    device.supported_profiles = []
     device.switchstate = PowerSwitchService.State.OFF
     device.supports_energy_saving_mode = supports_energy_saving_mode
     device.energy_saving_mode_enabled = energy_saving_mode_enabled
@@ -751,6 +782,42 @@ def micromodule_dimmer_device(
     return device
 
 
+def color_light_device(
+    device_id: str = "hdm:HueBridge:light1",
+    name: str = "Hue light",
+    binarystate: bool = False,
+    brightness: int = 0,
+    color: int = 0,
+    hs_color: tuple[float, float] | None = None,
+    supports_brightness: bool = True,
+    supports_color_temp: bool = False,
+    supports_color_hsb: bool = False,
+    min_color_temperature: int = 153,
+    max_color_temperature: int = 500,
+) -> SHCLight:
+    """Build a minimal device double for the hue_lights/ledvance_lights buckets."""
+    device = create_autospec(SHCLight, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = f"serial-{device_id}"
+    device.manufacturer = "Signify"
+    device.device_model = "HUE_LIGHT"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.binarystate = binarystate
+    device.brightness = brightness
+    device.color = color
+    device.hs_color = hs_color
+    device.supports_brightness = supports_brightness
+    device.supports_color_temp = supports_color_temp
+    device.supports_color_hsb = supports_color_hsb
+    device.min_color_temperature = min_color_temperature
+    device.max_color_temperature = max_color_temperature
+    return device
+
+
 def micromodule_relay_device(
     device_id: str = "hdm:ZigBee:relay1",
     name: str = "Relay",
@@ -764,6 +831,8 @@ def micromodule_relay_device(
     switch_type: SwitchConfiguration.SwitchType | None = None,
     actuator_type: SwitchConfiguration.ActuatorType | None = None,
     output_mode: SwitchConfiguration.OutputMode | None = None,
+    profile: str | None = None,
+    supported_profiles: list[str] | None = None,
 ) -> SHCMicromoduleRelay:
     """Build a minimal device double for the micromodule_relays bucket."""
     device = create_autospec(SHCMicromoduleRelay, instance=True, spec_set=True)
@@ -776,6 +845,8 @@ def micromodule_relay_device(
     device.device_services = []
     device.deleted = False
     device.status = "AVAILABLE"
+    device.profile = profile
+    device.supported_profiles = supported_profiles or []
     device.child_lock = child_lock
     device.device_service_ids = {"ChildProtection"} if has_child_protection else set()
     device.supports_switch_configuration = supports_switch_configuration
@@ -1144,6 +1215,8 @@ def motion_detector2_device(
     temperature: float = 21.5,
     supports_walk_test: bool = False,
     supports_detection_test: bool = False,
+    profile: str | None = None,
+    supported_profiles: list[str] | None = None,
 ) -> SHCMotionDetector2:
     """Build a minimal device double for the motion_detectors2 bucket."""
     device = create_autospec(SHCMotionDetector2, instance=True, spec_set=True)
@@ -1158,6 +1231,8 @@ def motion_detector2_device(
     device.status = "AVAILABLE"
     device.supports_walk_test = supports_walk_test
     device.supports_detection_test = supports_detection_test
+    device.profile = profile
+    device.supported_profiles = supported_profiles or []
     device.pet_immunity_enabled = pet_immunity_enabled
     device.tamper_protection_enabled = tamper_protection_enabled
     device.supports_smart_sensitivity = supports_smart_sensitivity

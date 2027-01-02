@@ -51,20 +51,6 @@ def zeroconf_discovery_info_no_mac() -> ZeroconfServiceInfo:
     )
 
 
-@pytest.fixture
-def zeroconf_discovery_info_different_mac() -> ZeroconfServiceInfo:
-    """Return zeroconf discovery info with a different MAC than the device API."""
-    return ZeroconfServiceInfo(
-        ip_address=ip_address("10.0.2.60"),
-        ip_addresses=[ip_address("10.0.2.60")],
-        name="BSB-LAN web service._http._tcp.local.",
-        type="_http._tcp.local.",
-        properties={"mac": "aa:bb:cc:dd:ee:ff"},  # Different MAC than in device.json
-        port=80,
-        hostname="BSB-LAN.local.",
-    )
-
-
 # Helper functions to reduce repetition
 
 

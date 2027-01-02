@@ -134,7 +134,7 @@ class AITaskPreferences:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the preferences."""
         self._store: storage.Store[dict[str, str | bool | None]] = storage.Store(
-            hass, 1, DOMAIN
+            hass, 1, DOMAIN, owner=DOMAIN
         )
 
     async def async_load(self) -> None:

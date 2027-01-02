@@ -77,6 +77,8 @@ ENTITIES: tuple[LaMarzoccoSwitchEntityDescription, ...] = (
             lambda coordinator: (
                 coordinator.device.dashboard.model_name
                 not in (ModelName.LINEA_MINI_R, ModelName.LINEA_MICRA)
+                and WidgetType.CM_STEAM_BOILER_TEMPERATURE
+                in coordinator.device.dashboard.config
             )
         ),
         bt_offline_mode=True,
@@ -108,6 +110,8 @@ MAIN_SWITCH_ENTITY = LaMarzoccoSwitchEntityDescription(
                 MachineStatus, machine.dashboard.config[WidgetType.CM_MACHINE_STATUS]
             ).mode
             is MachineMode.BREWING_MODE
+            if WidgetType.CM_MACHINE_STATUS in machine.dashboard.config
+            else None
         )
     ),
     bt_offline_mode=True,

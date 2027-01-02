@@ -1,8 +1,9 @@
 """Track both clients and devices using UniFi Network."""
 
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
@@ -26,6 +27,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import UnifiConfigEntry
+from .const import DEFAULT_DETECTION_TIME
 from .entity import (
     UnifiEntity,
     UnifiEntityDescription,
@@ -114,7 +116,7 @@ def async_client_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
 
 @callback
 def async_client_is_connected_fn(hub: UnifiHub, obj_id: str) -> bool:
-    """Check if device object is disabled."""
+    """Check whether the client is eligible for presence tracking."""
     client = hub.api.clients[obj_id]
 
     if hub.entity_loader.wireless_clients.is_wireless(client) and client.is_wired:
@@ -134,12 +136,6 @@ def async_client_is_connected_fn(hub: UnifiHub, obj_id: str) -> bool:
     ):
         return False
 
-    if (
-        dt_util.utcnow() - dt_util.utc_from_timestamp(client.last_seen or 0)
-        > hub.config.option_detection_time
-    ):
-        return False
-
     return True
 
 
@@ -156,6 +152,7 @@ class UnifiTrackerEntityDescription[HandlerT: APIHandler, ApiItemT: ApiItem](
 ):
     """Class describing UniFi device tracker entity."""
 
+    heartbeat_start_fn: Callable[[UnifiHub, str], datetime]
     heartbeat_timedelta_fn: Callable[[UnifiHub, str], timedelta]
     ip_address_fn: Callable[[aiounifi.Controller, str], str | None]
     is_connected_fn: Callable[[UnifiHub, str], bool]
@@ -176,6 +173,9 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
             + WIRELESS_CONNECTION
             + WIRELESS_DISCONNECTION
         ),
+        heartbeat_start_fn=lambda hub, obj_id: dt_util.utc_from_timestamp(
+            hub.api.clients[obj_id].last_seen or 0
+        ),
         heartbeat_timedelta_fn=lambda hub, _: hub.config.option_detection_time,
         is_connected_fn=async_client_is_connected_fn,
         object_fn=lambda api, obj_id: api.clients[obj_id],
@@ -189,6 +189,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
         api_handler_fn=lambda api: api.devices,
         available_fn=async_device_available_fn,
         device_info_fn=async_device_device_info_fn,
+        heartbeat_start_fn=lambda hub, obj_id: dt_util.utcnow(),
         heartbeat_timedelta_fn=async_device_heartbeat_timedelta_fn,
         is_connected_fn=lambda hub, obj_id: hub.api.devices[obj_id].state == 1,
         object_fn=lambda api, obj_id: api.devices[obj_id],
@@ -220,7 +221,11 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
 
     _event_is_on: set[EventKey]
     _ignore_events: bool
+    _connected_by_event = False
     _is_connected: bool
+    _future_sightings: deque[datetime] | None = None
+    _first_evicted_sighting: datetime | None = None
+    _latest_sighting: datetime | None = None
 
     @callback
     @override
@@ -236,13 +241,53 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         )
         self._event_is_on = description.event_is_on or set()
         self._ignore_events = False
-        self._is_connected = description.is_connected_fn(self.hub, self._obj_id)
-        if self.is_connected:
-            self.hub.update_heartbeat(
-                self.unique_id,
-                dt_util.utcnow()
-                + description.heartbeat_timedelta_fn(self.hub, self._obj_id),
-            )
+        self._is_connected = False
+        if description.is_connected_fn(self.hub, self._obj_id):
+            self._update_heartbeat()
+
+    def _update_heartbeat(self) -> None:
+        """Schedule expiry from the last sighting, not the client data refresh."""
+        description = self.entity_description
+        start = description.heartbeat_start_fn(self.hub, self._obj_id)
+        now = dt_util.utcnow()
+        # Keep capped timestamps separate so a corrected clock can advance
+        # presence without accepting replays when local time catches up.
+        future = self._future_sightings
+        if start > now:
+            if future is None:
+                # Bound replay history to one default window of per-second sightings.
+                future = self._future_sightings = deque(maxlen=DEFAULT_DETECTION_TIME)
+            if not future or start > future[-1]:
+                # Treat evicted timestamps as a range rather than allowing an
+                # old record to revive the client once local time catches up.
+                if (
+                    len(future) == future.maxlen
+                    and self._first_evicted_sighting is None
+                ):
+                    self._first_evicted_sighting = future[0]
+                future.append(start)
+                self._latest_sighting = now
+        elif self._latest_sighting is None or start > self._latest_sighting:
+            first_evicted = self._first_evicted_sighting
+            if not future or (
+                start not in future
+                and (first_evicted is None or not first_evicted <= start < future[0])
+            ):
+                self._latest_sighting = start
+
+        assert self._latest_sighting is not None
+        start = self._latest_sighting
+        # Future sightings were added in order. Older ones are now stale anyway.
+        while future and future[0] <= start:
+            future.popleft()
+            self._first_evicted_sighting = None
+
+        expires = start + description.heartbeat_timedelta_fn(self.hub, self._obj_id)
+        self._is_connected = expires >= now
+        if self._is_connected:
+            self.hub.update_heartbeat(self.unique_id, expires)
+        else:
+            self.hub.remove_heartbeat(self.unique_id)
 
     @property
     @override
@@ -296,21 +341,21 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         if event is ItemEvent.CHANGED:
             # Prioritize normal data updates over events
             self._ignore_events = True
+            self._connected_by_event = False
+
+        elif event is ItemEvent.ADDED and self._connected_by_event:
+            # Hub reachability changes are not client sightings or disconnects.
+            return
 
         elif event is ItemEvent.ADDED and not self.available:
             # From unifi.entity.async_signal_reachable_callback
             # Controller connection state has changed and entity is unavailable
-            # Cancel heartbeat
+            self._is_connected = False
             hub.remove_heartbeat(self.unique_id)
             return
 
-        obj_id = self._obj_id
-        if is_connected := description.is_connected_fn(hub, obj_id):
-            self._is_connected = is_connected
-            self.hub.update_heartbeat(
-                self.unique_id,
-                dt_util.utcnow() + description.heartbeat_timedelta_fn(hub, obj_id),
-            )
+        if description.is_connected_fn(hub, self._obj_id):
+            self._update_heartbeat()
 
     @callback
     @override
@@ -321,17 +366,20 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
             return
 
         hub = self.hub
-        if event.key in self._event_is_on:
+        now = dt_util.utcnow()
+        self._connected_by_event = event.key in self._event_is_on
+        if self._connected_by_event:
             hub.remove_heartbeat(self.unique_id)
+            self._latest_sighting = now
             self._is_connected = True
             self.async_write_ha_state()
-            return
-
-        hub.update_heartbeat(
-            self.unique_id,
-            dt_util.utcnow()
-            + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),
-        )
+        elif self._is_connected:
+            # Stale client records must respect the disconnect grace period.
+            self._latest_sighting = now
+            hub.update_heartbeat(
+                self.unique_id,
+                now + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),
+            )
 
     @override
     async def async_added_to_hass(self) -> None:

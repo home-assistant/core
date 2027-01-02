@@ -1276,6 +1276,7 @@ async def test_sensor_acb_power_data(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     mock_envoy: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test enphase_envoy acb battery power entities values."""
     with patch("homeassistant.components.enphase_envoy.PLATFORMS", [Platform.SENSOR]):
@@ -1304,6 +1305,25 @@ async def test_sensor_acb_power_data(
         assert (entity_state := hass.states.get(f"{ENTITY_BASE}_{name}"))
         assert entity_state.state == target
         assert entity_state.attributes.get("state_class") is None
+
+    # test with acb_power data is None
+    mock_envoy.data.acb_power = None
+    mock_envoy.data.raw = {"change": "10"}
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    for name, _target in list(
+        zip(ACB_POWER_INT_NAMES, ACB_POWER_INT_TARGETS, strict=False)
+    ):
+        assert (entity_state := hass.states.get(f"{ENTITY_BASE}_{name}"))
+        assert entity_state.state == STATE_UNKNOWN
+
+    for name, _target in list(
+        zip(ACB_POWER_STR_NAMES, ACB_POWER_STR_TARGETS, strict=False)
+    ):
+        assert (entity_state := hass.states.get(f"{ENTITY_BASE}_{name}"))
+        assert entity_state.state == STATE_UNKNOWN
 
 
 AGGREGATED_BATTERY_NAMES: tuple[str, ...] = (

@@ -57,7 +57,7 @@ async def init_integration(hass: HomeAssistant) -> MockConfigEntry:
         patch("homeassistant.components.kodi.Kodi.ping", return_value=True),
         patch(
             "homeassistant.components.kodi.Kodi.get_application_properties",
-            return_value={"version": {"major": 1, "minor": 1}},
+            return_value={"version": {"major": 1, "minor": 1, "tag": "stable"}},
         ),
         patch("homeassistant.components.kodi.Kodi.get_players", return_value=[]),
         patch(

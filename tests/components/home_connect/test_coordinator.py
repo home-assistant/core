@@ -1,6 +1,7 @@
 """Test for Home Connect coordinator."""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import replace
 from datetime import timedelta
 from http import HTTPStatus
 import re
@@ -30,6 +31,7 @@ from aiohomeconnect.model.error import (
     HomeConnectApiError,
     HomeConnectError,
     HomeConnectRequestError,
+    HomeConnectResponseError,
     InternalServerError,
     TooManyRequestsError,
     UnauthorizedError,
@@ -230,6 +232,193 @@ async def test_coordinator_failure_refresh_and_stream(
     state = hass.states.get(entity_id_2)
     assert state
     assert state.state != STATE_UNAVAILABLE
+
+
+async def _async_tick(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, delta: timedelta
+) -> None:
+    """Move the time and finish the scheduled refreshes."""
+    freezer.tick(delta)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_failed_initial_refresh_recovers(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that an appliance recovers without events if the first refresh fails."""
+    connected_appliance = replace(appliance)
+    client.get_specific_appliance = AsyncMock(side_effect=HomeConnectRequestError())
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done()
+
+    client.get_specific_appliance.assert_awaited_once_with(appliance.ha_id)
+    assert not hass.states.get("sensor.washer_door")
+
+    client.get_specific_appliance = AsyncMock(return_value=connected_appliance)
+    await _async_tick(hass, freezer, timedelta(minutes=5, seconds=1))
+
+    for method in INITIAL_FETCH_CLIENT_METHODS:
+        getattr(client, method).assert_awaited_once()
+    assert hass.states.is_state("sensor.washer_door", "closed")
+
+    # The data is only updated by events after the recovery
+    client.get_specific_appliance.reset_mock()
+    await _async_tick(hass, freezer, timedelta(hours=1))
+
+    client.get_specific_appliance.assert_not_awaited()
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_failed_refresh_retry_backoff(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+) -> None:
+    """Test that the time between the retries increases up to a maximum."""
+    client.get_specific_appliance = AsyncMock(side_effect=HomeConnectRequestError())
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done()
+
+    for minutes in (5, 10, 20, 30, 30):
+        client.get_specific_appliance.reset_mock()
+        await _async_tick(hass, freezer, timedelta(minutes=minutes, seconds=-5))
+        client.get_specific_appliance.assert_not_awaited()
+
+        await _async_tick(hass, freezer, timedelta(seconds=6))
+        client.get_specific_appliance.assert_awaited_once()
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+@pytest.mark.parametrize(
+    "retry_side_effect",
+    [
+        pytest.param(HomeConnectRequestError(), id="request_error"),
+        pytest.param(
+            lambda ha_id: HomeAppliance(
+                ha_id, "Washer", ApplianceType.WASHER, "BOSCH", "vib", "1/1", False
+            ),
+            id="disconnected",
+        ),
+    ],
+)
+async def test_failed_refresh_retry_updates_availability(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    retry_side_effect: Any,
+) -> None:
+    """Test the availability if a retry fails after an event from the appliance."""
+    await async_setup_component(hass, HA_DOMAIN, {})
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done()
+    entity_id = "sensor.washer_door"
+    assert hass.states.is_state(entity_id, "closed")
+
+    client.get_specific_appliance = AsyncMock(side_effect=HomeConnectRequestError())
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+
+    await client.add_events(
+        [EventMessage(appliance.ha_id, EventType.STATUS, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state(entity_id, "closed")
+
+    client.get_specific_appliance = AsyncMock(side_effect=retry_side_effect)
+    await _async_tick(hass, freezer, timedelta(minutes=5, seconds=1))
+
+    client.get_specific_appliance.assert_awaited_once()
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_failed_refresh_retry_stops_when_disconnected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that a disconnected appliance is not polled after a failed refresh."""
+    get_specific_appliance = client.get_specific_appliance
+    client.get_specific_appliance = AsyncMock(side_effect=HomeConnectRequestError())
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done()
+
+    appliance.connected = False
+    client.get_specific_appliance = get_specific_appliance
+    await _async_tick(hass, freezer, timedelta(minutes=5, seconds=1))
+
+    get_specific_appliance.assert_awaited_once_with(appliance.ha_id)
+
+    get_specific_appliance.reset_mock()
+    await _async_tick(hass, freezer, timedelta(hours=1))
+
+    get_specific_appliance.assert_not_awaited()
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_failed_refresh_not_retried_with_polling_disabled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+) -> None:
+    """Test that a failed refresh is not retried if polling is disabled."""
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    client.get_specific_appliance = AsyncMock(side_effect=HomeConnectRequestError())
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await _async_tick(hass, freezer, timedelta(hours=1))
+
+    client.get_specific_appliance.assert_awaited_once()
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_failed_refresh_not_retried_after_auth_error(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+) -> None:
+    """Test that the retries stop after an auth error."""
+    client.get_specific_appliance = AsyncMock(
+        side_effect=[HomeConnectRequestError(), UnauthorizedError("unauthorized")]
+    )
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await _async_tick(hass, freezer, timedelta(minutes=5, seconds=1))
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+    await _async_tick(hass, freezer, timedelta(hours=1))
+
+    assert client.get_specific_appliance.await_count == 2
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
@@ -746,6 +935,12 @@ async def test_event_listener_token_refresh_reauth_error(
             id="request_error",
         ),
         pytest.param(
+            HomeConnectResponseError(),
+            "DEBUG",
+            "Non-breaking error",
+            id="response_error",
+        ),
+        pytest.param(
             EventStreamInterruptedError(),
             "DEBUG",
             "Non-breaking error",
@@ -956,6 +1151,411 @@ async def test_paired_event(
         assert _call.args[0] == appliance.ha_id
     for method in INITIAL_FETCH_CLIENT_METHODS:
         getattr(client, method).assert_awaited_once()
+
+
+@pytest.fixture(name="known_and_unknown_appliance")
+def known_and_unknown_appliance_fixture(
+    client: MagicMock,
+) -> tuple[HomeAppliance, HomeAppliance]:
+    """Return a washer known at setup and a dishwasher unknown at setup."""
+    appliances = {
+        appliance.type: appliance
+        for appliance in client.get_home_appliances.return_value.homeappliances
+    }
+    known_appliance = appliances[ApplianceType.WASHER]
+    client.get_home_appliances = AsyncMock(
+        return_value=ArrayOfHomeAppliances([known_appliance])
+    )
+    return known_appliance, appliances[ApplianceType.DISHWASHER]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    (
+        "event_type",
+        "event_key",
+        "event_value",
+        "known_entity_id",
+        "entity_id",
+        "expected_state",
+    ),
+    [
+        pytest.param(
+            EventType.STATUS,
+            EventKey.BSH_COMMON_STATUS_DOOR_STATE,
+            BSH_DOOR_STATE_OPEN,
+            "sensor.washer_door",
+            "sensor.dishwasher_door",
+            "open",
+            id="status",
+        ),
+        pytest.param(
+            EventType.NOTIFY,
+            EventKey.BSH_COMMON_SETTING_POWER_STATE,
+            BSH_POWER_OFF,
+            "switch.washer_power",
+            "switch.dishwasher_power",
+            STATE_OFF,
+            id="notify",
+        ),
+        pytest.param(
+            EventType.EVENT,
+            EventKey.DISHCARE_DISHWASHER_EVENT_SALT_NEARLY_EMPTY,
+            BSH_EVENT_PRESENT_STATE_PRESENT,
+            "sensor.washer_door",
+            "sensor.dishwasher_salt_nearly_empty",
+            "present",
+            id="event",
+        ),
+        pytest.param(
+            EventType.CONNECTED,
+            EventKey.BSH_COMMON_APPLIANCE_CONNECTED,
+            "",
+            "sensor.washer_door",
+            "sensor.dishwasher_door",
+            "closed",
+            id="connected",
+        ),
+        pytest.param(
+            EventType.DISCONNECTED,
+            EventKey.BSH_COMMON_APPLIANCE_DISCONNECTED,
+            "",
+            "sensor.washer_door",
+            "sensor.dishwasher_door",
+            STATE_UNAVAILABLE,
+            id="disconnected",
+        ),
+    ],
+)
+async def test_event_from_unknown_appliance_adds_appliance(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
+    event_type: EventType,
+    event_key: EventKey,
+    event_value: str,
+    known_entity_id: str,
+    entity_id: str,
+    expected_state: str,
+) -> None:
+    """Test that an event from an unknown appliance adds the appliance."""
+    known_appliance, unknown_appliance = known_and_unknown_appliance
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await client.add_events(
+        [EventMessage(known_appliance.ha_id, EventType.STATUS, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+    known_state = hass.states.get(known_entity_id)
+    assert known_state
+    assert not hass.states.get(entity_id)
+    client.get_settings.reset_mock()
+    client.get_status.reset_mock()
+
+    await client.add_events(
+        [
+            EventMessage(
+                unknown_appliance.ha_id,
+                event_type,
+                ArrayOfEvents(
+                    [
+                        Event(
+                            key=event_key,
+                            raw_key=event_key.value,
+                            timestamp=0,
+                            level="",
+                            handling="",
+                            value=event_value,
+                        )
+                    ],
+                ),
+            )
+        ]
+    )
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, unknown_appliance.ha_id), config_entry.entry_id
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+    client.get_settings.assert_awaited_once_with(unknown_appliance.ha_id)
+    client.get_status.assert_awaited_once_with(unknown_appliance.ha_id)
+
+    new_known_state = hass.states.get(known_entity_id)
+    assert new_known_state
+    assert new_known_state.state == known_state.state
+
+
+async def test_depaired_event_from_unknown_appliance_ignored(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a depaired event from an unknown appliance is ignored."""
+    known_appliance, unknown_appliance = known_and_unknown_appliance
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await client.add_events(
+        [EventMessage(known_appliance.ha_id, EventType.STATUS, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+    client.get_specific_appliance.reset_mock()
+
+    await client.add_events(
+        [EventMessage(unknown_appliance.ha_id, EventType.DEPAIRED, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, known_appliance.ha_id), config_entry.entry_id
+    )
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, unknown_appliance.ha_id), config_entry.entry_id
+    )
+    client.get_specific_appliance.assert_not_awaited()
+    assert (
+        f"Ignoring DEPAIRED event from unknown appliance {unknown_appliance.ha_id}"
+        in caplog.text
+    )
+
+
+@pytest.mark.parametrize("event_type", [EventType.PAIRED, EventType.STATUS])
+@pytest.mark.parametrize(
+    ("exception", "delay"),
+    [
+        pytest.param(
+            HomeConnectApiError("error.key", "error description"), 600, id="api_error"
+        ),
+        pytest.param(
+            TooManyRequestsError("error.key", "error description", retry_after=60),
+            60,
+            id="rate_limit",
+        ),
+        pytest.param(
+            TooManyRequestsError("error.key", "error description"),
+            600,
+            id="rate_limit_without_retry_after",
+        ),
+        pytest.param(HomeConnectRequestError(), 600, id="request_error"),
+        pytest.param(HomeConnectResponseError(), 600, id="response_error"),
+    ],
+)
+async def test_unknown_appliance_fetch_error(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    exception: HomeConnectError,
+    delay: int,
+    event_type: EventType,
+) -> None:
+    """Test that an unknown appliance is fetched again after a failed fetch."""
+    _, unknown_appliance = known_and_unknown_appliance
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    client.get_home_appliances.reset_mock()
+    event_message = EventMessage(unknown_appliance.ha_id, event_type, ArrayOfEvents([]))
+
+    get_specific_appliance = client.get_specific_appliance
+    client.get_specific_appliance = AsyncMock(side_effect=exception)
+    await client.add_events([event_message])
+    await hass.async_block_till_done()
+
+    client.get_specific_appliance.assert_awaited_once_with(unknown_appliance.ha_id)
+    assert (
+        f"Ignoring {event_type} event from unknown appliance {unknown_appliance.ha_id},"
+        " fetching the appliance failed" in caplog.text
+    )
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, unknown_appliance.ha_id), config_entry.entry_id
+    )
+
+    client.get_specific_appliance = get_specific_appliance
+    get_specific_appliance.reset_mock()
+    freezer.tick(delay - 1)
+    await client.add_events([event_message])
+    await hass.async_block_till_done()
+
+    get_specific_appliance.assert_not_awaited()
+    assert "waiting to fetch the appliance again" in caplog.text
+
+    freezer.tick(1)
+    await client.add_events([event_message])
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, unknown_appliance.ha_id), config_entry.entry_id
+    )
+    # The config entry is not reloaded
+    client.get_home_appliances.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected_ha_ids"),
+    [
+        pytest.param(
+            TooManyRequestsError("error.key", "error description", retry_after=60),
+            ["unknown_1"],
+            id="rate_limit",
+        ),
+        pytest.param(
+            HomeConnectApiError("error.key", "error description"),
+            ["unknown_1", "unknown_2"],
+            id="api_error",
+        ),
+    ],
+)
+async def test_unknown_appliance_fetch_error_other_unknown_appliance(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    exception: HomeConnectError,
+    expected_ha_ids: list[str],
+) -> None:
+    """Test that only a rate limit delays the fetch of other unknown appliances."""
+    client.get_home_appliances = AsyncMock(return_value=ArrayOfHomeAppliances([]))
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    client.get_specific_appliance = AsyncMock(side_effect=exception)
+    await client.add_events(
+        [
+            EventMessage("unknown_1", EventType.STATUS, ArrayOfEvents([])),
+            EventMessage("unknown_2", EventType.STATUS, ArrayOfEvents([])),
+        ]
+    )
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_args_list == [
+        call(ha_id) for ha_id in expected_ha_ids
+    ]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "event_type", [EventType.STATUS, EventType.NOTIFY, EventType.EVENT]
+)
+async def test_unknown_appliance_connected_after_event(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
+    event_type: EventType,
+) -> None:
+    """Test that an event marks a new appliance as connected if the API doesn't."""
+    _, unknown_appliance = known_and_unknown_appliance
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    unknown_appliance.connected = False
+    await client.add_events(
+        [EventMessage(unknown_appliance.ha_id, event_type, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.dishwasher_salt_nearly_empty")
+    assert state
+    assert state.state == STATE_OFF
+
+
+async def test_unknown_appliance_fetch_auth_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
+) -> None:
+    """Test that an auth error when fetching an unknown appliance starts reauth."""
+    _, unknown_appliance = known_and_unknown_appliance
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    error = UnauthorizedError("error.key", "error description")
+    client.get_specific_appliance = AsyncMock(side_effect=error)
+    client.get_home_appliances = AsyncMock(side_effect=error)
+    with patch(
+        "homeassistant.components.home_connect.HomeConnectClient",
+        return_value=client,
+    ):
+        await client.add_events(
+            [EventMessage(unknown_appliance.ha_id, EventType.STATUS, ArrayOfEvents([]))]
+        )
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        EventType.STATUS,
+        EventType.NOTIFY,
+        EventType.EVENT,
+        EventType.CONNECTED,
+        EventType.DISCONNECTED,
+        EventType.DEPAIRED,
+    ],
+)
+async def test_first_event_from_unknown_appliance(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
+    caplog: pytest.LogCaptureFixture,
+    event_type: EventType,
+) -> None:
+    """Test that the listener continues if an unknown appliance sends the first event."""
+    known_appliance, unknown_appliance = known_and_unknown_appliance
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    event_key = EventKey.BSH_COMMON_STATUS_DOOR_STATE
+    await client.add_events(
+        [
+            EventMessage(unknown_appliance.ha_id, event_type, ArrayOfEvents([])),
+            EventMessage(
+                known_appliance.ha_id,
+                EventType.STATUS,
+                ArrayOfEvents(
+                    [
+                        Event(
+                            key=event_key,
+                            raw_key=event_key.value,
+                            timestamp=0,
+                            level="",
+                            handling="",
+                            value=BSH_DOOR_STATE_OPEN,
+                        )
+                    ]
+                ),
+            ),
+        ]
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.washer_door")
+    assert state
+    assert state.state == "open"
+    assert "Unexpected error while listening for events" not in caplog.text
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)

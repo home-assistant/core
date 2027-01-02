@@ -2,13 +2,11 @@
 
 from homeassistant.const import PRESSURE
 
-DATA_SLEEPIQ = "data_sleepiq"
 DOMAIN = "sleepiq"
 
 ACTUATOR = "actuator"
 CORE_CLIMATE_TIMER = "core_climate_timer"
 CORE_CLIMATE = "core_climate"
-BED = "bed"
 FIRMNESS = "firmness"
 FAVORITE_FIRMNESS = "favorite_firmness"
 ICON_EMPTY = "mdi:bed-empty"
@@ -56,7 +54,3 @@ ENTITY_TYPES = {
 
 LEFT = "left"
 RIGHT = "right"
-SIDES = [LEFT, RIGHT]
-
-SLEEPIQ_DATA = "sleepiq_data"
-SLEEPIQ_STATUS_COORDINATOR = "sleepiq_status"

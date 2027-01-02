@@ -18,6 +18,7 @@ from boschshcpy import (
     SHCOutdoorSiren,
     SHCRoomThermostat2,
     SHCSession,
+    SHCShutterControl,
     SHCSmartPlug,
     SHCSmartPlugCompact,
     SHCThermostat,
@@ -39,6 +40,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfRatio,
     UnitOfTemperature,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -87,6 +89,8 @@ SIREN_BATTERY_SENSOR = "siren_battery"
 SIREN_MAIN_POWER_SENSOR = "siren_main_power"
 SIREN_SOLAR_CHARGING_SENSOR = "siren_solar_charging"
 BATTERY_LEVEL_SENSOR = "battery_level"
+REFERENCE_MOVING_TIME_TTB_SENSOR = "reference_moving_time_top_to_bottom"
+REFERENCE_MOVING_TIME_BTT_SENSOR = "reference_moving_time_bottom_to_top"
 
 _FLOOR_SENSOR_TERMINAL_TYPES = {
     TerminalConfiguration.Type.FLOOR_SENSOR_CONNECTED,
@@ -409,6 +413,35 @@ _SIREN_SOLAR_CHARGING_DESCRIPTION: SHCSensorEntityDescription[SHCOutdoorSiren] =
     )
 )
 
+_REFERENCE_MOVING_TIME_TTB_DESCRIPTION: SHCSensorEntityDescription[
+    SHCShutterControl
+] = SHCSensorEntityDescription(
+    key=REFERENCE_MOVING_TIME_TTB_SENSOR,
+    translation_key=REFERENCE_MOVING_TIME_TTB_SENSOR,
+    device_class=SensorDeviceClass.DURATION,
+    native_unit_of_measurement=UnitOfTime.SECONDS,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    value_fn=lambda device: (
+        ms / 1000
+        if (ms := device.reference_moving_time_top_to_bottom_ms) is not None
+        else None
+    ),
+)
+_REFERENCE_MOVING_TIME_BTT_DESCRIPTION: SHCSensorEntityDescription[
+    SHCShutterControl
+] = SHCSensorEntityDescription(
+    key=REFERENCE_MOVING_TIME_BTT_SENSOR,
+    translation_key=REFERENCE_MOVING_TIME_BTT_SENSOR,
+    device_class=SensorDeviceClass.DURATION,
+    native_unit_of_measurement=UnitOfTime.SECONDS,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    value_fn=lambda device: (
+        ms / 1000
+        if (ms := device.reference_moving_time_bottom_to_top_ms) is not None
+        else None
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -630,6 +663,25 @@ async def async_setup_entry(
             config_entry.entry_id,
         )
         for device in session.device_helper.motion_detectors2
+    )
+
+    entities.extend(
+        SHCSensor(
+            hass,
+            device,
+            description,
+            shc_info.unique_id,
+            config_entry.entry_id,
+        )
+        for device in (
+            *session.device_helper.shutter_controls,
+            *session.device_helper.micromodule_shutter_controls,
+            *session.device_helper.micromodule_blinds,
+        )
+        for description in (
+            _REFERENCE_MOVING_TIME_TTB_DESCRIPTION,
+            _REFERENCE_MOVING_TIME_BTT_DESCRIPTION,
+        )
     )
 
     async_add_entities(entities)

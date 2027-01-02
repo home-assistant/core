@@ -2,10 +2,6 @@
 
 DOMAIN = "surepetcare"
 
-CONF_FEEDERS = "feeders"
-CONF_FLAPS = "flaps"
-CONF_PETS = "pets"
-
 # sure petcare api
 SURE_API_TIMEOUT = 60
 

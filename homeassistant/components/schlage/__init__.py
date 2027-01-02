@@ -1,15 +1,15 @@
 """The Schlage integration."""
 
-from pycognito.exceptions import WarrantException
-import pyschlage
+from pyschlage.aio import Schlage
 
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import API_ERRORS, AUTH_ERRORS, DOMAIN
 from .coordinator import SchlageConfigEntry, SchlageDataUpdateCoordinator
 from .services import async_setup_services
 
@@ -36,15 +36,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: SchlageConfigEntry) -> N
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
     try:
-        auth = await hass.async_add_executor_job(pyschlage.Auth, username, password)
-    except WarrantException as ex:
+        api = await Schlage.authenticate(
+            username, password, session=async_get_clientsession(hass)
+        )
+    except AUTH_ERRORS as ex:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="schlage_auth_failed"
         ) from ex
+    except API_ERRORS as ex:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="schlage_refresh_failed"
+        ) from ex
 
-    coordinator = SchlageDataUpdateCoordinator(
-        hass, entry, username, pyschlage.Schlage(auth)
-    )
+    coordinator = SchlageDataUpdateCoordinator(hass, entry, username, api)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

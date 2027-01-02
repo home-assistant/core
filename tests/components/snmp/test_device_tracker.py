@@ -199,7 +199,7 @@ async def test_yaml_device_tracker_unreachable_host(
             side_effect=PySnmpError("no ipv4"),
         ),
         patch(
-            "homeassistant.components.snmp.device_tracker.Udp6TransportTarget",
+            "homeassistant.components.snmp.device_tracker.Udp6TransportTarget.create",
             side_effect=PySnmpError("no ipv6"),
         ),
     ):

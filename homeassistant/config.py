@@ -687,9 +687,12 @@ def _recursive_merge(conf: dict[str, Any], package: dict[str, Any]) -> str | Non
             duplicate_key = _recursive_merge(conf=conf[key], package=pack_conf)
 
         elif isinstance(pack_conf, list):
-            conf[key] = cv.remove_falsy(
-                probatio.EnsureList()(conf.get(key)) + probatio.EnsureList()(pack_conf)
-            )
+            conf[key] = [
+                item
+                for item in probatio.EnsureList()(conf.get(key))
+                + probatio.EnsureList()(pack_conf)
+                if item not in (None, {}, [])
+            ]
 
         else:
             if conf.get(key) is not None:

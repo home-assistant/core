@@ -791,6 +791,8 @@
     'sensors': dict({
       'bandwidth_down': 1000000000,
       'bandwidth_up': 700000000,
+      'bytes_down': 2355966141297,
+      'bytes_up': 12035728872949,
       'fan0_speed': 2130,
       'ipv4': '**REDACTED**',
       'ipv6': '**REDACTED**',

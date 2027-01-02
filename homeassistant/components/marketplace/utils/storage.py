@@ -11,7 +11,7 @@ from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.util import json as json_util
 from homeassistant.util.hass_dict import HassKey
 
-from ..const import LEGACY_HACS_STORAGE_VERSION, STORAGE_VERSION
+from ..const import DOMAIN, LEGACY_HACS_STORAGE_VERSION, STORAGE_VERSION
 from .logger import LOGGER
 
 STORENAME = "marketplace"
@@ -56,6 +56,7 @@ def get_storage_for_key(hass: HomeAssistant, key: str) -> Store[Any]:
             atomic_writes=True,
             # The repositories file is large, encoding it stays off the event loop
             serialize_in_event_loop=False,
+            owner=DOMAIN,
         )
     return cache[key]
 

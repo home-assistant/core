@@ -1,11 +1,12 @@
 """The Honeywell Lyric integration."""
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from aiolyric.objects.device import LyricDevice
 from aiolyric.objects.location import LyricLocation
 from aiolyric.objects.priority import LyricAccessory, LyricRoom
 
+from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -30,6 +31,8 @@ class LyricEntity(CoordinatorEntity[LyricDataUpdateCoordinator]):
         self._key = key
         self._location = location
         self._device = device
+        if TYPE_CHECKING:
+            assert device.mac_id is not None
         self._mac_id = device.mac_id
         self._update_thermostat = coordinator.data.update_thermostat
         self._update_fan = coordinator.data.update_fan
@@ -63,9 +66,19 @@ class LyricEntity(CoordinatorEntity[LyricDataUpdateCoordinator]):
         """Get the Lyric Device."""
         return self.location.devices_dict.get(self._mac_id, self._device)
 
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Keep the last location and device read, to fall back on."""
+        self._location = self.location
+        self._device = self.device
+        super()._handle_coordinator_update()
+
 
 def create_thermostat_device_info(device: LyricDevice) -> DeviceInfo:
     """Return the device info for a Lyric thermostat."""
+    if TYPE_CHECKING:
+        assert device.mac_id is not None
     return DeviceInfo(
         identifiers={(dr.CONNECTION_NETWORK_MAC, device.mac_id)},
         connections={(dr.CONNECTION_NETWORK_MAC, device.mac_id)},

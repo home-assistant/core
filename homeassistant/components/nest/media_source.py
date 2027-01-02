@@ -89,7 +89,9 @@ async def async_get_media_event_store(
     await hass.async_add_executor_job(
         _prepare_media_cache_dir, media_path, legacy_media_path
     )
-    store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY, private=True)
+    store = Store[dict[str, Any]](
+        hass, STORAGE_VERSION, STORAGE_KEY, private=True, owner=DOMAIN
+    )
     return NestEventMediaStore(hass, config_entry, subscriber, store, str(media_path))
 
 

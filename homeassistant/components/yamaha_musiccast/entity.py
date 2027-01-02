@@ -12,22 +12,36 @@ from .const import BRAND, DEFAULT_ZONE, DOMAIN, ENTITY_CATEGORY_MAPPING
 from .coordinator import MusicCastDataUpdateCoordinator
 
 
+def get_source_label(
+    input_names: dict[str, str], input_list: list[str], source_id: str
+) -> str:
+    """Return the display label for a MusicCast input within a zone."""
+    label = input_names.get(source_id, "")
+    if source_id != label and (
+        label in input_list or list(input_names.values()).count(label) > 1
+    ):
+        label += f" ({source_id})"
+    return label or source_id
+
+
 class MusicCastEntity(CoordinatorEntity[MusicCastDataUpdateCoordinator]):
     """Defines a base MusicCast entity."""
 
     def __init__(
         self,
         *,
-        name: str,
-        icon: str,
         coordinator: MusicCastDataUpdateCoordinator,
+        name: str | None = None,
+        icon: str | None = None,
         enabled_default: bool = True,
     ) -> None:
         """Initialize the MusicCast entity."""
         super().__init__(coordinator)
         self._attr_entity_registry_enabled_default = enabled_default
-        self._attr_icon = icon
-        self._attr_name = name
+        if icon is not None:
+            self._attr_icon = icon
+        if name is not None:
+            self._attr_name = name
 
 
 class MusicCastDeviceEntity(MusicCastEntity):
@@ -63,6 +77,7 @@ class MusicCastDeviceEntity(MusicCastEntity):
             manufacturer=BRAND,
             model=self.coordinator.data.model_name,
             sw_version=str(self.coordinator.data.system_version),
+            configuration_url=self.coordinator.musiccast.web_page_url,
         )
 
         if self._zone_id == DEFAULT_ZONE:

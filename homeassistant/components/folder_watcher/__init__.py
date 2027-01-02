@@ -40,7 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     path: str = entry.options[CONF_FOLDER]
     patterns: list[str] = entry.options[CONF_PATTERNS]
-    if not hass.config.is_allowed_path(path):
+    if not await hass.async_add_executor_job(hass.config.is_allowed_path, path):
         async_create_issue(
             hass,
             DOMAIN,

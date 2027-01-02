@@ -4,7 +4,6 @@ import logging
 from typing import Protocol, cast
 
 import telegram
-from telegram import Bot
 from telegram.error import InvalidToken, TelegramError
 
 from homeassistant.const import CONF_API_KEY, CONF_PLATFORM, Platform
@@ -24,6 +23,7 @@ from homeassistant.helpers.typing import ConfigType
 from . import broadcast, polling, webhooks
 from .bot import (
     BaseTelegramBot,
+    GuardedBot,
     TelegramBotConfigEntry,
     TelegramNotificationService,
     initialize_bot,
@@ -50,7 +50,7 @@ class BotPlatformModule(Protocol):
     """Define the module protocol for telegram bot modules."""
 
     async def async_setup_bot_platform(
-        self, hass: HomeAssistant, bot: Bot, config: TelegramBotConfigEntry
+        self, hass: HomeAssistant, bot: GuardedBot, config: TelegramBotConfigEntry
     ) -> BaseTelegramBot | None:
         """Set up the Telegram bot platform."""
 
@@ -216,7 +216,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) 
     # it constructs the API URLs.
     async_redact_token(entry.data[CONF_API_KEY])
 
-    bot: Bot = await hass.async_add_executor_job(initialize_bot, hass, entry.data)
+    bot = await hass.async_add_executor_job(initialize_bot, hass, entry.data)
     try:
         await bot.get_me()
     except InvalidToken as err:
@@ -244,6 +244,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) 
             translation_domain=DOMAIN,
             translation_key="platform_setup_failed",
         ) from err
+    if receiver_service is not None:
+        entry.async_on_unload(receiver_service.shutdown)
 
     notify_service = TelegramNotificationService(
         hass, receiver_service, bot, entry, entry.options[ATTR_PARSER]
@@ -279,9 +281,5 @@ async def async_unload_entry(
 ) -> None:
     """Unload Telegram app."""
     async_unredact_token(entry.data[CONF_API_KEY])
-
-    # broadcast platform has no app
-    if entry.runtime_data.app:
-        await entry.runtime_data.app.shutdown()
 
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

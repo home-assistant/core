@@ -85,10 +85,13 @@ async def test_setup_creates_nvr_device(
     """Test that setup creates the NVR device before loading platforms.
 
     This ensures that via_device references from camera/sensor entities
-    to the NVR device work correctly.
+    to the NVR device work correctly. The NVR entities only refer to the device,
+    so setup is the only source of its details.
     """
-    await hass.config_entries.async_setup(ufp.entry.entry_id)
-    await hass.async_block_till_done()
+    ufp.api.bootstrap.nvr.market_name = "UniFi NVR Pro"
+    with patch("homeassistant.components.unifiprotect.PLATFORMS", []):
+        await hass.config_entries.async_setup(ufp.entry.entry_id)
+        await hass.async_block_till_done()
 
     assert ufp.entry.state is ConfigEntryState.LOADED
 
@@ -825,6 +828,7 @@ async def test_public_only_setup(
     assert device.sw_version == "7.2.105"
     # Name always, model on firmware newer than 7.1.
     assert device.name == "Test NVR"
+    assert device.manufacturer == "Ubiquiti"
     assert device.model == "UNVR4"
     # Degraded identity: no market name / console url.
     assert device.configuration_url is None
@@ -863,24 +867,48 @@ async def test_public_only_ws_state_change_before_first_fetch(
     assert ufp_public_only.entry.state is ConfigEntryState.LOADED
 
 
+async def test_public_only_ws_state_change_without_nvr(
+    hass: HomeAssistant,
+    ufp_public_only: MockUFPFixture,
+    setup_public_only: Callable[[], Coroutine[Any, Any, None]],
+) -> None:
+    """A websocket state change copes with a fetch that returned no NVR."""
+    api = ufp_public_only.api
+    api.public_bootstrap.nvr = None
+
+    async def update_public() -> None:
+        ufp_public_only.devices_ws_state_subscription(WebsocketState.DISCONNECTED)
+
+    api.update_public.side_effect = update_public
+
+    await setup_public_only()
+
+    assert ufp_public_only.entry.state is ConfigEntryState.SETUP_RETRY
+
+
 async def test_public_only_setup_nameless_nvr(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     ufp_public_only: MockUFPFixture,
     setup_public_only: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
-    """A public NVR without name or type keeps a nameless device, not an empty name."""
+    """The device of a public NVR without name or type is named after the entry."""
     nvr = ufp_public_only.api.public_bootstrap.nvr
     nvr.name = nvr.device_type = nvr.type = None
     nvr.display_name = ""
 
     await setup_public_only()
+    # The registry itself names only a new device after the entry.
+    assert await hass.config_entries.async_unload(ufp_public_only.entry.entry_id)
+    hass.config_entries.async_update_entry(ufp_public_only.entry, title="Renamed")
+    await setup_public_only()
+    assert ufp_public_only.entry.state is ConfigEntryState.LOADED
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, UNIFI_MAC), ufp_public_only.entry.entry_id
     )
     assert device is not None
-    assert device.name is None
+    assert device.name == "Renamed"
 
 
 async def test_public_only_forwards_only_public_platforms(

@@ -154,6 +154,11 @@ class ProtectData:
         ] = defaultdict(set)
         self._pending_camera_ids: set[str] = set()
         self._known_public_macs: set[str] = set()
+        # Adopted devices of the private API that the platforms know, and those
+        # that only the last poll has found. By mac like the entities, because a
+        # device that is adopted again can get a new id.
+        self._known_macs: set[str] = set()
+        self._missed_macs: set[str] = set()
         self._public_baseline_taken = False
         self._unsubs: list[CALLBACK_TYPE] = []
         self._auth_failures = 0
@@ -176,6 +181,17 @@ class ProtectData:
     def hass(self) -> HomeAssistant:
         """Return the Home Assistant instance."""
         return self._hass
+
+    @property
+    def nvr(self) -> NVR | None:
+        """Return the NVR that the NVR entities represent.
+
+        API-key-only mode has no private NVR and uses the public one, which is
+        None after a public fetch that returned no NVR. Setup aborts then.
+        """
+        if self.api.is_public_only:
+            return cast(NVR | None, self.api.public_bootstrap.nvr)
+        return self.api.bootstrap.nvr
 
     @property
     def disable_stream(self) -> bool:
@@ -327,6 +343,9 @@ class ProtectData:
                 self._hass, self._async_poll, self._update_interval
             ),
         ]
+        self._known_macs = {
+            device.mac for device in self.get_by_types(DEVICES_THAT_ADOPT)
+        }
 
     @callback
     def async_subscribe_public_events(self) -> None:
@@ -568,16 +587,9 @@ class ProtectData:
 
     @callback
     def _async_signal_nvr_update(self) -> None:
-        """Signal the NVR entities (the alarm panel reads the public arm mode).
-
-        Public-only has no private NVR, so signal the public one; it carries
-        the resolved mac the alarm panel is keyed on.
-        """
-        if self.api.is_public_only:
-            if (nvr := self.api.public_bootstrap.nvr) is not None:
-                self._async_signal_device_update(cast("ProtectDeviceType", nvr))
-        else:
-            self._async_signal_device_update(self.api.bootstrap.nvr)
+        """Signal the NVR entities (the alarm panel reads the public arm mode)."""
+        if (nvr := self.nvr) is not None:
+            self._async_signal_device_update(nvr)
 
     @callback
     def _async_events_ws_state_changed(self, state: WebsocketState) -> None:
@@ -700,18 +712,34 @@ class ProtectData:
                     name="unifiprotect_adopt_ptz_camera",
                 )
             else:
-                async_dispatcher_send(self._hass, self.adopt_signal, device)
+                self._async_signal_adopted(device)
         else:
             _LOGGER.debug("New device detected: %s", device.id)
             async_dispatcher_send(self._hass, self.add_signal, device)
 
+    @callback
+    def _async_signal_adopted(self, device: ProtectAdoptableDeviceModel) -> None:
+        """Tell the platforms about an adopted device."""
+        self._known_macs.add(device.mac)
+        async_dispatcher_send(self._hass, self.adopt_signal, device)
+
     async def _async_adopt_ptz_camera(self, camera: Camera) -> None:
         """Load PTZ patrol data and dispatch adopt signal for a PTZ camera."""
         await self.async_load_ptz_patrols_for_camera(camera)
-        async_dispatcher_send(self._hass, self.adopt_signal, camera)
+        # It can be removed or replaced while the patrols load.
+        current = self.api.bootstrap.cameras.get(camera.id)
+        if current is not None and current.is_adopted_by_us:
+            self._async_signal_adopted(current)
+
+    @callback
+    def async_forget_devices(self, macs: set[str]) -> None:
+        """Forget removed devices, so that a poll can find them again."""
+        self._known_macs -= macs
+        self._missed_macs -= macs
 
     @callback
     def _async_remove_device(self, device: ProtectAdoptableDeviceModel) -> None:
+        self.async_forget_devices({device.mac})
         registry = dr.async_get(self._hass)
         device_entry = registry.async_get_device_by_connection(
             (dr.CONNECTION_NETWORK_MAC, device.mac), self._entry.entry_id
@@ -793,11 +821,42 @@ class ProtectData:
             self._async_signal_device_update(device)
 
     @callback
+    def _async_capabilities_known(self, device: ProtectAdoptableDeviceModel) -> bool:
+        """Whether it is known which entities a device needs.
+
+        For a sensor only the public API knows it, once the sensor is connected.
+        """
+        if device.model is not ModelType.SENSOR:
+            return True
+        public = self.async_get_public_device(device)
+        return public is not None and public.is_reachable
+
+    async def _async_refresh_and_add_missed(self) -> None:
+        """Refresh, and add the devices that no websocket message announced.
+
+        An answer can be older than the last messages, so two polls in a row
+        have to find a device.
+        """
+        await self.async_refresh()
+        if not self.last_update_success:
+            self._missed_macs.clear()
+            return
+        missed = {
+            device.mac: device
+            for device in self.get_by_types(DEVICES_THAT_ADOPT)
+            if device.mac not in self._known_macs
+            and self._async_capabilities_known(device)
+        }
+        for mac in missed.keys() & self._missed_macs:
+            self._async_add_device(missed[mac])
+        self._missed_macs = set(missed)
+
+    @callback
     def _async_poll(self, now: datetime) -> None:
         """Poll the Protect API."""
         self._entry.async_create_background_task(
             self._hass,
-            self.async_refresh(),
+            self._async_refresh_and_add_missed(),
             name=f"{DOMAIN} {self._entry.title} refresh",
             eager_start=True,
         )
@@ -915,17 +974,11 @@ class ProtectData:
 
 @callback
 def async_get_ufp_entries(hass: HomeAssistant) -> list[UFPConfigEntry]:
-    """Get all the UFP entries."""
-    return cast(
-        list[UFPConfigEntry],
-        [
-            entry
-            for entry in hass.config_entries.async_entries(
-                DOMAIN, include_ignore=True, include_disabled=True
-            )
-            if hasattr(entry, "runtime_data")
-        ],
-    )
+    """Get the loaded UFP entries.
+
+    An entry that is still retrying has runtime data, but no bootstrap yet.
+    """
+    return hass.config_entries.async_loaded_entries(DOMAIN)
 
 
 @callback
@@ -951,10 +1004,12 @@ def async_get_data_for_nvr_id(hass: HomeAssistant, nvr_id: str) -> ProtectData |
 def async_get_data_for_entry_id(
     hass: HomeAssistant, entry_id: str
 ) -> ProtectData | None:
-    """Find the ProtectData instance for a config entry id."""
-    if (entry := hass.config_entries.async_get_entry(entry_id)) and hasattr(
-        entry, "runtime_data"
-    ):
-        entry = cast(UFPConfigEntry, entry)
-        return entry.runtime_data
-    return None
+    """Find the ProtectData instance for the id of a loaded config entry."""
+    return next(
+        (
+            entry.runtime_data
+            for entry in async_get_ufp_entries(hass)
+            if entry.entry_id == entry_id
+        ),
+        None,
+    )

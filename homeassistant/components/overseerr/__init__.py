@@ -157,7 +157,7 @@ class OverseerrWebhookManager:
         notification_type = data["notification_type"]
         if notification_type.startswith(("REQUEST_", "ISSUE_", "MEDIA_")):
             await self.entry.runtime_data.async_refresh()
-        async_dispatcher_send(hass, EVENT_KEY, data)
+        async_dispatcher_send(hass, f"{EVENT_KEY}_{self.entry.entry_id}", data)
         return HomeAssistantView.json({"message": "ok"})
 
     async def unregister_webhook(self) -> None:

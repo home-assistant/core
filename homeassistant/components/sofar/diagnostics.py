@@ -4,19 +4,22 @@ from dataclasses import asdict
 from typing import Any
 
 from modbus_connection import ModbusError
+from sofar_modbus import SofarLegacyInverter
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from .coordinator import SofarConfigEntry
+from .coordinator import SofarAnyConfigEntry, is_legacy_entry
 
 TO_REDACT = {"serial_number"}
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: SofarConfigEntry
+    hass: HomeAssistant, entry: SofarAnyConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
+    if is_legacy_entry(entry):
+        return await _async_legacy_diagnostics(entry.runtime_data.readings.device)
     device = entry.runtime_data.readings.device
     raw = masks = read_error = None
     try:
@@ -38,6 +41,27 @@ async def async_get_config_entry_diagnostics(
                 "tuning": asdict(device.link_tuning),
                 "stats": asdict(device.link_stats),
             },
+            "read_error": read_error,
+            "raw": raw,
+        },
+        TO_REDACT,
+    )
+
+
+async def _async_legacy_diagnostics(device: SofarLegacyInverter) -> dict[str, Any]:
+    """Return diagnostics for an older-generation inverter."""
+    raw = read_error = None
+    try:
+        raw = await device.async_read_raw(redact_serial=True)
+    except ModbusError as err:
+        read_error = type(err).__name__
+
+    return async_redact_data(
+        {
+            "model": device.model,
+            "inverter_type": device.inverter_type,
+            "serial_number": device.serial_number,
+            "readings_components": device.readings_components,
             "read_error": read_error,
             "raw": raw,
         },

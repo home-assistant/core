@@ -95,6 +95,7 @@ async def async_setup_entry(
         LaMarzoccoWaterHeaterEntity(coordinator, description, bluetooth_coordinator)
         for description in ENTITIES
         if description.supported_fn(coordinator)
+        and description.widget_type in coordinator.device.dashboard.config
     )
 
 
@@ -131,14 +132,14 @@ class LaMarzoccoWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntity):
 
     @property
     @override
-    def current_operation(self) -> str:
+    def current_operation(self) -> str | None:
         """Return the operation of the boiler."""
         if not self._boiler.enabled:
             return STATE_OFF
-        machine_status = cast(
-            MachineStatus,
-            self.coordinator.device.dashboard.config[WidgetType.CM_MACHINE_STATUS],
-        )
+        config = self.coordinator.device.dashboard.config
+        if WidgetType.CM_MACHINE_STATUS not in config:
+            return None
+        machine_status = cast(MachineStatus, config[WidgetType.CM_MACHINE_STATUS])
         return MACHINE_MODE_TO_OPERATION[machine_status.mode]
 
     @property

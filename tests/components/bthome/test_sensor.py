@@ -1122,6 +1122,40 @@ async def test_v1_sensors(
                 },
             ],
         ),
+        (
+            "A4:C1:38:8D:18:B2",
+            make_bthome_v2_adv(
+                "A4:C1:38:8D:18:B2",
+                b"\x40\x66\x8a\x13",
+            ),
+            None,
+            [
+                {
+                    "sensor_entity": "sensor.test_device_18b2_frequency",
+                    "friendly_name": "Test Device 18B2 Frequency",
+                    "unit_of_measurement": "Hz",
+                    "state_class": "measurement",
+                    "expected_state": "50.02",
+                },
+            ],
+        ),
+        (
+            "A4:C1:38:8D:18:B2",
+            make_bthome_v2_adv(
+                "A4:C1:38:8D:18:B2",
+                b"\x40\x67\x41",
+            ),
+            None,
+            [
+                {
+                    "sensor_entity": "sensor.test_device_18b2_progress",
+                    "friendly_name": "Test Device 18B2 Progress",
+                    "unit_of_measurement": "%",
+                    "state_class": "measurement",
+                    "expected_state": "65",
+                },
+            ],
+        ),
     ],
 )
 async def test_v2_sensors(

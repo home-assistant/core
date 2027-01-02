@@ -164,6 +164,12 @@
       "filter_remaining_hours": {
         "default": "mdi:counter"
       },
+      "grid_power_export": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "grid_power_import": {
+        "default": "mdi:transmission-tower-export"
+      },
       "heating_rod_hours": {
         "default": "mdi:counter"
       },
@@ -205,6 +211,11 @@
       },
       "zigbee_signal_strength": {
         "default": "mdi:wifi"
+      }
+    },
+    "switch": {
+      "extended_heating": {
+        "default": "mdi:radiator"
       }
     }
   },

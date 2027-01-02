@@ -1,5 +1,8 @@
 """Tests for Proxmox VE integration."""
 
+from unittest.mock import MagicMock
+
+from aioproxmox.model import PVEPermissions
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.proxmoxve.const import DOMAIN
@@ -53,3 +56,13 @@ async def setup_integration(
             entity_registry.async_update_entity(entry.entity_id, disabled_by=None)
 
     await hass.async_block_till_done()
+
+
+def change_permissions(
+    client: MagicMock, permissions: dict[str, dict[str, int]]
+) -> None:
+    """Change the permissions in Proxmox VE, as aioproxmox reads them again."""
+    client.access.permissions.return_value = PVEPermissions.from_api_response(
+        permissions
+    )
+    client.permissions = client.access.permissions.return_value

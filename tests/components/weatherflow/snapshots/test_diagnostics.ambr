@@ -1,0 +1,94 @@
+# serializer version: 1
+# name: test_diagnostics
+  dict({
+    'devices': list([
+      dict({
+        'available': True,
+        'firmware_revision': '35',
+        'load_complete': True,
+        'model': 'Hub',
+        'reset_flags': list([
+          'Brownout reset',
+          'PIN reset',
+          'Power reset',
+        ]),
+        'rssi': -62,
+        'serial_number': '**REDACTED**',
+        'timestamp': '2017-11-16T18:12:03+00:00',
+        'uptime': 1670133,
+      }),
+      dict({
+        'available': True,
+        'battery': 2.587,
+        'firmware_revision': '17',
+        'hub_rssi': -87,
+        'hub_sn': '**REDACTED**',
+        'last_report': '2017-11-16T18:13:00+00:00',
+        'load_complete': True,
+        'model': 'Tempest',
+        'power_save_mode': 'MODE_1',
+        'report_interval': 1,
+        'rssi': -17,
+        'sensor_status': list([
+        ]),
+        'serial_number': '**REDACTED**',
+        'timestamp': '2017-11-16T18:12:03+00:00',
+        'uptime': 2189,
+      }),
+      dict({
+        'available': True,
+        'battery': 3.46,
+        'firmware_revision': '17',
+        'hub_rssi': -87,
+        'hub_sn': '**REDACTED**',
+        'last_report': '2017-11-16T18:13:00+00:00',
+        'load_complete': True,
+        'model': 'Air',
+        'report_interval': 1,
+        'rssi': -17,
+        'sensor_status': list([
+        ]),
+        'serial_number': '**REDACTED**',
+        'timestamp': '2017-11-16T18:12:03+00:00',
+        'uptime': 2189,
+      }),
+      dict({
+        'available': True,
+        'battery': 3.12,
+        'firmware_revision': '29',
+        'hub_rssi': -87,
+        'hub_sn': '**REDACTED**',
+        'last_report': '2017-11-16T18:13:00+00:00',
+        'load_complete': True,
+        'model': 'Sky',
+        'report_interval': 1,
+        'rssi': -17,
+        'sensor_status': list([
+        ]),
+        'serial_number': '**REDACTED**',
+        'timestamp': '2017-11-16T18:12:03+00:00',
+        'uptime': 2189,
+      }),
+    ]),
+    'entry': dict({
+      'data': dict({
+      }),
+      'disabled_by': None,
+      'discovery_keys': dict({
+      }),
+      'domain': 'weatherflow',
+      'minor_version': 1,
+      'options': dict({
+      }),
+      'pref_disable_new_entities': False,
+      'pref_disable_polling': False,
+      'source': 'user',
+      'subentries': list([
+      ]),
+      'title': 'Mock Title',
+      'unique_id': None,
+      'version': 1,
+    }),
+    'listening': True,
+  })
+# ---

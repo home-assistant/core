@@ -6,12 +6,8 @@ from json import dumps, loads
 import logging
 from typing import TYPE_CHECKING, cast
 
-from onedrive_personal_sdk import OneDriveClient
-from onedrive_personal_sdk.exceptions import (
-    AuthenticationError,
-    NotFoundError,
-    OneDriveException,
-)
+from aioonedrive import OneDriveClient
+from aioonedrive.exceptions import AuthenticationError, NotFoundError, OneDriveException
 
 from homeassistant.components.backup import async_get_manager
 from homeassistant.const import CONF_ACCESS_TOKEN, Platform

@@ -211,9 +211,6 @@
     "coordinator_no_data": {
       "message": "No data from status poll."
     },
-    "generate_image_url_failed": {
-      "message": "Failed to generate image URL for track ID {track_id}."
-    },
     "init_auth_failed": {
       "message": "Authentication failed with {host}."
     },

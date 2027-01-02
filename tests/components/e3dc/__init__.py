@@ -1,6 +1,8 @@
 """Tests for the E3/DC integration."""
 
+from e3dc_ess_modbus import WallboxControl
 from e3dc_ess_modbus.model import register
+from e3dc_ess_modbus.wallbox import WALLBOX_0_CTRL
 from modbus_connection.mock import MockModbusUnit
 
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -68,7 +70,7 @@ def seed_power_station(unit: MockModbusUnit) -> None:
             40083: 87,  # Battery state of charge, in %
             40084: 2,  # Emergency power not active
             40085: 0b0000100,  # EMS status: emergency power ready
-            40088: 0b1,  # Wallbox 0 available
+            WALLBOX_0_CTRL: WallboxControl.AVAILABLE,
             40105: 1,  # Power meter slot 0 at the grid connection point
             40106: 0xFED4,  # Power meter slot 0 power L1, -300 W
             40107: 0xFF38,  # Power meter slot 0 power L2, -200 W

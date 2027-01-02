@@ -119,7 +119,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': <ClimateEntityFeature: 385>,
-    'translation_key': None,
+    'translation_key': 'zone_temperature',
     'unique_id': '001122334455-zone0-temperature',
     'unit_of_measurement': None,
   })
@@ -270,7 +270,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': <ClimateEntityFeature: 385>,
-    'translation_key': None,
+    'translation_key': 'zone_temperature',
     'unique_id': '001122334455-zone0-temperature',
     'unit_of_measurement': None,
   })
@@ -420,7 +420,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': <ClimateEntityFeature: 385>,
-    'translation_key': None,
+    'translation_key': 'zone_temperature',
     'unique_id': '001122334455-zone0-temperature',
     'unit_of_measurement': None,
   })
@@ -569,7 +569,7 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': <ClimateEntityFeature: 385>,
-    'translation_key': None,
+    'translation_key': 'zone_temperature',
     'unique_id': '001122334455-zone0-temperature',
     'unit_of_measurement': None,
   })

@@ -19,6 +19,7 @@ from homeassistant.components.keyboard_remote.const import (
     CONF_EMULATE_KEY_HOLD_REPEAT,
     CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
+    CONF_KEYS,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
@@ -31,13 +32,19 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import (
+    BTN_A,
     BUS_HOST,
+    EV_KEY,
     FAKE_BY_ID_BASENAME,
     FAKE_DEVICE_NAME,
     FAKE_DEVICE_NAME_2,
     FAKE_DEVICE_PATH,
     FAKE_DEVICE_PATH_2,
     FAKE_DEVICE_REAL_PATH,
+    KEY_A,
+    KEY_MUTE,
+    KEY_PLAYPAUSE,
+    UNNAMED_KEY,
     FakeInput,
 )
 
@@ -51,6 +58,7 @@ REMOTE_2_UNIQ = "aa:bb:cc:dd:ee:02"
 
 DEFAULT_OPTIONS = {
     CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
+    CONF_KEYS: [],
     CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
     CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
@@ -490,6 +498,7 @@ async def test_import_with_descriptor_and_by_id(
     }
     assert result["options"] == {
         CONF_KEY_TYPES: ["key_up", "key_down"],
+        CONF_KEYS: [],
         CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
         CONF_EMULATE_KEY_HOLD: True,
         CONF_EMULATE_KEY_HOLD_DELAY: 0.5,
@@ -711,7 +720,7 @@ def _legacy_import_entry(unique_id: str, data: dict[str, str]) -> MockConfigEntr
         unique_id=unique_id,
         title=data[CONF_DEVICE_NAME],
         data=data,
-        minor_version=2,
+        minor_version=3,
     )
 
 
@@ -938,6 +947,7 @@ async def test_options_flow(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
         CONF_KEY_TYPES: ["key_up", "key_down", "key_hold"],
+        CONF_KEYS: [],
         CONF_EXCLUSIVE: False,
         CONF_EMULATE_KEY_HOLD: True,
         CONF_EMULATE_KEY_HOLD_DELAY: 0.5,
@@ -980,6 +990,65 @@ async def test_options_flow_requires_a_key_type(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_KEY_TYPES] == ["key_down"]
+
+
+@pytest.mark.parametrize(
+    ("link", "expected_keys", "selected_keys"),
+    [
+        pytest.param(
+            FAKE_DEVICE_PATH,
+            [
+                {"value": "30", "label": "KEY_A (30)"},
+                # Not KEY_MIN_INTERESTING, which evdev lists first for the code
+                {"value": "113", "label": "KEY_MUTE (113)"},
+                {"value": "164", "label": "KEY_PLAYPAUSE (164)"},
+                {"value": "304", "label": "BTN_A (304)"},
+                {"value": "600", "label": "600"},
+            ],
+            ["30", "164", "600"],
+            id="connected",
+        ),
+        # The entry's device is not there, so only its selected key is known
+        pytest.param(
+            FAKE_DEVICE_PATH_2,
+            [{"value": "164", "label": "KEY_PLAYPAUSE (164)"}],
+            ["164"],
+            id="disconnected",
+        ),
+    ],
+)
+async def test_options_flow_offers_keys(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    mock_config_entry: MockConfigEntry,
+    link: str,
+    expected_keys: list[dict[str, str]],
+    selected_keys: list[str],
+) -> None:
+    """Test the options flow offers the connected device's keys and the selected ones."""
+    kbd = fake_input.add(FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=link)
+    kbd.capabilities.return_value = {EV_KEY: [BTN_A, KEY_A, KEY_MUTE, UNNAMED_KEY]}
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, CONF_KEYS: [str(KEY_PLAYPAUSE)]},
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await fake_input.settle()
+
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["data_schema"].schema[CONF_KEYS].config["options"] == expected_keys
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={**mock_config_entry.options, CONF_KEYS: selected_keys},
+    )
+    await fake_input.settle()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_KEYS] == selected_keys
 
 
 async def test_options_flow_unmigrated_entry_aborts(
@@ -1027,7 +1096,7 @@ async def test_options_flow_shows_device(
     expected_device: str,
 ) -> None:
     """Test the options flow names the device, by name if it has no path."""
-    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=data, options={})
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=3, data=data, options={})
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)

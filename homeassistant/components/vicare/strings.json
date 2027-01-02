@@ -12,6 +12,9 @@
       "default": "[%key:common::config_flow::create_entry::authenticated%]"
     },
     "step": {
+      "auth": {
+        "description": "If the website shows an error, the [online documentation]({troubleshooting_url}) lists possible causes."
+      },
       "pick_implementation": {
         "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
       },
@@ -312,6 +315,9 @@
       "collector_temperature": {
         "name": "Solar collector temperature"
       },
+      "comfort_heating_temperature": {
+        "name": "[%key:component::vicare::entity::number::comfort_heating_temperature::name%]"
+      },
       "compressor_hours": {
         "name": "Compressor hours"
       },
@@ -361,6 +367,9 @@
       },
       "compressor_power": {
         "name": "Compressor power"
+      },
+      "compressor_speed": {
+        "name": "Compressor speed"
       },
       "compressor_starts": {
         "name": "Compressor starts"
@@ -547,6 +556,12 @@
       "gas_summary_consumption_heating_lastsevendays": {
         "name": "Heating gas consumption last seven days"
       },
+      "grid_power_export": {
+        "name": "Power export to grid"
+      },
+      "grid_power_import": {
+        "name": "Power import from grid"
+      },
       "heat_production_current": {
         "name": "Heat production"
       },
@@ -634,6 +649,9 @@
       "liquid_gas_temperature": {
         "name": "Liquid gas temperature"
       },
+      "normal_heating_temperature": {
+        "name": "[%key:component::vicare::entity::number::normal_heating_temperature::name%]"
+      },
       "outside_humidity": {
         "name": "Outside humidity"
       },
@@ -710,6 +728,9 @@
       "power_production_today": {
         "name": "Energy production today"
       },
+      "power_production_total": {
+        "name": "Energy production total"
+      },
       "primary_circuit_pump_rotation": {
         "name": "Primary circuit pump rotation"
       },
@@ -718,6 +739,9 @@
       },
       "primary_circuit_supply_temperature": {
         "name": "Primary circuit supply temperature"
+      },
+      "reduced_heating_temperature": {
+        "name": "[%key:component::vicare::entity::number::reduced_heating_temperature::name%]"
       },
       "return_temperature": {
         "name": "Return temperature"
@@ -830,6 +854,9 @@
       }
     },
     "switch": {
+      "extended_heating": {
+        "name": "Extended heating"
+      },
       "quickmode_comfort": {
         "name": "Intensive"
       },
@@ -906,6 +933,9 @@
     },
     "schedule_too_many_slots": {
       "message": "This device allows at most {max_entries} slots per day, but {day} has more"
+    },
+    "switch_not_changed": {
+      "message": "Unable to change {entity}, the ViCare device did not accept the command"
     }
   },
   "issues": {

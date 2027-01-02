@@ -1,7 +1,10 @@
 """Tests for common SonosSpeaker behavior."""
 
-from unittest.mock import patch
+from collections.abc import Callable, Coroutine
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -15,70 +18,64 @@ from homeassistant.components.media_player import (
     MediaPlayerService,
 )
 from homeassistant.components.sonos import DOMAIN
-from homeassistant.components.sonos.const import SCAN_INTERVAL
+from homeassistant.components.sonos.const import (
+    AVAILABILITY_TIMEOUT,
+    SCAN_INTERVAL,
+    UPNP_ST,
+)
+from homeassistant.components.sonos.speaker import RESUB_COOLDOWN_SECONDS
+from homeassistant.components.ssdp import SsdpChange
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_UDN, SsdpServiceInfo
 from homeassistant.util import dt as dt_util
 
 from .conftest import MockSoCo, SonosMockEvent, group_speakers, ungroup_speakers
 
 
-async def test_fallback_to_polling(
-    hass: HomeAssistant,
-    config_entry,
-    soco,
-    fire_zgs_event,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test that polling fallback works."""
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    # Do not wait on background tasks here because the
-    # subscription callback will fire an unsub the polling check
-    await hass.async_block_till_done()
-    await fire_zgs_event()
-
-    speaker = list(config_entry.runtime_data.discovered.values())[0]
-    assert speaker.soco is soco
-    assert speaker._subscriptions
-    assert not speaker.subscriptions_failed
-
-    caplog.clear()
-
-    # Ensure subscriptions are cancelled and polling methods are
-    # called when subscriptions time out
-    with (
-        patch("homeassistant.components.sonos.media.SonosMedia.poll_media"),
-        patch(
-            "homeassistant.components.sonos.speaker.SonosSpeaker.subscription_address"
-        ),
-    ):
-        async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert not speaker._subscriptions
-    assert speaker.subscriptions_failed
-    assert "Activity on Zone A from SonosSpeaker.update_volume" in caplog.text
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_fallback_to_polling(hass: HomeAssistant, soco: MockSoCo) -> None:
+    """Poll volume and cancel subscriptions when events stop arriving."""
+    subscription = soco.renderingControl.subscribe.return_value
+    subscription.unsubscribe = AsyncMock()
+    soco.volume = 42
+    soco.get_current_transport_info.return_value = {
+        "current_transport_state": "STOPPED"
+    }
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    subscription.unsubscribe.assert_awaited_once()
+    assert hass.states.get("media_player.zone_a").attributes["volume_level"] == 0.42
 
 
 async def test_subscription_creation_fails(
-    hass: HomeAssistant, async_setup_sonos, config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    soco: MockSoCo,
+    freezer: FrozenDateTimeFactory,
+    discover: MagicMock,
 ) -> None:
-    """Test that subscription creation failures are handled."""
-    with patch(
-        "homeassistant.components.sonos.speaker.SonosSpeaker._subscribe",
-        side_effect=ConnectionError("Took too long"),
-    ):
-        await async_setup_sonos()
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    speaker = list(config_entry.runtime_data.discovered.values())[0]
-    assert not speaker._subscriptions
-
-    with patch.object(speaker, "_resub_cooldown_expires_at", None):
-        speaker.speaker_activity("discovery")
-        await hass.async_block_till_done()
-
-    assert speaker._subscriptions
+    """A new SSDP advertisement restores subscriptions after a connection failure."""
+    subscribe = soco.renderingControl.subscribe
+    subscribe.side_effect = ConnectionError("Took too long")
+    await async_setup_sonos()
+    assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
+    subscribe.side_effect = None
+    subscribe.reset_mock()
+    freezer.tick(RESUB_COOLDOWN_SECONDS + 1)
+    callback = discover.call_args.args[1]
+    callback(
+        SsdpServiceInfo(
+            ssdp_location=f"http://{soco.ip_address}/",
+            ssdp_st=UPNP_ST,
+            ssdp_usn=f"uuid:{soco.uid}::{UPNP_ST}",
+            upnp={ATTR_UPNP_UDN: f"uuid:{soco.uid}"},
+        ),
+        SsdpChange.ALIVE,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    subscribe.assert_awaited_once()
+    assert hass.states.get("media_player.zone_a").state != STATE_UNAVAILABLE
 
 
 def _create_avtransport_sonos_event(
@@ -223,3 +220,61 @@ async def test_async_offline_without_subscription_lock(
         # _subscription_lock was never created
         assert await hass.config_entries.async_unload(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_renewal_failure(hass: HomeAssistant, soco: MockSoCo) -> None:
+    """Concurrent renewal failures take the speaker offline only once."""
+    subscription = soco.renderingControl.subscribe.return_value
+    subscription.unsubscribe = AsyncMock()
+    for service in (soco.renderingControl, soco.avTransport):
+        service.subscribe.return_value.auto_renew_fail(TimeoutError())
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
+    subscription.unsubscribe.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+@pytest.mark.parametrize(
+    ("reason", "offline"),
+    [
+        pytest.param("sleeping", True, id="sleeping"),
+        pytest.param("future reason", False, id="unknown"),
+    ],
+)
+async def test_vanished_speaker(
+    hass: HomeAssistant, soco: MockSoCo, reason: str, offline: bool
+) -> None:
+    """Only recognized disappearance reasons make a player unavailable."""
+    service = soco.zoneGroupTopology
+    xml = (
+        "<ZoneGroupState><ZoneGroups/><VanishedDevices>"
+        f'<Device UUID="{soco.uid}" ZoneName="Zone A" Reason="{reason}"/>'
+        "</VanishedDevices></ZoneGroupState>"
+    )
+    service.subscribe.return_value.callback(
+        SonosMockEvent(soco, service, {"zone_group_state": xml})
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (
+        hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
+    ) is offline
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_unreachable_after_inactivity(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    freezer: FrozenDateTimeFactory,
+    device_properties_event: SonosMockEvent,
+) -> None:
+    """Mark a silent speaker unavailable after the active probe fails."""
+    soco.deviceProperties.subscribe.return_value.callback(device_properties_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    soco.renderingControl.GetVolume.reset_mock()
+    soco.renderingControl.GetVolume.side_effect = OSError("Offline")
+    freezer.tick(AVAILABILITY_TIMEOUT + 1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    soco.renderingControl.GetVolume.assert_called_once()
+    assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE

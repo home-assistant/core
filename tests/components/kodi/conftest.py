@@ -24,7 +24,7 @@ from homeassistant.const import (
 from .util import UUID
 
 APPLICATION_PROPERTIES: dict[str, Any] = {
-    "version": {"major": 21, "minor": 2},
+    "version": {"major": 21, "minor": 2, "tag": "stable"},
     "volume": 80,
     "muted": False,
 }

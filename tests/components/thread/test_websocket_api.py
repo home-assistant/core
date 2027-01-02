@@ -1,13 +1,21 @@
 """Test the thread websocket API."""
 
+from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock
 
+import pytest
 from pytest_homeassistant.typing import WebSocketGenerator
 from zeroconf.asyncio import AsyncServiceInfo
 
-from homeassistant.components.thread import dataset_store, discovery
+from homeassistant.components.thread import (
+    ThreadBorderRouter,
+    async_register_border_router,
+    dataset_store,
+    discovery,
+)
 from homeassistant.components.thread.const import DOMAIN
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
 from . import (
@@ -17,7 +25,21 @@ from . import (
     DATASET_3,
     ROUTER_DISCOVERY_GOOGLE_1,
     ROUTER_DISCOVERY_HASS,
+    TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+    TEST_BORDER_AGENT_ID,
 )
+
+
+def _mock_border_router(**overrides: Any) -> AsyncMock:
+    """Return a border router which reads fine unless overridden."""
+    border_router = AsyncMock(spec=ThreadBorderRouter)
+    border_router.async_get_border_agent_id.return_value = TEST_BORDER_AGENT_ID
+    border_router.async_get_extended_address.return_value = (
+        TEST_BORDER_AGENT_EXTENDED_ADDRESS
+    )
+    border_router.async_get_active_dataset_tlvs.return_value = bytes.fromhex(DATASET_1)
+    border_router.configure_mock(**overrides)
+    return border_router
 
 
 async def test_add_dataset(
@@ -450,3 +472,90 @@ async def test_discover_routers(
     assert response["success"]
 
     mock_async_zeroconf.async_remove_service_listener.assert_called_once_with(listener)
+
+
+BORDER_ROUTER_INFO = {
+    "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+    "channel": 15,
+    "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+    "extended_pan_id": "1111111122222222",
+    "source": "test",
+}
+
+
+async def _list_border_routers(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> list[dict[str, Any]]:
+    """Return the border routers the websocket command lists."""
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "thread/list_border_routers"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    return msg["result"]["border_routers"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        pytest.param({}, BORDER_ROUTER_INFO, id="dataset"),
+        pytest.param(
+            {"async_get_active_dataset_tlvs.return_value": None},
+            BORDER_ROUTER_INFO | {"channel": None, "extended_pan_id": None},
+            id="no_dataset",
+        ),
+        pytest.param(
+            {"async_get_extended_address.return_value": None},
+            BORDER_ROUTER_INFO | {"extended_address": None},
+            id="no_extended_address",
+        ),
+    ],
+)
+async def test_list_border_routers(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    overrides: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    """Test listing the border routers integrations registered."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert await _list_border_routers(hass, hass_ws_client) == []
+
+    unregister = async_register_border_router(
+        hass, "test", _mock_border_router(**overrides)
+    )
+    assert await _list_border_routers(hass, hass_ws_client) == [expected]
+
+    unregister()
+    assert await _list_border_routers(hass, hass_ws_client) == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param(
+            {"async_get_border_agent_id.side_effect": HomeAssistantError("Boom")},
+            id="read_fails",
+        ),
+        pytest.param(
+            {"async_get_active_dataset_tlvs.return_value": b"\x00\xff"},
+            id="invalid_dataset",
+        ),
+    ],
+)
+async def test_list_border_routers_unreadable(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    overrides: dict[str, Any],
+) -> None:
+    """Test a border router which can't be read is left out."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    async_register_border_router(hass, "broken", _mock_border_router(**overrides))
+    async_register_border_router(hass, "test", _mock_border_router())
+
+    assert await _list_border_routers(hass, hass_ws_client) == [BORDER_ROUTER_INFO]
+    assert "Failed to read a broken border router" in caplog.text

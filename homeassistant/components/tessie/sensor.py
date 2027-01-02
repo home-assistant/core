@@ -118,6 +118,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=minutes_to_datetime,
+        ignored_variance=timedelta(minutes=4),
     ),
     TessieSensorEntityDescription(
         key="charge_state_battery_range",
@@ -540,10 +541,6 @@ class TessieVehicleSensorEntity(TessieEntity, SensorEntity):
         """Initialize the sensor."""
         self.entity_description = description
         self._ignore_variance: Callable[[datetime], datetime] | None = None
-        if description.ignored_variance is not None:
-            self._ignore_variance = ignore_variance(
-                lambda value: value, description.ignored_variance
-            )
         super().__init__(vehicle, description.key, description.data_key)
 
     @property
@@ -551,9 +548,17 @@ class TessieVehicleSensorEntity(TessieEntity, SensorEntity):
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
         value = self.entity_description.value_fn(self.get())
-        if self._ignore_variance is not None:
-            return self._ignore_variance(cast(datetime, value))
-        return value
+        if (ignored_variance := self.entity_description.ignored_variance) is None:
+            return value
+        if value is None:
+            # Forget the old time, so it is not shown again for the next charge
+            self._ignore_variance = None
+            return None
+        if self._ignore_variance is None:
+            self._ignore_variance = ignore_variance(
+                lambda value: value, ignored_variance
+            )
+        return self._ignore_variance(cast(datetime, value))
 
     @property
     @override

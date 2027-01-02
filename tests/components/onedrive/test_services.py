@@ -10,7 +10,7 @@ import re
 from typing import Any, cast
 from unittest.mock import MagicMock, Mock, patch
 
-from onedrive_personal_sdk.exceptions import OneDriveException
+from aioonedrive.exceptions import OneDriveException
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -546,10 +546,19 @@ async def test_delete_service_config_entry_not_loaded(
     assert err.value.translation_key == "service_config_entry_not_loaded"
 
 
+@pytest.mark.parametrize(
+    ("destination_path", "encoded_path"),
+    [
+        (TEST_DESTINATION_PATH, TEST_DESTINATION_PATH),
+        ("photos/50%20 #1.jpg", "photos/50%2520%20%231.jpg"),
+    ],
+)
 async def test_delete_service(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_onedrive_client: MagicMock,
+    destination_path: str,
+    encoded_path: str,
 ) -> None:
     """Test delete service call removes the remote file."""
     await setup_integration(hass, mock_config_entry)
@@ -561,14 +570,14 @@ async def test_delete_service(
         OneDriveService.DELETE,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
-            OneDriveServiceArgument.DESTINATION_PATH: [TEST_DESTINATION_PATH],
+            OneDriveServiceArgument.DESTINATION_PATH: [destination_path],
         },
         blocking=True,
     )
 
     mock_onedrive_client.delete_drive_item.assert_called_once()
     call_args = mock_onedrive_client.delete_drive_item.call_args
-    assert call_args.args[0] == f"id:/{TEST_DESTINATION_PATH}:"
+    assert call_args.args[0] == f"id:/{encoded_path}:"
     assert call_args.args[1] is False
 
 

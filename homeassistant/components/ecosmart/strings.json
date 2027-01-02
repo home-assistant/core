@@ -43,23 +43,29 @@
   },
   "entity": {
     "sensor": {
+      "sell_price": {
+        "name": "Sell price"
+      },
       "spot_price": {
         "name": "Spot price"
       }
     }
   },
   "exceptions": {
+    "action_rate_limited": {
+      "message": "The ecosmart API key is out of requests; try again in {retry_after} seconds"
+    },
     "cannot_connect": {
       "message": "Could not reach the ecosmart API"
-    },
-    "forecast_rate_limited": {
-      "message": "The ecosmart API key is out of requests; try again in {retry_after} seconds"
     },
     "icp_not_on_key": {
       "message": "The ecosmart API key no longer covers connection point {icp}"
     },
     "invalid_auth": {
       "message": "The ecosmart API key was rejected. Creating a new key in the ecosmart app disables the previous one."
+    },
+    "invalid_date_range": {
+      "message": "The end date can't be before the start date, and one request covers at most 62 days"
     },
     "invalid_device": {
       "message": "Device {device_id} is not an ecosmart connection point"
@@ -69,6 +75,24 @@
     }
   },
   "services": {
+    "get_final_prices": {
+      "description": "Retrieves historical half-hourly wholesale prices for a connection point, including provisional prices when final prices are unavailable.",
+      "fields": {
+        "device_id": {
+          "description": "The connection point (ICP) to get the final prices for.",
+          "name": "[%key:component::ecosmart::services::get_forecasts::fields::device_id::name%]"
+        },
+        "end_date": {
+          "description": "The last New Zealand trading date to include. One request covers at most 62 days.",
+          "name": "End date"
+        },
+        "start_date": {
+          "description": "The first New Zealand trading date to include.",
+          "name": "Start date"
+        }
+      },
+      "name": "Get final prices"
+    },
     "get_forecasts": {
       "description": "Retrieves the wholesale price forecast for a connection point.",
       "fields": {

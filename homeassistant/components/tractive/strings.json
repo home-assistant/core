@@ -75,6 +75,7 @@
         "name": "Resting heart rate status",
         "state": {
           "elevated": "Elevated",
+          "lower": "Lower",
           "normal": "[%key:common::state::normal%]"
         }
       },
@@ -82,6 +83,7 @@
         "name": "Resting respiratory rate status",
         "state": {
           "elevated": "[%key:component::tractive::entity::sensor::resting_heart_rate_status::state::elevated%]",
+          "lower": "[%key:component::tractive::entity::sensor::resting_heart_rate_status::state::lower%]",
           "normal": "[%key:common::state::normal%]"
         }
       },

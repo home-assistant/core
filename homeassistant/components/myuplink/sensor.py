@@ -31,6 +31,9 @@ from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
 from .entity import MyUplinkEntity, async_add_device_entities
 from .helpers import find_matching_platform, skip_entity, transform_model_series
 
+# The coordinator fetches the data, so there is no limit on updates
+PARALLEL_UPDATES = 0
+
 DEVICE_POINT_UNIT_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
     "°C": SensorEntityDescription(
         key="celsius",

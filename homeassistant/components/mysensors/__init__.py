@@ -84,6 +84,7 @@ async def async_remove_config_entry_device(
     # remove node from discovered nodes
     config_entry.runtime_data.discovered_nodes.discard(node_id)
     remove_node_dev_ids(config_entry, node_id)
+    config_entry.runtime_data.discovered_children.pop(node_id, None)
 
     return True
 

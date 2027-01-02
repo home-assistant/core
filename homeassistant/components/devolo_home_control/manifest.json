@@ -11,6 +11,6 @@
   "iot_class": "local_push",
   "loggers": ["HomeControl", "Mydevolo", "MprmRest", "MprmWebsocket", "Mprm"],
   "quality_scale": "silver",
-  "requirements": ["devolo-home-control-api==0.19.1"],
+  "requirements": ["devolo-home-control-api==0.20.0"],
   "zeroconf": ["_dvl-deviceapi._tcp.local."]
 }

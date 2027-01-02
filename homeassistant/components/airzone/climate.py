@@ -6,6 +6,7 @@ from aioairzone.common import OperationAction, OperationMode
 from aioairzone.const import (
     API_COOL_SET_POINT,
     API_HEAT_SET_POINT,
+    API_HEAT_STAGE,
     API_MODE,
     API_ON,
     API_SET_POINT,
@@ -13,6 +14,8 @@ from aioairzone.const import (
     AZD_ACTION,
     AZD_COOL_TEMP_SET,
     AZD_DOUBLE_SET_POINT,
+    AZD_HEAT_STAGE,
+    AZD_HEAT_STAGES,
     AZD_HEAT_TEMP_SET,
     AZD_HUMIDITY,
     AZD_MASTER,
@@ -45,7 +48,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import TEMP_UNIT_LIB_TO_HASS
+from .const import HEAT_STAGE_DICT, TEMP_UNIT_LIB_TO_HASS
 from .coordinator import AirzoneConfigEntry, AirzoneUpdateCoordinator
 from .entity import AirzoneZoneEntity
 
@@ -65,6 +68,9 @@ FAN_SPEED_MAPS: Final[dict[int, dict[int, str]]] = {
     },
 }
 
+HEAT_STAGE_LIB_TO_HASS: Final[dict[int, str]] = {
+    v: k for k, v in HEAT_STAGE_DICT.items()
+}
 HVAC_ACTION_LIB_TO_HASS: Final[dict[OperationAction, HVACAction]] = {
     OperationAction.COOLING: HVACAction.COOLING,
     OperationAction.DRYING: HVACAction.DRYING,
@@ -160,6 +166,12 @@ class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
             and self.get_airzone_value(AZD_SPEEDS) is not None
         ):
             self._set_fan_speeds()
+        heat_stages = self.get_airzone_value(AZD_HEAT_STAGES) or []
+        preset_modes = [k for k, v in HEAT_STAGE_DICT.items() if v in heat_stages]
+        if len(preset_modes) > 1:
+            self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
+            self._attr_preset_modes = preset_modes
+            self._attr_translation_key = "heat_stages"
         if self.get_airzone_value(AZD_DOUBLE_SET_POINT):
             self._attr_supported_features |= (
                 ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
@@ -236,6 +248,14 @@ class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
             )
 
     @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Set heat stage."""
+        params = {
+            API_HEAT_STAGE: HEAT_STAGE_DICT[preset_mode],
+        }
+        await self._async_update_hvac_params(params)
+
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         params = {}
@@ -277,6 +297,10 @@ class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
         self._attr_min_temp = self.get_airzone_value(AZD_TEMP_MIN)
         if self.supported_features & ClimateEntityFeature.FAN_MODE:
             self._attr_fan_mode = self._speeds.get(self.get_airzone_value(AZD_SPEED))
+        if self.supported_features & ClimateEntityFeature.PRESET_MODE:
+            self._attr_preset_mode = HEAT_STAGE_LIB_TO_HASS.get(
+                self.get_airzone_value(AZD_HEAT_STAGE)
+            )
         if (
             self.supported_features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             and self._attr_hvac_mode == HVACMode.HEAT_COOL

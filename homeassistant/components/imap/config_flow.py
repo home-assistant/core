@@ -4,7 +4,7 @@ from collections.abc import Mapping
 import ssl
 from typing import Any, override
 
-from aioimaplib import AioImapException
+from aioimaplib import IMAP4_SSL, AioImapException
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
@@ -117,6 +117,7 @@ async def validate_input(
     }:
         return errors
 
+    imap_client: IMAP4_SSL | None = None
     try:
         imap_client = await connect_to_server(user_input)
         result, lines = await imap_client.search(
@@ -138,6 +139,9 @@ async def validate_input(
                 errors[CONF_CHARSET] = "invalid_charset"
             else:
                 errors[CONF_SEARCH] = "invalid_search"
+    finally:
+        if imap_client:
+            imap_client.protocol.transport.close()
 
     return errors
 

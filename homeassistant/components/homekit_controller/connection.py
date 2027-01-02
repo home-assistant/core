@@ -26,6 +26,7 @@ from aiohomekit.model.characteristics import (
     CharacteristicsTypes,
 )
 from aiohomekit.model.services import Service, ServicesTypes
+from bleak.exc import BleakError
 
 from homeassistant.components.thread import async_get_preferred_dataset
 from homeassistant.config_entries import ConfigEntry
@@ -1106,7 +1107,20 @@ class HKDevice:
         self, characteristics: Iterable[tuple[int, int, Any]]
     ) -> None:
         """Control a HomeKit device state from Home Assistant."""
-        await self.pairing.put_characteristics(characteristics)
+        try:
+            await self.pairing.put_characteristics(characteristics)
+        except (
+            AccessoryDisconnectedError,
+            AccessoryNotFoundError,
+            BleakError,
+            EncryptionError,
+            TimeoutError,
+        ) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+                translation_placeholders={"name": self.config_entry.title},
+            ) from err
 
     @property
     def is_unprovisioned_thread_device(self) -> bool:

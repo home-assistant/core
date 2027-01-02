@@ -1,6 +1,5 @@
 """The tests for Evohome."""
 
-from copy import deepcopy
 from http import HTTPStatus
 from typing import Any, Final
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
@@ -18,6 +17,7 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import (
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
+    CONF_TOKEN,
     EVENT_STATE_CHANGED,
     Platform,
 )
@@ -33,7 +33,7 @@ from .conftest import (
     mock_post_request,
     setup_evohome,
 )
-from .const import CACHED_TOKENS, USER_ID
+from .const import USER_ID
 
 EXC_BAD_CONNECTION = aiohttp.ClientConnectionError(
     "Connection error",
@@ -289,20 +289,28 @@ async def test_setup_multiple_locations(
 
 @pytest.mark.parametrize("install", ["default"])
 @pytest.mark.usefixtures("evohome")
-async def test_unload_and_remove(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-) -> None:
-    """Test an entry can be unloaded, and its token cache is removed with it."""
+async def test_unload(hass: HomeAssistant) -> None:
+    """Test an entry can be unloaded."""
 
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert DOMAIN in hass_storage
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
 
-    await hass.config_entries.async_remove(entry.entry_id)
-    await hass.async_block_till_done()
+
+async def test_shared_token_cache_removed(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the token cache once shared by every account is removed at setup."""
+
+    hass_storage[DOMAIN] = {"version": 1, "key": DOMAIN, "data": {}}
+    mock_config_entry.add_to_hass(hass)
+
+    with mock_evohome_api("default"):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
 
     assert DOMAIN not in hass_storage
 
@@ -329,7 +337,7 @@ async def test_import_yaml(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     assert entries[0].state is ConfigEntryState.LOADED
-    assert entries[0].data == config
+    assert entries[0].data == config | {CONF_TOKEN: entries[0].data[CONF_TOKEN]}
     assert entries[0].unique_id == USER_ID
 
     issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml")
@@ -387,7 +395,7 @@ async def test_import_yaml_already_configured(
         await _async_setup_yaml(hass, config | {CONF_PASSWORD: "changed"})
 
     assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
-    assert mock_config_entry.data == config
+    assert mock_config_entry.data[CONF_PASSWORD] == config[CONF_PASSWORD]
     mock_setup.assert_awaited_once()  # by the entry's setup, not by the import
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml")
@@ -422,7 +430,7 @@ async def test_import_yaml_scan_interval_dropped(
     await _async_setup_yaml(hass, config | {CONF_SCAN_INTERVAL: 600})
 
     entries = hass.config_entries.async_entries(DOMAIN)
-    assert entries[0].data == config
+    assert entries[0].data == config | {CONF_TOKEN: entries[0].data[CONF_TOKEN]}
 
 
 @pytest.mark.parametrize(
@@ -443,7 +451,7 @@ async def test_import_yaml_location_idx_ignored(
     await _async_setup_yaml(hass, config | options)
 
     entries = hass.config_entries.async_entries(DOMAIN)
-    assert entries[0].data == config
+    assert entries[0].data == config | {CONF_TOKEN: entries[0].data[CONF_TOKEN]}
 
 
 @pytest.mark.parametrize(
@@ -503,51 +511,6 @@ async def test_import_yaml_no_systems(
     assert issue_registry.async_get_issue(
         DOMAIN, "deprecated_yaml_import_issue_no_systems"
     )
-
-
-async def test_import_yaml_ignores_cached_tokens(
-    hass: HomeAssistant,
-    config: ConfigType,
-    hass_storage: dict[str, Any],
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test the import checks the password, even if valid tokens are cached."""
-
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)
-
-    with (
-        patch(
-            "_evohome.credentials.CredentialsManagerBase._request",
-            side_effect=RSP_BAD_CREDENTIALS,
-        ),
-        patch("_evohome.auth.AbstractAuth._make_request", mock_make_request("default")),
-    ):
-        assert await async_setup_component(hass, DOMAIN, {DOMAIN: config})
-        await hass.async_block_till_done()
-
-    assert not hass.config_entries.async_entries(DOMAIN)
-    assert issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_invalid_auth"
-    )
-    assert hass_storage[DOMAIN] == CACHED_TOKENS
-
-
-async def test_import_yaml_rejected_keeps_cached_tokens(
-    hass: HomeAssistant,
-    config: ConfigType,
-    hass_storage: dict[str, Any],
-) -> None:
-    """Test an import that is rejected after its login doesn't save its tokens."""
-
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)
-
-    with patch.object(
-        ec2.Location, "tcs", new_callable=PropertyMock, return_value=None
-    ):
-        await _async_setup_yaml(hass, config)  # rejected, as no location has a TCS
-
-    assert not hass.config_entries.async_entries(DOMAIN)
-    assert hass_storage[DOMAIN] == CACHED_TOKENS
 
 
 async def test_import_yaml_logs_in_once(

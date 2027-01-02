@@ -39,9 +39,24 @@ def _error_text(error: BaseException) -> str:
     return str(error) or type(error).__name__
 
 
+def _version_text(version: dict[str, Any]) -> str:
+    """Return the Kodi version, like 21.3 or 23.0-ALPHA1."""
+    text = f"{version['major']}.{version['minor']}"
+    if (tag := version["tag"]) == "stable":
+        return text
+    return f"{text}-{VERSION_SUFFIXES[tag]}{version.get('tagversion', '')}"
+
+
 WEBSOCKET_WATCHDOG_INTERVAL = timedelta(seconds=10)
 
 SYSTEM_NOTIFICATIONS = ("System.OnQuit", "System.OnRestart", "System.OnSleep")
+VERSION_SUFFIXES = {
+    "alpha": "ALPHA",
+    "beta": "BETA",
+    "releasecandidate": "RC",
+    # JSON-RPC drops any other suffix of the version
+    "prealpha": "PREALPHA",
+}
 
 type KodiConfigEntry = ConfigEntry[KodiConnectionManager]
 
@@ -148,7 +163,7 @@ class KodiConnectionManager:
                 await self.kodi.ping()
                 if self.version is None:
                     message = "Unable to connect to Kodi via websocket"
-                    await self._async_read_version()
+                    await self.async_read_version()
             except CannotConnectError, TransportError, ProtocolError:
                 self._async_log_once(message)
                 self._async_set_version(None)
@@ -159,11 +174,12 @@ class KodiConnectionManager:
     async def _async_connect(self) -> None:
         await self.connection.connect()
         if self.connection.can_subscribe:
-            await self._async_read_version()
+            await self.async_read_version()
 
-    async def _async_read_version(self) -> None:
+    async def async_read_version(self) -> None:
+        """Read the version of Kodi."""
         version = (await self.kodi.get_application_properties(["version"]))["version"]
-        self._async_set_version(f"{version['major']}.{version['minor']}")
+        self._async_set_version(_version_text(version))
 
     async def _async_on_quit(self, sender: str, data: Any) -> None:
         """Close the connection when Kodi quits, restarts or sleeps."""

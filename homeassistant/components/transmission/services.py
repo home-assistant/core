@@ -130,7 +130,9 @@ async def _async_add_torrent(call: ServiceCall) -> None:
 
     if not (
         torrent.startswith(("http", "ftp:", "magnet:"))
-        or call.hass.config.is_allowed_path(torrent)
+        or await call.hass.async_add_executor_job(
+            call.hass.config.is_allowed_path, torrent
+        )
     ):
         raise ServiceValidationError(
             translation_domain=DOMAIN,

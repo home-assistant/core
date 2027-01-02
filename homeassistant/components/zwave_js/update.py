@@ -16,10 +16,10 @@ from zwave_js_server.model.firmware import (
     FirmwareUpdateProgress,
     FirmwareUpdateResult,
 )
-from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.node.firmware import NodeFirmwareUpdateInfo
 
 from homeassistant.components.update import (
+    DOMAIN as UPDATE_DOMAIN,
     UpdateDeviceClass,
     UpdateEntity,
     UpdateEntityDescription,
@@ -27,7 +27,7 @@ from homeassistant.components.update import (
     UpdateEntityStateAttribute,
     UpdateReleaseNotesMessage,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -36,8 +36,9 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import ExtraStoredData
 
 from .const import API_KEY_FIRMWARE_UPDATE_SERVICE, DOMAIN, LOGGER
-from .entity import ZWaveNodeBaseEntity
-from .models import ZwaveJSConfigEntry
+from .entity import ZWaveNodeBaseEntity, ZWaveNodeDiscoveryInfo
+from .helpers import is_firmware_update_supported
+from .models import ZwaveJSConfigEntry, ZWaveNodeDiscoverySchema
 
 PARALLEL_UPDATES = 0
 
@@ -181,8 +182,8 @@ async def async_setup_entry(
     install_coordinator = FirmwareInstallCoordinator()
 
     @callback
-    def async_add_firmware_update_entity(node: ZwaveNode) -> None:
-        """Add firmware update entity."""
+    def async_add_node_update(info: ZWaveNodeDiscoveryInfo) -> None:
+        """Add Z-Wave node update entity."""
         # Delay the first update of each entity to avoid spamming the firmware server.
         # Maintain a counter to schedule first update in UPDATE_DELAY_INTERVAL
         # second increments.
@@ -190,33 +191,26 @@ async def async_setup_entry(
         delay = timedelta(seconds=(cnt[UPDATE_DELAY_STRING] * UPDATE_DELAY_INTERVAL))
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        if node.is_controller_node:
-            # If the node is a controller, we create a controller firmware update entity
-            entity = ZWaveFirmwareUpdateEntity(
-                driver,
-                node,
-                delay=delay,
-                install_coordinator=install_coordinator,
-                beta_firmware_node_ids=beta_firmware_node_ids,
-                entity_description=CONTROLLER_UPDATE_ENTITY_DESCRIPTION,
-            )
-        else:
-            # If the node is not a controller, we create a node firmware update entity
-            entity = ZWaveFirmwareUpdateEntity(
-                driver,
-                node,
-                delay=delay,
-                install_coordinator=install_coordinator,
-                beta_firmware_node_ids=beta_firmware_node_ids,
-                entity_description=NODE_UPDATE_ENTITY_DESCRIPTION,
-            )
-        async_add_entities([entity])
+        # The entity class is not taken from the discovery info, since the firmware
+        # update entity needs extra arguments.
+        async_add_entities(
+            [
+                ZWaveFirmwareUpdateEntity(
+                    config_entry,
+                    driver,
+                    info,
+                    delay=delay,
+                    install_coordinator=install_coordinator,
+                    beta_firmware_node_ids=beta_firmware_node_ids,
+                )
+            ]
+        )
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
-            f"{DOMAIN}_{config_entry.entry_id}_add_firmware_update_entity",
-            async_add_firmware_update_entity,
+            f"{DOMAIN}_{config_entry.entry_id}_add_node_{UPDATE_DOMAIN}",
+            async_add_node_update,
         )
     )
 
@@ -236,16 +230,16 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
 
     def __init__(
         self,
+        config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        node: ZwaveNode,
+        info: ZWaveNodeDiscoveryInfo,
+        *,
         delay: timedelta,
         install_coordinator: FirmwareInstallCoordinator,
         beta_firmware_node_ids: set[int],
-        entity_description: ZWaveUpdateEntityDescription,
     ) -> None:
         """Initialize a Z-Wave device firmware update entity."""
-        super().__init__(driver, node)
-        self.entity_description = entity_description
+        super().__init__(config_entry, driver, info)
         self._latest_version_firmware: FirmwareUpdateInfo | None = None
         self._poll_unsub: Callable[[], None] | None = None
         self._progress_unsub: Callable[[], None] | None = None
@@ -262,9 +256,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
 
         # Entity class attributes
         self._attr_name = "Firmware"
-        # Legacy format, kept as migrating existing unique IDs is not worth the risk
-        self._attr_unique_id = f"{self._base_unique_id}.firmware_update"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
-        self._attr_installed_version = node.firmware_version
+        self._attr_installed_version = info.node.firmware_version
 
     @property
     @override
@@ -539,3 +531,27 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
             self._poll_unsub = None
 
         self._unsub_firmware_events_and_reset_progress(False)
+
+
+NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
+    ZWaveNodeDiscoverySchema(
+        platform=Platform.UPDATE,
+        entity_class=ZWaveFirmwareUpdateEntity,
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
+        unique_id_suffix="firmware_update",
+        is_controller_node=True,
+        entity_description=CONTROLLER_UPDATE_ENTITY_DESCRIPTION,
+        node_filter=is_firmware_update_supported,
+        discover_on_ready=True,
+    ),
+    ZWaveNodeDiscoverySchema(
+        platform=Platform.UPDATE,
+        entity_class=ZWaveFirmwareUpdateEntity,
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
+        unique_id_suffix="firmware_update",
+        is_controller_node=False,
+        entity_description=NODE_UPDATE_ENTITY_DESCRIPTION,
+        node_filter=is_firmware_update_supported,
+        discover_on_ready=True,
+    ),
+]

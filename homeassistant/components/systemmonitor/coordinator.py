@@ -138,6 +138,8 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
 
         self._disk_partitions: set[sdiskpart] = set()
         self._disk_mounts: set[sdiskpart] = set()
+        self._unavailable_disks: set[str] = set()
+        self._battery_unavailable = False
 
         self._initial_update: bool = True
         self.update_subscribers: dict[tuple[str, str], set[str]] = (
@@ -223,9 +225,11 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         _LOGGER.debug("disk mounts: %s", self._disk_mounts)
         return {part.mountpoint for part in self._disk_mounts}
 
-    def update_data(self) -> dict[str, Any]:
-        """To be extended by data update coordinators."""
-        disk_mounts = self._update_disk_mounts()
+    def _update_disks(self, disk_mounts: set[str]) -> dict[str, sdiskusage]:
+        """Read the usage of the disks.
+
+        A disk error is logged once, until the disk is available again.
+        """
         disks: dict[str, sdiskusage] = {}
         for argument in {*self._arguments, *disk_mounts}:
             if self.update_subscribers.get(("disks", argument)) or self._initial_update:
@@ -233,13 +237,26 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                     usage: sdiskusage = self._psutil.disk_usage(argument)
                     _LOGGER.debug("sdiskusagefor %s: %s", argument, usage)
                 except PermissionError as err:
-                    _LOGGER.warning(
-                        "No permission to access %s, error %s", argument, err
-                    )
+                    if argument not in self._unavailable_disks:
+                        _LOGGER.info(
+                            "No permission to access %s, error %s", argument, err
+                        )
+                    self._unavailable_disks.add(argument)
                 except OSError as err:
-                    _LOGGER.warning("OS error for %s, error %s", argument, err)
+                    if argument not in self._unavailable_disks:
+                        _LOGGER.info("OS error for %s, error %s", argument, err)
+                    self._unavailable_disks.add(argument)
                 else:
                     disks[argument] = usage
+                    if argument in self._unavailable_disks:
+                        _LOGGER.info("Disk %s is available again", argument)
+                        self._unavailable_disks.discard(argument)
+        return disks
+
+    def update_data(self) -> dict[str, Any]:
+        """To be extended by data update coordinators."""
+        disk_mounts = self._update_disk_mounts()
+        disks = self._update_disks(disk_mounts)
 
         swap: sswap | None = None
         if self.update_subscribers[("swap", "")] or self._initial_update:
@@ -342,12 +359,18 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                 _LOGGER.debug("battery: %s", battery)
                 self.battery_missing = battery is None
             except PermissionError as err:
-                _LOGGER.debug("OS error when accessing battery sensors: %s", err)
+                if not self._battery_unavailable:
+                    _LOGGER.info("OS error when accessing battery sensors: %s", err)
+                self._battery_unavailable = True
             except (FileNotFoundError, AttributeError) as err:
                 # Without the power supply class in the kernel, or without battery
                 # support in psutil, no battery can appear
                 _LOGGER.debug("OS does not provide battery sensors: %s", err)
                 self.battery_missing = True
+            else:
+                if self._battery_unavailable and battery is not None:
+                    _LOGGER.info("Battery sensors are available again")
+                    self._battery_unavailable = False
 
         pressure: dict[str, Any] = {}
         if self.update_subscribers[("pressure", "")] or self._initial_update:

@@ -36,6 +36,42 @@
         "name": "Battery calibration"
       }
     },
+    "number": {
+      "charge_limit": {
+        "name": "Charge limit"
+      },
+      "input_limit": {
+        "name": "Input limit"
+      },
+      "output_limit": {
+        "name": "Output limit"
+      }
+    },
+    "select": {
+      "ac_mode": {
+        "name": "AC mode",
+        "state": {
+          "input": "Input",
+          "output": "Output"
+        }
+      },
+      "grid_feed_in": {
+        "name": "Grid feed-in",
+        "state": {
+          "allow": "Allowed",
+          "disabled": "[%key:common::state::disabled%]",
+          "forbidden": "Forbidden"
+        }
+      },
+      "off_grid_mode": {
+        "name": "Off-grid mode",
+        "state": {
+          "eco": "Eco",
+          "normal": "[%key:common::state::normal%]",
+          "off": "[%key:common::state::off%]"
+        }
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "name": "Battery charge power"
@@ -93,8 +129,17 @@
     "communication_error": {
       "message": "An error occurred while communicating with the Zendure device"
     },
+    "invalid_value": {
+      "message": "The value is not accepted by the Zendure device"
+    },
     "unknown_error": {
       "message": "An unknown error occurred with the Zendure device"
+    },
+    "write_not_confirmed": {
+      "message": "The Zendure device did not confirm the new value"
+    },
+    "write_rejected": {
+      "message": "The Zendure device rejected the new value"
     }
   }
 }

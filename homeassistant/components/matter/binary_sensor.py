@@ -342,7 +342,7 @@ DISCOVERY_SCHEMAS = [
         platform=Platform.BINARY_SENSOR,
         entity_description=MatterBinarySensorEntityDescription(
             key="EnergyEvsePlugStateSensor",
-            translation_key="evse_plug_state",
+            translation_key="evse_plug",
             device_class=BinarySensorDeviceClass.PLUG,
             device_to_ha={
                 clusters.EnergyEvse.Enums.StateEnum.kNotPluggedIn: False,

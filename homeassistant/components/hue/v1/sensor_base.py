@@ -62,9 +62,7 @@ class SensorManager:
         """Update sensor data."""
         try:
             async with asyncio.timeout(4):
-                return await self.bridge.async_request_call(
-                    self.bridge.api.sensors.update
-                )
+                return await self.bridge.api.sensors.update()
         except Unauthorized as err:
             await self.bridge.handle_unauthorized_error()
             raise UpdateFailed("Unauthorized") from err

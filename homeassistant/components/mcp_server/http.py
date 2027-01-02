@@ -33,7 +33,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
 import logging
-from typing import get_args
+from typing import Any, get_args
 
 from aiohttp import web
 from aiohttp.web_exceptions import HTTPBadRequest, HTTPForbidden, HTTPNotFound
@@ -299,6 +299,34 @@ class ModelContextProtocolMessagesView(HomeAssistantView):
         return web.Response(status=200)
 
 
+def _recover_request_id(json_data: Any) -> types.RequestId | None:
+    """Return the ID of a request that is not a valid JSON-RPC message."""
+    if (
+        isinstance(json_data, dict)
+        and "method" in json_data
+        and isinstance(request_id := json_data.get("id"), str | int)
+        and not isinstance(request_id, bool)
+    ):
+        return request_id
+    return None
+
+
+def _jsonrpc_error_response(
+    code: int, message: str, request_id: types.RequestId | None
+) -> web.Response:
+    """Return a JSON-RPC error for a request body that could not be read."""
+    error_response = types.JSONRPCError(
+        jsonrpc="2.0",
+        id=request_id,
+        error=types.ErrorData(code=code, message=message),
+    )
+    return web.json_response(
+        # The ID is null when it could not be recovered
+        data=error_response.model_dump(by_alias=True, exclude_unset=True),
+        status=HTTPStatus.BAD_REQUEST,
+    )
+
+
 async def _async_handle_streamable_message(
     request: web.Request,
     context: Context,
@@ -313,10 +341,18 @@ async def _async_handle_streamable_message(
         raise HTTPBadRequest(text=f"Content-Type must be {CONTENT_TYPE_JSON}")
     try:
         json_data = await request.json()
+    except ValueError as err:
+        _LOGGER.debug("Failed to parse message as JSON: %s", err)
+        return _jsonrpc_error_response(types.PARSE_ERROR, "Parse error", None)
+    try:
         message = JSONRPC_MESSAGE_ADAPTER.validate_python(json_data)
     except ValueError as err:
         _LOGGER.debug("Failed to parse message as JSON-RPC message: %s", err)
-        raise HTTPBadRequest(text="Request must be a JSON-RPC message") from err
+        return _jsonrpc_error_response(
+            types.INVALID_REQUEST,
+            "Request must be a JSON-RPC message",
+            _recover_request_id(json_data),
+        )
 
     _LOGGER.debug("Received client message: %s", message)
 

@@ -4,10 +4,12 @@ import logging
 
 from brother import Brother, SnmpError
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.snmp import async_get_snmp_engine
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TYPE, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_COMMUNITY,
@@ -77,8 +79,38 @@ async def async_migrate_entry(hass: HomeAssistant, entry: BrotherConfigEntry) ->
         }
         hass.config_entries.async_update_entry(entry, data=new_data, minor_version=2)
 
+    if entry.version == 1 and entry.minor_version < 3:
+        _async_migrate_counter_unique_id(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
+
     _LOGGER.info(
         "Migration to configuration version %s.%s successful",
         entry.version,
         entry.minor_version,
     )
+
+
+@callback
+def _async_migrate_counter_unique_id(
+    hass: HomeAssistant, entry: BrotherConfigEntry
+) -> None:
+    """Migrate the unique ID of the renamed black and white counter."""
+    entity_registry = er.async_get(hass)
+    old_unique_id = f"{entry.unique_id}_b/w_counter"
+    new_unique_id = f"{entry.unique_id}_bw_counter"
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, old_unique_id
+    )
+    # Downgrading and upgrading again can leave both unique IDs registered.
+    if entity_id is None or entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, new_unique_id
+    ):
+        return
+
+    _LOGGER.debug(
+        "Migrating entity %s from old unique ID '%s' to new unique ID '%s'",
+        entity_id,
+        old_unique_id,
+        new_unique_id,
+    )
+    entity_registry.async_update_entity(entity_id, new_unique_id=new_unique_id)

@@ -21,6 +21,9 @@
   "exceptions": {
     "cannot_connect": {
       "message": "Could not connect to the projector."
+    },
+    "set_power_failed": {
+      "message": "Could not change the power state of the projector."
     }
   },
   "issues": {

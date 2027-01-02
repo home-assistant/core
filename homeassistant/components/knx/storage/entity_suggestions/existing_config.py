@@ -28,7 +28,7 @@ from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
 from ..const import CONF_GA_PASSIVE, CONF_GA_STATE, CONF_GA_WRITE
-from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
+from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM, REGISTRY_DEVICE_CLASSES
 from .areas import device_space_ids
 from .base import SuggestionProvider
 from .const import (
@@ -36,6 +36,7 @@ from .const import (
     ProviderResult,
     ProviderSuggestion,
     SuggestedGroupAddress,
+    SuggestedRegistryOptions,
 )
 from .ga_mapping import (
     ChannelMapping,
@@ -69,7 +70,7 @@ class ExistingConfigHints(TypedDict):
     state: ExistingConfigState
 
 
-def _project_address(address: str | int | None) -> str | None:
+def project_address(address: str | int | None) -> str | None:
     """Render a configured group address the way project data names it.
 
     Configurations keep addresses as they were entered - in any address style
@@ -85,7 +86,7 @@ def _project_address(address: str | int | None) -> str | None:
     return str(parsed) if isinstance(parsed, GroupAddress) else None
 
 
-def _iter_ga_configs(
+def iter_ga_configs(
     config: dict[str, Any], path: ConfigPath = ()
 ) -> list[tuple[ConfigPath, dict[str, Any]]]:
     """Return the group address configs of a `knx` config with their path."""
@@ -97,7 +98,7 @@ def _iter_ga_configs(
             ga_configs.append(((*path, key), value))
         else:
             # a section or the chosen option of a group select
-            ga_configs.extend(_iter_ga_configs(value, (*path, key)))
+            ga_configs.extend(iter_ga_configs(value, (*path, key)))
     return ga_configs
 
 
@@ -114,9 +115,9 @@ def _source_addresses(config: dict[str, Any]) -> list[SourceAddress]:
     """
     return [
         SourceAddress(_reference(path, slot), address, slot)
-        for path, ga_config in _iter_ga_configs(config)
+        for path, ga_config in iter_ga_configs(config)
         for slot in _SLOTS
-        if (address := _project_address(ga_config.get(slot))) is not None
+        if (address := project_address(ga_config.get(slot))) is not None
     ]
 
 
@@ -127,7 +128,7 @@ def _apply(config: dict[str, Any], mapping: ChannelMapping) -> dict[str, Any]:
     (eg. a central heating/cooling switchover) and keeps the addresses it has.
     """
     result = deepcopy(config)
-    for path, ga_config in _iter_ga_configs(result):
+    for path, ga_config in iter_ga_configs(result):
         passive: list[str] = []
         replaced = False
         for slot in _SLOTS:
@@ -167,13 +168,13 @@ def _project_addresses(knx_config: dict[str, Any]) -> list[str]:
     """Return the group addresses a `knx` config uses, as project data names them."""
     return list(
         dict.fromkeys(
-            project_address
-            for _, ga_config in _iter_ga_configs(knx_config)
+            address_in_project
+            for _, ga_config in iter_ga_configs(knx_config)
             for address in (
                 *(ga_config.get(slot) for slot in _SLOTS),
                 *(ga_config.get(CONF_GA_PASSIVE) or ()),
             )
-            if (project_address := _project_address(address)) is not None
+            if (address_in_project := project_address(address)) is not None
         )
     )
 
@@ -192,9 +193,9 @@ def _is_configured(
     shared = set(_project_addresses(template))
     return any(
         platform in platforms_by_address.get(address, ())
-        for _, ga_config in _iter_ga_configs(knx_config)
+        for _, ga_config in iter_ga_configs(knx_config)
         for slot in _SLOTS
-        if (address := _project_address(ga_config.get(slot))) is not None
+        if (address := project_address(ga_config.get(slot))) is not None
         and address not in shared
     )
 
@@ -218,6 +219,19 @@ def _matched_group_addresses(
     ]
 
 
+def _template_registry(
+    platform: Platform, entry: er.RegistryEntry | None
+) -> SuggestedRegistryOptions:
+    """Suggest the device class the user gave the template entity."""
+    if (
+        entry is None
+        or (device_class := entry.device_class) is None
+        or device_class not in REGISTRY_DEVICE_CLASSES.get(platform, ())
+    ):
+        return SuggestedRegistryOptions()
+    return SuggestedRegistryOptions(device_class=device_class)
+
+
 def _suggested_name(
     project: KNXProject, mapping: ChannelMapping, knx_config: dict[str, Any]
 ) -> str:
@@ -230,7 +244,7 @@ def _suggested_name(
         mapping.target.channel
         not in (project["devices"][mapping.target.device]["channels"])
     ):
-        for _, ga_config in _iter_ga_configs(knx_config):
+        for _, ga_config in iter_ga_configs(knx_config):
             if (address := ga_config.get(CONF_GA_WRITE)) and (
                 group_address := project["group_addresses"].get(address)
             ):
@@ -292,6 +306,10 @@ def _build_suggestions(
             if not (addresses := _source_addresses(template)):
                 continue
             entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+            registry = _template_registry(
+                Platform(platform),
+                entity_registry.async_get(entity_id) if entity_id else None,
+            )
             for mapping in derive_channel_mappings(index, addresses):
                 # channels are only unique within a device
                 key = (mapping.target.device, mapping.target.channel)
@@ -312,6 +330,7 @@ def _build_suggestions(
                     template_entity_id=entity_id,
                     suggestion=PlatformSuggestion(
                         knx=knx_config,
+                        registry=registry,
                         matched_group_addresses=_matched_group_addresses(
                             project, knx_config, template
                         ),

@@ -13,9 +13,10 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.nintendo_parental_controls.const import DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 
@@ -159,3 +160,68 @@ async def test_player_sensor_added_after_failed_setup_update(
         == entity_count
     )
     assert "does not generate unique IDs" not in caplog.text
+
+
+async def test_new_player(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    mock_new_nintendo_player: Player,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensors are added for a player that appears after setup."""
+    with patch(
+        "homeassistant.components.nintendo_parental_controls._PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entity_id = "sensor.home_assistant_test_sam_used_screen_time"
+    assert hass.states.get(entity_id) is None
+
+    mock_nintendo_device.players.add_player(mock_new_nintendo_player)
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "0"
+
+
+async def test_new_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_new_nintendo_device: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensor entities are added for a device that appears after setup."""
+    with patch(
+        "homeassistant.components.nintendo_parental_controls._PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entities = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+
+    mock_nintendo_client.devices["newdevid"] = mock_new_nintendo_device
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "newdevid"), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert len(er.async_entries_for_device(entity_registry, device_entry.id)) == len(
+        entities
+    )
+    state = hass.states.get("sensor.second_switch_sam_used_screen_time")
+    assert state is not None
+    assert state.state == "0"

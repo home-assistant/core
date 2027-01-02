@@ -277,7 +277,7 @@ def _build_oven_cavity_sensors(
     cavity: OvenCavity,
 ) -> list[SensorEntity]:
     """Build the sensors for a single oven cavity, handling deprecations."""
-    suffix = WhirlpoolOvenEntity.cavity_suffix(oven, cavity)
+    suffix = WhirlpoolOvenEntity.unique_id_cavity_suffix(cavity)
     sensors: list[SensorEntity] = []
     for description in OVEN_CAVITY_SENSORS:
         # The oven cook mode and target temperature sensors have been replaced

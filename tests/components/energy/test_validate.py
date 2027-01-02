@@ -2050,7 +2050,10 @@ async def test_validation_fixed_cost(
             {
                 "type": "entity_unexpected_unit_fixed_cost",
                 "affected_entities": {("sensor.standing_charge", "EUR/month")},
-                "translation_placeholders": {"currency": "EUR"},
+                "translation_placeholders": {
+                    "currency": "EUR",
+                    "currency_per_period": "EUR/day",
+                },
             },
             id="unit_of_another_period",
         ),
@@ -2060,7 +2063,10 @@ async def test_validation_fixed_cost(
             {
                 "type": "entity_unexpected_unit_fixed_cost",
                 "affected_entities": {("sensor.standing_charge", "kEUR/day")},
-                "translation_placeholders": {"currency": "EUR"},
+                "translation_placeholders": {
+                    "currency": "EUR",
+                    "currency_per_period": "EUR/day",
+                },
             },
             id="unit_ending_with_the_currency",
         ),
@@ -2070,7 +2076,10 @@ async def test_validation_fixed_cost(
             {
                 "type": "entity_unexpected_unit_fixed_cost",
                 "affected_entities": {("sensor.standing_charge", None)},
-                "translation_placeholders": {"currency": "EUR"},
+                "translation_placeholders": {
+                    "currency": "EUR",
+                    "currency_per_period": "EUR/day",
+                },
             },
             id="no_unit",
         ),
@@ -2107,6 +2116,38 @@ async def test_validation_fixed_cost_entity_errors(
     assert (await validate.async_validate(hass)).as_dict()["fixed_costs"] == [
         [expected]
     ]
+
+
+@pytest.mark.parametrize("period", ["day", "month", "year"])
+async def test_validation_fixed_cost_unit_placeholder(
+    hass: HomeAssistant, mock_energy_manager: EnergyManager, period: str
+) -> None:
+    """Test the unit issue shows the unit for the period of the fixed cost."""
+    hass.states.async_set(
+        "sensor.standing_charge", "0.62", {"unit_of_measurement": "EUR/week"}
+    )
+    await mock_energy_manager.async_update(
+        {
+            "fixed_costs": [
+                {
+                    "id": "entity",
+                    "resource": "electricity",
+                    "name": "Standing charge",
+                    "number_amount": None,
+                    "entity_amount": "sensor.standing_charge",
+                    "period": period,
+                }
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    [[issue]] = (await validate.async_validate(hass)).as_dict()["fixed_costs"]
+    assert issue["type"] == "entity_unexpected_unit_fixed_cost"
+    assert issue["translation_placeholders"] == {
+        "currency": "EUR",
+        "currency_per_period": f"EUR/{period}",
+    }
 
 
 async def test_validation_fixed_cost_sensor_not_recorded(

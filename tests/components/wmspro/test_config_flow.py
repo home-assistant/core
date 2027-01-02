@@ -286,8 +286,15 @@ async def test_config_flow_ping_failed(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize("method", ["ping", "refresh"])
+@pytest.mark.parametrize("exception", [aiohttp.ClientError, TimeoutError])
 async def test_config_flow_cannot_connect(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_hub_refresh: AsyncMock
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_hub_ping: AsyncMock,
+    mock_hub_refresh: AsyncMock,
+    method: str,
+    exception: type[Exception],
 ) -> None:
     """Test we handle cannot connect error."""
     result = await hass.config_entries.flow.async_init(
@@ -296,8 +303,8 @@ async def test_config_flow_cannot_connect(
     assert result.get("type") is FlowResultType.FORM
 
     with patch(
-        "wmspro.webcontrol.WebControlPro.ping",
-        side_effect=aiohttp.ClientError,
+        f"wmspro.webcontrol.WebControlPro.{method}",
+        side_effect=exception,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -328,8 +335,13 @@ async def test_config_flow_cannot_connect(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize("method", ["ping", "refresh"])
 async def test_config_flow_unknown_error(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_hub_refresh: AsyncMock
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_hub_ping: AsyncMock,
+    mock_hub_refresh: AsyncMock,
+    method: str,
 ) -> None:
     """Test we handle an unknown error."""
     result = await hass.config_entries.flow.async_init(
@@ -338,7 +350,7 @@ async def test_config_flow_unknown_error(
     assert result.get("type") is FlowResultType.FORM
 
     with patch(
-        "wmspro.webcontrol.WebControlPro.ping",
+        f"wmspro.webcontrol.WebControlPro.{method}",
         side_effect=RuntimeError,
     ):
         result = await hass.config_entries.flow.async_configure(

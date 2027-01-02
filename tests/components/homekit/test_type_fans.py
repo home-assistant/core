@@ -68,6 +68,11 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     await hass.async_block_till_done()
     assert acc.char_active.value == 0
 
+    hass.states.async_set(
+        entity_id, STATE_OFF, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
+    await hass.async_block_till_done()
+
     # Set from HomeKit
     call_turn_on = async_mock_service(hass, FAN_DOMAIN, "turn_on")
     call_turn_off = async_mock_service(hass, FAN_DOMAIN, "turn_off")

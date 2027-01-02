@@ -52,6 +52,9 @@
     },
     "connect_error": {
       "message": "Connection error: {error}"
+    },
+    "enqueue_next_not_supported": {
+      "message": "Playing media next in the queue is not supported"
     }
   }
 }

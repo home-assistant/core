@@ -3,22 +3,14 @@
 DOMAIN = "traccar"
 
 CONF_MAX_ACCURACY = "max_accuracy"
-CONF_SKIP_ACCURACY_ON = "skip_accuracy_filter_on"
 
 ATTR_ACCURACY = "accuracy"
-ATTR_ADDRESS = "address"
 ATTR_ALTITUDE = "altitude"
 ATTR_BATTERY = "batt"
 ATTR_BEARING = "bearing"
-ATTR_CATEGORY = "category"
-ATTR_GEOFENCE = "geofence"
 ATTR_LATITUDE = "lat"
 ATTR_LONGITUDE = "lon"
-ATTR_MOTION = "motion"
 ATTR_SPEED = "speed"
-ATTR_STATUS = "status"
-ATTR_TRACKER = "tracker"
-ATTR_TRACCAR_ID = "traccar_id"
 
 EVENT_DEVICE_MOVING = "device_moving"
 EVENT_COMMAND_RESULT = "command_result"

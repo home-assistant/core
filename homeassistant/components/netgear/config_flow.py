@@ -141,7 +141,10 @@ class NetgearFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=data_schema,
             errors=errors or {},
-            description_placeholders=self.placeholders,
+            description_placeholders={
+                "host": self.placeholders[CONF_HOST],
+                "username": self.placeholders[CONF_USERNAME],
+            },
         )
 
     @override

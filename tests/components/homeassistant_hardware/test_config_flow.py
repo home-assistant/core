@@ -842,7 +842,6 @@ async def test_config_flow_thread(
         assert pick_result["step_id"] == "install_thread_firmware"
         # The firmware has not been probed yet
         assert pick_result["description_placeholders"] == {
-            "firmware_type": "unknown",
             "model": TEST_HARDWARE_NAME,
             "firmware_name": "Thread",
         }
@@ -1032,7 +1031,6 @@ async def test_options_flow_zigbee_to_thread(
         assert result["type"] is FlowResultType.MENU
         assert result["step_id"] == "pick_firmware"
         assert result["description_placeholders"] == {
-            "firmware_type": "ezsp",
             "model": TEST_HARDWARE_NAME,
             "firmware_name": "unknown",
         }
@@ -1109,7 +1107,6 @@ async def test_options_flow_thread_to_zigbee(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "pick_firmware"
     assert result["description_placeholders"] == {
-        "firmware_type": "spinel",
         "model": TEST_HARDWARE_NAME,
         "firmware_name": "unknown",
     }

@@ -17,7 +17,7 @@ from .coordinator import (
     TessieEnergySiteLiveCoordinator,
     TessieStateUpdateCoordinator,
 )
-from .helpers import handle_command, handle_legacy_command
+from .helpers import handle_vehicle_command
 from .models import TessieEnergyData, TessieVehicleData
 
 
@@ -102,18 +102,15 @@ class TessieEntity(TessieBaseEntity):
         **kargs: Any,
     ) -> None:
         """Run a legacy tessie_api command function or awaitable Vehicle command."""
-        if isawaitable(command):
-            await handle_command(command)
-            return
-
-        await handle_legacy_command(
-            command(
+        if not isawaitable(command):
+            command = command(
                 session=self._session,
                 vin=self.vin,
                 api_key=self._api_key,
                 **kargs,
-            ),
-            name=getattr(self, "name", self.entity_id),
+            )
+        await handle_vehicle_command(
+            command, self.name if isinstance(self.name, str) else self.entity_id
         )
 
     @override
@@ -167,20 +164,21 @@ class TessieWallConnectorEntity(TessieBaseEntity):
         key: str,
         data_key: str | None = None,
     ) -> None:
-        """Initialize common aspects of a Teslemetry entity."""
+        """Initialize common aspects of a Tessie wall connector entity."""
         self.din = din
+        serial = din.rsplit("-", maxsplit=1)[-1]
         self._attr_unique_id = f"{data.id}-{din}-{key}"
         assert data.live_coordinator
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, din)},
             manufacturer="Tesla",
-            name="Wall Connector",
+            name=f"Wall Connector {serial}",
             via_device_id=dr.async_get_device_id_by_identifier(
                 data.live_coordinator.hass,
                 (DOMAIN, str(data.id)),
                 config_entry_id=data.live_coordinator.config_entry.entry_id,
             ),
-            serial_number=din.rsplit("-", maxsplit=1)[-1],
+            serial_number=serial,
         )
         super().__init__(data.live_coordinator, key, data_key)
 

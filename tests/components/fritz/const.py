@@ -29,6 +29,7 @@ MOCK_IPS = {
     "printer": "192.168.178.2",
     "server": "192.168.178.3",
     "phone": "192.168.178.4",
+    "fritz-repeater": "192.168.178.5",
 }
 MOCK_MODELNAME = "FRITZ!Box 7530 AX"
 MOCK_FIRMWARE = "256.07.29"
@@ -1072,6 +1073,32 @@ MOCK_HOST_PHONE = {
     "X_AVM-DE_Priority": "0",
     "X_AVM-DE_FriendlyName": "phone",
     "X_AVM-DE_FriendlyNameIsWriteable": "1",
+}
+
+MOCK_HOST_REPEATER = {
+    "Index": 5,
+    "IPAddress": MOCK_IPS["fritz-repeater"],
+    "MACAddress": MOCK_MESH_SLAVE_MAC,
+    "Active": True,
+    "HostName": "fritz-repeater",
+    "InterfaceType": "802.11",
+    "X_AVM-DE_Port": 0,
+    "X_AVM-DE_Speed": 144,
+    "X_AVM-DE_UpdateAvailable": False,
+    "X_AVM-DE_UpdateSuccessful": "unknown",
+    "X_AVM-DE_InfoURL": None,
+    "X_AVM-DE_MACAddressList": f"{MOCK_MESH_SLAVE_MAC},{MOCK_MESH_SLAVE_WIFI1_MAC}",
+    "X_AVM-DE_Model": None,
+    "X_AVM-DE_URL": f"http://{MOCK_IPS['fritz-repeater']}",
+    "X_AVM-DE_Guest": False,
+    "X_AVM-DE_RequestClient": "0",
+    "X_AVM-DE_VPN": False,
+    "X_AVM-DE_WANAccess": "granted",
+    "X_AVM-DE_Disallow": False,
+    "X_AVM-DE_IsMeshable": "1",
+    "X_AVM-DE_Priority": "0",
+    "X_AVM-DE_FriendlyName": "fritz-repeater",
+    "X_AVM-DE_FriendlyNameIsWriteable": "0",
 }
 
 MOCK_HOST_ATTRIBUTES_DATA = [

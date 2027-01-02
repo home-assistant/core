@@ -257,6 +257,7 @@ class HueZigbeeConnectivitySensor(HueSensorBase):
             "disconnected",
             "connectivity_issue",
             "unidirectional_incoming",
+            "pending_discovery",
         ],
         entity_registry_enabled_default=False,
     )

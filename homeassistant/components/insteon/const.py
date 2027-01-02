@@ -1,7 +1,6 @@
 """Constants used by insteon component."""
 
 from enum import StrEnum
-import re
 
 from pyinsteon.groups import (
     CO_SENSOR,
@@ -56,23 +55,14 @@ X10_PLATFORMS = [
     Platform.LIGHT,
 ]
 
-CONF_IP_PORT = "ip_port"
-CONF_HUB_USERNAME = "username"
-CONF_HUB_PASSWORD = "password"
 CONF_HUB_VERSION = "hub_version"
 CONF_OVERRIDE = "device_override"
-CONF_PLM_HUB_MSG = "Must configure either a PLM port or a Hub host"
 CONF_CAT = "cat"
 CONF_SUBCAT = "subcat"
-CONF_FIRMWARE = "firmware"
-CONF_PRODUCT_KEY = "product_key"
 CONF_X10 = "x10_devices"
 CONF_HOUSECODE = "housecode"
 CONF_UNITCODE = "unitcode"
 CONF_DIM_STEPS = "dim_steps"
-CONF_X10_ALL_UNITS_OFF = "x10_all_units_off"
-CONF_X10_ALL_LIGHTS_ON = "x10_all_lights_on"
-CONF_X10_ALL_LIGHTS_OFF = "x10_all_lights_off"
 CONF_DEV_PATH = "dev_path"
 
 PORT_HUB_V1 = 9761
@@ -163,8 +153,6 @@ PROPERTY_VALUE = "value"
 HA_DEVICE_NOT_FOUND = "ha_device_not_found"
 INSTEON_DEVICE_NOT_FOUND = "insteon_device_not_found"
 MULTIPLE = "multiple"
-
-INSTEON_ADDR_REGEX = re.compile(r"([A-Fa-f0-9]{2}\.?[A-Fa-f0-9]{2}\.?[A-Fa-f0-9]{2})$")
 
 
 class InsteonService(StrEnum):

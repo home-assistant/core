@@ -10,11 +10,12 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .const import DOMAIN, VICARE_NAME, VIESSMANN_DEVELOPER_PORTAL
+from .const import DOMAIN, TROUBLESHOOTING_URL, VICARE_NAME, VIESSMANN_DEVELOPER_PORTAL
 from .utils import get_redirect_url
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,6 +70,18 @@ class ViCareFlowHandler(
             title=VICARE_NAME,
             data=data,
         )
+
+    @override
+    async def async_step_auth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Link the troubleshooting section while the user signs in."""
+        result = await super().async_step_auth(user_input)
+        if result["type"] is FlowResultType.EXTERNAL_STEP:
+            result["description_placeholders"] = {
+                "troubleshooting_url": TROUBLESHOOTING_URL
+            }
+        return result
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]

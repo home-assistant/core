@@ -19,6 +19,7 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    parse_datetime_as_utc,
     rank_name_match,
 )
 from homeassistant.util import dt as dt_util
@@ -176,15 +177,6 @@ def _statistic_id(value: Any) -> str:
     raise probatio.Invalid(f"Invalid statistic ID: {value}")
 
 
-def _parse_time(value: str) -> datetime | None:
-    """Parse a datetime string, assuming local time when no offset is given."""
-    try:
-        parsed = dt_util.parse_datetime(value, raise_on_error=True)
-    except ValueError:
-        return None
-    return dt_util.as_utc(parsed)
-
-
 class GetHistoryTool(Tool):
     """LLM Tool allowing querying the long-term statistics."""
 
@@ -250,13 +242,15 @@ class GetHistoryTool(Tool):
         args = self.parameters(tool_input.tool_args)
 
         end_time = (
-            _parse_time(args["end_time"]) if "end_time" in args else dt_util.utcnow()
+            parse_datetime_as_utc(args["end_time"])
+            if "end_time" in args
+            else dt_util.utcnow()
         )
         if end_time is None:
             return ToolResult(data={"error": "Invalid end_time"}, error=True)
 
         start_time = (
-            _parse_time(args["start_time"])
+            parse_datetime_as_utc(args["start_time"])
             if "start_time" in args
             else end_time - _DEFAULT_TIME_SPAN
         )

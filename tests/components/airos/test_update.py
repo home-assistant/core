@@ -12,6 +12,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.airos.const import UPDATE_SCAN_INTERVAL
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -179,3 +180,25 @@ async def test_update_check_scheduled(
 
     assert mock_airos_client.update_check.await_count == 3
     assert hass.states.get(entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    "ap_status_fixture", ["airos_wave_nano_ap-ptp.json"], indirect=True
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_no_update_entity_on_wave(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    mock_airos_client: AsyncMock,
+    mock_async_get_firmware_data: AsyncMock,
+) -> None:
+    """Test Wave devices get no firmware update entity, whatever their firmware."""
+    mock_async_get_firmware_data.return_value["fw_major"] = 8
+    await setup_integration(hass, mock_config_entry, [Platform.UPDATE])
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_airos_client.update_check.assert_not_awaited()
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )

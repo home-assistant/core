@@ -1,7 +1,6 @@
 """MQTT (entity) component mixins and helpers."""
 
 from abc import ABC, abstractmethod
-import asyncio
 from collections.abc import Callable, Coroutine
 from functools import partial
 import hashlib
@@ -63,6 +62,7 @@ from .const import (
     ATTR_DISCOVERY_HASH,
     ATTR_DISCOVERY_PAYLOAD,
     ATTR_DISCOVERY_TOPIC,
+    ATTR_DISCOVERY_UPDATE_REJECTED,
     AVAILABILITY_ALL,
     AVAILABILITY_ANY,
     CONF_AVAILABILITY,
@@ -876,26 +876,27 @@ async def async_remove_entity_discovery_payload(
 ) -> None:
     """Clear the retained discovery payload of an entity removed from the registry.
 
-    A device discovery topic is only cleared when the device is removed as well,
-    as clearing it removes all components of the device, including the components
-    of its child devices. Removing a child device keeps the topic, and removes the
-    parent device when it has no components left, like a device that has no
-    entities left. The device of the payload is the device the entity was last
-    registered with, the main device, which is the parent of a child device.
+    A device discovery topic is kept, as clearing it removes all components of the
+    device, including the components of its child devices. It is cleared when the
+    user removes the device, or when the device has no components left. The device
+    of the payload is the device the entity was last registered with, the main
+    device, which is the parent of a child device.
     """
     discovery_payload: MQTTDiscoveryPayload = discovery_data[ATTR_DISCOVERY_PAYLOAD]
-    if discovery_payload.device_discovery:
-        # Removing a parent device first removes its child devices and their
-        # entities, which starts this check while the parent device still exists.
-        # Yield, so the removal of the parent device is done before it is checked.
-        await asyncio.sleep(0)
     if (
         discovery_payload.device_discovery
         and registry_entry is not None
         and registry_entry.config_entry_id is not None
         and main_device_id is not None
-        and dr.async_get(hass).async_get(main_device_id) is not None
     ):
+        device_registry = dr.async_get(hass)
+        if (
+            registry_entry.device_id is None
+            or device_registry.async_get(registry_entry.device_id) is None
+        ):
+            # Removed with its device, which is still being removed from the device
+            # registry. The topic is cleared when the user removes the device.
+            return
         application: str = discovery_payload[CONF_ORIGIN][CONF_NAME]
         _LOGGER.warning(
             "Although entity %s was removed from Home Assistant, it will be added "
@@ -907,10 +908,6 @@ async def async_remove_entity_discovery_payload(
             discovery_data[ATTR_DISCOVERY_TOPIC],
             application,
         )
-        # Entities removed together, like those of a removed child device, all check
-        # the parent device above before any of them cleans up devices below.
-        # Removing the parent device earlier would let the others clear the topic.
-        await asyncio.sleep(0)
         # Remove the device if no components are left, as an empty device
         # discovery payload can no longer clean it up
         await async_cleanup_device_registry(
@@ -919,6 +916,8 @@ async def async_remove_entity_discovery_payload(
         await async_cleanup_device_registry(
             hass, main_device_id, registry_entry.config_entry_id
         )
+        if device_registry.async_get(main_device_id) is None:
+            await async_remove_discovery_payload(hass, discovery_data)
         return
     await async_remove_discovery_payload(hass, discovery_data)
     if (
@@ -1181,7 +1180,9 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
             self.hass, self._discovery_data, self._remove_discovery_updated
         )
         await self._async_tear_down()
-        await async_remove_discovery_payload(self.hass, self._discovery_data)
+        # The device removal hook clears a device discovery topic
+        if not self._discovery_data[ATTR_DISCOVERY_PAYLOAD].device_discovery:
+            await async_remove_discovery_payload(self.hass, self._discovery_data)
 
     async def _async_tear_down(self, kept_devices: KeptDevices | None = None) -> None:
         """Handle the cleanup of the discovery service."""
@@ -1434,6 +1435,8 @@ class MqttDiscoveryUpdateMixin(Entity):
             else:
                 # Non-empty, unchanged payload: Ignore to avoid changing states
                 _LOGGER.debug("Ignoring unchanged update for: %s", self.entity_id)
+                # The current config is sent again, so a rejected update is reverted
+                self._discovery_data.pop(ATTR_DISCOVERY_UPDATE_REJECTED, None)
                 send_discovery_done(self.hass, self._discovery_data)
 
     @override
@@ -2052,15 +2055,18 @@ class MqttEntity(
         except probatio.Invalid as err:
             async_handle_schema_error(discovery_payload, err)
             return
+        if TYPE_CHECKING:
+            assert self._discovery_data is not None
         try:
             await self.device_info_discovery_update(config)
         except dr.DeviceInfoError as err:
             # Cancel the update, the entity keeps its current config and device
             _log_device_info_error(err)
+            # Removing the device must not clear the topic with the rejected config
+            self._discovery_data[ATTR_DISCOVERY_UPDATE_REJECTED] = True
             return
-        if TYPE_CHECKING:
-            assert self._discovery_data is not None
         self._discovery_data[ATTR_DISCOVERY_PAYLOAD] = discovery_payload
+        self._discovery_data.pop(ATTR_DISCOVERY_UPDATE_REJECTED, None)
         self._config = config
         self._setup_from_config(self._config)
         self._setup_common_attributes_from_config(self._config)

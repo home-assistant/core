@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from aioopenexchangerates import (
     OpenExchangeRatesAuthError,
     OpenExchangeRatesClientError,
+    OpenExchangeRatesNotAllowedError,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -111,6 +112,40 @@ async def test_form_cannot_connect(
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_base_not_allowed(
+    hass: HomeAssistant,
+    mock_latest_rates_config_flow: AsyncMock,
+) -> None:
+    """Test we handle a base currency that the plan does not allow."""
+    mock_latest_rates_config_flow.side_effect = OpenExchangeRatesNotAllowedError()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"api_key": "test-api-key", "base": "EUR"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "base_not_allowed"}
+
+    mock_latest_rates_config_flow.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"api_key": "test-api-key", "base": "USD"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "USD"
+    assert result["data"] == {
+        "api_key": "test-api-key",
+        "base": "USD",
+    }
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

@@ -1,10 +1,10 @@
 """Platform for Schlage switch integration."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, override
 
-from pyschlage.lock import Lock
+from pyschlage.aio import Lock, Schlage
 
 from homeassistant.components.switch import (
     SwitchDeviceClass,
@@ -25,8 +25,8 @@ PARALLEL_UPDATES = 1
 class SchlageSwitchEntityDescription(SwitchEntityDescription):
     """Entity description for a Schlage switch."""
 
-    on_fn: Callable[[Lock], None]
-    off_fn: Callable[[Lock], None]
+    on_fn: Callable[[Schlage, Lock], Awaitable[Lock]]
+    off_fn: Callable[[Schlage, Lock], Awaitable[Lock]]
     value_fn: Callable[[Lock], bool]
 
 
@@ -36,8 +36,8 @@ SWITCHES: tuple[SchlageSwitchEntityDescription, ...] = (
         translation_key="beeper",
         device_class=SwitchDeviceClass.SWITCH,
         entity_category=EntityCategory.CONFIG,
-        on_fn=lambda lock: lock.set_beeper(True),
-        off_fn=lambda lock: lock.set_beeper(False),
+        on_fn=lambda api, lock: api.set_beeper(lock, True),
+        off_fn=lambda api, lock: api.set_beeper(lock, False),
         value_fn=lambda lock: lock.beeper_enabled,
     ),
     SchlageSwitchEntityDescription(
@@ -45,8 +45,8 @@ SWITCHES: tuple[SchlageSwitchEntityDescription, ...] = (
         translation_key="lock_and_leave",
         device_class=SwitchDeviceClass.SWITCH,
         entity_category=EntityCategory.CONFIG,
-        on_fn=lambda lock: lock.set_lock_and_leave(True),
-        off_fn=lambda lock: lock.set_lock_and_leave(False),
+        on_fn=lambda api, lock: api.set_lock_and_leave(lock, True),
+        off_fn=lambda api, lock: api.set_lock_and_leave(lock, False),
         value_fn=lambda lock: lock.lock_and_leave_enabled,
     ),
 )
@@ -100,11 +100,13 @@ class SchlageSwitch(SchlageEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
-        await self._async_send_command(self.entity_description.on_fn, self._lock)
-        await self.coordinator.async_request_refresh()
+        await self._async_send_command(
+            lambda lock: self.entity_description.on_fn(self.coordinator.api, lock)
+        )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
-        await self._async_send_command(self.entity_description.off_fn, self._lock)
-        await self.coordinator.async_request_refresh()
+        await self._async_send_command(
+            lambda lock: self.entity_description.off_fn(self.coordinator.api, lock)
+        )

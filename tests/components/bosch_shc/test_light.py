@@ -1,6 +1,7 @@
 """Tests for the bosch_shc light platform."""
 
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,6 +18,7 @@ from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 
 from .conftest import (
+    color_light_device,
     micromodule_dimmer_device,
     motion_detector2_device,
     setup_integration,
@@ -172,3 +174,115 @@ async def test_motion_light_turn_on_off(
         blocking=True,
     )
     assert device.binaryswitch is False
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "hue_lights": [
+                color_light_device(
+                    binarystate=True,
+                    brightness=100,
+                    color=250,
+                    supports_color_temp=True,
+                    supports_color_hsb=True,
+                )
+            ],
+            "ledvance_lights": [
+                color_light_device(
+                    device_id="hdm:ZigBee:plug",
+                    name="Ledvance",
+                    binarystate=True,
+                    supports_brightness=False,
+                )
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_color_light_modes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The color modes follow the device capabilities."""
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("light.hue_light")
+    assert state is not None
+    assert state.attributes["supported_color_modes"] == [
+        ColorMode.COLOR_TEMP,
+        ColorMode.HS,
+    ]
+    assert state.attributes["min_color_temp_kelvin"] == 2000
+    assert state.attributes["max_color_temp_kelvin"] == 6535
+    state = hass.states.get("light.ledvance")
+    assert state is not None
+    assert state.attributes["supported_color_modes"] == [ColorMode.ONOFF]
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "hue_lights": [
+                color_light_device(supports_color_temp=True, supports_color_hsb=True)
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("service_data", "attribute", "value"),
+    [
+        ({LightServiceArgument.BRIGHTNESS: 128}, "brightness", 50),
+        ({LightServiceArgument.COLOR_TEMP_KELVIN: 4000}, "color", 250),
+        ({LightServiceArgument.HS_COLOR: (0, 100)}, "rgb", 0xFF0000),
+    ],
+)
+async def test_color_light_turn_on(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service_data: dict[str, Any],
+    attribute: str,
+    value: int,
+) -> None:
+    """Turning on writes the requested value and switches the light on."""
+    await setup_integration(hass, mock_config_entry)
+    device = mock_session.device_helper.hue_lights[0]
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.hue_light", **service_data},
+        blocking=True,
+    )
+
+    assert getattr(device, attribute) == value
+    assert device.binarystate is True
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"hue_lights": [color_light_device(binarystate=True)]}],
+    indirect=True,
+)
+async def test_color_light_turn_off(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Turning off clears the binary state."""
+    await setup_integration(hass, mock_config_entry)
+    device = mock_session.device_helper.hue_lights[0]
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.hue_light"},
+        blocking=True,
+    )
+
+    assert device.binarystate is False

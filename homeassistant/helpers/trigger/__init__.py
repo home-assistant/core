@@ -469,7 +469,10 @@ class PluggableAction:
     ) -> None:
         """Run all actions."""
         assert self._entry
-        for job, variables in self._entry.actions.values():
+        actions = self._entry.actions
+        for remove, (job, variables) in list(actions.items()):
+            if remove not in actions:
+                continue
             task = hass.async_run_hass_job(job, variables, context)
             if task:
                 await task

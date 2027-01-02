@@ -7,6 +7,8 @@ DOMAIN = "meteoalarm"
 PLATFORMS = [Platform.BINARY_SENSOR]
 
 CONF_PROVINCE = "province"
+# The EMMA_ID areas containing a location's point, from async_update_geocodes()
+CONF_GEOCODES = "geocodes"
 # Set once the region name has matched a whole area name or a code
 CONF_PROVINCE_CONFIRMED = "province_confirmed"
 # Partial names replaced through the repair, so the YAML import skips them

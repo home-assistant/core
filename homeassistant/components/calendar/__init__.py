@@ -76,6 +76,7 @@ from .helper import (
     has_consistent_timezone,
     has_min_duration,
     has_same_type,
+    rrule_until_as_utc,
     validate_rrule,
 )
 from .services import CREATE_EVENT_SCHEMA, async_setup_services
@@ -103,6 +104,7 @@ WEBSOCKET_EVENT_SCHEMA = probatio.Schema(
         has_same_type(EVENT_START, EVENT_END),
         has_consistent_timezone(EVENT_START, EVENT_END),
         as_local_timezone(EVENT_START, EVENT_END),
+        rrule_until_as_utc(EVENT_START, EVENT_RRULE),
         has_min_duration(EVENT_START, EVENT_END, MIN_NEW_EVENT_DURATION),
     )
 )

@@ -1996,8 +1996,7 @@ async def test_commands_need_accepted_warning(
     assert response["error"] == translated_error(
         "warning_not_accepted",
         "warning_not_accepted",
-        "Open the Marketplace and read the warning first, installing and updating"
-        " work once it is accepted",
+        "Go to Settings > Marketplace to review and accept the warning before continuing",
     )
     assert len(github_api_calls(aioclient_mock)) == calls_before
 

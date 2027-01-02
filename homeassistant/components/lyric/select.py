@@ -41,6 +41,7 @@ async def async_setup_entry(
         for location in coordinator.data.locations
         for device in location.devices
         if device.device_class == "Thermostat"
+        and device.mac_id is not None
         and coordinator.data.rooms_dict.get(device.mac_id)
     )
 
@@ -68,7 +69,8 @@ class LyricRoomPrioritySelect(LyricDeviceEntity, SelectEntity):
     @property
     def _rooms(self) -> dict[int, LyricRoom]:
         """Return the rooms for this thermostat."""
-        return self.coordinator.data.rooms_dict.get(self._mac_id, {})
+        rooms = self.coordinator.data.rooms_dict.get(self._mac_id, {})
+        return {room_id: room for room_id, room in rooms.items() if room_id is not None}
 
     @property
     @override

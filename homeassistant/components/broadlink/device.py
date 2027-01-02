@@ -21,7 +21,16 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .const import BROADLINK_DATA, DEFAULT_PORT, DOMAIN, DOMAINS_AND_TYPES
+from .const import (
+    BROADLINK_DATA,
+    DEFAULT_PORT,
+    DOMAIN,
+    DOMAINS_AND_TYPES,
+    RF_LEARN_CUSTOM,
+    RF_LEARN_DEFAULT_CUSTOM_MHZ,
+    RF_LEARN_PRESETS,
+    RF_LEARN_SWEEP,
+)
 from .updater import BroadlinkUpdateManager, get_update_manager
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +56,10 @@ class BroadlinkDevice[_ApiT: blk.Device = blk.Device]:
         self.reset_jobs: list[CALLBACK_TYPE] = []
         # Held across read-modify-write requests that resend device settings.
         self.settings_lock = asyncio.Lock()
+        # Where RF learning listens: an option of the RF learning frequency
+        # select, and the carrier in MHz used when that option is custom.
+        self.rf_learn_option = RF_LEARN_SWEEP
+        self.rf_learn_custom_frequency = RF_LEARN_DEFAULT_CUSTOM_MHZ
 
     @property
     def name(self) -> str:
@@ -57,6 +70,13 @@ class BroadlinkDevice[_ApiT: blk.Device = blk.Device]:
     def unique_id(self) -> str | None:
         """Return the unique id of the device."""
         return self.config.unique_id
+
+    @property
+    def rf_learn_frequency(self) -> float | None:
+        """Return the carrier RF learning listens on in MHz, or None to sweep."""
+        if self.rf_learn_option == RF_LEARN_CUSTOM:
+            return self.rf_learn_custom_frequency
+        return RF_LEARN_PRESETS.get(self.rf_learn_option)
 
     @property
     def mac_address(self) -> str:

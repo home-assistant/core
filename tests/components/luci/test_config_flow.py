@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+from openwrt_luci_rpc.exceptions import PageNotFoundError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from requests.exceptions import ConnectionError as RequestsConnectionError
@@ -34,10 +35,12 @@ USER_INPUT = {
 
 # Client configurations that make ``_try_connect`` fail, mapped to the error
 # the flow should report. ``cannot_connect`` is a connection error raised by
-# the client, ``invalid_auth`` is the client reporting it is not logged in.
+# the client, ``invalid_auth`` is the client reporting it is not logged in,
+# ``luci_mod_rpc_missing`` is the 404 of a router without ``luci-mod-rpc``.
 CONNECT_ERRORS = [
     ({"side_effect": RequestsConnectionError}, "cannot_connect"),
     ({"return_value": False}, "invalid_auth"),
+    ({"side_effect": PageNotFoundError("404")}, "luci_mod_rpc_missing"),
 ]
 
 

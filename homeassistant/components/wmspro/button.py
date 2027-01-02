@@ -38,6 +38,7 @@ async def async_setup_entry(
 class WebControlProIdentifyButton(WebControlProGenericEntity, ButtonEntity):
     """Representation of a WMS based identify button."""
 
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_device_class = ButtonDeviceClass.IDENTIFY
 
     @override

@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import aiohue
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import async_capture_events, async_fire_time_changed
 
 from homeassistant.components import hue
@@ -459,15 +460,42 @@ async def test_update_timeout(hass: HomeAssistant, mock_bridge_v1: Mock) -> None
     assert len(hass.states.async_all()) == 0
 
 
-async def test_update_unauthorized(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
-    """Test bridge marked as not authorized if unauthorized during update."""
-    mock_bridge_v1.api.sensors.update = Mock(side_effect=aiohue.Unauthorized)
+@pytest.mark.parametrize(
+    ("error", "unauthorized_calls", "expected_log"),
+    [
+        pytest.param(
+            aiohue.Unauthorized(),
+            1,
+            "Error fetching sensor data: Unauthorized",
+            id="unauthorized",
+        ),
+        pytest.param(
+            aiohue.AiohueException("Bridge error"),
+            0,
+            "Error fetching sensor data: Hue error: Bridge error",
+            id="hue_error",
+        ),
+    ],
+)
+async def test_update_error(
+    hass: HomeAssistant,
+    mock_bridge_v1: Mock,
+    caplog: pytest.LogCaptureFixture,
+    error: aiohue.AiohueException,
+    unauthorized_calls: int,
+    expected_log: str,
+) -> None:
+    """Test a rejected app key and other bridge errors during update."""
+    mock_bridge_v1.api.sensors.update = Mock(side_effect=error)
     await setup_platform(
         hass, mock_bridge_v1, [Platform.BINARY_SENSOR, Platform.SENSOR]
     )
     assert len(mock_bridge_v1.mock_requests) == 0
     assert len(hass.states.async_all()) == 0
-    assert len(mock_bridge_v1.handle_unauthorized_error.mock_calls) == 1
+    assert (
+        len(mock_bridge_v1.handle_unauthorized_error.mock_calls) == unauthorized_calls
+    )
+    assert expected_log in caplog.text
 
 
 async def test_hue_events(

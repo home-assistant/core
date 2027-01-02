@@ -1,27 +1,19 @@
 rules:
   # Bronze
-  action-setup:
-    status: todo
-    comment: kodi.add_to_playlist raises RuntimeError or ValueError for invalid input, and a name that matches nothing adds the first item of the library or only logs a warning, instead of raising ServiceValidationError.
+  action-setup: done
   appropriate-polling: done
   brands: done
   common-modules: done
-  config-flow-test-coverage:
-    status: todo
-    comment: The user flow sets no unique ID, so its tests do not check one, and no test checks that the user flow rejects a Kodi that is already configured.
-  config-flow:
-    status: todo
-    comment: Only the host field has a data_description, and the notify platform can only be set up in YAML.
+  config-flow-test-coverage: done
+  config-flow: done
   dependency-transparency: done
   docs-actions: done
   docs-conditions:
     status: exempt
     comment: The integration does not provide conditions.
   docs-high-level-description: done
-  docs-installation-instructions:
-    status: todo
-    comment: There is no prerequisites section. The page only mentions the web interface, for discovery, and not the Kodi settings Allow remote control via HTTP and Allow remote control from applications on other systems.
-  docs-removal-instructions: todo
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   docs-triggers: done
   entity-event-setup: done
   entity-unique-id: done
@@ -31,19 +23,17 @@ rules:
   test-before-setup:
     status: todo
     comment: Setup does not check the credentials, over HTTP connect() sends no request and the WebSocket server of Kodi does not check credentials.
-  unique-config-entry:
-    status: todo
-    comment: The user flow sets no unique ID and does not check the host, so any Kodi can be added again by hand, and one added by hand is offered again by discovery.
+  unique-config-entry: done
 
   # Silver
   action-exceptions:
     status: todo
-    comment: Failed entity commands and kodi.call_method are logged instead of raised, kodi.add_to_playlist lets library errors through, the notify service lets ProtocolError through, and invalid input or a missing player raises RuntimeError or ValueError instead of ServiceValidationError.
+    comment: kodi.call_method logs a failed call instead of raising, and the legacy notify service lets ProtocolError through.
   config-entry-unloading: done
   docs-configuration-parameters:
     status: exempt
     comment: The integration has no options flow.
-  docs-installation-parameters: todo
+  docs-installation-parameters: done
   entity-unavailable:
     status: todo
     comment: The media player reports off when Kodi cannot be reached, also when no turn on automation exists.
@@ -62,9 +52,7 @@ rules:
     comment: The tests cover browse_media.py, media_player.py and notify.py for less than 95 percent.
 
   # Gold
-  devices:
-    status: todo
-    comment: The software version is only set when the WebSocket connects.
+  devices: done
   diagnostics: done
   discovery-update-info:
     status: todo
@@ -92,9 +80,7 @@ rules:
   entity-translations:
     status: exempt
     comment: The media player uses the name of its device.
-  exception-translations:
-    status: todo
-    comment: The errors of media browsing and of invalid action input are not translated.
+  exception-translations: done
   icon-translations:
     status: exempt
     comment: The media player has no icon of its own.

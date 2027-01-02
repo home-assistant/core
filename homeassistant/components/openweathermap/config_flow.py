@@ -74,7 +74,6 @@ class OpenWeatherMapConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
         errors = {}
-        description_placeholders = {}
 
         if user_input is not None:
             latitude = user_input[CONF_LOCATION][CONF_LATITUDE]
@@ -84,9 +83,7 @@ class OpenWeatherMapConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(f"{latitude}-{longitude}")
             self._abort_if_unique_id_configured()
 
-            errors, description_placeholders = await validate_api_key(
-                user_input[CONF_API_KEY], mode
-            )
+            errors = await validate_api_key(user_input[CONF_API_KEY], mode)
 
             if not errors:
                 # Flatten location
@@ -107,15 +104,13 @@ class OpenWeatherMapConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_LANGUAGE: self.hass.config.language,
             }
 
-        description_placeholders["doc_url"] = (
-            "https://www.home-assistant.io/integrations/openweathermap/"
-        )
-
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, schema_data),
             errors=errors,
-            description_placeholders=description_placeholders,
+            description_placeholders={
+                "doc_url": "https://www.home-assistant.io/integrations/openweathermap/"
+            },
         )
 
 

@@ -20,6 +20,9 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexPayload,
     EpexSlot,
+    FeatureFlag,
+    HappyHourEvent,
+    HappyHourWindow,
     MeteringServicePoint,
     MeteringServicePointsResponse,
     MonthlyPeaks,
@@ -411,6 +414,21 @@ def build_epex_payload(
     return EpexPayload(slots=tuple(slots), slot_duration=step)
 
 
+def build_happy_hours_flag(*, enrolled: bool = False) -> FeatureFlag:
+    """Build a Happy Hours feature flag response."""
+    return FeatureFlag(
+        value=enrolled,
+        reason="HAPPY_HOUR_ACTIVE" if enrolled else "HAPPY_HOUR_NOT_ACTIVE",
+    )
+
+
+def build_happy_hour_event(*windows: tuple[datetime, datetime]) -> HappyHourEvent:
+    """Build a Happy Hours event response with the given start and end pairs."""
+    return HappyHourEvent(
+        windows=tuple(HappyHourWindow(start=start, end=end) for start, end in windows)
+    )
+
+
 def build_peak(start: datetime, *, power_kw: float = 4.2) -> Peak:
     """Build a 15-minute capacity tariff peak starting at the given moment."""
     return Peak(
@@ -481,6 +499,8 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
+        client.async_get_feature_flag.return_value = build_happy_hours_flag()
+        client.async_get_happy_hour_event.return_value = build_happy_hour_event()
         client.async_start_authentication.return_value = mock_auth_flow
         yield mock_client_class
 

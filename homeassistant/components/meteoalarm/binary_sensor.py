@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util, slugify
+from homeassistant.util import slugify
 
 from .const import ATTRIBUTION, CONF_PROVINCE, DEFAULT_LANGUAGE, DEFAULT_NAME, DOMAIN
 from .coordinator import MeteoAlarmConfigEntry, MeteoAlarmCoordinator
@@ -129,38 +129,14 @@ class MeteoAlertBinarySensor(
             configuration_url="https://meteoalarm.org",
         )
 
-    def _current_alert(self) -> dict[str, Any] | None:
-        """Return the alert if it hasn't expired yet.
-
-        CAP makes expires optional: an alert without one has no known end, so
-        it stays current.
-        """
-        if not (alert := self.coordinator.data):
-            return None
-        if (raw_expires := alert.get("expires")) is None:
-            return alert
-        expires = dt_util.parse_datetime(raw_expires)
-        if expires is None or expires <= dt_util.utcnow():
-            return None
-        return alert
-
     @property
     @override
     def is_on(self) -> bool:
         """Return true while there is a current alert."""
-        return self._current_alert() is not None
+        return bool(self.coordinator.current_alerts())
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the current alert's details."""
-        if (alert := self._current_alert()) is None:
-            return {}
-        return {
-            key: (
-                value.encode("utf-8", errors="replace").decode("utf-8")
-                if isinstance(value, str)
-                else value
-            )
-            for key, value in alert.items()
-        }
+        """Return the most severe current alert's details."""
+        return next(iter(self.coordinator.current_alerts()), {})

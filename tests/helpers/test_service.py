@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Generator, Iterable
 from copy import deepcopy
 import io
+import logging
 import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call as mock_call, patch
@@ -1827,6 +1828,53 @@ async def test_call_with_sync_func(hass: HomeAssistant, mock_entities) -> None:
         ),
     )
     assert test_service_mock.call_count == 1
+
+
+async def test_call_logs_each_failed_entity(
+    hass: HomeAssistant,
+    mock_entities: dict[str, MockEntity],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a call to several entities logs each entity that failed."""
+    mock_entities["light.kitchen"].fail_method = AsyncMock(
+        side_effect=HomeAssistantError("Device did not respond")
+    )
+    mock_entities["light.living_room"].fail_method = AsyncMock(return_value=None)
+    mock_entities["light.bedroom"].fail_method = AsyncMock(
+        side_effect=HomeAssistantError()
+    )
+
+    # The entities are called in set order, so either error can be raised
+    with pytest.raises(HomeAssistantError):
+        await service.entity_service_call(
+            hass,
+            mock_entities,
+            "fail_method",
+            ServiceCall(
+                hass,
+                "test_domain",
+                "test_service",
+                {
+                    "entity_id": [
+                        "light.kitchen",
+                        "light.living_room",
+                        "light.bedroom",
+                    ]
+                },
+            ),
+        )
+
+    assert (
+        "homeassistant.helpers.service",
+        logging.WARNING,
+        "Action failed for light.kitchen: Device did not respond",
+    ) in caplog.record_tuples
+    assert (
+        "homeassistant.helpers.service",
+        logging.WARNING,
+        "Action failed for light.bedroom: HomeAssistantError",
+    ) in caplog.record_tuples
+    assert "light.living_room" not in caplog.text
 
 
 async def test_call_with_sync_attr(hass: HomeAssistant, mock_entities) -> None:

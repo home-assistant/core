@@ -81,6 +81,7 @@ from .helpers import (
     create_mock_multizone_light,
     record_paint,
     run_sky_effect,
+    written_brightness,
 )
 
 ENTITY_ID = "light.my_group_my_bulb"
@@ -1307,8 +1308,11 @@ async def test_effect_stop_uses_compatible_public_firmware_api(
         pytest.param(
             LIGHT_DOMAIN,
             LightService.TURN_ON,
-            {LightServiceArgument.BRIGHTNESS: 178},
-            id="brightness",
+            {
+                LightServiceArgument.BRIGHTNESS: 178,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 3500,
+            },
+            id="brightness_and_kelvin",
         ),
         pytest.param(
             LIGHT_DOMAIN,
@@ -1383,6 +1387,68 @@ async def test_firmware_effect_not_stopped(
     device.set_effect.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("factory", "running_effect", "method"),
+    [
+        pytest.param(
+            create_mock_ceiling_light, FirmwareEffect.MORPH, "set_effect", id="morph"
+        ),
+        pytest.param(
+            create_mock_ceiling_light, FirmwareEffect.FLAME, "set_effect", id="flame"
+        ),
+        pytest.param(
+            create_mock_ceiling_light, FirmwareEffect.SKY, "set_effect", id="sky"
+        ),
+        pytest.param(
+            create_mock_multizone_light, FirmwareEffect.MOVE, "stop_effect", id="move"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("domain", "service"),
+    [
+        pytest.param(LIGHT_DOMAIN, LightService.TURN_ON, id="turn_on"),
+        pytest.param(DOMAIN, LIFXService.SET_STATE, id="set_state"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("data", "expected_brightness"),
+    [
+        pytest.param(
+            {LightServiceArgument.BRIGHTNESS: 178}, 178 / 255, id="brightness"
+        ),
+        pytest.param(
+            {LightServiceArgument.BRIGHTNESS_PCT: 60}, 0.6, id="brightness_pct"
+        ),
+        pytest.param({LightServiceArgument.BRIGHTNESS_STEP: 25}, 153 / 255, id="step"),
+        pytest.param(
+            {LightServiceArgument.BRIGHTNESS_STEP_PCT: -10}, 102 / 255, id="step_pct"
+        ),
+    ],
+)
+async def test_brightness_leaves_a_firmware_effect_running(
+    hass: HomeAssistant,
+    factory: Callable[[], MockDevice],
+    running_effect: FirmwareEffect,
+    method: str,
+    domain: str,
+    service: str,
+    data: dict[str, Any],
+    expected_brightness: float,
+) -> None:
+    """Test changing only the brightness is written without stopping an effect."""
+    device = factory()
+    device.state.effect = running_effect
+    await async_setup_lifx_entry(hass, device)
+
+    await hass.services.async_call(
+        domain, service, {TargetKey.ENTITY_ID: ENTITY_ID, **data}, blocking=True
+    )
+
+    getattr(device, method).assert_not_awaited()
+    assert written_brightness(device) == {expected_brightness}
+
+
 async def test_stopping_a_firmware_effect_can_fail(hass: HomeAssistant) -> None:
     """Test a failure to stop a firmware effect is reported and no color is set."""
     device = create_mock_matrix_light()
@@ -1394,7 +1460,10 @@ async def test_stopping_a_firmware_effect_can_fail(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             LIGHT_DOMAIN,
             LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: ENTITY_ID, LightServiceArgument.BRIGHTNESS: 178},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 3500,
+            },
             blocking=True,
         )
     device.set_matrix_colors.assert_not_awaited()
@@ -1564,7 +1633,7 @@ async def test_unknown_color_name_falls_back_to_neutral_white(
         blocking=True,
     )
 
-    assert "Got unknown color burnt sienna" in caplog.text
+    assert caplog.text.count("Got unknown color burnt sienna") == 1
     assert_color_written(device, HSBK(0.0, 0.0, 0.75, 3500), brightness=False)
 
 
@@ -2157,40 +2226,59 @@ async def test_matrix_color_stops_at_a_short_color_list(hass: HomeAssistant) -> 
 
 @pytest.mark.parametrize(
     "factory",
-    [create_mock_matrix_light, create_mock_luna_light, create_mock_ceiling_light],
+    [
+        create_mock_matrix_light,
+        create_mock_luna_light,
+        create_mock_ceiling_light,
+        create_mock_mirror_light,
+    ],
 )
-async def test_matrix_brightness_preserves_tile_colors(
-    hass: HomeAssistant, factory: Callable[[], MockDevice]
+@pytest.mark.parametrize(
+    ("domain", "service"),
+    [
+        pytest.param(LIGHT_DOMAIN, LightService.TURN_ON, id="turn_on"),
+        pytest.param(DOMAIN, LIFXService.SET_STATE, id="set_state"),
+    ],
+)
+async def test_matrix_brightness_does_not_rewrite_the_tiles(
+    hass: HomeAssistant,
+    factory: Callable[[], MockDevice],
+    domain: str,
+    service: str,
 ) -> None:
-    """Test matrix brightness retains each public tile color."""
+    """Test matrix brightness is one write that leaves the tile colors alone."""
     device = factory()
-    device.state.chain[0].width = 2
-    device.state.chain[0].height = 1
-    device.state.tile_colors = [
-        HSBK(10.0, 0.2, 0.3, 2700),
-        HSBK(220.0, 0.8, 0.9, 6500),
-    ]
     await async_setup_lifx_entry(hass, device)
+    device.refresh_state.reset_mock()
+    reads_before_write = None
+
+    async def _record_reads(*args: Any, **kwargs: Any) -> None:
+        nonlocal reads_before_write
+        reads_before_write = device.refresh_state.await_count
+
+    device.set_waveform_optional.side_effect = _record_reads
 
     await hass.services.async_call(
-        LIGHT_DOMAIN,
-        LightService.TURN_ON,
+        domain,
+        service,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            LightServiceArgument.BRIGHTNESS: 128,
+            LightServiceArgument.BRIGHTNESS: 51,
             LightServiceArgument.TRANSITION: 1.5,
         },
         blocking=True,
     )
 
-    device.set_matrix_colors.assert_awaited_once_with(
-        0,
-        [
-            HSBK(10.0, 0.2, 128 / 255, 2700),
-            HSBK(220.0, 0.8, 128 / 255, 6500),
-        ],
-        duration=1500,
+    assert_color_written(
+        device,
+        HSBK(0.0, 0.0, 0.2, 3500),
+        period=1.5,
+        hue=False,
+        saturation=False,
+        kelvin=False,
     )
+    assert reads_before_write == 0
+    device.set_matrix_colors.assert_not_awaited()
 
 
 async def test_deprecated_infrared_uses_public_level(hass: HomeAssistant) -> None:

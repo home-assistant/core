@@ -36,6 +36,9 @@
   "exceptions": {
     "update_failed": {
       "message": "Could not fetch air quality data from the London Air API"
+    },
+    "update_unreachable": {
+      "message": "Could not reach the London Air API"
     }
   },
   "issues": {

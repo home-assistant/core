@@ -42,11 +42,6 @@ def mock_tellduslive(authorize: bool) -> Generator[MagicMock]:
         yield session_cls
 
 
-# The "already_setup" abort reason has no translation in strings.json
-@pytest.mark.parametrize(
-    "ignore_missing_translations",
-    ["component.tellduslive.config.abort.already_setup"],
-)
 async def test_abort_if_already_setup(hass: HomeAssistant) -> None:
     """Test we abort if TelldusLive is already setup."""
     MockConfigEntry(domain=DOMAIN, data={}).add_to_hass(hass)

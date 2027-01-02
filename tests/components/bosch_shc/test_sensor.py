@@ -38,6 +38,7 @@ from .conftest import (
     outdoor_siren_device,
     setup_integration,
     shutter_contact2_device,
+    shutter_control_device,
     smart_plug_compact_device,
     smart_plug_device,
     thermostat_device,
@@ -671,3 +672,71 @@ async def test_next_setpoint_shares_room_device_name(
         item.domain for item in er.async_entries_for_device(entity_registry, device.id)
     }
     assert platforms == {"binary_sensor", "climate", "sensor"}
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "shutter_controls": [
+                shutter_control_device(
+                    device_id="hdm:ZigBee:calibrated",
+                    name="Calibrated Shutter",
+                    reference_moving_time_top_to_bottom_ms=21500,
+                    reference_moving_time_bottom_to_top_ms=23000,
+                ),
+                shutter_control_device(
+                    device_id="hdm:ZigBee:uncalibrated",
+                    name="Uncalibrated Shutter",
+                    calibrated=False,
+                ),
+            ],
+            "micromodule_shutter_controls": [
+                micromodule_shutter_control_device(
+                    device_id="hdm:ZigBee:micromodule",
+                    name="Micromodule Shutter",
+                    reference_moving_time_top_to_bottom_ms=18000,
+                ),
+            ],
+            "micromodule_blinds": [
+                micromodule_blinds_device(
+                    reference_moving_time_top_to_bottom_ms=19000,
+                ),
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_reference_moving_time_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Shutter devices expose their calibrated travel times in seconds."""
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(
+        "sensor.calibrated_shutter_reference_moving_time_top_to_bottom"
+    )
+    assert state is not None
+    assert state.state == "21.5"
+    state = hass.states.get(
+        "sensor.calibrated_shutter_reference_moving_time_bottom_to_top"
+    )
+    assert state is not None
+    assert state.state == "23.0"
+
+    state = hass.states.get(
+        "sensor.uncalibrated_shutter_reference_moving_time_top_to_bottom"
+    )
+    assert state is not None
+    assert state.state == "unknown"
+
+    state = hass.states.get(
+        "sensor.micromodule_shutter_reference_moving_time_top_to_bottom"
+    )
+    assert state is not None
+    assert state.state == "18.0"
+    state = hass.states.get("sensor.blinds_reference_moving_time_top_to_bottom")
+    assert state is not None
+    assert state.state == "19.0"

@@ -15,6 +15,7 @@ from homeassistant.helpers.collection import (
     IDManager,
     SerializedStorageCollection,
     YamlCollection,
+    async_register_helper_collection,
     sync_entity_lifecycle,
 )
 from homeassistant.helpers.deprecation import (
@@ -86,6 +87,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             key=DOMAIN,
             version=STORAGE_VERSION,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         ),
         id_manager,
     )
@@ -103,6 +105,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         BASE_SCHEMA | STORAGE_SCHEDULE_SCHEMA,
         BASE_SCHEMA | STORAGE_SCHEDULE_SCHEMA,
     ).async_setup(hass)
+    async_register_helper_collection(
+        hass, DOMAIN, storage_collection, BASE_SCHEMA | STORAGE_SCHEDULE_SCHEMA
+    )
 
     hass.data[DATA_SCHEDULE] = ScheduleData(component, yaml_collection)
 

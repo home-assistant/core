@@ -60,12 +60,13 @@ SENSOR_DESCRIPTIONS = (
         translation_key="estimated_distance",
         native_unit_of_measurement=UnitOfLength.METERS,
         value_fn=lambda _, service_info: (
-            service_info.advertisement
-            and service_info.advertisement.tx_power
-            and calculate_distance_meters(
-                service_info.advertisement.tx_power * 10,
+            calculate_distance_meters(
+                service_info.tx_power * 10,
                 service_info.advertisement.rssi,
             )
+            # habluetooth restores a missing TX power as -127 after a restart
+            if service_info.tx_power not in (None, 0, -127)
+            else None
         ),
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.DISTANCE,

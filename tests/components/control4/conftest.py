@@ -59,6 +59,10 @@ def mock_c4_account() -> Generator[MagicMock]:
             "homeassistant.components.control4.config_flow.C4Account",
             new=mock_account_class,
         ),
+        patch(
+            "homeassistant.components.control4.director_utils.C4Account",
+            new=mock_account_class,
+        ),
     ):
         mock_account = mock_account_class.return_value
         mock_account.get_account_bearer_token = AsyncMock()

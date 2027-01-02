@@ -26,13 +26,22 @@ RT_POWER_ENTITY_ID = "sensor.tibber_pulse_home_power"
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    "active", [pytest.param(True, id="active"), pytest.param(False, id="inactive")]
+)
 async def test_realtime_error_recovery(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     realtime_home: MagicMock,
+    tibber_mock: MagicMock,
+    active: bool,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Realtime errors make sensors unavailable until a new measurement arrives."""
+    realtime_home.has_active_subscription = active
+    tibber_mock.get_homes.side_effect = lambda only_active=True: (
+        [] if only_active and not active else [realtime_home]
+    )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     on_update = realtime_home.rt_subscribe.call_args.args[0]

@@ -9,5 +9,5 @@
   "integration_type": "service",
   "iot_class": "local_polling",
   "loggers": ["qbittorrent"],
-  "requirements": ["qbittorrent-api==2026.5.1"]
+  "requirements": ["qbittorrent-api==2026.12.1"]
 }

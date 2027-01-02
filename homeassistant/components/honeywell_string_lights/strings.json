@@ -6,6 +6,16 @@
       "no_transmitters": "[%key:common::config_flow::abort::no_radio_frequency_transmitters%]"
     },
     "step": {
+      "reconfigure": {
+        "data": {
+          "transmitter": "[%key:common::config_flow::data::radio_frequency_transmitter%]"
+        },
+        "data_description": {
+          "transmitter": "[%key:common::config_flow::data_description::radio_frequency_transmitter%]"
+        },
+        "description": "Change the radio frequency transmitter used to control your Honeywell String Lights.",
+        "title": "Reconfigure Honeywell String Lights"
+      },
       "user": {
         "data": {
           "transmitter": "[%key:common::config_flow::data::radio_frequency_transmitter%]"

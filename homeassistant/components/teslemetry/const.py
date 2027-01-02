@@ -80,6 +80,15 @@ VEHICLE_ISSUE_LEARN_MORE: dict[str, str | None] = {
 
 ISSUE_TYPE_BLE_KEY_REJECTED = "ble_key_rejected"
 
+CHARGE_STATES = {
+    "Starting": "starting",
+    "Charging": "charging",
+    "Stopped": "stopped",
+    "Complete": "complete",
+    "Disconnected": "disconnected",
+    "NoPower": "no_power",
+}
+
 
 class TeslemetryState(StrEnum):
     """Teslemetry Vehicle States."""

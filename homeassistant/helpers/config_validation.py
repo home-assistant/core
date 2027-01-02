@@ -603,7 +603,7 @@ def time_period_seconds(value: float | str) -> timedelta:
     """Validate and transform seconds to a time offset."""
     try:
         return _timedelta(seconds=float(value))
-    except (ValueError, TypeError) as err:
+    except (ValueError, TypeError, OverflowError) as err:
         raise probatio.Invalid(f"Expected seconds, got {value}") from err
 
 
@@ -656,7 +656,7 @@ def slug(value: Any) -> str:
 
 def underscore_slug(value: Any) -> str:
     """Validate value is a valid slug, possibly starting with an underscore."""
-    if value.startswith("_"):
+    if isinstance(value, str) and value.startswith("_"):
         return f"_{slug(value[1:])}"
     return slug(value)
 
@@ -834,7 +834,7 @@ def datetime(value: Any) -> datetime_sys:
 
 def time_zone(value: str) -> str:
     """Validate timezone."""
-    if dt_util.get_time_zone(value) is not None:
+    if isinstance(value, str) and dt_util.get_time_zone(value) is not None:
         return value
     raise probatio.Invalid(
         "Invalid time zone passed in. Valid options can be found here: "
@@ -907,7 +907,7 @@ def url_no_path(value: Any) -> str:
 def x10_address(value: str) -> str:
     """Validate an x10 address."""
     regex = re.compile(r"([A-Pa-p]{1})(?:[2-9]|1[0-6]?)\Z")
-    if not regex.match(value):
+    if not isinstance(value, str) or not regex.match(value):
         raise probatio.Invalid("Invalid X10 Address")
     return str(value).lower()
 

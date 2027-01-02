@@ -3,13 +3,16 @@
 from collections.abc import Callable, Coroutine
 from types import ModuleType
 from typing import Any
+from unittest.mock import Mock
 
 import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    MockModule,
     QualityScaleStatus,
     async_get_device_automations,
+    mock_integration,
     mock_platform,
 )
 
@@ -18,12 +21,24 @@ from homeassistant.components.device_automation import (
     DeviceAutomationType,
     helpers as device_automation_helpers,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.repairs import (
+    DOMAIN as REPAIRS_DOMAIN,
+    RepairsFlow,
+    RepairsFlowResult,
+    repairs_flow_manager,
+)
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlow
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import Unauthorized, UnknownUser
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.setup import async_setup_component
 
 from . import conftest as components_conftest
 
@@ -97,6 +112,237 @@ async def test_check_system_health_info_translations(
     )
 
     assert translation_errors == expected_errors
+
+
+@pytest.fixture
+def mock_config_translations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mock the config translations of the test integration."""
+
+    async def _async_get_translations(*_: Any) -> dict[str, str]:
+        return {
+            "component.test.config.abort.not_found": "Not found",
+            "component.test.config.error.cannot_connect": "Cannot connect to {host}",
+            "component.test.config.step.user.description": "Set up the device",
+        }
+
+    monkeypatch.setattr(
+        components_conftest, "async_get_translations", _async_get_translations
+    )
+
+
+_UNUSED_URL_ERROR = (
+    "Placeholder(s) `url` passed to component.test.config.step.user, "
+    "but no config translation of test uses them"
+)
+
+
+@pytest.mark.usefixtures("mock_config_translations")
+@pytest.mark.parametrize(
+    ("placeholders", "exempt", "ignored", "expected_errors"),
+    [
+        pytest.param(
+            {"host": "1.1.1.1", "url": "http://1.1.1.1"},
+            frozenset(),
+            [],
+            {"component.test.config.step.user": _UNUSED_URL_ERROR},
+            id="unused",
+        ),
+        pytest.param({"host": "1.1.1.1"}, frozenset(), [], {}, id="used-by-other-text"),
+        pytest.param(
+            {"url": "http://1.1.1.1"}, frozenset({"url"}), [], {}, id="exempt"
+        ),
+        pytest.param(
+            {"url": "http://1.1.1.1"},
+            frozenset({"name"}),
+            [],
+            {"component.test.config.step.user": _UNUSED_URL_ERROR},
+            id="other-exempt",
+        ),
+        pytest.param(
+            {"url": "http://1.1.1.1"},
+            frozenset(),
+            ["component.test.config.step.user"],
+            {"component.test.config.step.user": "used"},
+            id="ignored-exact",
+        ),
+        pytest.param(
+            {"url": "http://1.1.1.1"},
+            frozenset(),
+            ["component.test.config."],
+            {"component.test.config.": "used"},
+            id="ignored-prefix",
+        ),
+        pytest.param(
+            {"url": "http://1.1.1.1"},
+            frozenset(),
+            ["component.test.config.", "component.test.config.step.user"],
+            {
+                "component.test.config.": "unused",
+                "component.test.config.step.user": "used",
+            },
+            id="ignored-prefix-before-exact",
+        ),
+        pytest.param(
+            {"url": "http://1.1.1.1"},
+            frozenset(),
+            ["component.test.config.step.user", "component.test.config."],
+            {
+                "component.test.config.": "unused",
+                "component.test.config.step.user": "used",
+            },
+            id="ignored-exact-before-prefix",
+        ),
+        pytest.param(
+            {"host": "1.1.1.1"},
+            frozenset(),
+            ["component.test.config.step.user"],
+            {"component.test.config.step.user": "unused"},
+            id="ignored-without-error",
+        ),
+    ],
+)
+async def test_validate_unused_translation_placeholders(
+    hass: HomeAssistant,
+    placeholders: dict[str, str],
+    exempt: frozenset[str],
+    ignored: list[str],
+    expected_errors: dict[str, str],
+) -> None:
+    """Test placeholders which no translation of the category uses are rejected."""
+    translation_errors = dict.fromkeys(ignored, "unused")
+
+    await components_conftest._validate_unused_translation_placeholders(
+        hass,
+        translation_errors,
+        set(),
+        "config",
+        "test",
+        "step.user",
+        placeholders,
+        exempt=exempt,
+    )
+
+    assert translation_errors == expected_errors
+
+
+@pytest.mark.usefixtures("mock_config_translations")
+@pytest.mark.parametrize(
+    ("result", "key"),
+    [
+        pytest.param(
+            {"type": FlowResultType.FORM, "step_id": "user", "data_schema": None},
+            "step.user",
+            id="form",
+        ),
+        pytest.param(
+            {"type": FlowResultType.MENU, "step_id": "user"}, "step.user", id="menu"
+        ),
+        pytest.param(
+            {"type": FlowResultType.EXTERNAL_STEP, "step_id": "user"},
+            "step.user",
+            id="external-step",
+        ),
+        pytest.param(
+            {"type": FlowResultType.SHOW_PROGRESS, "progress_action": "install"},
+            "progress.install",
+            id="progress",
+        ),
+        pytest.param(
+            {"type": FlowResultType.ABORT, "reason": "not_found"},
+            "abort.not_found",
+            id="abort",
+        ),
+        pytest.param(
+            {"type": FlowResultType.CREATE_ENTRY, "description": None},
+            "create_entry.default",
+            id="create-entry",
+        ),
+        pytest.param(
+            {"type": FlowResultType.CREATE_ENTRY, "description": "hint"},
+            "create_entry.hint",
+            id="create-entry-description",
+        ),
+    ],
+)
+async def test_check_flow_result_unused_placeholders(
+    hass: HomeAssistant, result: dict[str, Any], key: str
+) -> None:
+    """Test all flow results with a description are checked."""
+    flow = ConfigFlow()
+    flow.hass = hass
+    flow.handler = "test"
+    flow.context = {"source": SOURCE_USER}
+    translation_errors: dict[str, str] = {}
+
+    await components_conftest._check_config_flow_result_translations(
+        hass.config_entries.flow,
+        flow,
+        {**result, "description_placeholders": {"url": "http://1.1.1.1"}},
+        translation_errors,
+        set(),
+    )
+
+    assert translation_errors == {
+        f"component.test.config.{key}": (
+            f"Placeholder(s) `url` passed to component.test.config.{key}, "
+            "but no config translation of test uses them"
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "ignore_missing_translations",
+    # Reported as unused at teardown if the completed flow is not checked
+    ["component.test.issues.restart.fix_flow.create_entry.default"],
+)
+async def test_completed_repair_flow_unused_placeholders(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a completed repair flow is checked although its issue is deleted."""
+
+    class TestRepairFlow(RepairsFlow):
+        """Repair flow which completes in its first step."""
+
+        async def async_step_init(
+            self, user_input: dict[str, str] | None = None
+        ) -> RepairsFlowResult:
+            """Complete the flow."""
+            return self.async_create_entry(
+                data={}, description_placeholders={"url": "http://1.1.1.1"}
+            )
+
+    async def _async_create_fix_flow(*_: Any) -> RepairsFlow:
+        return TestRepairFlow()
+
+    async def _async_get_translations(*_: Any) -> dict[str, str]:
+        return {"component.test.issues.restart.title": "Restart required"}
+
+    monkeypatch.setattr(
+        components_conftest, "async_get_translations", _async_get_translations
+    )
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.repairs", Mock(async_create_fix_flow=_async_create_fix_flow)
+    )
+    assert await async_setup_component(hass, "test", {})
+    assert await async_setup_component(hass, REPAIRS_DOMAIN, {})
+    ir.async_create_issue(
+        hass,
+        "test",
+        "restart",
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="restart",
+    )
+
+    result = await repairs_flow_manager(hass).async_init(
+        "test", context={"issue_id": "restart"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue("test", "restart") is None
 
 
 _DEVICE_AUTOMATIONS: dict[DeviceAutomationType, dict[str, str]] = {

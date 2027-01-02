@@ -1,5 +1,7 @@
 """Test the base functions of the media player."""
 
+import asyncio
+from collections import OrderedDict
 from enum import StrEnum
 from http import HTTPStatus
 import logging
@@ -324,6 +326,63 @@ async def test_get_image_http_fetch_failure_logging(
 def test_url_host(url: str, expected: str) -> None:
     """Test the host logged for a failed fetch, including unparsable URLs."""
     assert media_player_entity._url_host(url) == expected
+
+
+@pytest.mark.parametrize(
+    ("latest_index", "requests"),
+    [pytest.param(1, 1, id="evicted"), pytest.param(0, 2, id="replaced")],
+)
+async def test_media_image_evicted_during_fetch(
+    latest_index: int, requests: int
+) -> None:
+    """An evicted download cannot overwrite or evict a newer cached image."""
+    first = MediaPlayerEntity()
+    first._attr_media_image_url = "https://example.com/first.jpg"
+    second = MediaPlayerEntity()
+    second._attr_media_image_url = "https://example.com/second.jpg"
+    third = MediaPlayerEntity()
+    third._attr_media_image_url = "https://example.com/third.jpg"
+    latest = (first, second)[latest_index]
+    first_started = asyncio.Event()
+    resume_first = asyncio.Event()
+    third_started = asyncio.Event()
+    resume_third = asyncio.Event()
+
+    async def fetch_first(_url: str) -> tuple[bytes, str]:
+        first_started.set()
+        await resume_first.wait()
+        return b"old", "image/jpeg"
+
+    async def fetch_third(_url: str) -> tuple[bytes, str]:
+        third_started.set()
+        await resume_third.wait()
+        return b"third", "image/jpeg"
+
+    with (
+        patch.dict(
+            media_player_entity._ENTITY_IMAGE_CACHE,
+            images=OrderedDict(),
+            maxsize=1,
+        ),
+        patch.object(
+            MediaPlayerEntity, "_async_fetch_image", return_value=(b"new", "image/jpeg")
+        ) as download,
+        patch.object(third, "_async_fetch_image", side_effect=fetch_third),
+    ):
+        async with asyncio.TaskGroup() as group:
+            with patch.object(first, "_async_fetch_image", side_effect=fetch_first):
+                pending = group.create_task(first.async_get_media_image())
+                await first_started.wait()
+
+            await second.async_get_media_image()
+            await latest.async_get_media_image()
+            group.create_task(third.async_get_media_image())
+            await third_started.wait()
+            resume_first.set()
+            assert await pending == (b"old", "image/jpeg")
+            assert await latest.async_get_media_image() == (b"new", "image/jpeg")
+            assert download.await_count == requests
+            resume_third.set()
 
 
 async def test_get_image_http_truncated_response(
@@ -803,15 +862,13 @@ async def test_group_members_without_grouping_support(hass: HomeAssistant) -> No
 @pytest.mark.parametrize(
     ("input", "expected"),
     [
-        (True, MediaPlayerEnqueue.ADD),
-        (False, MediaPlayerEnqueue.PLAY),
         ("play", MediaPlayerEnqueue.PLAY),
         ("next", MediaPlayerEnqueue.NEXT),
         ("add", MediaPlayerEnqueue.ADD),
         ("replace", MediaPlayerEnqueue.REPLACE),
     ],
 )
-async def test_enqueue_rewrite(hass: HomeAssistant, input, expected) -> None:
+async def test_enqueue(hass: HomeAssistant, input, expected) -> None:
     """Test that group_members are still available when media_player is off."""
     await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
     await hass.async_block_till_done()
@@ -834,6 +891,26 @@ async def test_enqueue_rewrite(hass: HomeAssistant, input, expected) -> None:
 
     assert len(mock_play_media.mock_calls) == 1
     assert mock_play_media.mock_calls[0][2]["enqueue"] == expected
+
+
+@pytest.mark.parametrize("enqueue", [True, False])
+async def test_enqueue_boolean_rejected(hass: HomeAssistant, enqueue: bool) -> None:
+    """Test that a boolean enqueue value is rejected."""
+    await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
+    await hass.async_block_till_done()
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": "media_player.bedroom",
+                "media_content_type": "music",
+                "media_content_id": "1234",
+                "enqueue": enqueue,
+            },
+            blocking=True,
+        )
 
 
 async def test_enqueue_alert_exclusive(hass: HomeAssistant) -> None:

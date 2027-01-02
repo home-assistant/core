@@ -1,7 +1,7 @@
 """Support for UniFi Protect NVR alarm control panel."""
 
 from collections.abc import Collection
-from typing import cast, override
+from typing import TYPE_CHECKING, override
 
 from uiprotect.data import (
     NVR,
@@ -60,13 +60,9 @@ async def async_setup_entry(
     data = entry.runtime_data
     api = data.api
 
-    # In public-API-only mode there is no private bootstrap; the NVR device is
-    # the public one, whose mac the library backfills during priming. Setup
-    # guarantees it is present (it aborts with ConfigEntryNotReady otherwise).
-    if api.is_public_only:
-        nvr = cast(NVR, api.public_bootstrap.nvr)
-    else:
-        nvr = api.bootstrap.nvr
+    nvr = data.nvr
+    if TYPE_CHECKING:
+        assert nvr is not None
 
     external = api.public_bootstrap.uses_external_alarm_manager is True
     reload_requested = False

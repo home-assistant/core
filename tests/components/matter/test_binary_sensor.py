@@ -232,8 +232,8 @@ async def test_evse_sensor(
     assert state
     assert state.state == "off"
 
-    # Test StateEnum value with binary_sensor.evse_plug
-    entity_id = "binary_sensor.evse_plug"
+    # Test StateEnum value with binary_sensor.evse_plug_state
+    entity_id = "binary_sensor.evse_plug_state"
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "on"
@@ -281,7 +281,7 @@ async def test_evse_v2x_binary_sensors(
     """Test EVSE binary sensors with the V2X feature."""
     assert hass.states.get("binary_sensor.evse_discharging_status").state == "on"
     assert hass.states.get("binary_sensor.evse_charging_status").state == "off"
-    assert hass.states.get("binary_sensor.evse_plug").state == "on"
+    assert hass.states.get("binary_sensor.evse_plug_state").state == "on"
     assert hass.states.get("binary_sensor.evse_charger_supply_state").state == "off"
 
     # charging and discharging both enabled, EV charging

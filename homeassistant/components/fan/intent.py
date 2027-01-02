@@ -29,5 +29,6 @@ async def async_setup_intents(hass: HomeAssistant) -> None:
                     ),
                 )
             },
+            require_target=True,
         ),
     )

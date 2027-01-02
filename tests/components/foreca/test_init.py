@@ -10,7 +10,11 @@ from pyforeca import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.foreca.const import DOMAIN, SUBENTRY_TYPE_LOCATION
+from homeassistant.components.foreca.const import (
+    CONF_STATION,
+    DOMAIN,
+    SUBENTRY_TYPE_LOCATION,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState, ConfigSubentry
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
@@ -158,3 +162,31 @@ async def test_removed_location_loses_its_device(
 
     assert device_registry.async_get_device_by_identifier(identifier, entry_id) is None
     assert hass.states.async_all("weather") == []
+
+
+@pytest.mark.parametrize(
+    "location_data",
+    [{CONF_LATITUDE: 60.17, CONF_LONGITUDE: 24.94, CONF_STATION: "Helsinki Kumpula"}],
+)
+async def test_documented_request_budget_with_a_chosen_station(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test choosing a station keeps an update at the documented six requests."""
+    await init_integration(hass, mock_config_entry)
+
+    awaited = {
+        name: attr.await_count
+        for name in dir(mock_foreca_client)
+        if not name.startswith("_")
+        and isinstance(attr := getattr(mock_foreca_client, name), AsyncMock)
+        and attr.await_count
+    }
+    assert awaited == {
+        "air_quality_hourly": 1,
+        "current": 1,
+        "forecast_daily": 1,
+        "forecast_hourly": 1,
+        "observations_latest": 2,
+    }

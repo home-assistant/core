@@ -1,20 +1,22 @@
 """Support for OneDrive backup."""
 
 from collections.abc import AsyncIterator, Callable, Coroutine
+from dataclasses import dataclass
 from functools import wraps
 import logging
 from time import time
 from typing import Any, Concatenate, override
 
 from aiohttp import ClientTimeout
-from onedrive_personal_sdk.clients.large_file_upload import LargeFileUploadClient
-from onedrive_personal_sdk.exceptions import (
+from aioonedrive.clients.large_file_upload import LargeFileUploadClient
+from aioonedrive.exceptions import (
     AuthenticationError,
     HashMismatchError,
     OneDriveException,
     UploadSessionExpired,
 )
-from onedrive_personal_sdk.models.upload import FileInfo
+from aioonedrive.models.items import File
+from aioonedrive.models.upload import FileInfo
 
 from homeassistant.components.backup import (
     DOMAIN as BACKUP_DOMAIN,
@@ -89,6 +91,15 @@ def handle_backup_errors[_R, **P](
                 translation_domain=BACKUP_DOMAIN,
                 translation_key="agent_authentication_failed",
             ) from err
+        except TimeoutError as err:
+            _LOGGER.error(
+                "Error during backup in %s: Timeout",
+                func.__name__,
+            )
+            raise BackupAgentError(
+                translation_domain=BACKUP_DOMAIN,
+                translation_key="agent_operation_timed_out",
+            ) from err
         except OneDriveException as err:
             _LOGGER.error(
                 "Error during backup in %s: %s: %s",
@@ -101,15 +112,6 @@ def handle_backup_errors[_R, **P](
                 translation_domain=BACKUP_DOMAIN,
                 translation_key="agent_operation_failed",
             ) from err
-        except TimeoutError as err:
-            _LOGGER.error(
-                "Error during backup in %s: Timeout",
-                func.__name__,
-            )
-            raise BackupAgentError(
-                translation_domain=BACKUP_DOMAIN,
-                translation_key="agent_operation_timed_out",
-            ) from err
 
     return wrapper
 
@@ -118,6 +120,15 @@ def suggested_filenames(backup: AgentBackup) -> tuple[str, str]:
     """Return the suggested filenames for the backup and metadata."""
     base_name = suggested_filename(backup).rsplit(".", 1)[0]
     return f"{base_name}.tar", f"{base_name}.metadata.json"
+
+
+@dataclass
+class StoredBackup:
+    """A backup in OneDrive."""
+
+    backup: AgentBackup
+    backup_file_id: str
+    metadata_file_id: str
 
 
 class OneDriveBackupAgent(BackupAgent):
@@ -136,7 +147,7 @@ class OneDriveBackupAgent(BackupAgent):
         self.name = entry.title
         assert entry.unique_id
         self.unique_id = entry.unique_id
-        self._cache_backup_metadata: dict[str, AgentBackup] = {}
+        self._cache_backups: dict[str, StoredBackup] = {}
         self._cache_expiration = time()
 
     @handle_backup_errors
@@ -145,13 +156,10 @@ class OneDriveBackupAgent(BackupAgent):
         self, backup_id: str, **kwargs: Any
     ) -> AsyncIterator[bytes]:
         """Download a backup file."""
-        backup = await self._find_backup_by_id(backup_id)
-        backup_filename, _ = suggested_filenames(backup)
-
-        stream = await self._client.download_drive_item(
-            f"{self._folder_id}:/{backup_filename}:", timeout=TIMEOUT
+        stored_backup = await self._find_backup_by_id(backup_id)
+        return await self._client.download_drive_item(
+            stored_backup.backup_file_id, timeout=TIMEOUT
         )
-        return stream.iter_chunked(1024)
 
     @handle_backup_errors
     @override
@@ -181,8 +189,8 @@ class OneDriveBackupAgent(BackupAgent):
         # ensure minimum chunk size of 320KB
         upload_chunk_size = max(upload_chunk_size, 320 * 1024)
 
-        async def upload() -> None:
-            await LargeFileUploadClient.upload(
+        async def upload() -> File:
+            return await LargeFileUploadClient.upload(
                 self._token_function,
                 FileInfo(
                     backup_filename,
@@ -200,10 +208,10 @@ class OneDriveBackupAgent(BackupAgent):
 
         try:
             try:
-                await upload()
+                backup_file = await upload()
             except UploadSessionExpired:
                 _LOGGER.debug("Upload session expired, retrying with a new session")
-                await upload()
+                backup_file = await upload()
         except HashMismatchError as err:
             raise BackupAgentError(
                 translation_domain=DOMAIN,
@@ -226,9 +234,7 @@ class OneDriveBackupAgent(BackupAgent):
             _LOGGER.debug(
                 "Uploading metadata failed, deleting backup file %s", backup_filename
             )
-            await self._client.delete_drive_item(
-                f"{self._folder_id}:/{backup_filename}:"
-            )
+            await self._client.delete_drive_item(backup_file.id)
             raise
 
         _LOGGER.debug("Uploaded metadata file %s", metadata_filename)
@@ -242,86 +248,97 @@ class OneDriveBackupAgent(BackupAgent):
         **kwargs: Any,
     ) -> None:
         """Delete a backup file."""
-        backup = await self._find_backup_by_id(backup_id)
-        backup_filename, metadata_filename = suggested_filenames(backup)
+        stored_backup = await self._find_backup_by_id(backup_id)
 
         delete_permanently = self._entry.options.get(CONF_DELETE_PERMANENTLY, False)
 
         await self._client.delete_drive_item(
-            f"{self._folder_id}:/{backup_filename}:", delete_permanently
+            stored_backup.backup_file_id, delete_permanently
         )
         await self._client.delete_drive_item(
-            f"{self._folder_id}:/{metadata_filename}:", delete_permanently
+            stored_backup.metadata_file_id, delete_permanently
         )
 
-        _LOGGER.debug("Deleted backup %s", backup_filename)
+        _LOGGER.debug("Deleted backup %s", backup_id)
         self._cache_expiration = time()
 
     @handle_backup_errors
     @override
     async def async_list_backups(self, **kwargs: Any) -> list[AgentBackup]:
         """List backups."""
-        return list((await self._list_cached_metadata_files()).values())
+        return [
+            stored_backup.backup
+            for stored_backup in (await self._list_cached_backups()).values()
+        ]
 
     @handle_backup_errors
     @override
     async def async_get_backup(self, backup_id: str, **kwargs: Any) -> AgentBackup:
         """Return a backup."""
-        return await self._find_backup_by_id(backup_id)
+        return (await self._find_backup_by_id(backup_id)).backup
 
-    async def _list_cached_metadata_files(self) -> dict[str, AgentBackup]:
-        """List metadata files with a cache."""
+    async def _list_cached_backups(self) -> dict[str, StoredBackup]:
+        """List the backups with a cache."""
         if time() <= self._cache_expiration:
-            return self._cache_backup_metadata
+            return self._cache_backups
 
-        async def _download_metadata(item_id: str) -> AgentBackup | None:
-            """Download metadata file."""
+        async def _get_stored_backup(
+            backup_file_id: str, metadata_file_id: str
+        ) -> StoredBackup | None:
+            """Download the metadata file of a backup."""
             try:
-                metadata_stream = await self._client.download_drive_item(item_id)
+                metadata_stream = await self._client.download_drive_item(
+                    metadata_file_id
+                )
             except OneDriveException as err:
-                _LOGGER.warning("Error downloading metadata for %s: %s", item_id, err)
+                _LOGGER.warning(
+                    "Error downloading metadata for %s: %s", metadata_file_id, err
+                )
                 return None
 
-            return AgentBackup.from_dict(
+            backup = AgentBackup.from_dict(
                 json_loads_object(await metadata_stream.read())
             )
+            return StoredBackup(backup, backup_file_id, metadata_file_id)
 
         items = await self._client.list_drive_items(self._folder_id)
 
-        # Build a set of backup filenames to check for orphaned metadata
-        backup_filenames = {
-            item.name for item in items if item.name and item.name.endswith(".tar")
+        backup_file_ids = {
+            item.name: item.id
+            for item in items
+            if item.name and item.name.endswith(".tar")
         }
 
-        metadata_item_ids: list[str] = []
+        file_ids: list[tuple[str, str]] = []
         for item in items:
             if item.name and item.name.endswith(".metadata.json"):
                 # Check if corresponding backup file exists
                 backup_filename = f"{item.name[: -len('.metadata.json')]}.tar"
-                if backup_filename not in backup_filenames:
+                if backup_filename not in backup_file_ids:
                     _LOGGER.warning(
                         "Backup file %s not found for metadata %s",
                         backup_filename,
                         item.name,
                     )
                     continue
-                metadata_item_ids.append(item.id)
+                file_ids.append((backup_file_ids[backup_filename], item.id))
 
-        metadata_contents = await gather_with_limited_concurrency(
+        stored_backups = await gather_with_limited_concurrency(
             METADATA_DOWNLOAD_CONCURRENCY,
-            *(_download_metadata(item_id) for item_id in metadata_item_ids),
+            *(_get_stored_backup(*ids) for ids in file_ids),
         )
-        self._cache_backup_metadata = {
-            metadata.backup_id: metadata for metadata in metadata_contents if metadata
+        self._cache_backups = {
+            stored_backup.backup.backup_id: stored_backup
+            for stored_backup in stored_backups
+            if stored_backup
         }
         self._cache_expiration = time() + CACHE_TTL
-        return self._cache_backup_metadata
+        return self._cache_backups
 
-    async def _find_backup_by_id(self, backup_id: str) -> AgentBackup:
+    async def _find_backup_by_id(self, backup_id: str) -> StoredBackup:
         """Find a backup by its backup ID on remote."""
-        metadata_files = await self._list_cached_metadata_files()
-        if backup := metadata_files.get(backup_id):
-            return backup
+        if stored_backup := (await self._list_cached_backups()).get(backup_id):
+            return stored_backup
 
         raise BackupNotFound(
             translation_domain=BACKUP_DOMAIN,

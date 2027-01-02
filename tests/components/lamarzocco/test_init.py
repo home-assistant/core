@@ -1,19 +1,24 @@
 """Test initialization of lamarzocco."""
 
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, create_autospec, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pylamarzocco import LaMarzoccoMachine
-from pylamarzocco.const import FirmwareType
+from pylamarzocco.const import FirmwareType, ModelName, WidgetType
 from pylamarzocco.exceptions import (
     AuthFail,
     PolicyAcceptanceRequired,
     RequestNotSuccessful,
 )
-from pylamarzocco.models import WebSocketDetails
+from pylamarzocco.models import ThingDashboardConfig, WebSocketDetails
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lamarzocco.const import (
@@ -27,6 +32,8 @@ from homeassistant.const import (
     CONF_MAC,
     CONF_TOKEN,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -58,6 +65,125 @@ async def test_load_unload_config_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+@pytest.mark.parametrize(
+    ("widget_code", "missing"),
+    [
+        pytest.param(
+            "CMCoffeeBoiler",
+            {"coffee_temp", "coffee_boiler", "coffee_boiler_ready_time"},
+            id="coffee_boiler",
+        ),
+        pytest.param(
+            "CMSteamBoilerTemperature",
+            {
+                "steam_temp",
+                "steam_boiler",
+                "steam_boiler_enable",
+                "steam_boiler_ready_time",
+            },
+            id="steam_boiler",
+        ),
+    ],
+)
+async def test_unreadable_boiler_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    widget_code: str,
+    missing: set[str],
+) -> None:
+    """Test a boiler the library can't read only affects its own entities."""
+    config = await async_load_json_object_fixture(hass, "config_gs3.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == widget_code:
+            widget["output"]["status"] = "NewStatus"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {widget_code}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+
+    assert mock_config_entry_bluetooth.state is ConfigEntryState.LOADED
+    keys = {
+        entry.unique_id.removeprefix(f"{mock_lamarzocco.serial_number}_")
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry_bluetooth.entry_id
+        )
+    }
+    assert not keys & missing
+    assert {"main", "smart_standby_time", "water_tank"} <= keys
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.parametrize("device_fixture", [ModelName.LINEA_MICRA])
+async def test_unreadable_prebrew_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test prebrew settings the library can't read only affect their own entities."""
+    config = await async_load_json_object_fixture(hass, "config_micra.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == "CMPreBrewing":
+            widget["output"]["mode"] = "NewMode"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {WidgetType.CM_PRE_BREWING}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry)
+
+    serial_number = mock_lamarzocco.serial_number
+    for entity_id in (
+        f"number.{serial_number}_prebrew_on_time",
+        f"number.{serial_number}_prebrew_off_time",
+        f"number.{serial_number}_preinfusion_time",
+        f"select.{serial_number}_prebrew_infusion_mode",
+    ):
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNAVAILABLE
+
+    assert (
+        state := hass.states.get(f"number.{serial_number}_coffee_target_temperature")
+    )
+    assert state.state != STATE_UNAVAILABLE
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_unreadable_machine_status_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test entities available over Bluetooth handle an unknown machine status."""
+    config = await async_load_json_object_fixture(hass, "config_gs3.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == "CMMachineStatus":
+            widget["output"]["mode"] = "NewMode"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {WidgetType.CM_MACHINE_STATUS}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+
+    serial_number = mock_lamarzocco.serial_number
+    for entity_id in (
+        f"switch.{serial_number}",
+        f"water_heater.{serial_number}_coffee_boiler",
+    ):
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNKNOWN
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 async def test_config_entry_not_ready(

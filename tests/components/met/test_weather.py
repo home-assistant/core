@@ -23,7 +23,7 @@ async def test_new_config_entry(
     assert len(hass.states.async_entity_ids("weather")) == 1
 
     entry = hass.config_entries.async_entries()[0]
-    assert len(er.async_entries_for_config_entry(entity_registry, entry.entry_id)) == 1
+    assert len(er.async_entries_for_config_entry(entity_registry, entry.entry_id)) == 4
 
 
 async def test_legacy_config_entry(
@@ -40,7 +40,7 @@ async def test_legacy_config_entry(
     assert len(hass.states.async_entity_ids("weather")) == 1
 
     entry = hass.config_entries.async_entries()[0]
-    assert len(er.async_entries_for_config_entry(entity_registry, entry.entry_id)) == 1
+    assert len(er.async_entries_for_config_entry(entity_registry, entry.entry_id)) == 4
 
 
 async def test_weather(hass: HomeAssistant, mock_weather) -> None:
@@ -136,4 +136,4 @@ async def test_remove_hourly_entity(
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.async_entity_ids("weather") == ["weather.met_no_10_20"]
-    assert list(entity_registry.entities.keys()) == ["weather.met_no_10_20"]
+    assert "weather.forecast_somewhere_hourly" not in entity_registry.entities
