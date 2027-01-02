@@ -57,22 +57,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmtpConfigEntry) -> None
 
     await async_migrate_subentries(hass, entry)
 
-    hass.async_create_task(
-        discovery.async_load_platform(
-            hass,
-            Platform.NOTIFY,
-            DOMAIN,
-            {
-                CONF_NAME: entry.title,
-                CONF_RECIPIENT: [
-                    subentry.unique_id for subentry in entry.subentries.values()
-                ],
-                CONF_ENTRY: entry,
-            },
-            {},
-        )
-    )
-
     client = SMTP(
         hostname=entry.data[CONF_SERVER],
         port=entry.data[CONF_PORT],
@@ -101,6 +85,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmtpConfigEntry) -> None
             translation_domain=DOMAIN,
             translation_key="connection_error",
         ) from e
+
+    hass.async_create_task(
+        discovery.async_load_platform(
+            hass,
+            Platform.NOTIFY,
+            DOMAIN,
+            {
+                CONF_NAME: entry.title,
+                CONF_RECIPIENT: [
+                    subentry.unique_id for subentry in entry.subentries.values()
+                ],
+                CONF_ENTRY: entry,
+            },
+            {},
+        )
+    )
 
     entry.runtime_data = client
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
