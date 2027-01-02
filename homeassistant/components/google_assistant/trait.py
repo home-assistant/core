@@ -2306,6 +2306,9 @@ class ModesTrait(_Trait):
             "ordered": False,
         }
         for setting in settings:
+            # Selecting any setting fails in Google Home if one has a blank name
+            if not str(setting).strip():
+                continue
             mode["settings"].append(
                 {
                     "setting_name": setting,
