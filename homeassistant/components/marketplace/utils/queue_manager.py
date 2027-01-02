@@ -17,6 +17,7 @@ class QueueManager:
         """Initialize the queue manager."""
         self.queue: list[Coroutine[Any, Any, Any]] = []
         self.running = False
+        self._runs: list[asyncio.Task[Any]] = []
 
     @property
     def pending_tasks(self) -> int:
@@ -34,6 +35,18 @@ class QueueManager:
             if inspect.getcoroutinestate(task) == inspect.CORO_CREATED:
                 task.close()
         self.queue = []
+
+    async def async_stop(self) -> None:
+        """Stop the tasks that run, and clear the ones that did not start."""
+        runs = self._runs
+        running = [run.get_coro() for run in runs]
+        # The execution takes nothing more once these ended. What runs is
+        # cancelled, not closed: a task of it may not have had its first step
+        self.queue = [task for task in self.queue if task not in running]
+        self.clear()
+        for run in runs:
+            run.cancel()
+        await asyncio.gather(*runs, return_exceptions=True)
 
     def add(self, task: Coroutine[Any, Any, Any]) -> None:
         """Add a task to the queue."""
@@ -65,7 +78,11 @@ class QueueManager:
             "<QueueManager> Starting queue execution for %s tasks", len(local_queue)
         )
         start = time.time()
-        result = await asyncio.gather(*local_queue, return_exceptions=True)
+        self._runs = [asyncio.create_task(task) for task in local_queue]
+        try:
+            result = await asyncio.gather(*self._runs, return_exceptions=True)
+        finally:
+            self._runs = []
         for entry in result:
             if isinstance(entry, Exception):
                 LOGGER.error("<QueueManager> %s", entry)

@@ -1,14 +1,17 @@
 """Tests for the Marketplace setup."""
 
 import asyncio
+import contextlib
 from datetime import timedelta
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from aiogithubapi import (
     GitHubAuthenticationException,
+    GitHubConnectionException,
     GitHubException,
     GitHubRatelimitException,
 )
@@ -188,6 +191,217 @@ async def test_unload_waits_for_a_running_install(
 
     assert finished == ["install"]
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_unload_lets_installs_finish_before_the_platforms(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an install ends while the platforms can still add its entities.
+
+    The background work goes on until then too, it can be removing a critical
+    repository and has that to store.
+    """
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    release = asyncio.Event()
+    order: list[str] = []
+
+    async def install(ref: str | None) -> None:
+        await release.wait()
+        order.append("installed")
+
+    async def background() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            order.append("background stopped")
+
+    unload_platforms = hass.config_entries.async_unload_platforms
+
+    async def unload(*args: Any) -> bool:
+        order.append("platforms unloaded")
+        return await unload_platforms(*args)
+
+    marketplace._async_track_run(background(), "background")
+    with (
+        patch.object(repository, "_async_install_repository", install),
+        patch.object(hass.config_entries, "async_unload_platforms", unload),
+    ):
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        unloading = hass.async_create_task(
+            hass.config_entries.async_unload(mock_config_entry.entry_id)
+        )
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert order == []
+
+        release.set()
+        await installing
+        assert await unloading
+
+    assert order == ["installed", "platforms unloaded", "background stopped"]
+
+
+@pytest.mark.parametrize("on_github", [True, False])
+async def test_unload_stops_a_refresh_an_install_waits_for(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    on_github: bool,
+) -> None:
+    """Test a stalled refresh does not keep the entry from unloading."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    refreshing = asyncio.Event()
+
+    async def refresh(**_: Any) -> None:
+        refreshing.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch.object(repository, "update_repository", refresh),
+        patch.object(repository, "_async_install_repository") as install,
+        patch.object(
+            type(marketplace.repositories),
+            "list_installed",
+            new_callable=PropertyMock,
+            return_value=[repository],
+        ),
+        patch.object(marketplace.repositories, "is_default", return_value=False),
+        patch.object(marketplace, "async_can_update", return_value=10),
+    ):
+        if on_github:
+            await marketplace.async_update_installed_custom_repositories()
+            marketplace._async_track_run(
+                marketplace.async_process_queue(), "process queue"
+            )
+        else:
+            marketplace.async_refresh_forge_repositories([repository])
+        await refreshing.wait()
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        assert repository.installing
+        install.assert_not_called()
+
+        async with asyncio.timeout(5):
+            assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        # Asked for by the user, it still ran before the unload was done
+        assert installing.done()
+        install.assert_called_once()
+
+
+async def test_a_stopped_refresh_asks_github_nothing_more(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the API client's own error for a cancelled request ends the refresh."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    requested = asyncio.Event()
+
+    async def request(*_: Any, **__: Any) -> None:
+        requested.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as err:
+            raise GitHubConnectionException("Request exception") from err
+
+    # Both ways a refresh calls GitHub: the repository itself, and all else
+    for call in (
+        repository.async_get_repository_object,
+        partial(marketplace.async_github_api_method, request, raise_exception=False),
+    ):
+        requested.clear()
+        with patch.object(marketplace.githubapi.repos, "get", request):
+            run = hass.async_create_task(call())
+            await requested.wait()
+            run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run
+
+
+async def test_a_handled_cancellation_leaves_a_later_error_as_it_is(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test only the cancelled request is taken for a cancellation."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    started = asyncio.Event()
+
+    async def run() -> None:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        await marketplace.async_github_api_method(
+            AsyncMock(side_effect=GitHubConnectionException("Unreachable"))
+        )
+
+    task = hass.async_create_task(run())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(MarketplaceError, match="Unreachable"):
+        await task
+
+
+async def test_no_refresh_starts_while_unloading_and_a_failed_unload_resumes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an unload that waits starts no checks, and one that fails does again."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    release = asyncio.Event()
+
+    async def install(ref: str | None) -> None:
+        await release.wait()
+
+    with (
+        patch.object(repository, "_async_install_repository", install),
+        patch.object(repository, "update_repository") as refresh,
+        patch.object(
+            type(marketplace.repositories),
+            "list_installed",
+            new_callable=PropertyMock,
+            return_value=[repository],
+        ),
+        patch.object(marketplace.repositories, "is_default", return_value=False),
+        patch.object(hass.config_entries, "async_unload_platforms", return_value=False),
+    ):
+        # One check is queued, with a task that waits for it to end
+        await marketplace.async_update_installed_custom_repositories()
+        assert marketplace.queue.pending_tasks == 1
+        waiting = set(marketplace.refreshes)
+        assert waiting
+
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        unloading = hass.async_create_task(
+            hass.config_entries.async_unload(mock_config_entry.entry_id)
+        )
+        _, pending = await asyncio.wait(waiting, timeout=5)
+        assert not pending
+        assert not marketplace.queue.has_pending_tasks
+
+        # The interval comes round while the unload waits for the install
+        await marketplace.async_update_installed_custom_repositories()
+        assert not marketplace.queue.has_pending_tasks
+        assert marketplace.refreshes <= waiting
+
+        release.set()
+        await installing
+        assert not await unloading
+
+        async with asyncio.timeout(5):
+            while not marketplace.queue.has_pending_tasks:
+                await asyncio.sleep(0)
+        await marketplace.queue.execute()
+        refresh.assert_called_once()
 
 
 async def test_unload_stops_the_startup_tasks(
@@ -700,8 +914,9 @@ async def test_setup_without_github(
     assert marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
 
     # The background work that talks to GitHub is not scheduled, the catalog,
-    # its removals and its critical repositories are
-    assert len(marketplace.recurring_tasks) == 3
+    # its removals and its critical repositories are, and so is the check of
+    # installed repositories: those on a forge need no GitHub account
+    assert len(marketplace.recurring_tasks) == 4
     await marketplace.async_update_installed_custom_repositories()
     assert not marketplace.queue.has_pending_tasks
     assert await marketplace.async_can_update() == 0

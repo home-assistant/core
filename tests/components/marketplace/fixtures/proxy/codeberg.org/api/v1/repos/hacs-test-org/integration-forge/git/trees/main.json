@@ -1,0 +1,44 @@
+{
+  "sha": "4a5b6c7d8e9f00112233445566778899aabbccdd",
+  "url": "https://codeberg.org/api/v1/repos/hacs-test-org/integration-forge/git/trees/4a5b6c7d8e9f00112233445566778899aabbccdd",
+  "truncated": false,
+  "page": 1,
+  "total_count": 5,
+  "tree": [
+    {
+      "path": "hacs.json",
+      "mode": "100644",
+      "type": "blob",
+      "size": 30,
+      "sha": "0000000000000000000000000000000000000001"
+    },
+    {
+      "path": "custom_components",
+      "mode": "040000",
+      "type": "tree",
+      "size": 0,
+      "sha": "0000000000000000000000000000000000000002"
+    },
+    {
+      "path": "custom_components/forge_example",
+      "mode": "040000",
+      "type": "tree",
+      "size": 0,
+      "sha": "0000000000000000000000000000000000000003"
+    },
+    {
+      "path": "custom_components/forge_example/manifest.json",
+      "mode": "100644",
+      "type": "blob",
+      "size": 252,
+      "sha": "0000000000000000000000000000000000000004"
+    },
+    {
+      "path": "custom_components/forge_example/__init__.py",
+      "mode": "100644",
+      "type": "blob",
+      "size": 21,
+      "sha": "0000000000000000000000000000000000000005"
+    }
+  ]
+}

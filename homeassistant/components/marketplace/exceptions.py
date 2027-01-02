@@ -22,11 +22,12 @@ class GitHubRateLimitError(MarketplaceError):
 
     rate_limit_translation_key = "rate_limited"
 
-    def __init__(self) -> None:
+    def __init__(self, translation_placeholders: dict[str, str] | None = None) -> None:
         """Initialize the exception, what GitHub answered is the one it came from."""
         super().__init__(
             translation_domain=DOMAIN,
             translation_key=self.rate_limit_translation_key,
+            translation_placeholders=translation_placeholders,
         )
 
 
@@ -37,6 +38,19 @@ class GitHubAnonymousRateLimitError(GitHubRateLimitError):
     """
 
     rate_limit_translation_key = "github_rate_limited"
+
+
+class ForgeRateLimitError(GitHubRateLimitError):
+    """For a rate limit of another forge than GitHub, which it names.
+
+    Handled like the one of GitHub: what was known is kept.
+    """
+
+    rate_limit_translation_key = "forge_rate_limited"
+
+    def __init__(self, host: str) -> None:
+        """Initialize the exception."""
+        super().__init__({"host": host})
 
 
 class CatalogContentUnresolvedError(MarketplaceError):

@@ -1006,6 +1006,243 @@ async def test_repository_version(
     assert repository.data.selected_tag == "1.5.0"
 
 
+@pytest.mark.parametrize(
+    ("request_message", "expected"),
+    [
+        (
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.5.0",
+            },
+            ("1.5.0", False),
+        ),
+        (
+            {
+                "type": "marketplace/repository/beta",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "show_beta": True,
+            },
+            (None, True),
+        ),
+        (
+            {
+                "type": "marketplace/repository/refresh",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            (None, False),
+        ),
+        (
+            {
+                "type": "marketplace/repository/uninstall",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            (None, False),
+        ),
+        (
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            },
+            (None, False),
+        ),
+    ],
+)
+async def test_commands_wait_for_a_running_refresh(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    request_message: dict[str, Any],
+    expected: tuple[str | None, bool],
+) -> None:
+    """A refresh keeps its version until it is done, a command comes after it."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
+    repository.updated_info = False
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository") as update,
+        patch.object(repository, "uninstall"),
+    ):
+        async with repository.refresh_lock:
+            await client.send_json_auto_id(request_message)
+            # Answered after the command was handled up to the lock
+            await client.send_json_auto_id({"type": "ping"})
+            assert (await client.receive_json())["type"] == "pong"
+            update.assert_not_called()
+            assert repository.data.selected_tag is None
+            assert repository.data.show_beta is False
+
+        assert (await client.receive_json())["success"]
+        update.assert_called_once()
+    assert (repository.data.selected_tag, repository.data.show_beta) == expected
+    assert not repository.refresh_lock.locked()
+
+
+@pytest.mark.parametrize(
+    ("request_message", "error"),
+    [
+        (
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            },
+            None,
+        ),
+        (
+            {
+                "type": "marketplace/repository/refresh",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            "The Marketplace is not loaded",
+        ),
+        (
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.0.0",
+            },
+            "The Marketplace is not loaded",
+        ),
+        (
+            {
+                "type": "marketplace/repository/beta",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "show_beta": True,
+            },
+            "The Marketplace is not loaded",
+        ),
+        (
+            {
+                "type": "marketplace/repository/uninstall",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            "The Marketplace is not loaded",
+        ),
+    ],
+)
+async def test_unload_stops_the_refresh_of_a_command(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    request_message: dict[str, Any],
+    error: str | None,
+) -> None:
+    """An install waits for the refresh, the unload for the install."""
+    entry = marketplace.configuration.config_entry
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
+    repository.updated_info = False
+    refreshing = asyncio.Event()
+
+    async def refresh(**_: Any) -> None:
+        refreshing.set()
+        await asyncio.Event().wait()
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository", side_effect=refresh) as update,
+        patch.object(repository, "_async_install_repository") as install,
+        patch.object(repository, "_async_uninstall") as uninstall,
+        patch.object(repository, "async_get_translated_readme", return_value=None),
+        patch.object(repository, "async_replaces_built_in", return_value=False),
+    ):
+        # The second one still waits for the lock when the unload starts
+        for _ in range(2):
+            await client.send_json_auto_id(request_message)
+        async with asyncio.timeout(5):
+            await refreshing.wait()
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        install.assert_not_called()
+
+        async with asyncio.timeout(5):
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            assert installing.done()
+            answers = [await client.receive_json() for _ in range(2)]
+
+    install.assert_called_once()
+    update.assert_called_once()
+    uninstall.assert_not_called()
+    if error is not None:
+        assert all(error in answer["error"]["message"] for answer in answers)
+    # What the command had changed for the refresh is as it was
+    assert repository.data.selected_tag is None
+    assert repository.data.show_beta is False
+
+
+async def test_a_cancelled_command_keeps_the_lock_until_its_refresh_ended(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+) -> None:
+    """An install does not start next to a refresh that is still cleaning up."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    refreshing = asyncio.Event()
+    cleaning_up = asyncio.Event()
+    cleaned_up = asyncio.Event()
+
+    async def refresh(**_: Any) -> None:
+        refreshing.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning_up.set()
+            await cleaned_up.wait()
+
+    async def command() -> None:
+        async with repository.refresh_lock:
+            await marketplace.async_refresh_repository(repository)
+
+    with (
+        patch.object(repository, "update_repository", refresh),
+        patch.object(repository, "_async_install_repository") as install,
+    ):
+        running = hass.async_create_task(command())
+        async with asyncio.timeout(5):
+            await refreshing.wait()
+            installing = hass.async_create_task(repository.async_install_repository())
+            running.cancel()
+            await cleaning_up.wait()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert repository.refresh_lock.locked()
+            install.assert_not_called()
+
+            cleaned_up.set()
+            with pytest.raises(asyncio.CancelledError):
+                await running
+            await installing
+    install.assert_called_once()
+
+
+async def test_repository_info_is_fetched_once_for_two_clients(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """The second client uses what the first one fetched while it waited."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.updated_info = False
+
+    client = await hass_ws_client(hass)
+    with patch.object(repository, "update_repository") as update:
+        async with repository.refresh_lock:
+            for _ in range(2):
+                await client.send_json_auto_id(
+                    {
+                        "type": "marketplace/repository/info",
+                        "repository_id": REPOSITORY_INTEGRATION_ID,
+                    }
+                )
+            await client.send_json_auto_id({"type": "ping"})
+            assert (await client.receive_json())["type"] == "pong"
+
+        assert (await client.receive_json())["success"]
+        assert (await client.receive_json())["success"]
+    update.assert_called_once()
+
+
 async def test_repository_version_default_branch(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
@@ -1625,6 +1862,176 @@ async def test_commands_need_github(
         "Connect a GitHub account to the Marketplace first",
     )
     assert not github_api_calls(aioclient_mock)
+
+
+FORGE_REPOSITORY = "codeberg.org/hacs-test-org/integration-forge"
+FORGE_COMMIT = "4a5b6c7d8e9f00112233445566778899aabbccdd"
+FORGE_RAW = (
+    Path(__file__).parent
+    / "fixtures/proxy/codeberg.org/api/v1/repos/hacs-test-org/integration-forge/raw"
+)
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration")
+async def test_forge_repository_needs_no_github(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test what a forge repository holds is found out without a GitHub account."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repositories/detect",
+            "repository": f"https://{FORGE_REPOSITORY}",
+        }
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == {"categories": ["integration"]}
+
+
+@pytest.mark.parametrize("github_token", [None, TOKEN], ids=["no_github", "github"])
+@pytest.mark.usefixtures("init_integration", "warning_accepted")
+async def test_forge_repository_add_and_install(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    config_dir: Path,
+    github_token: str | None,
+) -> None:
+    """Test a forge repository is added and installed from the forge's answers.
+
+    The recordings are in Forgejo's own shapes: its names for stars and open
+    issues, a branch whose commit carries an id, a tree answered in pages. With
+    or without a GitHub account, the forge is asked without its token, and the
+    repository is still there, by the same name and id, after a reload.
+    """
+    client = await hass_ws_client(hass)
+    calls_before = len(aioclient_mock.mock_calls)
+
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repositories/add",
+            "repository": f"https://{FORGE_REPOSITORY}",
+            "category": "integration",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_full_name(FORGE_REPOSITORY)
+    assert repository is not None
+    assert repository.data.id == "codeberg.org:42"
+    assert repository.data.stargazers_count == 5
+
+    await client.send_json_auto_id(
+        {"type": "marketplace/repository/install", "repository": repository.data.id}
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    installed = config_dir / "custom_components" / "forge_example"
+    for name in ("__init__.py", "manifest.json"):
+        assert (installed / name).read_bytes() == (
+            FORGE_RAW / "custom_components" / "forge_example" / name
+        ).read_bytes()
+    assert repository.data.installed
+    assert repository.data.last_commit == FORGE_COMMIT[:7]
+    # Everything came from the forge, nothing from GitHub, and the forge never
+    # saw the GitHub account's token
+    forge_calls = [
+        (url, headers)
+        for _, url, _, headers in aioclient_mock.mock_calls[calls_before:]
+        if url.host == "codeberg.org"
+    ]
+    assert forge_calls
+    assert not [
+        url for url, headers in forge_calls if "Authorization" in (headers or {})
+    ]
+    assert not [
+        url
+        for _, url, _, _ in aioclient_mock.mock_calls[calls_before:]
+        if url.host == "api.github.com"
+    ]
+
+    # after a reload it is the same repository, installed, at the same commit
+    await marketplace.data.async_write()
+    assert marketplace.configuration.config_entry is not None
+    assert await hass.config_entries.async_reload(
+        marketplace.configuration.config_entry.entry_id
+    )
+    await hass.async_block_till_done()
+    reloaded = get_marketplace(hass).repositories.get_by_full_name(FORGE_REPOSITORY)
+    assert reloaded is not None
+    assert reloaded.data.id == "codeberg.org:42"
+    assert reloaded.data.installed
+    assert reloaded.data.installed_commit == FORGE_COMMIT[:7]
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration", "warning_accepted")
+async def test_forge_repository_update(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    config_dir: Path,
+    response_mocker: MarketplaceResponses,
+) -> None:
+    """Test the scheduled check finds a new commit on a forge, and it installs."""
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repositories/add",
+            "repository": f"https://{FORGE_REPOSITORY}",
+            "category": "integration",
+        }
+    )
+    assert (await client.receive_json())["success"]
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_full_name(FORGE_REPOSITORY)
+    assert repository is not None
+    install = {
+        "type": "marketplace/repository/install",
+        "repository": repository.data.id,
+    }
+    await client.send_json_auto_id(install)
+    assert (await client.receive_json())["success"]
+    assert not repository.pending_update
+
+    api = "https://codeberg.org/api/v1/repos/hacs-test-org/integration-forge"
+    commit = "5b6c7d8e9f00112233445566778899aabbccddee"
+    content = b'"""Forge example, second version."""\n'
+    raw = f"{api}/raw/custom_components/forge_example/__init__.py?ref=main"
+    for url, response in (
+        (
+            f"{api}/branches/main",
+            mocked_response(
+                f"{api}/branches/main",
+                json_content={"name": "main", "commit": {"id": commit}},
+            ),
+        ),
+        (raw, mocked_response(raw, content=content)),
+    ):
+        response_mocker.add(url, response, keep=True)
+
+    await marketplace.async_update_installed_custom_repositories()
+    await asyncio.gather(*marketplace.recurring_runs)
+
+    # found, and not installed by itself
+    assert repository.data.last_commit == commit[:7]
+    assert repository.data.installed_commit == FORGE_COMMIT[:7]
+    assert repository.pending_update
+
+    await client.send_json_auto_id(install)
+    assert (await client.receive_json())["success"]
+
+    installed = config_dir / "custom_components" / "forge_example" / "__init__.py"
+    assert installed.read_bytes() == content
+    assert repository.data.installed_commit == commit[:7]
+    assert not repository.pending_update
 
 
 @pytest.mark.parametrize("github_token", [None])
