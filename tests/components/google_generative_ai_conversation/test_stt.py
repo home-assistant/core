@@ -26,7 +26,7 @@ from homeassistant.core import HomeAssistant
 
 from . import API_ERROR_500, CLIENT_ERROR_BAD_REQUEST
 
-TEST_CHAT_MODEL = "models/gemini-3.1-flash-lite"
+TEST_CHAT_MODEL = "models/gemini-3.5-flash-lite"
 TEST_INTERACTIONS_MODEL = "models/gemini-3.5-transcribe"
 TEST_PROMPT = "Please transcribe the audio."
 
