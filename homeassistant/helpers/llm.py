@@ -63,6 +63,8 @@ GET_DATE_TIME_PROMPT = (
     "Before you use a date or time, call the `{tool_name}` tool to get the current one."
 )
 
+MERGED_API_PROMPT = 'Follow these instructions for tools from "{api}" ({tools}):\n'
+
 DEFAULT_INSTRUCTIONS_PROMPT = """You are a voice assistant for Home Assistant.
 Answer questions about the world truthfully.
 Respond simply and to the point in plain text.
@@ -701,8 +703,7 @@ class MergedAPI(API):
                     tool_names.append(f"{tool_namespace}__{tool.name}")
             tool_names_by_api[api_instance.api.id] = tool_names
             prompt_parts.append(
-                f'Follow these instructions for tools from "{namespace}" '
-                f"({', '.join(tool_names)}):\n"
+                MERGED_API_PROMPT.format(api=namespace, tools=", ".join(tool_names))
             )
             prompt_parts.append(api_instance.api_prompt)
             prompt_parts.append("\n\n")

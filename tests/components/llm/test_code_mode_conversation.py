@@ -39,7 +39,9 @@ class NamedTool(llm.Tool):
         return llm.ToolResult(data={"name": self.name})
 
 
-def _register_api(hass: HomeAssistant, api_id: str, tool_names: list[str]) -> None:
+def _register_api(
+    hass: HomeAssistant, api_id: str, tool_names: list[str], api_prompt: str = ""
+) -> None:
     """Register an API with tools."""
     llm.async_register_api(
         hass,
@@ -47,7 +49,7 @@ def _register_api(hass: HomeAssistant, api_id: str, tool_names: list[str]) -> No
             hass=hass,
             id=api_id,
             name=api_id,
-            api_prompt="",
+            api_prompt=api_prompt,
             tools=[NamedTool(name) for name in tool_names],
         ),
     )
@@ -109,8 +111,8 @@ async def test_few_tools(hass: HomeAssistant, api_ids: str | list[str]) -> None:
     api_instance, prompt = await _llm_data(hass, api_ids)
 
     tool_names = [tool.name for tool in api_instance.tools]
-    assert "execute" not in tool_names
-    assert "`execute` tool" not in prompt
+    assert "run_code" not in tool_names
+    assert "# More functions" not in prompt
     assert ("llm__GetDateTime" in tool_names) is (llm.LLM_API_ASSIST in api_ids)
     assert ("test__tool_0" in tool_names) is ("small" in api_ids)
 
@@ -120,10 +122,11 @@ async def test_many_tools(hass: HomeAssistant, api_ids: str | list[str]) -> None
     """Test the agent gets code mode when its APIs have many tools together."""
     api_instance, prompt = await _llm_data(hass, api_ids)
 
-    assert [tool.name for tool in api_instance.tools] == ["search", "execute"]
-    assert "`execute` tool" in prompt
-    # The model can see which functions exist, also when it has one API
-    assert prompt.count("test__tool_0,") == 1
+    assert [tool.name for tool in api_instance.tools] == ["find_functions", "run_code"]
+    assert "# More functions" in prompt
+    # The model can see what the functions do, but not their names
+    assert "- test: tool 0, tool 1, " in prompt
+    assert "test__tool_0" not in prompt
 
 
 @pytest.mark.parametrize(
@@ -138,17 +141,51 @@ async def test_assist_tools_stay_direct(
 
     assert [tool.name for tool in api_instance.tools] == [
         *(tool.name for tool in assist.tools),
-        "search",
-        "execute",
+        "find_functions",
+        "run_code",
     ]
     result = await api_instance.async_call_tool(llm.ToolInput("llm__GetDateTime", {}))
     assert "date" in result.data
     result = await api_instance.async_call_tool(
-        llm.ToolInput("search", {"query": "GetDateTime last tool"})
+        llm.ToolInput("find_functions", {"query": "GetDateTime last tool"})
     )
     declarations = "\n".join(result.data["functions"])
     assert "test__last_tool" in declarations
     assert "llm__GetDateTime" not in declarations
+
+
+async def test_search_tool_stays_direct(hass: HomeAssistant) -> None:
+    """Test the agent calls the tool that searches the home directly."""
+    small = [f"test__other_{index}" for index in range(MAX_DIRECT_TOOLS)]
+    _register_api(hass, "few", [*small, "search__search"])
+    _register_api(hass, "many", [*small, "test__last_other", "search__search"])
+
+    # It does not count as one of many tools.
+    api_instance, _ = await _llm_data(hass, "few")
+    assert len(api_instance.tools) == MAX_DIRECT_TOOLS + 1
+
+    api_instance, prompt = await _llm_data(hass, "many")
+    assert [tool.name for tool in api_instance.tools] == [
+        "search__search",
+        "find_functions",
+        "run_code",
+    ]
+    assert "only a search for entities, devices and areas" in prompt
+
+
+async def test_merged_prompt(hass: HomeAssistant) -> None:
+    """Test the prompt names the tools of Assist, but not the other tools."""
+    _register_api(hass, "With Instructions", ["test__special"], "Be careful.")
+
+    _, prompt = await _llm_data(
+        hass, [llm.LLM_API_ASSIST, "large", "With Instructions"]
+    )
+
+    assert 'instructions for tools from "assist" (' in prompt
+    assert 'instructions for tools from "large"' not in prompt
+    assert 'instructions for tools from "with-instructions"' not in prompt
+    assert "Be careful." in prompt
+    assert "only the everyday commands" in prompt
 
 
 async def test_assist_tool_with_shared_name(hass: HomeAssistant) -> None:
@@ -161,7 +198,7 @@ async def test_assist_tool_with_shared_name(hass: HomeAssistant) -> None:
     tool_names = [tool.name for tool in api_instance.tools]
     assert "assist__llm__GetDateTime" in tool_names
     assert "shared__llm__GetDateTime" not in tool_names
-    assert tool_names[-2:] == ["search", "execute"]
+    assert tool_names[-2:] == ["find_functions", "run_code"]
 
 
 async def test_code_mode_disabled(hass: HomeAssistant) -> None:
@@ -173,7 +210,7 @@ async def test_code_mode_disabled(hass: HomeAssistant) -> None:
     tool_names = [tool.name for tool in api_instance.tools]
     assert "llm__GetDateTime" in tool_names
     assert "test__last_tool" in tool_names
-    assert "execute" not in tool_names
+    assert "run_code" not in tool_names
 
 
 @pytest.mark.parametrize(
@@ -214,4 +251,4 @@ async def test_conversation_trace(hass: HomeAssistant) -> None:
         for event in conversation_trace.as_dict()["events"]
         if "tools" in event["data"]
     ]
-    assert [tool.name for tool in tools] == ["search", "execute"]
+    assert [tool.name for tool in tools] == ["find_functions", "run_code"]

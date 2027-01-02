@@ -850,8 +850,10 @@ class StartFlowTool(Tool):
     name = "config__start_flow"
     title = "Start configuration flow"
     description = (
-        "Start a configuration, options, reconfigure, or subentry flow in Home "
-        "Assistant and return its initial step.\n"
+        "Add an integration, create a helper (such as a group, derivative, template "
+        "sensor or timer), or change the options of one, such as the members of a "
+        "group. This starts a configuration, options, reconfigure, or subentry flow "
+        "and returns its first step. Submit each step with config__configure_flow.\n"
         "- 'config' (default): set up a new integration or helper instance by 'domain'.\n"
         "- 'options': update runtime options on a loaded config entry by 'entry_id' "
         "(requires supports_options), or change a helper without a config entry, "
@@ -1078,7 +1080,8 @@ class ConfigureFlowTool(Tool):
     title = "Configure flow step"
     description = (
         "Inspect, submit input to, or abort an in-progress configuration, options, "
-        "reconfigure, or subentry flow by flow_id.\n"
+        "reconfigure, or subentry flow by flow_id. Use this for each step of a flow "
+        "that adds an integration, creates a helper or changes options.\n"
         "- To inspect the current step without submitting, omit both 'user_input' and 'next_step_id'.\n"
         "- To submit a 'form' step, pass field values in 'user_input' (pass {} for "
         "a confirmation form with no fields).\n"

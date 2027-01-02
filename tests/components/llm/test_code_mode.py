@@ -16,7 +16,7 @@ from yarl import URL
 from homeassistant.components.llm import code_mode as code_mode_api
 from homeassistant.components.llm.llm import GetDateTimeTool
 from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, config_validation as cv, llm
 from homeassistant.setup import async_setup_component
@@ -65,6 +65,31 @@ class GetStateTool(llm.Tool):
         self.llm_contexts.append(llm_context)
         state = "on" if entity_id.endswith(("0", "5")) else "off"
         return llm.ToolResult(data={"entity_id": entity_id, "state": state})
+
+
+class DataTool(llm.Tool):
+    """Tool that keeps its arguments and returns fixed data."""
+
+    name = "test__data"
+    description = "Save data"
+    parameters = probatio.Schema({probatio.Optional("value"): object})
+    integration = "test"
+
+    def __init__(self, data: Any = None) -> None:
+        """Init the class."""
+        self.data = data or {}
+        self.calls: list[dict[str, Any]] = []
+
+    @override
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: llm.ToolInput,
+        llm_context: llm.LLMContext,
+    ) -> llm.ToolResult:
+        """Return the data."""
+        self.calls.append(tool_input.tool_args)
+        return llm.ToolResult(data=self.data)
 
 
 class TestAPI(llm.API):
@@ -146,14 +171,14 @@ async def api_instance(
 
 
 async def _execute(api_instance: llm.APIInstance, code: str) -> llm.ToolResult:
-    """Run code with the execute tool."""
-    return await api_instance.async_call_tool(llm.ToolInput("execute", {"code": code}))
+    """Run code with the code tool."""
+    return await api_instance.async_call_tool(llm.ToolInput("run_code", {"code": code}))
 
 
 async def _search(api_instance: llm.APIInstance, query: str) -> list[str]:
     """Return the declarations that the search tool finds."""
     result = await api_instance.async_call_tool(
-        llm.ToolInput("search", {"query": query})
+        llm.ToolInput("find_functions", {"query": query})
     )
     functions: list[str] = result.data["functions"]
     return functions
@@ -161,10 +186,10 @@ async def _search(api_instance: llm.APIInstance, query: str) -> list[str]:
 
 async def test_api_instance(api_instance: llm.APIInstance) -> None:
     """Test the API has two tools and a prompt without the functions."""
-    assert [tool.name for tool in api_instance.tools] == ["search", "execute"]
+    assert [tool.name for tool in api_instance.tools] == ["find_functions", "run_code"]
     assert api_instance.api.id == "test|time"
     assert "Test prompt." in api_instance.api_prompt
-    assert "`search` tool" in api_instance.api_prompt
+    assert "`find_functions`" in api_instance.api_prompt
     assert "async def" not in api_instance.api_prompt
 
 
@@ -239,6 +264,61 @@ async def test_search_other_languages(
         f'async def script__s1() -> dict:\n    """{title}"""'
     ]
     assert await _search(api_instance, "vacuum") == []
+
+
+async def test_search_ranks_rare_words(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test a word that few functions have counts more than common words."""
+
+    class DescribedTool(DataTool):
+        """Tool with a name and a description."""
+
+        def __init__(self, name: str, description: str) -> None:
+            """Init the class."""
+            super().__init__()
+            self.name = name
+            self.description = description
+
+    names = ("area", "floor", "helper", "person", "scene", "script", "tag", "zone")
+    tools: list[llm.Tool] = [
+        *(
+            DescribedTool(f"{name}__create_new_{name}", f"Create a new {name}")
+            for name in names
+        ),
+        DescribedTool("registry__add", "Add labels and categories"),
+    ]
+    api_instance = code_mode_api.async_create_api_instance(
+        llm.APIInstance(
+            api=TestAPI(hass, tools[0]),
+            api_prompt="",
+            llm_context=llm_context,
+            tools=tools,
+        ),
+        conversation_id,
+    )
+
+    for query in ("create label", "create category"):
+        assert (await _search(api_instance, query))[0].startswith(
+            "async def registry__add("
+        )
+    assert "- person: create new\n- registry: add\n" in api_instance.api_prompt
+
+
+async def test_search_usage(api_instance: llm.APIInstance) -> None:
+    """Test the search result says how to call the best function."""
+    result = await api_instance.async_call_tool(
+        llm.ToolInput("find_functions", {"query": "state"})
+    )
+    assert "`await test__get_state(...)`" in result.data["usage"]
+
+    result = await api_instance.async_call_tool(
+        llm.ToolInput("find_functions", {"query": "vacuum"})
+    )
+    assert result.data == {
+        "functions": [],
+        "usage": "No function matches. Search again with other words.",
+    }
 
 
 async def test_search_finds_exact_name(
@@ -488,6 +568,14 @@ print("checked", len(states))
     assert result.data == {
         "result": {"on": ["light.room_0", "light.room_5"], "has_date": True},
         "output": "checked 10\n",
+        # The code did not return these results as they are.
+        "function_results": {
+            "test__get_state": '{"entity_id": str, "state": str}',
+            "llm__GetDateTime": (
+                '{"datetime": str, "date": str, "time": str, "timezone": str, '
+                '"weekday": str}'
+            ),
+        },
     }
     assert len(state_tool.calls) == 10
 
@@ -544,10 +632,297 @@ caught
     assert result.data["error"] == f"Exception: {message}"
 
 
+async def test_invalid_arguments_in_code(api_instance: llm.APIInstance) -> None:
+    """Test the error of a call with wrong arguments has the declaration."""
+    result = await _execute(api_instance, 'await find_functions(text="state")')
+
+    assert result.error is True
+    assert "Invalid: " in result.data["error"]
+    assert "async def find_functions(" in result.data["error"]
+
+
+@pytest.mark.parametrize(
+    ("code", "hint"),
+    [
+        ("await get_state(entity_id='light.a')", "async def test__get_state("),
+        ("await vacuum_house()", "Use `find_functions` to find the function"),
+        ("await run_code(code='1')", "This code already runs in `run_code`"),
+    ],
+)
+async def test_unknown_function(
+    api_instance: llm.APIInstance, code: str, hint: str
+) -> None:
+    """Test the error of an unknown name says how to find the function."""
+    result = await _execute(api_instance, code)
+
+    assert result.error is True
+    assert "NameError" in result.data["error"]
+    assert hint in result.data["error"]
+
+
+async def test_call_without_await(
+    api_instance: llm.APIInstance, state_tool: GetStateTool
+) -> None:
+    """Test the code does not run when it does not wait for a call."""
+    result = await _execute(
+        api_instance,
+        """
+await test__get_state(entity_id="light.room_0")
+test__get_state(entity_id="light.room_1")
+""",
+    )
+
+    assert result.error is True
+    assert "Nothing ran" in result.data["error"]
+    assert "Write `await test__get_state(...)`" in result.data["error"]
+    assert state_tool.calls == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # Returns the coroutine.
+        'state = test__get_state(entity_id="light.room_1")\nstate',
+        # The call still runs when the code ends.
+        'state = test__get_state(entity_id="light.slow")\n1',
+    ],
+)
+async def test_code_does_not_wait(api_instance: llm.APIInstance, code: str) -> None:
+    """Test an error when the code ends and did not wait for a call."""
+    result = await _execute(api_instance, code)
+
+    assert result.error is True
+    assert "did not wait for a call" in result.data["error"]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'state = await test__get_state(entity_id="light.room_0")',
+        """
+state = await test__get_state(
+    entity_id="light.room_0",
+)
+""",
+        """
+state: dict = await test__get_state(entity_id="light.room_0")
+# Done
+""",
+    ],
+)
+async def test_last_assignment_is_returned(
+    api_instance: llm.APIInstance, code: str
+) -> None:
+    """Test code that ends with an assignment returns the value."""
+    result = await _execute(api_instance, code)
+
+    assert result.data == {
+        "result": {"entity_id": "light.room_0", "state": "on"},
+        "output": "",
+    }
+
+
+@pytest.mark.parametrize("code", ["if True:\n    x = 1", "x = None"])
+async def test_nothing_returned(api_instance: llm.APIInstance, code: str) -> None:
+    """Test the model hears that its code returned nothing."""
+    result = await _execute(api_instance, code)
+
+    assert result.error is False
+    assert result.data["result"] is None
+    assert "returned and printed nothing" in result.data["note"]
+
+
+TWO_CALLS = """
+await test__get_state(entity_id="light.room_0")
+await test__get_state(entity_id="light.room_1")
+"""
+
+
+async def test_results_of_earlier_calls(api_instance: llm.APIInstance) -> None:
+    """Test the model gets all results when the code returns only the last one."""
+    result = await _execute(api_instance, TWO_CALLS)
+
+    assert result.data == {
+        "result": {"entity_id": "light.room_1", "state": "off"},
+        "output": "",
+        "results_of_earlier_calls": [
+            {
+                "function": "test__get_state",
+                "result": {"entity_id": "light.room_0", "state": "on"},
+            }
+        ],
+    }
+
+
+async def test_large_results_of_earlier_calls(api_instance: llm.APIInstance) -> None:
+    """Test the model gets the keys of earlier results that are large."""
+    with patch.object(code_mode_api, "MAX_EARLIER_RESULTS_SIZE", 10):
+        result = await _execute(api_instance, TWO_CALLS)
+
+    assert "results_of_earlier_calls" not in result.data
+    assert "only the result of the last one" in result.data["note"]
+    assert result.data["function_results"] == {
+        "test__get_state": '{"entity_id": str, "state": str}'
+    }
+
+
+async def test_calls_before_the_error(api_instance: llm.APIInstance) -> None:
+    """Test the model gets the results of the calls before the code failed."""
+    code = (
+        'state = await test__get_state(entity_id="light.room_0")\nstate["brightness"]'
+    )
+    result = await _execute(api_instance, code)
+
+    assert result.error is True
+    assert "KeyError" in result.data["error"]
+    assert result.data["calls_before_the_error"] == [
+        {
+            "function": "test__get_state",
+            "result": {"entity_id": "light.room_0", "state": "on"},
+        }
+    ]
+    assert "Do not run them again" in result.data["note"]
+
+    with patch.object(code_mode_api, "MAX_EARLIER_RESULTS_SIZE", 10):
+        result = await _execute(api_instance, code)
+
+    assert result.error is True
+    assert "calls_before_the_error" not in result.data
+    assert result.data["function_results"] == {
+        "test__get_state": '{"entity_id": str, "state": str}'
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "shape"),
+    [
+        ({"a": [1, 2], "b": None}, '{"a": [int, ...] (2 items), "b": None}'),
+        ({"a": [], "b": {}}, '{"a": [] (empty), "b": {}}'),
+        ({"a": {"b": {"c": {"d": {"e": 1}}}}}, '{"a": {"b": {"c": {"d": {...}}}}}'),
+        ({"a": {"b": {"c": [[1]]}}}, '{"a": {"b": {"c": [[...], ...] (1 items)}}}'),
+        (
+            {str(index): index for index in range(20)},
+            f"{{{', '.join(f'"{index}": int' for index in range(15))}, ...}}",
+        ),
+    ],
+)
+def test_shape(value: dict[str, Any], shape: str) -> None:
+    """Test the description of a result without its data."""
+    assert code_mode_api._shape(value) == shape
+
+
+async def test_code_calls_direct_tools(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test the code can call the direct tools and search for functions."""
+    api_instance = code_mode_api.async_create_api_instance(
+        await llm.async_get_api(hass, [llm.LLM_API_ASSIST, "test"], llm_context),
+        conversation_id,
+    )
+    direct_names = [tool.name for tool in api_instance.tools]
+    assert "llm__GetDateTime" in direct_names
+
+    result = await _execute(
+        api_instance,
+        """
+now = await llm__GetDateTime()
+found = await find_functions(query="date time state")
+["date" in now, found["functions"]]
+""",
+    )
+
+    has_date, functions = result.data["result"]
+    assert has_date is True
+    # A search finds only the functions that are not direct tools.
+    assert [function.split("(")[0] for function in functions] == [
+        "async def test__get_state"
+    ]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "x = 'a' * 300_000",
+        "x = [1] * 300_000",
+        "x = 2 ** 1_000_000",
+        # Small in memory, but huge when something writes it out.
+        "x = [1] * 10\nfor _ in range(20):\n    x = [x] * 10",
+        "x = {'a': 'b' * 1000}\nfor _ in range(20):\n    x = {'a': x, 'b': (x, x)}",
+        "class Box:\n    def __init__(self, x):\n        self.x = x\nx = Box('a' * 300_000)",
+    ],
+)
+async def test_arguments_are_too_large(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str, code: str
+) -> None:
+    """Test a tool does not run when its arguments are too large."""
+    tool = DataTool()
+    api_instance = code_mode_api.async_create_api_instance(
+        await TestAPI(hass, tool).async_get_api_instance(llm_context), conversation_id
+    )
+
+    result = await _execute(api_instance, f"{code}\nawait test__data(value=x)")
+
+    assert result.error is True
+    assert result.data["error"] == "Exception: The arguments are larger than 256 KB"
+    assert tool.calls == []
+
+
+async def test_large_arguments(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test a tool gets arguments that are below the limit."""
+    tool = DataTool()
+    api_instance = code_mode_api.async_create_api_instance(
+        await TestAPI(hass, tool).async_get_api_instance(llm_context), conversation_id
+    )
+
+    result = await _execute(
+        api_instance, "await test__data(value={'a': ['b' * 200_000, 1, None]})"
+    )
+
+    assert result.error is False
+    assert tool.calls == [{"value": {"a": ["b" * 200_000, 1, None]}}]
+
+
+async def test_tool_returns_objects(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test the code gets the result of a tool as JSON data."""
+    now = dt_util.utcnow()
+    api_instance = code_mode_api.async_create_api_instance(
+        await TestAPI(
+            hass, DataTool({"time": now, "ids": {1}, "sun": State("sun.sun", "up")})
+        ).async_get_api_instance(llm_context),
+        conversation_id,
+    )
+
+    result = await _execute(
+        api_instance, 'r = await test__data()\n[r["time"], r["ids"], r["sun"]["state"]]'
+    )
+
+    assert result.data["result"] == [now.isoformat(), [1], "up"]
+
+
+async def test_tool_result_is_not_json(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test the code gets an error when JSON cannot represent a tool result."""
+    api_instance = code_mode_api.async_create_api_instance(
+        await TestAPI(hass, DataTool({"value": object()})).async_get_api_instance(
+            llm_context
+        ),
+        conversation_id,
+    )
+
+    result = await _execute(api_instance, "await test__data()")
+
+    assert result.error is True
+    assert "The call ran, but its result is not JSON" in result.data["error"]
+
+
 @pytest.mark.parametrize(
     ("code", "error"),
     [
-        ("await execute(code='1')", "NameError"),
         ("open('/etc/passwd').read()", "PermissionError"),
         ("import socket", "ModuleNotFoundError"),
         ("().__class__", "AttributeError"),
@@ -816,15 +1191,12 @@ async def test_python_names_are_unique(
                 NameTool("123status"),
                 NameTool("len"),
                 NameTool("asyncio"),
+                NameTool("run_code"),
             ],
         ),
         conversation_id,
     )
 
-    assert (
-        "The functions are: foo_bar, foo_bar_2, foo_bar_3, tool_class, "
-        "tool_123status, tool_len, tool_asyncio\n"
-    ) in api_instance.api_prompt
     names = (
         "foo_bar",
         "foo_bar_2",
@@ -833,6 +1205,7 @@ async def test_python_names_are_unique(
         "tool_123status",
         "tool_len",
         "tool_asyncio",
+        "run_code_2",
     )
     for name in names:
         assert any(
@@ -850,6 +1223,7 @@ async def test_python_names_are_unique(
         {"name": "123status"},
         {"name": "len"},
         {"name": "asyncio"},
+        {"name": "run_code"},
     ]
 
 
@@ -859,7 +1233,7 @@ async def test_invalid_arguments(
 ) -> None:
     """Test invalid arguments raise the error that the chat log handles."""
     with pytest.raises(probatio.Invalid):
-        await api_instance.async_call_tool(llm.ToolInput("execute", tool_args))
+        await api_instance.async_call_tool(llm.ToolInput("run_code", tool_args))
 
 
 async def test_custom_serializer_is_kept(
