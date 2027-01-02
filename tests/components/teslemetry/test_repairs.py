@@ -23,6 +23,7 @@ from pytest_homeassistant.components.repairs import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 from tesla_fleet_api.exceptions import (
+    BadGateway,
     BluetoothCommandFailed,
     BluetoothTimeout,
     BluetoothTransportError,
@@ -52,6 +53,7 @@ from homeassistant.components.teslemetry.const import (
     CONF_SITE_ID,
     CONF_VIN,
     DOMAIN,
+    ISSUE_ENERGY_SITE_NOT_LOADED,
     ISSUE_TYPE_BLE_KEY_REJECTED,
     RSA_PARENT_KEY,
     SUBENTRY_TYPE_ENERGY_SITE,
@@ -2072,3 +2074,34 @@ async def test_energy_site_repair_invalid_data_returns_confirm_flow(
         hass, f"energy_site_not_paired_{ENTRY_ID}_{SITE_ID}", data
     )
     assert isinstance(flow, ConfirmRepairFlow)
+
+
+async def test_energy_site_not_loaded_fix_flow(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    mock_site_info: AsyncMock,
+) -> None:
+    """Test the fix flow reloads until the energy site can be read."""
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    site_info = mock_site_info.side_effect
+    mock_site_info.side_effect = BadGateway
+    entry = await setup_platform(hass)
+    issue_id = f"{ISSUE_ENERGY_SITE_NOT_LOADED}_{entry.entry_id}_{SITE_ID}"
+
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    flow_id = result["flow_id"]
+    assert result["step_id"] == "confirm"
+    assert result["description_placeholders"] == {"site": "Energy Site"}
+
+    result = await process_repair_fix_flow(client, flow_id, json={})
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {"base": "not_resolved"}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    mock_site_info.side_effect = site_info
+    result = await process_repair_fix_flow(client, flow_id, json={})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert hass.states.get("sensor.energy_site_battery_power").state == "5.06"

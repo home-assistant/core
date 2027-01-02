@@ -1567,6 +1567,20 @@
       },
       "title": "Re-approve the Bluetooth key for {vehicle}"
     },
+    "energy_site_not_loaded": {
+      "fix_flow": {
+        "error": {
+          "not_resolved": "{site} still cannot be read. Try again later."
+        },
+        "step": {
+          "confirm": {
+            "description": "Tesla returned an error for {site}, so its entities are unavailable.\n\nSelect **Submit** to reload the Teslemetry integration and try again.",
+            "title": "[%key:component::teslemetry::issues::energy_site_not_loaded::title%]"
+          }
+        }
+      },
+      "title": "Energy site {site} could not be loaded"
+    },
     "energy_site_not_paired": {
       "fix_flow": {
         "error": {

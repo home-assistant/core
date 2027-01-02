@@ -2,8 +2,9 @@
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
 import re
 from typing import Any, Final, cast
@@ -78,7 +79,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     async_get_config_entry_implementation,
 )
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -90,6 +91,7 @@ from .const import (
     CONF_LEGACY_GATEWAY,
     CONF_VIN,
     DOMAIN,
+    ISSUE_ENERGY_SITE_NOT_LOADED,
     ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_LOCAL_CONTROL_FAILED,
@@ -161,6 +163,8 @@ _VEHICLE_ISSUE_ID_PATTERN = re.compile(
 )
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+ENERGY_SITE_RETRY_INTERVAL = timedelta(minutes=5)
 
 # Exact SSE topics the integration consumes. An explicit allowlist keeps a
 # new server topic from silently adding traffic or data exposure to HA.
@@ -959,6 +963,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     # Create array of classes
     vehicles: list[TeslemetryVehicleData] = []
     energysites: list[TeslemetryEnergyData] = []
+    gateway_not_found_callbacks: dict[int, Callable[[], None] | None] = {}
 
     # Create the stream (created lazily for the first eligible vehicle or
     # energy site, so energy-only accounts still open the account stream)
@@ -1150,12 +1155,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
             )
 
             if isinstance(energy_site_api, EnergySiteRouter):
-                info_coordinator.enable_local_polling(energy_site_api.primary)
                 if live_coordinator is not None:
-                    live_coordinator.enable_local_polling(
-                        energy_site_api.primary,
-                        on_gateway_not_found=on_gateway_not_found,
-                    )
+                    gateway_not_found_callbacks[site_id] = on_gateway_not_found
                 elif on_gateway_not_found is not None:
                     on_gateway_not_found()
 
@@ -1223,12 +1224,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
         *(_async_refresh_energy_site(energysite) for energysite in energysites),
     )
 
+    loaded_energysites = _loaded_energy_sites(hass, entry, energysites, vehicles)
+    skipped_energysites = [
+        site for site in energysites if site not in loaded_energysites
+    ]
+    _start_local_polling(loaded_energysites, gateway_not_found_callbacks)
+
     # Setup energy devices with models, versions, and listeners
-    for energysite in energysites:
+    for energysite in loaded_energysites:
         async_setup_energy_device(hass, entry, energysite, device_registry)
         current_devices |= _async_local_battery_unit_devices(
             entry, energysite, device_registry
         )
+
+    # The devices of a site that could not be read are unknown, so all are kept.
+    current_devices |= _skipped_site_devices(
+        entry, skipped_energysites, device_registry
+    )
 
     # Remove devices that are no longer present
     for device_entry in dr.async_entries_for_config_entry(
@@ -1248,7 +1260,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
 
     entry.runtime_data = TeslemetryData(
         vehicles=vehicles,
-        energysites=energysites,
+        energysites=loaded_energysites,
         scopes=scopes,
         stream=stream,
         metadata_coordinator=metadata_coordinator,
@@ -1281,6 +1293,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     )
 
     _setup_energy_site_repairs(hass, entry, metadata_coordinator, energysites)
+    _retry_skipped_sites(hass, entry, skipped_energysites)
 
     entry.async_on_unload(_async_subscribe_charge_on_solar_labs(hass, entry))
 
@@ -1550,8 +1563,22 @@ async def _async_setup_energy_site(
 
 
 async def _async_refresh_energy_site(energysite: TeslemetryEnergyData) -> None:
-    """Cold read the site info, then resolve the site timezone it carries."""
-    await energysite.info_coordinator.async_config_entry_first_refresh()
+    """Cold read the site info, then resolve the site timezone it carries.
+
+    A site whose own read fails is left out, but errors that concern the whole
+    account still fail setup.
+    """
+    try:
+        await energysite.info_coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady as err:
+        cause = err.__cause__.__cause__ if err.__cause__ else None
+        if not isinstance(cause, TeslaFleetError) or cause.status in (
+            HTTPStatus.UNAUTHORIZED,
+            HTTPStatus.PAYMENT_REQUIRED,
+            HTTPStatus.TOO_MANY_REQUESTS,
+        ):
+            raise
+        return
     time_zone = energysite.info_coordinator.data.get("installation_time_zone")
     if energysite.local_status_coordinator is not None:
         # A local gateway failure must not block the cloud entities.
@@ -1566,6 +1593,129 @@ async def _async_refresh_energy_site(energysite: TeslemetryEnergyData) -> None:
         await energysite.wall_connector_totals_coordinator.async_set_time_zone(
             time_zone
         )
+
+
+def _start_local_polling(
+    energysites: list[TeslemetryEnergyData],
+    gateway_not_found_callbacks: dict[int, Callable[[], None] | None],
+) -> None:
+    """Poll the LAN gateway of each paired site that was read."""
+    for site in energysites:
+        if not isinstance(site.api, EnergySiteRouter):
+            continue
+        site.info_coordinator.enable_local_polling(site.api.primary)
+        if site.live_coordinator is not None:
+            site.live_coordinator.enable_local_polling(
+                site.api.primary,
+                on_gateway_not_found=gateway_not_found_callbacks[site.id],
+            )
+
+
+def _retry_skipped_sites(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    energysites: list[TeslemetryEnergyData],
+) -> None:
+    """Read the sites that were left out, and reload once one answers."""
+    runtime_data = entry.runtime_data
+
+    async def _async_retry(_now: datetime) -> None:
+        for site in energysites:
+            await site.info_coordinator.async_refresh()
+            if (
+                site.info_coordinator.last_update_success
+                and entry.state is ConfigEntryState.LOADED
+                # A read can outlast a reload that already loaded the site.
+                and entry.runtime_data is runtime_data
+            ):
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+                return
+            if isinstance(
+                site.info_coordinator.last_exception,
+                (ConfigEntryAuthFailed, OAuth2TokenRequestReauthError),
+            ):
+                # Completing the reauthentication reloads the entry.
+                cancel_retry()
+                return
+
+    if energysites:
+        cancel_retry = async_track_time_interval(
+            hass, _async_retry, ENERGY_SITE_RETRY_INTERVAL, cancel_on_shutdown=True
+        )
+        entry.async_on_unload(cancel_retry)
+
+
+def _skipped_site_devices(
+    entry: TeslemetryConfigEntry,
+    energysites: list[TeslemetryEnergyData],
+    device_registry: dr.DeviceRegistry,
+) -> set[tuple[str, str]]:
+    """Return the identifiers of the registered devices under the given sites."""
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    sites = {(DOMAIN, str(site.id)) for site in energysites}
+    site_device_ids = {device.id for device in devices if device.identifiers & sites}
+    return {
+        identifier
+        for device in devices
+        if device.via_device_id in site_device_ids
+        for identifier in device.identifiers
+    }
+
+
+def _loaded_energy_sites(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    energysites: list[TeslemetryEnergyData],
+    vehicles: list[TeslemetryVehicleData],
+) -> list[TeslemetryEnergyData]:
+    """Return the sites that were read, with a repair for each of the others."""
+    loaded = [site for site in energysites if site.info_coordinator.last_update_success]
+    # With nothing else to load, setup is retried as a whole.
+    if energysites and not loaded and not vehicles:
+        err = max(
+            (site.info_coordinator.last_exception for site in energysites),
+            key=lambda err: getattr(err, "retry_after", None) or 0,
+        )
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="not_ready_api_error",
+            retry_after=getattr(err, "retry_after", None),
+        ) from err
+    issue_registry = ir.async_get(hass)
+    for site in energysites:
+        was_loaded = not issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_ENERGY_SITE_NOT_LOADED}_{entry.entry_id}_{site.id}"
+        )
+        if site not in loaded and was_loaded:
+            LOGGER.info(
+                "Energy site %s is unavailable: %s",
+                site.id,
+                site.info_coordinator.last_exception,
+            )
+        elif site in loaded and not was_loaded:
+            LOGGER.info("Energy site %s is available again", site.id)
+    with ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern=f"{ISSUE_ENERGY_SITE_NOT_LOADED}_",
+        config_entry_id=entry.entry_id,
+    ):
+        for site in energysites:
+            if site not in loaded:
+                ir.async_create_issue(
+                    hass,
+                    DOMAIN,
+                    f"{ISSUE_ENERGY_SITE_NOT_LOADED}_{entry.entry_id}_{site.id}",
+                    config_entry_id=entry.entry_id,
+                    data={"entry_id": entry.entry_id},
+                    is_fixable=True,
+                    severity=ir.IssueSeverity.ERROR,
+                    translation_key=ISSUE_ENERGY_SITE_NOT_LOADED,
+                    translation_placeholders={
+                        "site": site.device["name"] or str(site.id)
+                    },
+                )
+    return loaded
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
