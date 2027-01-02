@@ -81,6 +81,7 @@ async def music_assistant_client_fixture() -> AsyncGenerator[MagicMock]:
         client.dashboard = Dashboard(client)
         client.server_url = client.server_info.base_url
         client.get_media_item_image_url = MagicMock(return_value=None)
+        client.get_provider = MagicMock(return_value=None)
         client.config = MagicMock()
 
         async def get_player_configs() -> list[PlayerConfig]:

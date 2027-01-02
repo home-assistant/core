@@ -22,7 +22,11 @@ from music_assistant_models.errors import (
 )
 from music_assistant_models.player import Player
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
+    ConfigEntry,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_TOKEN, CONF_URL, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
@@ -30,12 +34,17 @@ from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
 )
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    discovery_flow,
+)
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
     async_create_issue,
     async_delete_issue,
 )
+from homeassistant.helpers.service_info.mcp import MCPServerDiscoveryInfo
 
 from .app import async_check_app_running
 from .const import ATTR_CONF_EXPOSE_PLAYER_TO_HA, DASHBOARD_ID_PREFIX, DOMAIN, LOGGER
@@ -207,6 +216,27 @@ async def async_setup_entry(  # noqa: C901
 
     # initialize platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # the user can disable the MCP server of Music Assistant
+    if mass.get_provider("mcp_server"):
+        if TYPE_CHECKING:
+            assert mass.server_info is not None
+        discovery_flow.async_create_flow(
+            hass,
+            "mcp",
+            context={"source": SOURCE_INTEGRATION_DISCOVERY},
+            data=MCPServerDiscoveryInfo(
+                domain=DOMAIN,
+                name="Music Assistant",
+                unique_id=mass.server_info.server_id,
+                # the app announces the same URL, so the user gets one discovery
+                url=f"{mass_url.rstrip('/')}/mcp",
+                token=token,
+                # Music Assistant applies the rights of the user itself
+                requires_admin=False,
+                forward_user_id=True,
+            ),
+        )
 
     def add_player(player: Player) -> None:
         """Handle adding Player from MA as HA device + entities."""
