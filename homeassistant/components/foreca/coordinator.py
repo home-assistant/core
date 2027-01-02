@@ -1,8 +1,9 @@
 """Data update coordinators for the Foreca integration."""
 
 from dataclasses import dataclass
+from datetime import datetime
 import logging
-from typing import Literal, override
+from typing import Any, Literal, override
 
 from pyforeca import (
     AirQualityForecast,
@@ -18,16 +19,21 @@ from pyforeca import (
 )
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
-from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, EVENT_CORE_CONFIG_UPDATE
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.location import distance
 
 from .const import (
     CONF_STATION,
+    CONF_TRACK_HOME,
     DAILY_PERIODS,
     DOMAIN,
+    HOME_MOVE_DISTANCE,
+    HOME_SETTLE_TIME,
     HOURLY_PERIODS,
     STATION_CHOICES,
     UPDATE_INTERVAL,
@@ -37,6 +43,11 @@ _LOGGER = logging.getLogger(__name__)
 
 
 type ForecaConfigEntry = ConfigEntry[dict[str, ForecaLocationCoordinators]]
+
+
+def home_location(hass: HomeAssistant) -> str:
+    """Return Home Assistant's home location in the form the Foreca API takes."""
+    return format_location(lon=hass.config.longitude, lat=hass.config.latitude)
 
 
 @dataclass(slots=True)
@@ -70,15 +81,23 @@ class ForecaCoordinator[DataT](DataUpdateCoordinator[DataT]):
             config_entry=entry,
         )
         self.client = client
-        self.location = format_location(
-            lon=subentry.data[CONF_LONGITUDE], lat=subentry.data[CONF_LATITUDE]
-        )
+        if subentry.data.get(CONF_TRACK_HOME):
+            self.location = home_location(hass)
+        else:
+            self.location = format_location(
+                lon=subentry.data[CONF_LONGITUDE], lat=subentry.data[CONF_LATITUDE]
+            )
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, subentry.subentry_id)},
             name=subentry.title,
             manufacturer="Foreca",
             entry_type=DeviceEntryType.SERVICE,
         )
+
+    async def async_refresh_if_used(self) -> None:
+        """Refresh the data if an entity uses it."""
+        if self._listeners:
+            await self.async_refresh()
 
 
 class ForecaUpdateCoordinator(ForecaCoordinator[ForecaWeatherData]):
@@ -97,13 +116,14 @@ class ForecaUpdateCoordinator(ForecaCoordinator[ForecaWeatherData]):
     @override
     async def _async_update_data(self) -> ForecaWeatherData:
         """Fetch data from the Foreca API."""
+        location = self.location
         try:
-            current = await self.client.current(self.location, rounding=0)
+            current = await self.client.current(location, rounding=0)
             hourly = await self.client.forecast_hourly(
-                self.location, periods=HOURLY_PERIODS, dataset="full", rounding=0
+                location, periods=HOURLY_PERIODS, dataset="full", rounding=0
             )
             daily = await self.client.forecast_daily(
-                self.location,
+                location,
                 periods=DAILY_PERIODS,
                 dataset="full",
                 rounding=0,
@@ -221,3 +241,64 @@ class ForecaLocationCoordinators:
     observation: ForecaObservationCoordinator
     air_quality: ForecaAirQualityCoordinator
     precipitation_totals: ForecaPrecipitationTotalsCoordinator
+
+    @callback
+    def async_follow_home(self, hass: HomeAssistant) -> CALLBACK_TYPE:
+        """Move the location with Home Assistant's home location.
+
+        A home on the move reports many positions. The weather is fetched for
+        the one it settles on, so the positions on the way cost no requests;
+        the regular updates use the latest position meanwhile. Shifts that stay
+        within HOME_MOVE_DISTANCE neither start nor delay a refresh.
+        """
+        coordinators: tuple[ForecaCoordinator[Any], ...] = (
+            self.weather,
+            self.observation,
+            self.air_quality,
+            self.precipitation_totals,
+        )
+        cancel_refresh: CALLBACK_TYPE | None = None
+        followed: tuple[float, float] | None = None
+        moves = 0
+
+        async def refresh(_now: datetime) -> None:
+            nonlocal cancel_refresh
+            cancel_refresh = None
+            settled = moves
+            for coordinator in coordinators:
+                # A home that moved again gets its own refresh once it settles.
+                if moves != settled:
+                    return
+                await coordinator.async_refresh_if_used()
+
+        @callback
+        def home_changed(_event: Event | None = None) -> None:
+            nonlocal cancel_refresh, followed, moves
+            home = (hass.config.latitude, hass.config.longitude)
+            location = home_location(hass)
+            if all(coordinator.location == location for coordinator in coordinators):
+                followed = followed or home
+                return
+            for coordinator in coordinators:
+                coordinator.location = location
+            if followed is not None:
+                moved = distance(*followed, *home)
+                if moved is not None and moved < HOME_MOVE_DISTANCE:
+                    return
+            followed = home
+            moves += 1
+            if cancel_refresh is not None:
+                cancel_refresh()
+            cancel_refresh = async_call_later(hass, HOME_SETTLE_TIME, refresh)
+
+        unsubscribe = hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, home_changed)
+        # The home can move during setup, before this listener exists.
+        home_changed()
+
+        @callback
+        def stop() -> None:
+            unsubscribe()
+            if cancel_refresh is not None:
+                cancel_refresh()
+
+        return stop
