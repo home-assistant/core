@@ -14,7 +14,7 @@
     }
   ],
   "categories": ["sensors.air_quality"],
-  "codeowners": ["@aschmitz", "@thecode", "@anrijs"],
+  "codeowners": ["@aschmitz", "@thecode", "@Anrijs"],
   "config_flow": true,
   "connectivity": ["bluetooth"],
   "dependencies": ["bluetooth_adapters"],

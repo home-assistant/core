@@ -24,6 +24,12 @@
     "binary_sensor": {
       "air_filter_polluted": {
         "name": "Air filter polluted"
+      },
+      "dehumidification_by_slope": {
+        "name": "Dehumidification by humidity rise"
+      },
+      "free_cooling_active": {
+        "name": "Free cooling active"
       }
     },
     "climate": {
@@ -77,6 +83,12 @@
       "air_filter_operating_time": {
         "name": "Air filter operating time"
       },
+      "dehumidification_fan_control": {
+        "name": "Dehumidification fan control"
+      },
+      "dehumidification_slope": {
+        "name": "Humidity rise"
+      },
       "electric_heater_power": {
         "name": "Electric heater power"
       },
@@ -104,8 +116,56 @@
       "heat_exchanger_speed": {
         "name": "Heat exchanger speed"
       },
+      "humidity_setpoint": {
+        "name": "Humidity setpoint"
+      },
       "outside_air_temperature": {
         "name": "Outside air temperature"
+      },
+      "plant_operating_mode": {
+        "name": "Plant operating mode",
+        "state": {
+          "air_volume_flow_off": "Air volume flow off",
+          "comfort": "Comfort",
+          "condensation_overflow_protection": "Condensation overflow protection",
+          "cool_down": "Cool-down",
+          "economy": "Economy",
+          "equipment_temperature_protection": "Equipment temperature protection",
+          "free_cooling": "Free cooling",
+          "night_cooling": "Night cooling",
+          "off": "[%key:common::state::off%]",
+          "pre_comfort": "Pre-comfort",
+          "protection": "Protection",
+          "purge": "Purge",
+          "room_low_temperature_protection": "Room low temperature protection",
+          "smoke_extraction_negative_pressure": "Smoke extraction (negative pressure)",
+          "smoke_extraction_positive_pressure": "Smoke extraction (positive pressure)",
+          "ventilation": "Ventilation",
+          "warm_up": "Warm-up"
+        }
+      },
+      "plant_state": {
+        "name": "Plant state",
+        "state": {
+          "air_quality_control": "Air quality control",
+          "alarm_protection": "Alarm protection",
+          "dehumidification_setpoint": "Dehumidification (humidity above setpoint)",
+          "dehumidification_slope": "Dehumidification (rapid humidity rise)",
+          "deicing_exhaust_temperature": "Deicing (exhaust air temperature)",
+          "deicing_fan": "Deicing (fan)",
+          "deicing_heat_exchanger": "Deicing (heat exchanger)",
+          "emergency_off": "Emergency off",
+          "free_cooling": "Free cooling",
+          "frost_water": "Frost protection (water)",
+          "maintenance_shutdown": "Maintenance shutdown",
+          "normal_operation": "Normal operation",
+          "power_up": "Controller power-up",
+          "shutdown": "Shutdown",
+          "smoke_extract_exhaust": "Smoke extraction (exhaust)",
+          "smoke_extract_supply": "Smoke extraction (supply)",
+          "smoke_extract_supply_exhaust": "Smoke extraction (supply and exhaust)",
+          "startup": "Startup"
+        }
       },
       "rapid_ventilation_remaining_duration": {
         "name": "Rapid ventilation remaining duration"

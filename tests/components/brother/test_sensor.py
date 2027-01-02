@@ -11,8 +11,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.brother.const import DOMAIN, UPDATE_INTERVAL
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.brother.const import UPDATE_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -68,26 +67,3 @@ async def test_availability(
     assert state
     assert state.state != STATE_UNAVAILABLE
     assert state.state == "idle"
-
-
-async def test_unique_id_migration(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    mock_config_entry: MockConfigEntry,
-    mock_brother_client: AsyncMock,
-) -> None:
-    """Test states of the unique_id migration."""
-
-    entity_registry.async_get_or_create(
-        SENSOR_DOMAIN,
-        DOMAIN,
-        "0123456789_b/w_counter",
-        suggested_object_id="hl_l2340dw_b_w_counter",
-        disabled_by=None,
-    )
-
-    await init_integration(hass, mock_config_entry)
-
-    entry = entity_registry.async_get("sensor.hl_l2340dw_b_w_counter")
-    assert entry
-    assert entry.unique_id == "0123456789_bw_counter"

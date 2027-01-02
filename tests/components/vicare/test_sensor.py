@@ -112,6 +112,88 @@ async def test_room_devices(
     assert rooms == [("Room 0", room_control.id), ("Room 1", room_control.id)]
 
 
+async def test_compressor_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that the compressor is a child device of its heat pump."""
+    fixtures: list[Fixture] = [
+        Fixture({"type:heatpump"}, "vicare/Vitocal250A.json"),
+    ]
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
+        patch(f"{MODULE}.PLATFORMS", [Platform.BINARY_SENSOR, Platform.SENSOR]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    heat_pump = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "gateway0_deviceSerialVitocal250A"), mock_config_entry.entry_id
+    )
+    assert heat_pump is not None
+    compressor = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, "gateway0_deviceSerialVitocal250A_compressor_0"),
+        mock_config_entry.entry_id,
+    )
+    assert compressor is not None
+    assert compressor.name == "Compressor 0"
+    assert compressor.parent_device_id == heat_pump.id
+    for entity_id in (
+        "binary_sensor.model0_compressor_0_running",
+        "sensor.model0_compressor_0_starts",
+    ):
+        assert entity_registry.async_get(entity_id).device_id == compressor.id
+
+
+async def test_compressor_entity_moves_to_compressor_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that an existing compressor entity keeps its entity ID when it moves."""
+    mock_config_entry.add_to_hass(hass)
+    heat_pump = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "gateway0_deviceSerialVitocal250A")},
+    )
+    existing = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "gateway0_deviceSerialVitocal250A-compressor_starts-0",
+        config_entry=mock_config_entry,
+        device_id=heat_pump.id,
+        suggested_object_id="model0_compressor_starts",
+    )
+    fixtures: list[Fixture] = [
+        Fixture({"type:heatpump"}, "vicare/Vitocal250A.json"),
+    ]
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
+        patch(f"{MODULE}.PLATFORMS", [Platform.SENSOR]),
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    compressor = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, "gateway0_deviceSerialVitocal250A_compressor_0"),
+        mock_config_entry.entry_id,
+    )
+    assert compressor is not None
+    moved = entity_registry.async_get("sensor.model0_compressor_starts")
+    assert moved is not None
+    assert moved.id == existing.id
+    assert moved.device_id == compressor.id
+    assert hass.states.get("sensor.model0_compressor_starts") is not None
+
+
 async def test_room_control_without_rooms(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

@@ -122,6 +122,9 @@ def create_online_device(
     name: str,
     *,
     channel_id: str | None = None,
+    channel_name: str | None = None,
+    parent_device_id: str | None = None,
+    parent_product_id: str | None = None,
     button_keys: tuple[str, ...] = (),
     switches: dict[str, dict] | None = None,
     sensors: dict[str, dict] | None = None,
@@ -134,6 +137,9 @@ def create_online_device(
         device_id,
         name,
         channel_id=channel_id,
+        channel_name=channel_name,
+        parent_device_id=parent_device_id,
+        parent_product_id=parent_product_id,
         button_keys=button_keys,
         status=DeviceStatus.ONLINE,
         switches=switches,
@@ -168,6 +174,9 @@ def create_device(
     name: str,
     *,
     channel_id: str | None = None,
+    channel_name: str | None = None,
+    parent_device_id: str | None = None,
+    parent_product_id: str | None = None,
     button_keys: tuple[str, ...] = (),
     status: DeviceStatus = DeviceStatus.ONLINE,
     switches: dict[str, dict] | None = None,
@@ -180,6 +189,12 @@ def create_device(
     device = ImouHaDevice(device_id, name, "Imou", "m1", "1.0")
     if channel_id is not None:
         device.set_channel_id(channel_id)
+    if channel_name is not None:
+        device.set_channel_name(channel_name)
+    if parent_device_id is not None:
+        device.set_parent_device_id(parent_device_id)
+    if parent_product_id is not None:
+        device.set_parent_product_id(parent_product_id)
     for key in button_keys:
         device._buttons[key] = {}
     device._sensors[PARAM_STATUS] = {

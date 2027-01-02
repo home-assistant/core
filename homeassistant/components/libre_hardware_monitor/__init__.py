@@ -4,7 +4,9 @@ import logging
 
 from homeassistant.const import Platform, UnitOfDataRate
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
 
 from .const import (
     DOMAIN,
@@ -127,7 +129,18 @@ async def async_setup_entry(
     """Set up LibreHardwareMonitor from a config entry."""
 
     lhm_coordinator = LibreHardwareMonitorCoordinator(hass, config_entry)
-    await lhm_coordinator.async_config_entry_first_refresh()
+    try:
+        await lhm_coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady as err:
+        if (
+            not isinstance(err.__cause__, UpdateFailedUnreachable)
+            or config_entry.pref_disable_polling
+        ):
+            raise
+        _LOGGER.info(
+            "Computer %s currently not reachable, setting up without it",
+            config_entry.title,
+        )
 
     config_entry.runtime_data = lhm_coordinator
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)

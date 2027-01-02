@@ -283,7 +283,6 @@ async def test_options_flow(
     assert result["step_id"] == "pick_firmware"
     description_placeholders = result["description_placeholders"]
     assert description_placeholders is not None
-    assert description_placeholders["firmware_type"] == "spinel"
     assert description_placeholders["model"] == model
 
     async def mock_install_firmware_step(

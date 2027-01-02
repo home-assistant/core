@@ -2351,16 +2351,16 @@ async def test_service_driver_not_ready(
     assert exc_info.value.translation_key == "driver_not_ready"
 
 
-async def test_ping_device_kept_after_node_replace(
+async def test_ping_hardware_only_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
     climate_danfoss_lc_13: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test a device kept after a node replace doesn't target the new node."""
+    """Test a device with only a hardware identifier doesn't target the node."""
     node = climate_danfoss_lc_13
-    # The device of the replaced node only keeps its hardware identifier.
+    # A leftover device that only has a hardware identifier.
     kept_device = device_registry.async_get_or_create(
         config_entry_id=integration.entry_id,
         identifiers={(DOMAIN, f"{get_device_id(client.driver, node)[1]}-0:0:0")},
@@ -2382,7 +2382,7 @@ async def test_ping_device_kept_after_node_replace(
 @pytest.mark.parametrize(
     "identifier",
     [
-        # A device kept after a node replace only has the hardware identifier.
+        # A device that only has a hardware identifier.
         "{node_device_id}-0:0:0",
         # A SmartStart placeholder.
         "provision_12345-67890",
@@ -2446,7 +2446,7 @@ async def test_ping_area_with_entity_without_node(
     )
     assert node_device
     device_registry.async_update_device(node_device.id, area_id=area.id)
-    # The device of the replaced node only keeps its hardware identifier.
+    # A leftover device that only has a hardware identifier.
     kept_device = device_registry.async_get_or_create(
         config_entry_id=integration.entry_id,
         identifiers={(DOMAIN, f"{node_device_identifier[1]}-0:0:0")},

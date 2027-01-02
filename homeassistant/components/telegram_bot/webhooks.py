@@ -9,7 +9,7 @@ from typing import override
 
 from aiohttp.web_response import Response
 from telegram import Bot, Update
-from telegram.error import NetworkError, TelegramError
+from telegram.error import TelegramError
 from telegram.ext import Application, ApplicationBuilder, TypeHandler
 
 from homeassistant.components.http import HomeAssistantRequest, HomeAssistantView
@@ -17,7 +17,7 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.network import get_url
 
-from .bot import ALLOWED_UPDATES, BaseTelegramBot, TelegramBotConfigEntry
+from .bot import ALLOWED_UPDATES, BaseTelegramBot, GuardedBot, TelegramBotConfigEntry
 from .const import CONF_TRUSTED_NETWORKS
 from .helpers import get_base_url
 
@@ -28,7 +28,7 @@ SECRET_TOKEN_LENGTH = 32
 
 
 async def async_setup_bot_platform(
-    hass: HomeAssistant, bot: Bot, config: TelegramBotConfigEntry
+    hass: HomeAssistant, bot: GuardedBot, config: TelegramBotConfigEntry
 ) -> BaseTelegramBot | None:
     """Set up the Telegram webhooks platform."""
 
@@ -75,7 +75,7 @@ class PushBot(BaseTelegramBot):
     def __init__(
         self,
         hass: HomeAssistant,
-        bot: Bot,
+        bot: GuardedBot,
         config: TelegramBotConfigEntry,
         secret_token: str,
     ) -> None:
@@ -143,7 +143,7 @@ class PushBot(BaseTelegramBot):
         _LOGGER.debug("Deregistering webhook URL")
         try:
             await self.bot.delete_webhook()
-        except NetworkError:
+        except TelegramError:
             _LOGGER.error("Failed to deregister webhook URL")
 
 
@@ -156,7 +156,7 @@ class PushBotView(HomeAssistantView):
     def __init__(
         self,
         hass: HomeAssistant,
-        bot: Bot,
+        bot: GuardedBot,
         application: Application,
         trusted_networks: list[IPv4Network],
         secret_token: str,

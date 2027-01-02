@@ -104,16 +104,6 @@ def _ufp_with_siren(ufp: MockUFPFixture, siren: Mock) -> MockUFPFixture:
 # ---------------------------------------------------------------------------
 
 
-async def test_siren_not_created_without_public_bootstrap(
-    hass: HomeAssistant, ufp: MockUFPFixture
-) -> None:
-    """No siren entity is created when public bootstrap is unavailable."""
-    ufp.api.has_public_bootstrap = False
-    await init_entry(hass, ufp, [])
-
-    assert_entity_counts(hass, Platform.SIREN, 0, 0)
-
-
 async def test_siren_ws_update_without_subscription_is_ignored(
     hass: HomeAssistant, ufp: MockUFPFixture
 ) -> None:
@@ -367,14 +357,14 @@ async def test_siren_turn_on_when_siren_gone(
         )
 
 
-async def test_siren_turn_off_when_bootstrap_unavailable(
+async def test_siren_turn_off_when_siren_gone(
     hass: HomeAssistant,
     ufp_with_siren: MockUFPFixture,
 ) -> None:
-    """Command raises HomeAssistantError when has_public_bootstrap is False."""
+    """Turning off raises HomeAssistantError when the siren is gone."""
     await init_entry(hass, ufp_with_siren, [])
 
-    ufp_with_siren.api.has_public_bootstrap = False
+    ufp_with_siren.api.public_bootstrap.sirens = {}
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(

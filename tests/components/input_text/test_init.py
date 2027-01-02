@@ -1,5 +1,6 @@
 """The tests for the Input text component."""
 
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from types import ModuleType
 from typing import Any
@@ -648,6 +649,56 @@ async def test_ws_create(
     assert state.attributes[InputTextEntityStateAttribute.EDITABLE]
     assert state.attributes[TextEntityCapabilityAttribute.MAX] == 44
     assert state.attributes[TextEntityCapabilityAttribute.MIN] == 0
+
+
+async def test_ws_create_invalid_pattern(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    storage_setup: Callable[..., Awaitable[bool]],
+) -> None:
+    """Test creating a helper with an invalid pattern stores nothing."""
+    assert await storage_setup(items=[])
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {"id": 6, "type": f"{DOMAIN}/create", "name": "New Input", "pattern": "["}
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+    assert resp["error"]["code"] == "invalid_format"
+
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/list"})
+    resp = await client.receive_json()
+    assert resp["result"] == []
+
+
+async def test_ws_update_invalid_pattern(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    storage_setup: Callable[..., Awaitable[bool]],
+) -> None:
+    """Test updating a helper with an invalid pattern keeps the stored item."""
+    assert await storage_setup()
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/list"})
+    stored = (await client.receive_json())["result"]
+
+    await client.send_json(
+        {
+            "id": 7,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "from_storage",
+            "name": "from storage",
+            "pattern": "[",
+        }
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+    assert resp["error"]["code"] == "invalid_format"
+
+    await client.send_json({"id": 8, "type": f"{DOMAIN}/list"})
+    resp = await client.receive_json()
+    assert resp["result"] == stored
 
 
 async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -> None:

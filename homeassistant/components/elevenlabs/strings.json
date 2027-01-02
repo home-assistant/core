@@ -4,6 +4,7 @@
       "api_key_id_used": "You entered the API key ID. Enter the API key itself, which starts with `sk_` and is only shown when the key is created or rotated.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_api_key": "[%key:common::config_flow::error::invalid_api_key%]",
+      "missing_permissions": "The API key doesn't have all the permissions it needs. In ElevenLabs, check that it has access to Text to Speech and Speech to Text, and read access to Voices and Models.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {

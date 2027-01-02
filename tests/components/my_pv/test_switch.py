@@ -88,6 +88,28 @@ async def test_water_heater_switch_temp_sensor(
     assert state is None
 
 
+async def test_water_heater_switch_no_target_temperature_setting(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_my_pv_client: AsyncMock,
+    setup_configuration: dict[str, Any],
+) -> None:
+    """Test if a switch for the water heater is created when the target temperature can't be set."""
+    mock_my_pv_client.current_temperature = 30
+    mock_my_pv_client.get_setup_configuration = Mock(
+        side_effect={
+            key: config
+            for key, config in setup_configuration.items()
+            if key != "ww1target"
+        }.get
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("switch.my_pv_ac_elwa_2")
+    assert state.state == STATE_ON
+
+
 @pytest.mark.parametrize(
     "entity",
     ["switch.my_pv_ac_elwa_2", "switch.my_pv_ac_elwa_2_boost_mode"],

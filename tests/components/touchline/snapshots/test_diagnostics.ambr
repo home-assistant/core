@@ -53,6 +53,7 @@
         'name': 'Zone 1',
         'operation_mode': 0,
         'operation_mode_enabled': True,
+        'previous_heating': None,
         'target_temperature': 22.0,
         'temperature': 21.5,
         'temperature_step': 0.5,

@@ -8,9 +8,10 @@ from email.header import decode_header, make_header
 from email.message import Message
 from email.utils import parseaddr, parsedate_to_datetime
 import logging
+import re
 from typing import TYPE_CHECKING, Any, override
 
-from aioimaplib import AUTH, IMAP4_SSL, NONAUTH, SELECTED, AioImapException
+from aioimaplib import AUTH, IMAP4_SSL, NONAUTH, SELECTED, AioImapException, Response
 
 from homeassistant.const import (
     CONF_PASSWORD,
@@ -46,6 +47,7 @@ from .const import (
     CONF_SSL_CIPHER_LIST,
     DEFAULT_MAX_MESSAGE_SIZE,
     DOMAIN,
+    MAX_ERRORS,
     MESSAGE_DATA_OPTIONS,
 )
 from .errors import InvalidAuth, InvalidFolder
@@ -58,10 +60,21 @@ _LOGGER = logging.getLogger(__name__)
 BACKOFF_TIME = 10
 
 EVENT_IMAP = "imap_content"
-MAX_ERRORS = 3
 MAX_EVENT_DATA_BYTES = 32168
 
 DIAGNOSTICS_ATTRIBUTES = ["date", "initial"]
+
+# Limitation of aioimaplib: it does not parse UIDVALIDITY from the SELECT response
+UID_VALIDITY_RE = re.compile(rb"\[UIDVALIDITY (\d+)\]", re.IGNORECASE)
+
+
+class ImapClient(IMAP4_SSL):  # type: ignore[misc]
+    """IMAP client that keeps the UIDVALIDITY of the selected folder.
+
+    A UID only identifies a message as long as the UIDVALIDITY is the same.
+    """
+
+    uid_validity: str | None = None
 
 
 async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
@@ -71,39 +84,48 @@ async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
         ssl_context = client_context(ssl_cipher_list=SSLCipherList(ssl_cipher_list))
     else:
         ssl_context = create_no_verify_ssl_context()
-    client = IMAP4_SSL(data[CONF_SERVER], data[CONF_PORT], ssl_context=ssl_context)
+    client = ImapClient(data[CONF_SERVER], data[CONF_PORT], ssl_context=ssl_context)
     _LOGGER.debug(
         "Wait for hello message from server %s on port %s, verify_ssl: %s",
         data[CONF_SERVER],
         data[CONF_PORT],
         data.get(CONF_VERIFY_SSL, True),
     )
-    await client.wait_hello_from_server()
-    if client.protocol.state == NONAUTH:
-        _LOGGER.debug(
-            "Authenticating with %s on server %s",
-            data[CONF_USERNAME],
-            data[CONF_SERVER],
-        )
-        await client.login(data[CONF_USERNAME], data[CONF_PASSWORD])
-    if client.protocol.state not in {AUTH, SELECTED}:
-        raise InvalidAuth("Invalid username or password")
-    if client.protocol.state == AUTH:
-        _LOGGER.debug(
-            "Selecting mail folder %s on server %s",
-            data[CONF_FOLDER],
-            data[CONF_SERVER],
-        )
-        await client.select(data[CONF_FOLDER])
-    if client.protocol.state != SELECTED:
-        raise InvalidFolder(f"Folder {data[CONF_FOLDER]} is invalid")
+    try:
+        await client.wait_hello_from_server()
+        if client.protocol.state == NONAUTH:
+            _LOGGER.debug(
+                "Authenticating with %s on server %s",
+                data[CONF_USERNAME],
+                data[CONF_SERVER],
+            )
+            await client.login(data[CONF_USERNAME], data[CONF_PASSWORD])
+        if client.protocol.state not in {AUTH, SELECTED}:
+            raise InvalidAuth("Invalid username or password")
+        if client.protocol.state == AUTH:
+            _LOGGER.debug(
+                "Selecting mail folder %s on server %s",
+                data[CONF_FOLDER],
+                data[CONF_SERVER],
+            )
+            response = await client.select(data[CONF_FOLDER])
+            if client.protocol.state == SELECTED:
+                for line in response.lines:
+                    if match := UID_VALIDITY_RE.search(line):
+                        client.uid_validity = match[1].decode()
+        if client.protocol.state != SELECTED:
+            raise InvalidFolder(f"Folder {data[CONF_FOLDER]} is invalid")
+    finally:
+        # There is no transport if the connection was never established
+        if client.protocol.state != SELECTED and client.protocol.transport is not None:
+            client.protocol.transport.close()
     return client
 
 
 class ImapMessage:
     """Class to parse an RFC822 email message."""
 
-    def __init__(self, raw_message: bytes) -> None:
+    def __init__(self, raw_message: bytes | bytearray) -> None:
         """Initialize IMAP message."""
         self.email_message = email.message_from_bytes(raw_message)
 
@@ -208,6 +230,15 @@ class ImapMessage:
 
 
 @callback
+def get_message(response: Response) -> ImapMessage | None:
+    """Return the message from a fetch response, or None if it no longer exists."""
+    for line in response.lines:
+        if isinstance(line, bytearray):
+            return ImapMessage(line)
+    return None
+
+
+@callback
 def get_parts(message: Message, prefix: str | None = None) -> dict[str, Any]:
     """Return information about the parts of a multipart message."""
     parts: dict[str, Any] = {}
@@ -244,6 +275,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
     ) -> None:
         """Initiate imap client."""
         self.imap_client = imap_client
+        self.uid_validity = imap_client.uid_validity
         self.auth_errors: int = 0
         self._last_message_uid: str | None = None
         self._last_message_id: str | None = None
@@ -273,12 +305,19 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
         """Connect to imap server."""
         if self.imap_client is None:
             self.imap_client = await connect_to_server(self.config_entry.data)
+            self.auth_errors = 0
+            if self.imap_client.uid_validity != self.uid_validity:
+                self.uid_validity = self.imap_client.uid_validity
+                # The same UID can now be another message
+                self._last_message_uid = None
 
     async def _async_process_event(self, last_message_uid: str) -> None:
         """Send a event for the last message if the last message was changed."""
-        response = await self.imap_client.fetch(last_message_uid, "BODY.PEEK[]")
+        response = await self.imap_client.uid("FETCH", last_message_uid, "BODY.PEEK[]")
         if response.result == "OK":
-            message = ImapMessage(response.lines[1])
+            if (message := get_message(response)) is None:
+                _LOGGER.debug("Message with UID %s no longer exists", last_message_uid)
+                return
             # Set `initial` to `False` if the last message is triggered again
             initial: bool = True
             if (message_id := message.message_id) == self._last_message_id:
@@ -350,7 +389,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
         """Fetch last message and messages count."""
         await self._async_reconnect_if_needed()
         await self.imap_client.noop()
-        result, lines = await self.imap_client.search(
+        result, lines = await self.imap_client.uid_search(
             self.config_entry.data[CONF_SEARCH],
             charset=self.config_entry.data[CONF_CHARSET],
         )
@@ -390,17 +429,19 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
 
     async def _cleanup(self, log_error: bool = False) -> None:
         """Close resources."""
-        if self.imap_client:
+        if client := self.imap_client:
             try:
-                if self.imap_client.has_pending_idle():
-                    self.imap_client.idle_done()
-                await self.imap_client.stop_wait_server_push()
-                await self.imap_client.close()
-                await self.imap_client.logout()
+                if client.has_pending_idle():
+                    client.idle_done()
+                await client.stop_wait_server_push()
+                await client.close()
+                await client.logout()
             except AioImapException, TimeoutError:
                 if log_error:
                     _LOGGER.debug("Error while cleaning up imap connection")
             finally:
+                # A failed close or logout leaves the connection open
+                client.protocol.transport.close()
                 self.imap_client = None
 
     async def shutdown(self, *_: Any) -> None:
@@ -440,6 +481,8 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
     @override
     async def _async_update_data(self) -> int | None:
         """Update the number of unread emails."""
+        if self.auth_errors >= MAX_ERRORS:
+            raise ConfigEntryAuthFailed
         try:
             messages = await self._async_fetch_number_of_messages()
         except (
@@ -457,19 +500,18 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
             self.async_set_update_error(ex)
             raise ConfigEntryError("Selected mailbox folder is invalid.") from ex
         except InvalidAuth as ex:
-            await self._cleanup()
             self.auth_errors += 1
-            if self.auth_errors <= MAX_ERRORS:
-                _LOGGER.warning("Authentication failed, retrying")
-            else:
-                _LOGGER.warning(
-                    "Username or password incorrect, starting reauthentication"
-                )
-                self.config_entry.async_start_reauth(self.hass)
+            await self._cleanup()
             self.async_set_update_error(ex)
+            # Without scheduled polling there are no retries to wait for
+            if (
+                self.auth_errors < MAX_ERRORS
+                and not self.config_entry.pref_disable_polling
+            ):
+                raise UpdateFailed from ex
+            self.auth_errors = MAX_ERRORS
             raise ConfigEntryAuthFailed from ex
 
-        self.auth_errors = 0
         return messages
 
 
@@ -488,12 +530,20 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
     @override
     async def _async_update_data(self) -> int | None:
         """Update the number of unread emails."""
+        if self.auth_errors >= MAX_ERRORS:
+            raise ConfigEntryAuthFailed
+        # Read before starting the loop, the first refresh must not fail the setup
+        recovering = not self.last_update_success
         await self.async_start()
+        if recovering:
+            raise UpdateFailed
         return self.number_of_messages
 
     @override
     async def async_start(self) -> None:
         """Start coordinator."""
+        if self._push_wait_task and not self._push_wait_task.done():
+            return
         self._push_wait_task = self.hass.async_create_background_task(
             self._async_wait_push_loop(), "Wait for IMAP data push"
         )
@@ -501,21 +551,23 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
     async def _async_wait_push_loop(self) -> None:
         """Wait for data push from server."""
         idle: asyncio.Future | None = None
-        while True:
+        while self.auth_errors < MAX_ERRORS:
             try:
                 self.number_of_messages = await self._async_fetch_number_of_messages()
             except InvalidAuth as ex:
                 self.auth_errors += 1
                 await self._cleanup()
-                if self.auth_errors <= MAX_ERRORS:
+                self.async_set_update_error(ex)
+                if self.auth_errors < MAX_ERRORS:
                     _LOGGER.warning("Authentication failed, retrying")
+                    await asyncio.sleep(BACKOFF_TIME)
                 else:
                     _LOGGER.warning(
-                        "Username or password incorrect, starting reauthentication"
+                        "Login rejected %s times, starting reauthentication",
+                        MAX_ERRORS,
                     )
                     self.config_entry.async_start_reauth(self.hass)
-                self.async_set_update_error(ex)
-                await asyncio.sleep(BACKOFF_TIME)
+                continue
             except InvalidFolder as ex:
                 _LOGGER.warning("Selected mailbox folder is invalid")
                 await self._cleanup()
@@ -532,7 +584,6 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
                 await asyncio.sleep(BACKOFF_TIME)
                 continue
             else:
-                self.auth_errors = 0
                 self.async_set_updated_data(self.number_of_messages)
 
             try:

@@ -16,7 +16,7 @@ from . import ELWA2_SERIAL_NUMBER
 SETUP_CONFIGURATION = {
     "bstmode": {
         "type": "enumeration",
-        "options": {"0": "Off", "1": "On", "3": "Relais"},
+        "options": {"0": "Off", "1": "On", "2": "Offline active", "3": "Relais"},
     },
     "bsttemp": {"type": "number", "step": 0.1, "unit": "°C", "min": 5.0, "max": 95.0},
     "ww1boost": {"type": "number", "step": 0.1, "unit": "°C", "min": 5.0, "max": 95.0},
@@ -36,6 +36,7 @@ SETUP_VALUE = {
 }
 
 DATA_CONFIGURATION = {
+    "boostpower": {"type": "number", "unit": "W"},
     "cur_eth_mode": {
         "options": {"0": "LAN", "1": "WLAN", "2": "AP"},
         "type": "enumeration",
@@ -54,27 +55,52 @@ DATA_CONFIGURATION = {
         },
         "type": "enumeration",
     },
+    "status": {
+        "options": {
+            "1": "no_connection",
+            "2": "heat",
+            "3": "standby",
+            "4": "boost",
+            "5": "heating_finished",
+            "9": "setup_mode",
+            "20": "legionella_boost",
+            "21": "device_disabled",
+            "22": "block_active",
+            "201": "error_overtemperature_fuse",
+            "202": "error_overtemperature",
+            "203": "error_device_overheat",
+            "204": "error_hardware",
+            "205": "error_temperature_sensor",
+        },
+        "type": "enumeration",
+    },
     "temp1": {"type": "number", "unit": "°C"},
     "temp2": {"type": "number", "unit": "°C"},
     "temp3": {"type": "number", "unit": "°C"},
     "temp4": {"type": "number", "unit": "°C"},
     "temp_ps": {"type": "number", "unit": "°C"},
+    "tempchip": {"type": "number", "unit": "°C"},
     "uptime": {"type": "number", "unit": "h"},
     "volt_mains": {"type": "number", "unit": "V"},
+    "ww1target": {"type": "number", "unit": "°C"},
 }
 
 DATA_VALUE = {
+    "boostpower": 0,
     "cur_eth_mode": "0",
     "freq": 49.965,
     "power": 3445,
     "screen_mode_flag": "4",
+    "status": "2",
     "temp1": 12.3,
     "temp2": 23.4,
     "temp3": 34.5,
     "temp4": 45.6,
     "temp_ps": 56.7,
+    "tempchip": 45.0,
     "uptime": 2,
     "volt_mains": 238,
+    "ww1target": 60.0,
 }
 
 
@@ -166,6 +192,11 @@ def mock_my_pv_client(
         client.get_data_configurations = Mock(return_value=DATA_CONFIGURATION)
         client.get_data_configuration = Mock(side_effect=DATA_CONFIGURATION.get)
         client.get_data_value = Mock(side_effect=data_values.get)
+        client.get_data_option = Mock(
+            side_effect=lambda key: DATA_CONFIGURATION[key]["options"].get(
+                str(data_values[key])
+            )
+        )
         client.supports_data = Mock(side_effect=DATA_CONFIGURATION.__contains__)
         client.fetch_data = AsyncMock(return_value=True)
 

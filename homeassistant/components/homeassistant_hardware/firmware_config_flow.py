@@ -108,11 +108,6 @@ class BaseFirmwareInstallFlow(ConfigEntryBaseFlow, ABC):
     def _get_translation_placeholders(self) -> dict[str, str]:
         """Shared translation placeholders."""
         placeholders = {
-            "firmware_type": (
-                self._probed_firmware_info.firmware_type.value
-                if self._probed_firmware_info is not None
-                else "unknown"
-            ),
             "firmware_name": (
                 self.installing_firmware_name
                 if self.installing_firmware_name is not None

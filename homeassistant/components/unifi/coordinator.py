@@ -79,6 +79,12 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         )
         self._endpoint_not_found_logged = False
         self._initial_refresh = True
+        self.fetched = False
+        """Whether the objects were fetched, which can also give an empty list.
+
+        A websocket handler counts some failed fetches as successful updates, so
+        last_update_success does not tell if a missing object was deleted.
+        """
         self._update_generation = 0
         self._resync_task: asyncio.Task[None] | None = None
         self.update_lock = asyncio.Lock()
@@ -191,6 +197,8 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
             ):
                 raise UpdateFailed(str(err)) from err
             self.logger.warning("Error fetching %s data: %s", self.name, err)
+        else:
+            self.fetched = True
 
     def _fetch_lock(self) -> AbstractAsyncContextManager[object]:
         """Return the lock a fetch holds: update_lock for a polled handler."""
@@ -247,6 +255,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         except Exception:  # noqa: BLE001
             LOGGER.exception("Unexpected error refetching UniFi %s data", name)
         else:
+            self.fetched = True
             self._update_generation += 1
             if not self.last_update_success:
                 self.async_set_updated_data(None)

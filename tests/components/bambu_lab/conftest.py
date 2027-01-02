@@ -10,6 +10,7 @@ from aiobambulab import (
     AmsInfo,
     AmsModel,
     AmsTray,
+    ExternalSpool,
     Extruder,
     ExtruderPosition,
     Filament,
@@ -17,6 +18,7 @@ from aiobambulab import (
     PrinterInfo,
     PrinterModel,
     PrinterState,
+    PrintStage,
     PrintState,
     SpeedProfile,
     TrayState,
@@ -96,6 +98,7 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
     )
     client.state = PrinterState(
         print_state=PrintState.PRINTING,
+        stage=PrintStage.PRINTING,
         job_name="Benchy",
         progress=42,
         remaining_minutes=73,
@@ -192,6 +195,22 @@ def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
                     ),
                 },
             ),
+        },
+    )
+    return mock_bambu_lab_client
+
+
+@pytest.fixture
+def mock_external_spool(mock_bambu_lab_client: MagicMock) -> MagicMock:
+    """Return the client of a printer with a tagged external spool."""
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        external_spools={
+            ExtruderPosition.RIGHT: ExternalSpool(
+                extruder=ExtruderPosition.RIGHT,
+                filament=Filament(type="PETG", name="PETG HF", color="FF6A13FF"),
+                state=TrayState.READY,
+            )
         },
     )
     return mock_bambu_lab_client

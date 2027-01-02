@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 import logging
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from uiprotect.api import ProtectApiClient
 from uiprotect.data import (
@@ -176,9 +176,7 @@ PTZ_PATROL_DESCRIPTION = ProtectSelectEntityDescription[Camera](
     key=_KEY_PTZ_PATROL,
     translation_key="ptz_patrol",
     entity_category=EntityCategory.CONFIG,
-    ufp_required_field="feature_flags.is_ptz",
     ufp_set_method_fn=_set_ptz_patrol,
-    ufp_perm=PermRequired.WRITE,
 )
 
 CAMERA_SELECTS: tuple[ProtectSelectEntityDescription, ...] = (
@@ -317,17 +315,10 @@ async def async_setup_entry(
                 patrols = data.ptz_patrols.get(camera.id, [])
                 entities.append(ProtectPTZPatrolSelect(data, camera, patrols))
 
-    if (
-        api.has_public_bootstrap
-        and api.public_bootstrap.arm_mode is not None
-        and api.public_bootstrap.arm_profiles
-    ):
-        # Without a private bootstrap the NVR is the public one, as for the alarm panel.
-        nvr = (
-            cast(NVR, api.public_bootstrap.nvr)
-            if api.is_public_only
-            else api.bootstrap.nvr
-        )
+    if api.public_bootstrap.arm_mode is not None and api.public_bootstrap.arm_profiles:
+        nvr = data.nvr
+        if TYPE_CHECKING:
+            assert nvr is not None
         entities.append(ProtectNVRArmProfileSelect(data, device=nvr))
 
     async_add_entities(entities)
@@ -471,11 +462,10 @@ class ProtectNVRArmProfileSelect(ProtectNVREntity, SelectEntity):
     @callback
     def _refresh_arm_profile_state(self) -> None:
         """Update options and current option from the public bootstrap cache."""
-        api = self.data.api
-        pb = api.public_bootstrap if api.has_public_bootstrap else None
-        arm_mode = pb.arm_mode if pb is not None else None
+        pb = self.data.api.public_bootstrap
+        arm_mode = pb.arm_mode
 
-        if pb is None or arm_mode is None:
+        if arm_mode is None:
             self._attr_available = False
             self._attr_options = []
             self._attr_current_option = None

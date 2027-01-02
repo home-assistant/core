@@ -324,6 +324,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "780F77*",
     },
     {
+        "domain": "control4",
+        "registered_devices": True,
+    },
+    {
         "domain": "dlink",
         "hostname": "dsp-w215",
     },
@@ -863,6 +867,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     {
         "domain": "playstation_network",
         "macaddress": "84E657*",
+    },
+    {
+        "domain": "playstation_network",
+        "macaddress": "D4F7D5*",
     },
     {
         "domain": "playstation_network",

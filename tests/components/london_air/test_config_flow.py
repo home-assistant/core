@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock
 from pylondonair import LondonAirConnectionError, LondonAirData
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.london_air.const import CONF_LOCATIONS, DOMAIN
+from homeassistant.components.london_air.const import (
+    CONF_LOCATIONS,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+)
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -32,7 +36,8 @@ async def test_user_flow_success(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "London Air"
-    assert result["data"] == {CONF_LOCATIONS: ["Merton", "Barnet"]}
+    assert result["data"] == {}
+    assert result["options"] == {CONF_LOCATIONS: ["Merton", "Barnet"]}
 
 
 async def test_user_flow_cannot_connect(
@@ -100,7 +105,8 @@ async def test_import_success(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "London Air"
-    assert result["data"] == {CONF_LOCATIONS: ["Merton"]}
+    assert result["data"] == {}
+    assert result["options"] == {CONF_LOCATIONS: ["Merton"]}
 
 
 async def test_import_cannot_connect(
@@ -155,7 +161,7 @@ async def test_reconfigure_success(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
-    assert setup_entry.data == {CONF_LOCATIONS: ["Merton", "Barnet"]}
+    assert setup_entry.options == {CONF_LOCATIONS: ["Merton", "Barnet"]}
     assert hass.states.get("sensor.barnet_air_quality") is not None
     assert hass.states.get("sensor.merton_air_quality") is not None
 
@@ -192,8 +198,10 @@ async def test_reconfigure_removes_dropped_location_device(
     mock_london_air_client.async_update.return_value = london_air_data
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_LOCATIONS: ["Merton", "Barnet"]},
+        data={},
+        options={CONF_LOCATIONS: ["Merton", "Barnet"]},
         title="London Air",
+        version=CONFIG_ENTRY_VERSION,
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -214,7 +222,7 @@ async def test_reconfigure_removes_dropped_location_device(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.data == {CONF_LOCATIONS: ["Merton"]}
+    assert entry.options == {CONF_LOCATIONS: ["Merton"]}
     await hass.async_block_till_done()
 
     assert (
@@ -243,8 +251,10 @@ async def test_reconfigure_dropped_location_without_device(
     mock_london_air_client.async_update.return_value = london_air_data
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_LOCATIONS: ["Merton", "Barnet"]},
+        data={},
+        options={CONF_LOCATIONS: ["Merton", "Barnet"]},
         title="London Air",
+        version=CONFIG_ENTRY_VERSION,
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -265,7 +275,7 @@ async def test_reconfigure_dropped_location_without_device(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.data == {CONF_LOCATIONS: ["Merton"]}
+    assert entry.options == {CONF_LOCATIONS: ["Merton"]}
     await hass.async_block_till_done()
 
     merton_device = device_registry.async_get_device_by_identifier(

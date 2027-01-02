@@ -640,7 +640,9 @@ class Stream:
         from .recorder import RecorderOutput  # noqa: PLC0415
 
         # Check for file access
-        if not self.hass.config.is_allowed_path(video_path):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, video_path
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="path_not_allowed",

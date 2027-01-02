@@ -28,6 +28,8 @@ from homeassistant.components import ffmpeg, websocket_api
 from homeassistant.components.ffmpeg import PcmFormat
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.media_source import (
+    URI_SCHEME as MS_URI_SCHEME,
+    Unresolvable,
     generate_media_source_id as ms_generate_media_source_id,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -120,6 +122,7 @@ __all__ = [
     "async_get_media_source_audio",
     "generate_media_source_id",
     "get_engine_instance",
+    "parse_media_source_id",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -142,6 +145,7 @@ _PREFFERED_FORMAT_OPTIONS: Final[set[str]] = {
     TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS,
     TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES,
     TextToSpeechCommonOption.PREFERRED_BITRATE,
+    TextToSpeechCommonOption.PREFERRED_GAIN,
 }
 
 CONF_LANG = "language"
@@ -320,13 +324,17 @@ async def async_get_media_source_audio(
 ) -> tuple[str, bytes]:
     """Get TTS audio as extension, data."""
     manager = hass.data[DATA_TTS_MANAGER]
-    parsed = parse_media_source_id(media_source_id)
+    # Accept the full media source URI too. The parser expects the identifier
+    # without the source prefix to find result streams.
+    parsed = parse_media_source_id(
+        media_source_id.removeprefix(f"{MS_URI_SCHEME}{DOMAIN}/")
+    )
     if "stream" in parsed:
         stream = manager.async_get_result_stream(
             parsed["stream"]  # type: ignore[typeddict-item]
         )
         if stream is None:
-            raise ValueError("Stream not found")
+            raise Unresolvable("Stream not found")
     else:
         stream = manager.async_create_result_stream(**parsed["options"])
         stream.async_set_message(parsed["message"])
@@ -449,9 +457,15 @@ class ResultStream:
         )
 
     @cached_property
-    def _result_cache(self) -> asyncio.Future[TTSCache]:
-        """Get the future that returns the cache."""
+    def _result_cache(self) -> asyncio.Future[TTSCache | None]:
+        """Get the future that returns the cache, None if nothing is generated."""
         return asyncio.Future()
+
+    @callback
+    def _async_set_no_cache(self) -> None:
+        """Release consumers that wait for a cache that will not come."""
+        if not self._result_cache.done():
+            self._result_cache.set_result(None)
 
     @callback
     def _async_mark_used(self) -> None:
@@ -535,7 +549,11 @@ class ResultStream:
         return self.engine, self.language
 
     async def async_stream_result(self) -> AsyncGenerator[bytes]:
-        """Get the stream of this result."""
+        """Get the stream of this result, empty if deleted without a result."""
+        cache = None
+        if self._override_media_path is None:
+            cache = await self._result_cache
+
         if self._override_media_path is not None:
             # Overridden
             async for chunk in self._async_stream_override_result():
@@ -544,7 +562,9 @@ class ResultStream:
             self.last_used = monotonic()
             return
 
-        cache = await self._result_cache
+        if cache is None:
+            return
+
         async for chunk in cache.async_stream_data():
             yield chunk
 
@@ -554,6 +574,7 @@ class ResultStream:
         """Override the TTS stream with a different media path."""
         self._async_mark_used()
         self._override_media_path = Path(media_path)
+        self._async_set_no_cache()
 
     @property
     def _needs_conversion(self) -> bool:
@@ -579,12 +600,14 @@ class ResultStream:
                 return None
             return self._override_media_path
 
-        if not self.use_file_cache or not self._result_cache.done():
+        if (
+            not self.use_file_cache
+            or not self._result_cache.done()
+            or (cache := self._result_cache.result()) is None
+        ):
             return None
 
-        return self._manager.async_get_cache_file_path(
-            self._result_cache.result().cache_key
-        )
+        return self._manager.async_get_cache_file_path(cache.cache_key)
 
     async def _async_stream_override_result(self) -> AsyncGenerator[bytes]:
         """Get the stream of the overridden result."""
@@ -645,6 +668,7 @@ class ResultStream:
     def delete(self) -> None:
         """Remove the result stream from the manager."""
         self._manager.async_delete_result_stream(self.token)
+        self._async_set_no_cache()
 
 
 def _hash_options(options: dict) -> str:
@@ -1156,6 +1180,7 @@ class SpeechManager:
             ),
             to_bitrate=options.get(TextToSpeechCommonOption.PREFERRED_BITRATE),
             from_pcm_format=pcm_format,
+            gain_db=options.get(TextToSpeechCommonOption.PREFERRED_GAIN),
         )
 
         cache = TTSCache(
@@ -1256,6 +1281,7 @@ class SpeechManager:
                 TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS,
                 TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES,
                 TextToSpeechCommonOption.PREFERRED_BITRATE,
+                TextToSpeechCommonOption.PREFERRED_GAIN,
             )
             if options.get(option) is not None and option not in supported_options
         }
@@ -1316,6 +1342,14 @@ class SpeechManager:
 
         if bitrate is not None:
             bitrate = int(bitrate)
+
+        # An engine that supports the gain applies it itself.
+        gain_db: float | None = None
+        if TextToSpeechCommonOption.PREFERRED_GAIN not in supported_options:
+            gain_db = options.pop(TextToSpeechCommonOption.PREFERRED_GAIN, None)
+
+        if gain_db is not None:
+            gain_db = float(gain_db)
 
         if engine_instance.name is None or engine_instance.name is Undefined:
             raise HomeAssistantError("TTS engine name is not set.")
@@ -1381,6 +1415,7 @@ class SpeechManager:
                 to_sample_channels=sample_channels,
                 to_sample_bytes=sample_bytes,
                 to_bitrate=bitrate,
+                gain_db=gain_db,
             )
 
         async for chunk in data_gen:
@@ -1521,7 +1556,7 @@ class TextToSpeechUrlView(HomeAssistantView):
             )
         except HomeAssistantError as err:
             _LOGGER.error("Error on init tts: %s", err)
-            return self.json({"error": err}, HTTPStatus.BAD_REQUEST)
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
 
         stream.async_set_message(message)
 

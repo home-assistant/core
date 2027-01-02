@@ -1,7 +1,8 @@
 """Test Music Assistant switch entities."""
 
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
+from music_assistant_models.dsp import DSPConfig
 from music_assistant_models.enums import EventType
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -14,6 +15,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     CommonServiceArgument,
+    EntityCategory,
     Platform,
     TargetKey,
 )
@@ -160,6 +162,100 @@ async def test_name_translation_availability(
         assert translations.get(f"{prefix}{translation_key}.name") is not None, (
             f"{translation_key} is missing in strings.json for platform switch"
         )
+
+
+@pytest.mark.parametrize(
+    ("enabled", "initial_state", "service", "switched_state"),
+    [
+        pytest.param(True, STATE_ON, SwitchService.TURN_OFF, STATE_OFF, id="off"),
+        pytest.param(False, STATE_OFF, SwitchService.TURN_ON, STATE_ON, id="on"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_dsp_switch(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    enabled: bool,
+    initial_state: str,
+    service: SwitchService,
+    switched_state: str,
+) -> None:
+    """Test the DSP switch keeps the player's DSP settings when switching."""
+    music_assistant_client.server_info.schema_version = 101
+    config = music_assistant_client.config
+    dsp_configs = {"00:00:00:00:00:01": DSPConfig(enabled=enabled, preset_id="night")}
+    config.player_dsp_config = MagicMock(side_effect=dsp_configs.get)
+    config.save_player_dsp_config = AsyncMock()
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    entity_id = "switch.test_player_1_dsp"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_state
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    switched_config = DSPConfig(enabled=not enabled, preset_id="night")
+    assert config.save_player_dsp_config.call_args == call(
+        "00:00:00:00:00:01", switched_config
+    )
+
+    # the switch follows the config the server reports
+    dsp_configs["00:00:00:00:00:01"] = switched_config
+    await trigger_subscription_callback(
+        hass,
+        music_assistant_client,
+        EventType.PLAYER_DSP_CONFIG_UPDATED,
+        "00:00:00:00:00:01",
+        switched_config.to_dict(),
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == switched_state
+
+    # without the DSP config from the server, the switch is unavailable
+    dsp_configs.clear()
+    await trigger_subscription_callback(
+        hass,
+        music_assistant_client,
+        EventType.PLAYER_UPDATED,
+        "00:00:00:00:00:01",
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    # a group applies the DSP of each member
+    assert hass.states.get("switch.test_group_player_1_dsp") is None
+
+
+async def test_dsp_switch_registry(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test the DSP switch is a disabled config entity."""
+    music_assistant_client.server_info.schema_version = 101
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    entry = entity_registry.async_get("switch.test_player_1_dsp")
+    assert entry
+    assert entry.unique_id == "00:00:00:00:00:01_dsp"
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+async def test_dsp_switch_older_server(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test a server below schema 101 gets no DSP switch."""
+    music_assistant_client.server_info.schema_version = 100
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    assert entity_registry.async_get("switch.test_player_1_dsp") is None
 
 
 @pytest.mark.parametrize(

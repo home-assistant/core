@@ -20,6 +20,7 @@ from zigpy.zcl.clusters import general, lighting
 
 from homeassistant.components.zha import const as zha_const
 from homeassistant.components.zha.helpers import (
+    DEBUG_LEVELS,
     ZHA_GW_MSG_LOG_ENTRY,
     ZHA_GW_MSG_LOG_OUTPUT,
     ZHAGroupProxy,
@@ -321,6 +322,34 @@ async def test_create_zha_config_remove_unused(
 
     # Does not error out
     create_zha_config(hass, ha_zha_data)
+
+
+async def test_debug_mode_restores_inherited_log_levels(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test loggers follow the default log level again after a debug mode session."""
+    await setup_zha()
+    gateway_proxy = get_zha_gateway_proxy(hass)
+
+    caplog.set_level(logging.WARNING)
+    for name in DEBUG_LEVELS:
+        caplog.set_level(logging.NOTSET, logger=name)
+
+    def effective_levels() -> dict[str, int]:
+        return {
+            name: logging.getLogger(name).getEffectiveLevel() for name in DEBUG_LEVELS
+        }
+
+    gateway_proxy.async_enable_debug_mode()
+    assert effective_levels() == DEBUG_LEVELS
+    gateway_proxy.async_disable_debug_mode()
+    assert effective_levels() == dict.fromkeys(DEBUG_LEVELS, logging.WARNING)
+
+    # Changing the default level still reaches the loggers
+    caplog.set_level(logging.DEBUG)
+    assert effective_levels() == dict.fromkeys(DEBUG_LEVELS, logging.DEBUG)
 
 
 async def test_debug_mode_log_filter(

@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-import serial
+import serialx
 
 from homeassistant.components.teleinfo.const import CONF_SERIAL_PORT, DOMAIN
 from homeassistant.config_entries import SOURCE_USB, SOURCE_USER
@@ -50,7 +50,8 @@ async def test_user_flow_success(
 @pytest.mark.parametrize(
     ("side_effect", "expected_error"),
     [
-        (serial.SerialException("Port not found"), "cannot_connect"),
+        (FileNotFoundError("Port not found"), "cannot_connect"),
+        (serialx.SerialException("Port error"), "cannot_connect"),
         (TimeoutError("No data"), "timeout_connect"),
         (RuntimeError("unexpected"), "unknown"),
     ],

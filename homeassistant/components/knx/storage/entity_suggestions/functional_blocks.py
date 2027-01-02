@@ -24,12 +24,13 @@ from xknxproject.models import (
     KNXProject,
 )
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from ...dpt import HaDptClass, get_supported_dpts
+from ...dpt import HaDptClass, get_binary_sensor_device_class, get_supported_dpts
 from ..const import CONF_DPT, CONF_GA_PASSIVE
-from ..dpa import functional_block
+from ..dpa import FB343, FB345, FB803, FB804, functional_block
 from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from ..knx_selector import (
     GASelector,
@@ -46,6 +47,7 @@ from .const import (
     ProviderResult,
     ProviderSuggestion,
     SuggestedGroupAddress,
+    SuggestedRegistryOptions,
 )
 
 if TYPE_CHECKING:
@@ -56,6 +58,14 @@ MIN_SEMANTICS_PARSER_VERSION = AwesomeVersion("3.9.0")
 
 # default platform of functional blocks representable by multiple platforms
 FUNCTIONAL_BLOCK_DEFAULT_PLATFORM: Final = {"417": Platform.LIGHT}
+
+# datapoints telling more about a binary sensor than the DPT of its group address
+BINARY_SENSOR_DEVICE_CLASSES: Final[dict[str, BinarySensorDeviceClass]] = {
+    FB343.WINDOW_STATUS: BinarySensorDeviceClass.WINDOW,
+    FB345.PRESENCE_STATUS: BinarySensorDeviceClass.OCCUPANCY,
+    FB803.RAIN_ALARM: BinarySensorDeviceClass.MOISTURE,
+    FB804.FROST_ALARM: BinarySensorDeviceClass.COLD,
+}
 
 type ConfigPath = tuple[str, ...]
 type GaSlot = Literal["write", "state"]
@@ -398,6 +408,27 @@ def _validates(platform: Platform, knx_config: dict[str, Any]) -> bool:
     return True
 
 
+def _binary_sensor_registry(
+    project: KNXProject, assignment: _SlotAssignment
+) -> SuggestedRegistryOptions:
+    """Suggest the device class the datapoints of a binary sensor tell.
+
+    The entity derives a device class from the DPT of its state address by
+    itself - only one that differs is suggested, as it replaces the derived one.
+    """
+    # a state only key is assigned a single datapoint
+    if (device_class := BINARY_SENSOR_DEVICE_CLASSES.get(assignment.dpas[0])) is None:
+        return SuggestedRegistryOptions()
+    dpt = project["group_addresses"][assignment.ga_schema["state"]]["dpt"]
+    if (
+        dpt is not None
+        and (transcoder := DPTBase.transcoder_by_dpt(dpt["main"], dpt.get("sub")))
+        and get_binary_sensor_device_class(transcoder) is device_class
+    ):
+        return SuggestedRegistryOptions()
+    return SuggestedRegistryOptions(device_class=device_class)
+
+
 def _build_platform_suggestion(
     project: KNXProject,
     channel: ProjectChannel,
@@ -432,6 +463,9 @@ def _build_platform_suggestion(
             unmatched.update(assignments[path].dpas)
         return PlatformSuggestion(
             knx=knx_config,
+            registry=_binary_sensor_registry(project, alternative["ga_sensor",])
+            if platform is Platform.BINARY_SENSOR
+            else SuggestedRegistryOptions(),
             # names carry the semantics a channel name often lacks
             matched_group_addresses=[
                 SuggestedGroupAddress(

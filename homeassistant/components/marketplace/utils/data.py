@@ -9,9 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import Event, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
 
-from ..const import DOMAIN, LEGACY_HACS_REPOSITORY_ID, RESTART_ISSUE_PREFIX
+from ..const import LEGACY_HACS_REPOSITORY_ID
 from ..enums import DisabledReason, MarketplaceSignal, RepositoryCategory
 from ..migration import async_forget_retired_repositories
 from ..repositories.base import (
@@ -83,8 +82,6 @@ class MarketplaceData:
         self.logger = LOGGER
         self.marketplace = marketplace
         self.content: dict[str, Any] = {}
-        # The ids of installs that wait for a restart, known while restoring
-        self._waiting_for_restart: set[str] = set()
         # Written back as they were, dropping them would lose track of installs
         self._unrestorable: dict[str, dict[str, Any]] = {}
 
@@ -255,14 +252,6 @@ class MarketplaceData:
         )
 
         repositories = one_stored_entry_per_name(repositories)
-
-        # A reload does not load the installed code, only a restart does, and
-        # a restart removes these repairs
-        self._waiting_for_restart = {
-            issue_id.removeprefix(RESTART_ISSUE_PREFIX).split("_", maxsplit=1)[0]
-            for domain, issue_id in ir.async_get(self.marketplace.hass).issues
-            if domain == DOMAIN and issue_id.startswith(RESTART_ISSUE_PREFIX)
-        }
 
         try:
             await self.register_unknown_repositories(repositories)
@@ -435,7 +424,6 @@ class MarketplaceData:
         repository.data.installed_commit = repository_data.get("installed_commit")
         repository.data.manifest_name = repository_data.get("manifest_name")
         repository.data.config_flow = repository_data.get("config_flow", False)
-        repository.pending_restart = entry in self._waiting_for_restart
         repository.data.file_name = repository_data.get(
             "file_name", repository.data.file_name
         )

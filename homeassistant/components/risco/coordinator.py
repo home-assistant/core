@@ -22,10 +22,15 @@ LAST_EVENT_TIMESTAMP_KEY = "last_event_timestamp"
 _LOGGER = logging.getLogger(__name__)
 
 
-def last_event_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+def last_event_store(
+    hass: HomeAssistant, entry: RiscoConfigEntry
+) -> Store[dict[str, Any]]:
     """Return the store holding the timestamp of the last fetched event."""
     return Store(
-        hass, LAST_EVENT_STORAGE_VERSION, f"risco_{entry_id}_last_event_timestamp"
+        hass,
+        LAST_EVENT_STORAGE_VERSION,
+        f"risco_{entry.entry_id}_last_event_timestamp",
+        owner=entry,
     )
 
 
@@ -72,7 +77,7 @@ class RiscoEventsDataUpdateCoordinator(DataUpdateCoordinator[list[Event]]):
     ) -> None:
         """Initialize global risco data updater."""
         self.risco = risco
-        self._store = last_event_store(hass, config_entry.entry_id)
+        self._store = last_event_store(hass, config_entry)
         super().__init__(
             hass,
             _LOGGER,

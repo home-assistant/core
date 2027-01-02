@@ -6,6 +6,7 @@
       "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]"
     },
     "error": {
+      "base_not_allowed": "Your Open Exchange Rates plan does not allow this base currency. Select USD or upgrade your plan.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",

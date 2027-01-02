@@ -193,7 +193,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Application Credentials."""
     id_manager = collection.IDManager()
     storage_collection = ApplicationCredentialsStorageCollection(
-        Store(hass, STORAGE_VERSION, STORAGE_KEY),
+        Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
     )
     await storage_collection.async_load()

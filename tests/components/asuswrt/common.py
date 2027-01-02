@@ -1,9 +1,7 @@
 """Test code shared between test files."""
 
-from unittest.mock import MagicMock
-
 from aioasuswrt.asuswrt import Device as LegacyDevice
-from asusrouter.modules.client import ConnectionState
+from asusrouter.modules.clients import ARClient, ARClientConnection
 
 from homeassistant.components.asuswrt.const import (
     CONF_SSH_KEY,
@@ -58,22 +56,18 @@ MOCK_MACS = [
     "A2:B2:C2:D2:E2:F2",
     "A3:B3:C3:D3:E3:F3",
     "A4:B4:C4:D4:E4:F4",
+    "A5:B5:C5:D5:E5:F5",
 ]
 
 
-def make_client(mac, ip, name, node):
+def make_client(mac, ip, name, node, online=True):
     """Create a modern mock client."""
-    connection = MagicMock()
-    connection.ip_address = ip
-    connection.node = node
-    description = MagicMock()
-    description.name = name
-    description.mac = mac
-    client = MagicMock()
-    client.connection = connection
-    client.description = description
-    client.state = ConnectionState.CONNECTED
-    return client
+    return ARClient(
+        mac=mac,
+        online=online,
+        name=name,
+        connection=ARClientConnection(ip=ip, node=node),
+    )
 
 
 def new_device(protocol, mac, ip, name, node=None):

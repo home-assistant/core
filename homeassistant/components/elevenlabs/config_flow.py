@@ -100,6 +100,8 @@ class ElevenLabsConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "api_key_id_used"
             elif "invalid_api_key" in (details.get("status"), details.get("code")):
                 errors["base"] = "invalid_api_key"
+            elif details.get("status") == "missing_permissions":
+                errors["base"] = "missing_permissions"
             else:
                 _LOGGER.exception("Unexpected error validating ElevenLabs API key")
                 errors["base"] = "unknown"

@@ -106,7 +106,7 @@ async def test_cover_open(
         0: _cover_device(0, "Cover0"),
     }
 
-    freezer.tick(SCAN_INTERVAL)
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -291,7 +291,7 @@ async def test_cover_position_estimation(
         0: _cover_device(0, "Cover0"),
     }
 
-    freezer.tick(SCAN_INTERVAL)
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME / 2))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -666,12 +666,78 @@ async def test_cover_external_movement(
     assert state.state == CoverState.CLOSING
     assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
-    # Reaches its end stop sooner than the default travel time estimates
+    # The relay switches off after the full travel time
     mock_serial_bridge.get_all_devices.return_value[COVER] = {
         0: _cover_device(0, "Cover0"),
     }
 
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == CoverState.CLOSED
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+
+
+async def test_cover_external_stop(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_serial_bridge: AsyncMock,
+    mock_serial_bridge_config_entry: MockConfigEntry,
+) -> None:
+    """Test a stop outside Home Assistant keeps the estimated position."""
+
+    mock_restore_cache(hass, [State(ENTITY_ID, CoverState.OPEN)])
+    await setup_integration(hass, mock_serial_bridge_config_entry)
+
+    # Closed from the wall switch
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0", STATE_COVER.index("closing")),
+    }
+
     freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # Stopped from the wall switch halfway through the travel
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0"),
+    }
+
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME / 2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == CoverState.OPEN
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+
+
+async def test_cover_moving_at_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_serial_bridge: AsyncMock,
+    mock_serial_bridge_config_entry: MockConfigEntry,
+) -> None:
+    """Test a movement already in progress at setup snaps to its end stop."""
+
+    mock_restore_cache(hass, [State(ENTITY_ID, CoverState.OPEN)])
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0", STATE_COVER.index("closing")),
+    }
+    await setup_integration(hass, mock_serial_bridge_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == CoverState.CLOSING
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+
+    # The relay started before setup and times out sooner than the travel time
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0"),
+    }
+
+    freezer.tick(timedelta(seconds=10))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 

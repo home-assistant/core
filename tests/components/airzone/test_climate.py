@@ -4,10 +4,12 @@ from collections.abc import Generator
 import copy
 from unittest.mock import patch
 
+from aioairzone.common import AirzoneStages
 from aioairzone.const import (
     API_COOL_SET_POINT,
     API_DATA,
     API_HEAT_SET_POINT,
+    API_HEAT_STAGE,
     API_MAX_TEMP,
     API_MIN_TEMP,
     API_ON,
@@ -34,7 +36,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import utcnow
 
@@ -394,6 +396,57 @@ async def test_airzone_climate_set_fan_mode(hass: HomeAssistant) -> None:
 
     state = hass.states.get("climate.salon")
     assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) == FAN_MEDIUM
+
+
+async def test_airzone_climate_set_preset_mode(hass: HomeAssistant) -> None:
+    """Test setting the heat stage as preset mode."""
+
+    with patch(
+        "homeassistant.components.airzone.PLATFORMS",
+        [Platform.CLIMATE, Platform.SELECT],
+    ):
+        await async_init_integration(hass)
+
+    put_hvac_heat_stage = {
+        API_DATA: [
+            {
+                API_SYSTEM_ID: 1,
+                API_ZONE_ID: 2,
+                API_HEAT_STAGE: AirzoneStages.Radiant,
+            }
+        ]
+    }
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.dorm_ppal",
+                ClimateServiceArgument.PRESET_MODE: "invalid",
+            },
+            blocking=True,
+        )
+
+    with patch(
+        "homeassistant.components.airzone.AirzoneLocalApi.put_hvac",
+        return_value=put_hvac_heat_stage,
+    ) as mock_put_hvac:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.dorm_ppal",
+                ClimateServiceArgument.PRESET_MODE: "radiant",
+            },
+            blocking=True,
+        )
+
+    mock_put_hvac.assert_called_once_with(put_hvac_heat_stage[API_DATA][0])
+
+    state = hass.states.get("climate.dorm_ppal")
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "radiant"
+    assert hass.states.get("select.dorm_ppal_heat_stage").state == "radiant"
 
 
 async def test_airzone_climate_set_temp(hass: HomeAssistant) -> None:

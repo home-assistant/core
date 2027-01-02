@@ -11,7 +11,12 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback as hass_callback
 
-from ..const import BLEScannerMode
+from ..const import (
+    CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
+    CONF_BLE_MIN_RSSI,
+    BLEScannerMode,
+)
 
 if TYPE_CHECKING:
     from ..coordinator import ShellyRpcCoordinator
@@ -51,6 +56,17 @@ async def async_connect_scanner(
     )
     if scanner_mode is BLEScannerMode.AUTO:
         scanner.set_active_window_provider(device)
+    ble_filter = entry.options.get(CONF_BLE_FILTER, {})
+    min_rssi: float | None = ble_filter.get(CONF_BLE_MIN_RSSI)
+    await async_start_scanner(
+        device=device,
+        active=firmware_active,
+        event_type=BLE_SCAN_RESULT_EVENT,
+        data_version=BLE_SCAN_RESULT_VERSION,
+        allowed_addresses=ble_filter.get(CONF_BLE_ALLOWED_ADDRESSES),
+        min_rssi=None if min_rssi is None else int(min_rssi),
+    )
+    # Register after starting, so a failed start leaves nothing registered
     unload_callbacks = [
         async_register_scanner(
             hass,
@@ -63,12 +79,6 @@ async def async_connect_scanner(
         scanner.async_setup(),
         coordinator.async_subscribe_events(scanner.async_on_event),
     ]
-    await async_start_scanner(
-        device=device,
-        active=firmware_active,
-        event_type=BLE_SCAN_RESULT_EVENT,
-        data_version=BLE_SCAN_RESULT_VERSION,
-    )
 
     @hass_callback
     def _async_unload() -> None:

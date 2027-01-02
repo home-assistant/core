@@ -813,6 +813,7 @@ FLOWS = {
         "songpal",
         "sonos",
         "sony_infrared",
+        "sony_projector",
         "sony_tv_rs232",
         "soundtouch",
         "specialized_turbo",

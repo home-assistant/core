@@ -810,6 +810,159 @@
     'state': '513.0',
   })
 # ---
+# name: test_sensors[vehicle_electric.json][sensor.enyaq_coupe_last_air_conditioning_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.enyaq_coupe_last_air_conditioning_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last air conditioning report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last air conditioning report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'air_conditioning_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_air_conditioning_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_electric.json][sensor.enyaq_coupe_last_air_conditioning_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Enyaq Coupé Last air conditioning report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.enyaq_coupe_last_air_conditioning_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-01-10T11:55:00+00:00',
+  })
+# ---
+# name: test_sensors[vehicle_electric.json][sensor.enyaq_coupe_last_charging_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.enyaq_coupe_last_charging_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last charging report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last charging report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'charging_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_charging_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_electric.json][sensor.enyaq_coupe_last_charging_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Enyaq Coupé Last charging report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.enyaq_coupe_last_charging_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-01-10T11:55:00+00:00',
+  })
+# ---
+# name: test_sensors[vehicle_electric.json][sensor.enyaq_coupe_last_vehicle_status_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.enyaq_coupe_last_vehicle_status_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last vehicle status report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last vehicle status report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'status_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_status_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_electric.json][sensor.enyaq_coupe_last_vehicle_status_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Enyaq Coupé Last vehicle status report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.enyaq_coupe_last_vehicle_status_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-01-10T11:55:00+00:00',
+  })
+# ---
 # name: test_sensors[vehicle_electric.json][sensor.enyaq_coupe_mileage-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1614,6 +1767,159 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '42',
+  })
+# ---
+# name: test_sensors[vehicle_hybrid.json][sensor.superb_last_air_conditioning_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.superb_last_air_conditioning_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last air conditioning report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last air conditioning report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'air_conditioning_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_air_conditioning_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_hybrid.json][sensor.superb_last_air_conditioning_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Superb Last air conditioning report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.superb_last_air_conditioning_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-01-10T11:55:00+00:00',
+  })
+# ---
+# name: test_sensors[vehicle_hybrid.json][sensor.superb_last_charging_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.superb_last_charging_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last charging report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last charging report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'charging_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_charging_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_hybrid.json][sensor.superb_last_charging_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Superb Last charging report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.superb_last_charging_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-01-10T11:55:00+00:00',
+  })
+# ---
+# name: test_sensors[vehicle_hybrid.json][sensor.superb_last_vehicle_status_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.superb_last_vehicle_status_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last vehicle status report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last vehicle status report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'status_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_status_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_hybrid.json][sensor.superb_last_vehicle_status_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Superb Last vehicle status report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.superb_last_vehicle_status_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-01-10T11:55:00+00:00',
   })
 # ---
 # name: test_sensors[vehicle_hybrid.json][sensor.superb_mileage-entry]
@@ -2422,6 +2728,108 @@
     'state': 'unknown',
   })
 # ---
+# name: test_sensors[vehicle_incomplete.json][sensor.superb_last_air_conditioning_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.superb_last_air_conditioning_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last air conditioning report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last air conditioning report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'air_conditioning_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_air_conditioning_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_incomplete.json][sensor.superb_last_air_conditioning_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Superb Last air conditioning report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.superb_last_air_conditioning_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_sensors[vehicle_incomplete.json][sensor.superb_last_charging_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.superb_last_charging_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last charging report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last charging report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'charging_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_charging_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_incomplete.json][sensor.superb_last_charging_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Superb Last charging report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.superb_last_charging_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_sensors[vehicle_incomplete.json][sensor.superb_registration_plate-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -3108,6 +3516,108 @@
     }),
     'context': <ANY>,
     'entity_id': 'sensor.skoda_tmbjm7np2m1tmp511_electric_range',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_sensors[vehicle_unavailable.json][sensor.skoda_tmbjm7np2m1tmp511_last_air_conditioning_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.skoda_tmbjm7np2m1tmp511_last_air_conditioning_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last air conditioning report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last air conditioning report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'air_conditioning_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_air_conditioning_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_unavailable.json][sensor.skoda_tmbjm7np2m1tmp511_last_air_conditioning_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Škoda TMBJM7NP2M1TMP511 Last air conditioning report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.skoda_tmbjm7np2m1tmp511_last_air_conditioning_report',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_sensors[vehicle_unavailable.json][sensor.skoda_tmbjm7np2m1tmp511_last_charging_report-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('skoda', 'TMBJM7NP2M1TMP511')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.skoda_tmbjm7np2m1tmp511_last_charging_report',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last charging report',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last charging report',
+    'platform': 'skoda',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'charging_captured_at',
+    'unique_id': 'TMBJM7NP2M1TMP511_charging_captured_at',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[vehicle_unavailable.json][sensor.skoda_tmbjm7np2m1tmp511_last_charging_report-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Škoda TMBJM7NP2M1TMP511 Last charging report',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.skoda_tmbjm7np2m1tmp511_last_charging_report',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

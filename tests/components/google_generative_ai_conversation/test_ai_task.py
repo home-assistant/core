@@ -237,6 +237,7 @@ async def test_generate_image(
     mock_generate_content.return_value = Mock(
         text="Here is your generated image",
         prompt_feedback=None,
+        usage_metadata=None,
         candidates=[
             Mock(
                 content=Mock(

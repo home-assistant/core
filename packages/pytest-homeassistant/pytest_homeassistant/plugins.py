@@ -34,6 +34,7 @@ from aiohttp.typedefs import JSONDecoder
 from aiohttp.web import Application
 import bcrypt
 from bleak_retry_connector import bleak_manager
+from bluetooth_auto_recovery import AdapterRecoveryResult
 import execnet
 import freezegun
 import multidict
@@ -2254,7 +2255,10 @@ def mock_bluetooth_adapters() -> Generator[None]:
             "habluetooth.channels.bluez.MGMTBluetoothCtl.setup",
             AsyncMock(side_effect=OSError),
         ),
-        patch("habluetooth.util.recover_adapter"),
+        patch(
+            "habluetooth.util.recover_adapter_with_result",
+            return_value=AdapterRecoveryResult(False, None),
+        ),
         patch("bluetooth_auto_recovery.recover_adapter"),
         patch("bluetooth_adapters.systems.platform.system", return_value="Linux"),
         patch("bluetooth_adapters.systems.linux.LinuxAdapters.refresh"),

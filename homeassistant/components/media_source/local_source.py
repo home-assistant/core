@@ -6,6 +6,7 @@ import mimetypes
 from pathlib import Path
 import shutil
 from typing import Any, Protocol, cast, override
+from urllib.parse import quote
 
 from aiohttp import hdrs, web
 from aiohttp.web_request import FileField
@@ -169,8 +170,11 @@ class LocalSource(MediaSource):
         source_dir_id, location = self.async_parse_identifier(item)
         path = self.async_full_path(source_dir_id, location)
         mime_type, _ = mimetypes.guess_type(str(path))
-        assert isinstance(mime_type, str)
-        return PlayMedia(f"{self.url_prefix}/{item.identifier}", mime_type, path=path)
+        if mime_type is None:
+            raise Unresolvable("Unknown media type.")
+        return PlayMedia(
+            f"{self.url_prefix}/{quote(item.identifier)}", mime_type, path=path
+        )
 
     @override
     async def async_browse_media(self, item: MediaSourceItem) -> BrowseMediaSource:

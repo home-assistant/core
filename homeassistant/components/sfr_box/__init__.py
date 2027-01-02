@@ -35,6 +35,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SFRConfigEntry) -> None:
                 translation_key="unknown_error",
                 translation_placeholders={"error": str(err)},
             ) from err
+        except TimeoutError as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="timeout",
+            ) from err
         has_auth = True
 
     data = SFRRuntimeData(
@@ -50,6 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SFRConfigEntry) -> None:
             hass, entry, box, "system", lambda b: b.system_get_info()
         ),
         voip=None,
+        voip_callhistorylist=None,
         wan=SFRDataUpdateCoordinator(
             hass, entry, box, "wan", lambda b: b.wan_get_info()
         ),
@@ -58,14 +64,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: SFRConfigEntry) -> None:
         data.voip = SFRDataUpdateCoordinator(
             hass, entry, box, "voip", lambda b: b.voip_get_info()
         )
+        data.voip_callhistorylist = SFRDataUpdateCoordinator(
+            hass,
+            entry,
+            box,
+            "voip_callhistorylist",
+            lambda b: b.voip_get_call_history_list(),
+        )
     # Preload system information
     await data.system.async_config_entry_first_refresh()
     system_info = data.system.data
 
     # Preload other coordinators (based on net infrastructure)
     tasks = [data.wan.async_config_entry_first_refresh()]
+    # Some boxes return empty VoIP responses, do not block the other entities
     if data.voip is not None:
-        tasks.append(data.voip.async_config_entry_first_refresh())
+        tasks.append(data.voip.async_refresh())
+    if data.voip_callhistorylist is not None:
+        tasks.append(data.voip_callhistorylist.async_refresh())
     if (net_infra := system_info.net_infra) == "adsl":
         tasks.append(data.dsl.async_config_entry_first_refresh())
     elif net_infra == "ftth":

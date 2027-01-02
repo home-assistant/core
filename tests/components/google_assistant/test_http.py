@@ -553,6 +553,7 @@ async def test_agent_user_id_storage(
         "version": 1,
         "minor_version": 2,
         "key": "google_assistant",
+        "owner": {"domain": "google_assistant"},
         "data": {
             "agent_user_ids": {
                 "agent_1": {

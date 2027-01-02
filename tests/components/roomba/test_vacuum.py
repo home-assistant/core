@@ -39,6 +39,8 @@ async def _setup(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> Non
         ("hmMidMsn", "clean", VacuumActivity.CLEANING),
         ("hmPostMsn", "clean", VacuumActivity.RETURNING),
         ("refill", "clean", VacuumActivity.CLEANING),
+        ("padWash", "clean", VacuumActivity.DOCKED),
+        ("padWash", "none", VacuumActivity.DOCKED),
         ("run", "clean", VacuumActivity.CLEANING),
         ("pause", "clean", VacuumActivity.PAUSED),
         # Stopped on the floor mid-mission is a paused state.

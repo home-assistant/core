@@ -156,7 +156,7 @@ SENSORS: tuple[RehlkoSensorEntityDescription, ...] = (
     ),
     RehlkoSensorEntityDescription(
         key="generatorVoltageAvgV",
-        translation_key="generator_voltage_avg",
+        translation_key="generator_voltage_average",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,

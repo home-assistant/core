@@ -21,7 +21,7 @@
           "pin": "[%key:component::besen::config::step::user::data_description::pin%]"
         },
         "description": "Enter the 6-digit Bluetooth PIN for this charger.",
-        "title": "Set up Besen"
+        "title": "[%key:component::besen::config::step::user::title%]"
       },
       "reauth_confirm": {
         "data": {

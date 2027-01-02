@@ -1,7 +1,7 @@
 """Support for Ecobee sensors."""
 
 from dataclasses import dataclass
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from pyecobee.const import ECOBEE_STATE_CALIBRATING, ECOBEE_STATE_UNKNOWN
 
@@ -75,6 +75,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up ecobee sensors."""
     data = config_entry.runtime_data
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
     entities = [
         EcobeeSensor(data, sensor["name"], index, description)
         for index in range(len(data.ecobee.thermostats))

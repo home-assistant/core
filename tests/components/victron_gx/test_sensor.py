@@ -1,9 +1,12 @@
 """Tests for Victron GX MQTT sensors."""
 
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from victron_mqtt import Hub as VictronVenusHub, ValueType
-from victron_mqtt.testing import finalize_injection, inject_message
+from victron_mqtt.testing import create_mocked_hub, finalize_injection, inject_message
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.components.victron_gx.const import DOMAIN
@@ -12,6 +15,48 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import MOCK_INSTALLATION_ID
+
+
+async def test_battery_charge_energy_survives_reload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    tmp_path: Path,
+) -> None:
+    """The battery charge energy sensor resumes from the checkpoint after reload."""
+    mock_config_entry.add_to_hass(hass)
+    entity_id = "sensor.victron_venus_dc_battery_charge_energy"
+    power_topic = f"N/{MOCK_INSTALLATION_ID}/system/0/Dc/Battery/Power"
+
+    async def setup_with_battery_power() -> VictronVenusHub:
+        hub = await create_mocked_hub(checkpoint_path=str(tmp_path / "energy.json"))
+        with patch(
+            "homeassistant.components.victron_gx.hub.VictronVenusHub", return_value=hub
+        ):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await inject_message(hub, power_topic, '{"value": 3600}')
+        await finalize_injection(hub, disconnect=False)
+        await hass.async_block_till_done()
+        return hub
+
+    with patch("victron_mqtt.formula_common.time") as clock:
+        clock.monotonic.return_value = 0
+        hub = await setup_with_battery_power()
+        assert hass.states.is_state(entity_id, "0.0")
+
+        clock.monotonic.return_value = 10
+        await inject_message(hub, power_topic, '{"value": 1800}')
+        await hass.async_block_till_done()
+        assert hass.states.is_state(entity_id, "0.01")
+
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        clock.monotonic.return_value += 3600
+        hub = await setup_with_battery_power()
+        assert hass.states.is_state(entity_id, "0.01")
+
+        clock.monotonic.return_value += 10
+        await inject_message(hub, power_topic, '{"value": 0}')
+        await hass.async_block_till_done()
+        assert hass.states.is_state(entity_id, "0.02")
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

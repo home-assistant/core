@@ -1,0 +1,56 @@
+# serializer version: 1
+# name: test_parameters_openapi[get_log_levels]
+  dict({
+    'additionalProperties': False,
+    'properties': dict({
+      'integrations': dict({
+        'description': "Integration domains to get, e.g. 'zwave_js'.",
+        'items': dict({
+          'type': 'string',
+        }),
+        'type': 'array',
+      }),
+    }),
+    'type': 'object',
+  })
+# ---
+# name: test_parameters_openapi[set_log_level]
+  dict({
+    'additionalProperties': False,
+    'properties': dict({
+      'integration': dict({
+        'description': "Integration domain, e.g. 'zwave_js'.",
+        'minLength': 1,
+        'type': 'string',
+      }),
+      'level': dict({
+        'description': "Log level. 'notset' removes the setting.",
+        'enum': list([
+          'debug',
+          'info',
+          'warning',
+          'error',
+          'critical',
+          'notset',
+        ]),
+        'format': 'lower',
+        'type': 'string',
+      }),
+      'persistence': dict({
+        'default': 'none',
+        'description': "How long the level is kept: 'none' until Home Assistant restarts, 'once' also for the next start, 'permanent' always (default: none).",
+        'enum': list([
+          'none',
+          'once',
+          'permanent',
+        ]),
+        'type': 'string',
+      }),
+    }),
+    'required': list([
+      'integration',
+      'level',
+    ]),
+    'type': 'object',
+  })
+# ---

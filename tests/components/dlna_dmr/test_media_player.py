@@ -32,6 +32,7 @@ from homeassistant.components.dlna_dmr.const import (
 from homeassistant.components.dlna_dmr.data import EventListenAddr
 from homeassistant.components.dlna_dmr.media_player import DlnaDmrEntity
 from homeassistant.components.media_player import (
+    MediaPlayerEnqueue,
     MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
     MediaPlayerEntityStateAttribute,
@@ -771,7 +772,7 @@ async def test_play_media_stopped(
             MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
         },
         blocking=True,
     )
@@ -805,7 +806,7 @@ async def test_play_media_playing(
             MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
         },
         blocking=True,
     )
@@ -840,7 +841,7 @@ async def test_play_media_no_autoplay(
             MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
             MediaPlayerServiceArgument.EXTRA: {"autoplay": False},
         },
         blocking=True,
@@ -873,7 +874,7 @@ async def test_play_media_metadata(
             MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.mp3"
             ),
-            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
             MediaPlayerServiceArgument.EXTRA: {
                 "title": "Mock song",
                 "thumb": "http://198.51.100.20:8200/MediaItems/17621.jpg",
@@ -905,7 +906,7 @@ async def test_play_media_metadata(
             MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/123.mkv"
             ),
-            MediaPlayerServiceArgument.ENQUEUE: False,
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
             MediaPlayerServiceArgument.EXTRA: {
                 "title": "Mock show",
                 "metadata": {"season": 1, "episode": 12},
@@ -1432,7 +1433,7 @@ async def test_unavailable_device(
                 MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                     "http://198.51.100.20:8200/MediaItems/17621.mp3"
                 ),
-                MediaPlayerServiceArgument.ENQUEUE: False,
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
             },
         ),
         (

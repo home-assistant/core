@@ -11,8 +11,9 @@ from pytest_homeassistant.common import (
 )
 from xknx.core import XknxConnectionState, XknxConnectionType
 from xknx.telegram import Telegram, TelegramDirection
+from xknx.telegram.apci import GroupValueResponse, GroupValueWrite
 
-from homeassistant.components.knx.const import EVENT_KNX_STATE_CHANGED
+from homeassistant.components.knx.const import DOMAIN, EVENT_KNX_STATE_CHANGED
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -135,6 +136,44 @@ async def test_direct_cover_sender(
     await hass.async_block_till_done()
     assert hass.states.get(COVER_ENTITY_ID).context is events[0].context
     assert len(events) == 1
+
+
+@pytest.mark.parametrize(
+    ("address", "response", "telegram_type"),
+    [
+        pytest.param("1/1/1", False, GroupValueWrite, id="write"),
+        pytest.param("1/1/1", True, GroupValueResponse, id="response"),
+        pytest.param("1/1/2", True, GroupValueResponse, id="status-response"),
+    ],
+)
+async def test_knx_send_context(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    address: str,
+    response: bool,
+    telegram_type: type[GroupValueWrite | GroupValueResponse],
+) -> None:
+    """Keep the caller's context when knx.send changes a light's state."""
+    await knx.setup_integration(
+        {"light": {"name": "test", "address": "1/1/1", "state_address": "1/1/2"}},
+        state_updater=False,
+    )
+    await knx.receive_response("1/1/2", False)
+    events = async_capture_events(hass, EVENT_KNX_STATE_CHANGED)
+    context = Context(parent_id=Context().id)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "send",
+        {"address": address, "payload": True, "response": response},
+        blocking=True,
+        context=context,
+    )
+    await knx.assert_telegram(address, True, telegram_type)
+    state = hass.states.get(LIGHT_ENTITY_ID)
+    assert state.state == "on"
+    assert state.context is context
+    assert not events
 
 
 @pytest.mark.parametrize(

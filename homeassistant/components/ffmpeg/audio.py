@@ -160,6 +160,23 @@ async def _async_prepend_audio(
         yield chunk
 
 
+def audio_gain_filters(gain_db: float, sample_rate: int | None) -> str:
+    """Return the ffmpeg filters for a gain in dB, with a limiter behind it.
+
+    The sample rate is the rate of the output, if the conversion sets one.
+    """
+    filters = []
+    if sample_rate is not None:
+        # A resampler behind the limiter can raise peaks above full scale
+        # again, so the limiter must work at the rate of the output.
+        filters.append(f"aresample={sample_rate}")
+    filters.append(f"volume={gain_db}dB")
+    # By default the limiter delays the audio by its look-ahead and drops the
+    # same time at the end. Its automatic level is a gain of its own.
+    filters.append("alimiter=level=false:latency=true")
+    return ",".join(filters)
+
+
 async def async_convert_audio(
     hass: HomeAssistant,
     from_extension: str | None,
@@ -171,10 +188,12 @@ async def async_convert_audio(
     to_bitrate: int | None = None,
     *,
     from_pcm_format: PcmFormat | None = None,
+    gain_db: float | None = None,
 ) -> AsyncGenerator[bytes]:
     """Convert audio to a preferred format, using ffmpeg when needed.
 
-    Raw PCM input is given with from_pcm_format instead of from_extension.
+    Raw PCM input is given with from_pcm_format instead of from_extension. A
+    gain is followed by a limiter, so the audio does not clip.
     """
     from . import get_ffmpeg_manager  # noqa: PLC0415
 
@@ -197,6 +216,7 @@ async def async_convert_audio(
 
     if (
         pcm_format is not None
+        and not gain_db
         and to_extension == "wav"
         and pcm_format.sample_width == 2
         and pcm_format.channels <= 2
@@ -263,6 +283,8 @@ async def async_convert_audio(
         command.extend(["-ar", str(to_sample_rate)])
     if to_sample_channels is not None:
         command.extend(["-ac", str(to_sample_channels)])
+    if gain_db:
+        command.extend(["-af", audio_gain_filters(gain_db, to_sample_rate)])
     if to_extension == "mp3":
         if to_bitrate is not None:
             # Constant bitrate. Some hardware decoders cannot handle the

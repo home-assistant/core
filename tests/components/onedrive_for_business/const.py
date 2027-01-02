@@ -1,6 +1,6 @@
 """Consts for OneDrive tests."""
 
-from onedrive_personal_sdk.models.items import IdentitySet, User
+from aioonedrive.models.items import IdentitySet, User
 
 CLIENT_ID = "1234"
 CLIENT_SECRET = "5678"

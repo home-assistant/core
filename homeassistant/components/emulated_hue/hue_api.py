@@ -639,9 +639,12 @@ class HueOneLightChangeView(HomeAssistantView):
                     hass, entity_id, STATE_CHANGE_WAIT_TIMEOUT
                 )
 
-        # Cover positions use percentages internally, but Hue responses and the
-        # state cache must retain the original Hue brightness scale.
-        if entity.domain == cover.DOMAIN and parsed[STATE_BRIGHTNESS] is not None:
+        # Cover positions and fan speeds use percentages internally, but Hue
+        # responses and the state cache must retain the original brightness scale.
+        if (
+            entity.domain in (cover.DOMAIN, fan.DOMAIN)
+            and parsed[STATE_BRIGHTNESS] is not None
+        ):
             parsed[STATE_BRIGHTNESS] = int(request_json[HUE_API_STATE_BRI])
 
         # Create success responses for all received keys

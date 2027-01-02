@@ -839,7 +839,7 @@ async def test_set_state_leaves_a_change_to_a_targeted_main_light(
         blocking=True,
     )
 
-    device.set_matrix_colors.assert_awaited_once()
+    device.set_waveform_optional.assert_awaited_once()
     device.turn_uplight_on.assert_not_awaited()
     device.turn_downlight_on.assert_not_awaited()
 
@@ -916,7 +916,11 @@ async def test_main_entity_writes_every_zone(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
-        {TargetKey.ENTITY_ID: MAIN_ENTITY_ID, LightServiceArgument.BRIGHTNESS: 255},
+        {
+            TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+            LightServiceArgument.BRIGHTNESS: 255,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 3500,
+        },
         blocking=True,
     )
 

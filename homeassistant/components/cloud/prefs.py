@@ -119,7 +119,11 @@ class CloudPreferences:
         """Initialize cloud prefs."""
         self._hass = hass
         self._store = CloudPreferencesStore(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         )
         self._listeners: list[
             Callable[[CloudPreferences], Coroutine[Any, Any, None]]

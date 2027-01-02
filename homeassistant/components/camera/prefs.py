@@ -36,7 +36,7 @@ class CameraPreferences:
         # The orientation prefs are stored in in the entity registry options
         # The preload_stream prefs are stored in this Store
         self._store = Store[dict[str, dict[str, bool | Orientation]]](
-            hass, STORAGE_VERSION, STORAGE_KEY
+            hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
         )
         self._dynamic_stream_settings_by_entity_id: dict[
             str, DynamicStreamSettings

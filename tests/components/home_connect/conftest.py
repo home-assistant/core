@@ -342,6 +342,8 @@ def mock_client(
 
     async def stream_all_events() -> AsyncGenerator[EventMessage | None]:
         """Mock stream_all_events."""
+        # Like aiohomeconnect, yield None when the connection is established
+        yield None
         while True:
             for event in await event_queue.get():
                 if isinstance(event, Exception):
@@ -467,6 +469,8 @@ def mock_client_with_exception(
 
     async def stream_all_events() -> AsyncGenerator[EventMessage | None]:
         """Mock stream_all_events."""
+        # Like aiohomeconnect, yield None when the connection is established
+        yield None
         while True:
             for event in await event_queue.get():
                 yield event

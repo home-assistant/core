@@ -5,8 +5,8 @@ from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
-from wled import WLEDConnectionClosedError, WLEDConnectionError
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from wled import Device as WLEDDevice, WLEDConnectionClosedError, WLEDConnectionError
 
 from homeassistant.components.wled.const import DOMAIN
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntryState
@@ -79,6 +79,92 @@ async def test_unload_while_listening(
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     assert "Unable to remove unknown job listener" not in caplog.text
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
+async def test_reload_does_not_leak_websocket(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_wled: AsyncMock
+) -> None:
+    """Test only the new coordinator connects a WebSocket on a reload."""
+    connection_closed = hass.loop.create_future()
+    device = mock_wled.update.return_value
+
+    async def listen(callback: Callable) -> None:
+        nonlocal connection_closed
+        connection_closed = hass.loop.create_future()
+        await connection_closed
+
+    async def disconnect() -> None:
+        if not connection_closed.done():
+            connection_closed.set_exception(WLEDConnectionClosedError("closed"))
+        # Closing takes a moment, in which the listener ends.
+        await asyncio.sleep(0)
+
+    async def update() -> WLEDDevice:
+        # Fetching takes longer than the rest of the unload.
+        await asyncio.sleep(0.01)
+        return device
+
+    mock_wled.listen.side_effect = listen
+    mock_wled.disconnect.side_effect = disconnect
+    mock_wled.update.side_effect = update
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_wled.update.call_count == 1
+    assert mock_wled.connect.call_count == 1
+
+    for reloads in range(1, 4):
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+        assert mock_wled.update.call_count == 1 + reloads
+        assert mock_wled.connect.call_count == 1 + reloads
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
+async def test_unload_during_refresh_stays_unloaded(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_wled: AsyncMock
+) -> None:
+    """Test a refresh that outlives the unload does not reconnect or reload."""
+    connection_closed = hass.loop.create_future()
+    refresh_started = asyncio.Event()
+    device_responds = asyncio.Event()
+    device = mock_wled.update.return_value
+
+    async def listen(callback: Callable) -> None:
+        await connection_closed
+
+    async def update() -> WLEDDevice:
+        refresh_started.set()
+        await device_responds.wait()
+        return device
+
+    mock_wled.listen.side_effect = listen
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_wled.connect.call_count == 1
+
+    # The device closes the WebSocket, which makes the coordinator refresh.
+    mock_wled.update.side_effect = update
+    connection_closed.set_exception(WLEDConnectionClosedError("closed"))
+    await refresh_started.wait()
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    # A changed LED setup reloads a loaded entry.
+    data = await async_load_json_object_fixture(hass, "rgb_websocket.json", DOMAIN)
+    data["info"]["leds"]["seglc"] = [3]
+    device.update_from_dict(data)
+    device_responds.set()
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert mock_wled.connect.call_count == 1
 
 
 @patch(

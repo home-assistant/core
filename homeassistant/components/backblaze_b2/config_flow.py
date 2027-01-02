@@ -173,7 +173,6 @@ class BackblazeConfigFlow(ConfigFlow, domain=DOMAIN):
                 err,
             )
             errors["base"] = "bad_request"
-            placeholders["error_message"] = str(err)
         except (
             exception.B2ConnectionError,
             exception.B2RequestTimeout,

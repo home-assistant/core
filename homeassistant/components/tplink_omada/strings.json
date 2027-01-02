@@ -154,7 +154,7 @@
       "message": "Unexpected error connecting to Omada controller."
     },
     "unsupported_controller": {
-      "message": "Omada controller version not supported."
+      "message": "[%key:component::tplink_omada::config::error::unsupported_controller%]"
     }
   },
   "services": {

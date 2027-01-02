@@ -4,6 +4,7 @@ import asyncio
 from collections import namedtuple
 from typing import Any
 
+from pymodbus import ModbusPdu
 from pymodbus.client import (
     AsyncModbusSerialClient,
     AsyncModbusTcpClient,
@@ -11,7 +12,6 @@ from pymodbus.client import (
 )
 from pymodbus.exceptions import ModbusException
 from pymodbus.framer import FramerType
-from pymodbus.pdu import ModbusPDU
 
 from homeassistant.const import (
     CONF_DELAY,
@@ -323,7 +323,7 @@ class ModbusHub:
 
     async def low_level_pb_call(
         self, slave: int | None, address: int, value: int | list[int], use_call: str
-    ) -> ModbusPDU | None:
+    ) -> ModbusPdu | None:
         """Call sync. pymodbus."""
         kwargs: dict[str, Any] = (
             {DEVICE_ID: slave} if slave is not None else {DEVICE_ID: 1}
@@ -336,7 +336,7 @@ class ModbusHub:
 
         kwargs[entry.value_attr_name] = value
         try:
-            result: ModbusPDU = await entry.func(address, **kwargs)
+            result: ModbusPdu = await entry.func(address, **kwargs)
         except ModbusException as exception_error:
             error = f"Error: device: {slave} address: {address} -> {exception_error!s}"
             self._log_error(error)
@@ -360,7 +360,7 @@ class ModbusHub:
         address: int,
         value: int | list[int],
         use_call: str,
-    ) -> ModbusPDU | None:
+    ) -> ModbusPdu | None:
         """Convert async to sync pymodbus call."""
         if not self._client:
             return None

@@ -13,7 +13,6 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.camera import (
-    Camera,
     CameraCapabilities,
     CameraEntityFeature,
     StreamType,
@@ -38,7 +37,7 @@ from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from . import MockConfig
+from . import MockConfig, mock_camera_entity
 
 
 async def test_google_entity_sync_serialize_with_local_sdk(hass: HomeAssistant) -> None:
@@ -83,6 +82,26 @@ async def test_google_entity_sync_serialize_with_local_sdk(hass: HomeAssistant) 
             serialized = entity.sync_serialize(None, "mock-uuid")
             assert "otherDeviceIds" not in serialized
             assert "customData" not in serialized
+
+
+async def test_local_sdk_webhook_name(hass: HomeAssistant) -> None:
+    """Test the name of the local SDK webhook does not have the agent user ID."""
+    hass.http = Mock(server_port=1234)
+    config = MockConfig(
+        hass=hass,
+        agent_user_ids={
+            "mock-user-id": {STORE_GOOGLE_LOCAL_WEBHOOK_ID: "mock-webhook-id"},
+        },
+    )
+
+    with patch(
+        "homeassistant.components.google_assistant.helpers.webhook.async_register"
+    ) as register:
+        config.async_enable_local_sdk()
+
+    assert [mock_call.args[2:4] for mock_call in register.mock_calls] == [
+        ("Local Support", "mock-webhook-id")
+    ]
 
 
 async def test_google_entity_sync_serialize_with_matter(
@@ -616,42 +635,27 @@ def test_async_get_entities_cached(hass: HomeAssistant) -> None:
     }
 
 
-def _mock_camera(
-    hass: HomeAssistant, stream_types: set[StreamType], *, is_on: bool = True
-) -> Mock:
-    """Add a camera entity with the given stream types, on or off."""
-    camera_entity = Mock(
-        spec=Camera,
-        camera_capabilities=CameraCapabilities(stream_types),
-        is_on=is_on,
-    )
-    hass.data.setdefault(DATA_INSTANCES, {})["camera"] = Mock(
-        get_entity=Mock(return_value=camera_entity)
-    )
-    return camera_entity
-
-
 @pytest.mark.parametrize("is_on", [True, False])
 @pytest.mark.parametrize(
     ("stream_types", "expected"),
     [
         pytest.param({StreamType.HLS}, True, id="hls"),
         pytest.param({StreamType.HLS, StreamType.WEB_RTC}, True, id="hls_and_webrtc"),
-        pytest.param({StreamType.WEB_RTC}, False, id="webrtc_only"),
+        pytest.param({StreamType.WEB_RTC}, True, id="webrtc_only"),
         pytest.param(set(), False, id="none"),
     ],
 )
-async def test_camera_stream_trait_needs_hls(
+async def test_camera_stream_trait_needs_stream_type(
     hass: HomeAssistant, stream_types: set[StreamType], expected: bool, is_on: bool
 ) -> None:
-    """Test cameras get the camera stream trait only when they can play HLS.
+    """Test cameras get the camera stream trait only when they can stream.
 
     Whether the camera is on doesn't matter.
     """
     hass.states.async_set(
         "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
     )
-    _mock_camera(hass, stream_types, is_on=is_on)
+    mock_camera_entity(hass, stream_types, is_on=is_on)
 
     entity = helpers.GoogleEntity(hass, MockConfig(), hass.states.get("camera.office"))
 
@@ -669,16 +673,16 @@ async def test_camera_stream_trait_without_camera_entity(hass: HomeAssistant) ->
     assert trait.TRAIT_CAMERA_STREAM not in [t.name for t in entity.traits()]
 
 
-async def test_camera_without_hls_not_cached_as_unsupported(
+async def test_camera_without_stream_type_not_cached_as_unsupported(
     hass: HomeAssistant,
 ) -> None:
-    """Test a camera without HLS is supported once it has HLS, with the same features."""
+    """Test a camera without stream types is supported once it has one, with the same features."""
     hass.states.async_set(
         "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
     )
     state = hass.states.get("camera.office")
     config = MockConfig()
-    camera_entity = _mock_camera(hass, {StreamType.WEB_RTC})
+    camera_entity = mock_camera_entity(hass, set())
 
     assert (
         helpers.async_get_google_entity_if_supported_cached(hass, config, state) is None
@@ -699,7 +703,7 @@ async def test_camera_supported_then_removed_not_cached(hass: HomeAssistant) -> 
     )
     state = hass.states.get("camera.office")
     config = MockConfig()
-    _mock_camera(hass, {StreamType.HLS})
+    mock_camera_entity(hass, {StreamType.HLS})
 
     assert helpers.async_get_google_entity_if_supported_cached(hass, config, state)
     assert [

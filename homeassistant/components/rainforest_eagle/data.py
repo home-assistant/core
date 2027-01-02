@@ -35,7 +35,12 @@ async def async_get_type(
 ):
     """Try API call 'get_network_info' to see if target is Eagle-100 or Eagle-200."""
     hub = aioeagle.EagleHub(
-        aiohttp_client.async_get_clientsession(hass), cloud_id, install_code, host=host
+        aiohttp_client.async_get_clientsession(hass),
+        cloud_id,
+        install_code,
+        host=host,
+        protocol="auto",
+        ssl=False,
     )
 
     try:
@@ -43,6 +48,8 @@ async def async_get_type(
             meters = await hub.get_device_list()
     except aioeagle.BadAuth as err:
         raise InvalidAuth from err
+    except TimeoutError as err:
+        raise CannotConnect from err
     except KeyError, aiohttp.ClientError:
         # This can happen if it's an eagle-100
         meters = None

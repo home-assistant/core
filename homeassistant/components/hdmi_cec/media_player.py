@@ -162,21 +162,21 @@ class CecPlayerEntity(CecEntity, MediaPlayerEntity):
     @override
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""
-        if self.type_id == TYPE_RECORDER or self.type == TYPE_PLAYBACK:
+        if self.type_id in (TYPE_RECORDER, TYPE_PLAYBACK):
             return (
                 MediaPlayerEntityFeature.TURN_ON
                 | MediaPlayerEntityFeature.TURN_OFF
-                | MediaPlayerEntityFeature.PLAY_MEDIA
+                | MediaPlayerEntityFeature.PLAY
                 | MediaPlayerEntityFeature.PAUSE
                 | MediaPlayerEntityFeature.STOP
                 | MediaPlayerEntityFeature.PREVIOUS_TRACK
                 | MediaPlayerEntityFeature.NEXT_TRACK
             )
-        if self.type == TYPE_TUNER:
+        if self.type_id == TYPE_TUNER:
             return (
                 MediaPlayerEntityFeature.TURN_ON
                 | MediaPlayerEntityFeature.TURN_OFF
-                | MediaPlayerEntityFeature.PLAY_MEDIA
+                | MediaPlayerEntityFeature.PLAY
                 | MediaPlayerEntityFeature.PAUSE
                 | MediaPlayerEntityFeature.STOP
             )

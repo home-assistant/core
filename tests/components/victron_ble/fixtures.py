@@ -217,10 +217,8 @@ VICTRON_VEBUS_BAD_KEY_SERVICE_INFO = BluetoothServiceInfo(
 )
 
 # Same DC/DC converter but with OffReason=0x81 (NO_INPUT_POWER|ENGINE_SHUTDOWN),
-# a real bitmask combination that the current OffReason enum doesn't handle.
-# The key check byte is valid so validate_advertisement_key passes, but
-# parsing raises ValueError → sparse update (signal strength only).
-VICTRON_DC_DC_CONVERTER_UNKNOWN_OFF_REASON_SERVICE_INFO = BluetoothServiceInfo(
+# a real bitmask combination reported by a converter stopped for both reasons.
+VICTRON_DC_DC_CONVERTER_COMBINED_OFF_REASON_SERVICE_INFO = BluetoothServiceInfo(
     name="DC/DC Converter",
     address="01:02:03:04:05:08",
     rssi=-60,

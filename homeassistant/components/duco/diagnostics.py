@@ -58,7 +58,7 @@ async def async_get_config_entry_diagnostics(
     except DucoConnectionError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
-            translation_key="connection_error",
+            translation_key="cannot_connect",
         ) from err
     except DucoError as err:
         raise HomeAssistantError(

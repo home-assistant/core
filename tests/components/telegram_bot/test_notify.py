@@ -6,14 +6,18 @@ import pytest
 from pytest_homeassistant.common import async_capture_events
 from telegram import Chat, Message
 from telegram.constants import ChatType, ParseMode
+from telegram.error import InvalidToken
 
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
     NotifyServiceArgument,
 )
+from homeassistant.components.telegram_bot.const import DOMAIN
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 
@@ -118,3 +122,31 @@ async def test_send_message_with_message_thread(
 
     assert len(events) == 1
     assert events[0].context == context
+
+
+@pytest.mark.usefixtures("webhook_bot")
+async def test_send_message_invalid_token(hass: HomeAssistant) -> None:
+    """Test that a notify action that finds an invalid token starts reauth."""
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.Bot.send_message",
+            side_effect=InvalidToken("Unauthorized"),
+        ),
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.mock_chat",
+                NotifyServiceArgument.MESSAGE: "mock message",
+            },
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "invalid_api_key"
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH

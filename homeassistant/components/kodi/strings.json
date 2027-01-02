@@ -10,7 +10,8 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "ws_cannot_connect": "Failed to connect to the WebSocket port of Kodi. Check the port and the settings under Settings > Services > Control in Kodi, or leave the port empty to connect over HTTP only."
     },
     "flow_title": "{name}",
     "step": {
@@ -19,7 +20,11 @@
           "password": "[%key:common::config_flow::data::password%]",
           "username": "[%key:common::config_flow::data::username%]"
         },
-        "description": "Please enter your Kodi user name and password. These can be found in System/Settings/Network/Services."
+        "data_description": {
+          "password": "The password of the Kodi web server.",
+          "username": "The username of the Kodi web server. Kodi uses `kodi` by default."
+        },
+        "description": "Enter the username and password of the Kodi web server, as set under **Settings** > **Services** > **Control** in Kodi."
       },
       "discovery_confirm": {
         "description": "Do you want to add Kodi (`{name}`) to Home Assistant?",
@@ -30,7 +35,11 @@
           "password": "[%key:common::config_flow::data::password%]",
           "username": "[%key:common::config_flow::data::username%]"
         },
-        "description": "The credentials for Kodi at {host} are no longer valid. Please enter your Kodi user name and password. These can be found in System/Settings/Network/Services.",
+        "data_description": {
+          "password": "[%key:component::kodi::config::step::credentials::data_description::password%]",
+          "username": "[%key:component::kodi::config::step::credentials::data_description::username%]"
+        },
+        "description": "The credentials for Kodi at {host} are no longer valid. Enter the username and password of the Kodi web server, as set under **Settings** > **Services** > **Control** in Kodi.",
         "title": "[%key:common::config_flow::title::reauth%]"
       },
       "reconfigure": {
@@ -45,8 +54,12 @@
         "data_description": {
           "host": "[%key:component::kodi::config::step::user::data_description::host%]",
           "password": "Leave empty to keep the current password.",
-          "ws_port": "The WebSocket port (sometimes called TCP port in Kodi). Leave empty if WebSocket is not enabled."
-        }
+          "port": "[%key:component::kodi::config::step::user::data_description::port%]",
+          "ssl": "[%key:component::kodi::config::step::user::data_description::ssl%]",
+          "username": "[%key:component::kodi::config::step::credentials::data_description::username%]",
+          "ws_port": "[%key:component::kodi::config::step::ws_port::data_description::ws_port%]"
+        },
+        "description": "Change the connection details of the Kodi web server, as set under **Settings** > **Services** > **Control** in Kodi. Leave the WebSocket port empty to connect over HTTP only."
       },
       "user": {
         "data": {
@@ -55,15 +68,20 @@
           "ssl": "[%key:common::config_flow::data::ssl%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of the system hosting your Kodi server."
+          "host": "The hostname or IP address of the system hosting your Kodi server.",
+          "port": "The port of the Kodi web server, set in the same Kodi menu.",
+          "ssl": "Turn this on if you turned on **Enable SSL** in Kodi, or if you reach Kodi through a reverse proxy over HTTPS."
         },
-        "description": "Kodi connection information. Please make sure to enable \"Allow control of Kodi via HTTP\" in System/Settings/Network/Services."
+        "description": "Enter the connection details of the Kodi web server. In Kodi, turn on **Allow remote control via HTTP** under **Settings** > **Services** > **Control**."
       },
       "ws_port": {
         "data": {
           "ws_port": "[%key:common::config_flow::data::port%]"
         },
-        "description": "The WebSocket port (sometimes called TCP port in Kodi). In order to connect over WebSocket, you need to enable \"Allow programs ... to control Kodi\" in System/Settings/Network/Services. If WebSocket is not enabled, remove the port and leave empty."
+        "data_description": {
+          "ws_port": "The JSON-RPC port of Kodi, 9090 by default. You can change it in `advancedsettings.xml`."
+        },
+        "description": "To connect over WebSocket, turn on **Allow remote control from applications on this system** under **Settings** > **Services** > **Control** in Kodi. If Home Assistant connects from another system, also turn on **Allow remote control from applications on other systems**. If Kodi does not show these settings, or you do not use WebSocket, leave the port empty."
       }
     }
   },
@@ -85,11 +103,62 @@
     }
   },
   "exceptions": {
+    "album_not_found": {
+      "message": "No album matching {media_name} was found in the Kodi music library."
+    },
+    "artist_not_found": {
+      "message": "No artist matching {artist_name} was found in the Kodi music library."
+    },
+    "communication_error": {
+      "message": "Could not communicate with {name}."
+    },
+    "invalid_media_id": {
+      "message": "Media ID {media_id} is not a number."
+    },
+    "invalid_media_type": {
+      "message": "Media type {media_type} is not supported. Use `SONG` or `ALBUM`."
+    },
+    "invalid_season_id": {
+      "message": "Season ID {media_id} is not valid. Use the ID of the TV show and the season number, for example `4/1`."
+    },
+    "invalid_seek_position": {
+      "message": "Seek position {position} is out of range."
+    },
+    "kodi_error": {
+      "message": "{name} returned an error or an invalid response."
+    },
+    "kodi_off": {
+      "message": "Cannot run the action while {name} is off."
+    },
     "login_failed": {
       "message": "Login to {host} failed"
     },
+    "media_not_found": {
+      "message": "Media not found: {media_content_type} / {media_content_id}"
+    },
+    "missing_artist_name": {
+      "message": "Enter an artist name to add all albums of an artist."
+    },
+    "missing_media": {
+      "message": "Enter a media ID or a media name."
+    },
+    "no_active_player": {
+      "message": "Shuffle cannot be set while {name} is not playing anything."
+    },
+    "no_active_player_seek": {
+      "message": "Cannot seek while {name} is not playing anything."
+    },
+    "no_albums": {
+      "message": "Artist {artist_name} has no albums in the Kodi music library."
+    },
+    "no_episodes": {
+      "message": "{name} has no episodes to play for media ID {media_id}."
+    },
     "notify_failed": {
       "message": "Unable to send the notification to Kodi. Is Kodi online?"
+    },
+    "song_not_found": {
+      "message": "No song matching {media_name} was found in the Kodi music library."
     }
   },
   "issues": {
@@ -102,7 +171,7 @@
       "title": "[%key:component::kodi::issues::deprecated_yaml_notify_entity::title%]"
     },
     "deprecated_yaml_notify_no_entry": {
-      "description": "The `{action}` action, set up with the Kodi notify platform in your `configuration.yaml` file, is no longer supported and will be removed in a future release.\n\nNo Kodi device in Home Assistant matches the host, port, and credentials of this configuration, so no replacement notify entity was created. Follow the [Kodi instructions]({url}) to add your Kodi device. It comes with a notify entity that you can use with the `notify.send_message` or `kodi.send_message` action.\n\nOnce your automations and scripts use the new notify entity, remove the Kodi notify configuration (`platform: kodi`) from your `configuration.yaml` file and restart Home Assistant.",
+      "description": "The `{action}` action, set up with the Kodi notify platform in your `configuration.yaml` file, is no longer supported and will be removed in a future release.\n\nNo Kodi device in Home Assistant matches the host, port, and credentials of this configuration, so no replacement notify entity was created. Follow the [Kodi instructions]({url}) to add your Kodi device. If it is already set up with other credentials or with its host written in another way, you do not have to add it again. Under **Settings** > **Devices & services**, enable its integration entry, device, and notify entity as needed. It comes with a notify entity that you can use with the `notify.send_message` or `kodi.send_message` action.\n\nOnce your automations and scripts use the new notify entity, remove the Kodi notify configuration (`platform: kodi`) from your `configuration.yaml` file and restart Home Assistant.",
       "title": "[%key:component::kodi::issues::deprecated_yaml_notify_entity::title%]"
     }
   },
@@ -160,12 +229,12 @@
           "name": "Icon"
         },
         "message": {
-          "description": "The message body of the notification.",
-          "name": "Message"
+          "description": "[%key:component::notify::services::notify::fields::message::description%]",
+          "name": "[%key:component::notify::services::notify::fields::message::name%]"
         },
         "title": {
-          "description": "Title of the notification.",
-          "name": "Title"
+          "description": "[%key:component::notify::services::persistent_notification::fields::title::description%]",
+          "name": "[%key:component::notify::services::persistent_notification::fields::title::name%]"
         }
       },
       "name": "Send message"

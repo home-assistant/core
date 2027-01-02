@@ -2,11 +2,12 @@
 
 from typing import Any, override
 
-from duotecno.unit import SwitchUnit
+from duotecno.unit import BaseUnit, SwitchUnit
 
-from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.enum import try_parse_enum
 
 from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
@@ -28,6 +29,11 @@ class DuotecnoSwitch(DuotecnoEntity, SwitchEntity):
     """Representation of a switch."""
 
     _unit: SwitchUnit
+
+    def __init__(self, unit: BaseUnit) -> None:
+        """Initialize the switch."""
+        super().__init__(unit)
+        self._attr_device_class = try_parse_enum(SwitchDeviceClass, unit.device_class)
 
     @property
     @override

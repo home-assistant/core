@@ -504,6 +504,8 @@ class AlexaPowerController(AlexaCapability):
             is_on = self.entity.state == vacuum.VacuumActivity.CLEANING
         elif self.entity.domain == TIMER_DOMAIN:
             is_on = self.entity.state != STATE_IDLE
+        elif self.entity.domain == COVER_DOMAIN:
+            is_on = self.entity.state != cover.CoverState.CLOSED
         elif self.entity.domain == WATER_HEATER_DOMAIN:
             is_on = self.entity.state not in (STATE_OFF, STATE_UNKNOWN)
         else:

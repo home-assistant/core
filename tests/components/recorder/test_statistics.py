@@ -941,7 +941,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -956,7 +955,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -1034,7 +1032,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -1049,7 +1046,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy renamed",
@@ -1429,7 +1425,6 @@ async def test_update_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1452,7 +1447,6 @@ async def test_update_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": new_display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1532,7 +1526,6 @@ async def test_update_statistics_metadata_error(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1556,7 +1549,6 @@ async def test_update_statistics_metadata_error(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,

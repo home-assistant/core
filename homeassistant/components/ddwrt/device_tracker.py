@@ -168,6 +168,6 @@ class DdWrtDeviceScanner(DeviceScanner):
         return None
 
 
-def _parse_ddwrt_response(data_str):
+def _parse_ddwrt_response(data_str: str) -> dict[str, str]:
     """Parse the DD-WRT data format."""
     return dict(_DDWRT_DATA_REGEX.findall(data_str))

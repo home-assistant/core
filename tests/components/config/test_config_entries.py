@@ -1810,6 +1810,7 @@ async def test_subentry_reconfigure_flow(hass: HomeAssistant, client) -> None:
     }
 
 
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
 async def test_subentry_flow_abort_duplicate(hass: HomeAssistant, client) -> None:
     """Test we can handle a subentry flow raising due to unique_id collision."""
 

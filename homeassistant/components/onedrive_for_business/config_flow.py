@@ -4,9 +4,9 @@ from collections.abc import Mapping
 import logging
 from typing import Any, cast, override
 
-from onedrive_personal_sdk.clients.client import OneDriveClient
-from onedrive_personal_sdk.exceptions import OneDriveException
-from onedrive_personal_sdk.models.items import Drive
+from aioonedrive.clients.client import OneDriveClient
+from aioonedrive.exceptions import OneDriveException
+from aioonedrive.models.items import Drive
 import probatio
 
 from homeassistant.config_entries import (

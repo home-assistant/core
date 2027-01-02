@@ -34,6 +34,7 @@ class SwitchBotCloudEntity(CoordinatorEntity[SwitchBotCoordinator]):
         """Initialize the entity."""
         super().__init__(coordinator)
         self._api = api
+        self._device_id = device.device_id
         self._attr_unique_id = device.device_id
         _sw_version = None
         if (
@@ -64,7 +65,7 @@ class SwitchBotCloudEntity(CoordinatorEntity[SwitchBotCoordinator]):
         """
         try:
             await self._api.send_command(
-                self._attr_unique_id,
+                self._device_id,
                 command,
                 command_type,
                 parameters,

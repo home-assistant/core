@@ -100,11 +100,10 @@ class RachioPerson:
                 if webhooks.get("code") == PERMISSION_ERROR:
                     _LOGGER.warning(
                         (
-                            "Not adding controller '%s', only controllers owned by '%s'"
-                            " may be added"
+                            "Not adding controller '%s', only controllers owned by the"
+                            " account may be added"
                         ),
                         controller[KEY_NAME],
-                        self.username,
                     )
                 else:
                     _LOGGER.error(
@@ -130,8 +129,6 @@ class RachioPerson:
             )
             for base in base_stations
         )
-
-        _LOGGER.debug('Using Rachio API as user "%s"', self.username)
 
     @property
     def user_id(self) -> str | None:

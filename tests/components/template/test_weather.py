@@ -24,6 +24,7 @@ from homeassistant.components.weather import (
     DOMAIN as WEATHER_DOMAIN,
     Forecast,
     WeatherEntityCapabilityAttribute,
+    WeatherEntityFeature,
     WeatherEntityStateAttribute,
     WeatherService,
 )
@@ -1028,10 +1029,17 @@ async def test_flow_preview(
             "condition": "{{ 'sunny' }}",
             "humidity": "{{ 50 }}",
             "temperature": "{{ 20 }}",
+            "forecast_options": {
+                "forecast_daily": "{{ [] }}",
+                "forecast_hourly": "{{ [] }}",
+            },
         },
     )
 
     assert state["state"] == "sunny"
+    assert state["attributes"]["supported_features"] == (
+        WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+    )
 
 
 @pytest.mark.parametrize(

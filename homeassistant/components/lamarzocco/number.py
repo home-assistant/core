@@ -37,7 +37,11 @@ from .coordinator import (
     LaMarzoccoConfigEntry,
     LaMarzoccoUpdateCoordinator,
 )
-from .entity import LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .entity import (
+    LaMarzoccoEntity,
+    LaMarzoccoEntityDescription,
+    async_add_supported_entities,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -67,6 +71,9 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
                 ).target_temperature
             )
         ),
+        supported_fn=lambda coordinator: (
+            WidgetType.CM_COFFEE_BOILER in coordinator.device.dashboard.config
+        ),
         bt_offline_mode=True,
     ),
     LaMarzoccoNumberEntityDescription(
@@ -90,6 +97,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
             lambda coordinator: (
                 coordinator.device.dashboard.model_name
                 in (ModelName.GS3_AV, ModelName.GS3_MP)
+                and WidgetType.CM_STEAM_BOILER_TEMPERATURE
+                in coordinator.device.dashboard.config
             )
         ),
         bt_offline_mode=True,
@@ -139,7 +148,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
         ),
         available_fn=(
             lambda coordinator: (
-                cast(
+                WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+                and cast(
                     PreBrewing,
                     coordinator.device.dashboard.config[WidgetType.CM_PRE_BREWING],
                 ).mode
@@ -184,7 +194,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
             )
         ),
         available_fn=lambda coordinator: (
-            cast(
+            WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+            and cast(
                 PreBrewing,
                 coordinator.device.dashboard.config[WidgetType.CM_PRE_BREWING],
             ).mode
@@ -229,7 +240,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
         ),
         available_fn=(
             lambda coordinator: (
-                cast(
+                WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+                and cast(
                     PreBrewing,
                     coordinator.device.dashboard.config[WidgetType.CM_PRE_BREWING],
                 ).mode
@@ -336,14 +348,15 @@ async def async_setup_entry(
     """Set up number entities."""
     coordinator = entry.runtime_data.config_coordinator
 
-    async_add_entities(
-        (
+    async_add_supported_entities(
+        coordinator,
+        async_add_entities,
+        ENTITIES,
+        lambda description: (
             LaMarzoccoCoffeeTemperatureNumberEntity
             if description.key == "coffee_temp"
             else LaMarzoccoNumberEntity
-        )(coordinator, description, entry.runtime_data.bluetooth_coordinator)
-        for description in ENTITIES
-        if description.supported_fn(coordinator)
+        )(coordinator, description, entry.runtime_data.bluetooth_coordinator),
     )
 
 

@@ -1,6 +1,8 @@
 """Client for SFTP Storage integration."""
 
+import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass
 import json
 from types import TracebackType
@@ -30,6 +32,8 @@ from .const import BUF_SIZE, DOMAIN, LOGGER
 if TYPE_CHECKING:
     from . import SFTPConfigEntry, SFTPConfigEntryData
 
+CLEANUP_TIMEOUT = 60
+
 
 class SFTPConnectionError(BackupAgentError):
     """Error raised when the SSH connection could not be established."""
@@ -57,12 +61,14 @@ class RemoteFileReader:
         self,
         cfg: SFTPConfigEntry,
         hass: HomeAssistant,
+        backup_id: str,
         file_path: str,
         buffer_size: int = BUF_SIZE,
     ) -> None:
         """Initialize `RemoteFileReader`."""
         self.cfg: SFTPConfigEntry = cfg
         self.hass: HomeAssistant = hass
+        self.backup_id: str = backup_id
         self.file_path: str = file_path
         self.buffer_size = buffer_size
         self._client: BackupAgentClient | None = None
@@ -86,11 +92,18 @@ class RemoteFileReader:
 
     async def read(self) -> bytes:
         """Read the next chunk, empty bytes at the end of the file."""
-        if (fileobj := self._fileobj) is None and (
-            fileobj := await self._open()
-        ) is None:
-            return b""
-        return await fileobj.read(self.buffer_size)
+        try:
+            if (fileobj := self._fileobj) is None and (
+                fileobj := await self._open()
+            ) is None:
+                return b""
+            return await fileobj.read(self.buffer_size)
+        except (OSError, SSHError) as e:
+            raise BackupAgentError(
+                translation_domain=DOMAIN,
+                translation_key="download_failed",
+                translation_placeholders={"backup_id": self.backup_id},
+            ) from e
 
     def abort(self) -> None:
         """Close the SSH connection without waiting."""
@@ -120,13 +133,20 @@ class BackupMetadata:
 class BackupAgentClient:
     """Helper class that manages SSH and SFTP Server connections."""
 
-    def __init__(self, config: SFTPConfigEntry, hass: HomeAssistant) -> None:
+    def __init__(
+        self,
+        config: SFTPConfigEntry,
+        hass: HomeAssistant,
+        data: SFTPConfigEntryData | None = None,
+    ) -> None:
         """Initialize `BackupAgentClient`."""
         self.cfg: SFTPConfigEntry = config
+        # Kept, as the config entry may be changed or unloaded during an upload
+        self._data: SFTPConfigEntryData = data or config.runtime_data
         self.hass: HomeAssistant = hass
         self._ssh: SSHClientConnection | None = None
         self._sftp: SFTPClient | None = None
-        LOGGER.debug("Initialized with config: %s", self.cfg.runtime_data)
+        LOGGER.debug("Initialized with config: %s", self._data)
 
     @property
     def sftp(self) -> SFTPClient:
@@ -243,26 +263,68 @@ class BackupAgentClient:
     ) -> None:
         """Accept `iterator` as bytes iterator and write backup archive."""
 
-        file_path = (
-            f"{self.cfg.runtime_data.backup_location}/{suggested_filename(backup)}"
-        )
+        location = self._data.backup_location
+        file_path = f"{location}/{suggested_filename(backup)}"
+        metadata_path = f"{location}/.{backup.backup_id}.metadata.json"
         bytes_uploaded = 0
-        async with self.sftp.open(file_path, "wb") as f:
-            async for b in iterator:
-                await f.write(b)
-                bytes_uploaded += len(b)
-                on_progress(bytes_uploaded=bytes_uploaded)
+        # Only files this upload opened, and so truncated, may be deleted if it fails
+        written_files: list[str] = []
+        # The upload may fail because its own connection was lost
+        cleanup_client = BackupAgentClient(self.cfg, self.hass, self._data)
+        try:
+            async with self.sftp.open(file_path, "wb") as f:
+                written_files.append(file_path)
+                async for b in iterator:
+                    await f.write(b)
+                    bytes_uploaded += len(b)
+                    on_progress(bytes_uploaded=bytes_uploaded)
 
-        LOGGER.debug("Writing backup metadata")
-        metadata: dict[str, str | dict[str, list[str]]] = {
-            "file_path": file_path,
-            "metadata": backup.as_dict(),
-        }
-        async with self.sftp.open(
-            f"{self.cfg.runtime_data.backup_location}/.{backup.backup_id}.metadata.json",
-            "w",
-        ) as f:
-            await f.write(json.dumps(metadata))
+            LOGGER.debug("Writing backup metadata")
+            metadata: dict[str, str | dict[str, list[str]]] = {
+                "file_path": file_path,
+                "metadata": backup.as_dict(),
+            }
+            async with self.sftp.open(metadata_path, "w") as f:
+                written_files.append(metadata_path)
+                await f.write(json.dumps(metadata))
+        except BaseException:
+            if written_files:
+                await cleanup_client._async_delete_failed_upload(
+                    written_files, metadata_path
+                )
+            raise
+
+    async def _async_delete_failed_upload(
+        self, files: list[str], metadata_path: str
+    ) -> None:
+        """Delete the files of a failed upload, as they are never listed as a backup."""
+        try:
+            async with asyncio.timeout(CLEANUP_TIMEOUT):
+                await self.open()
+                # Keep the archive if the metadata on the server lists it
+                with suppress(SFTPNoSuchFile, TypeError, ValueError):
+                    # Not a context manager, as its exit could outlast the timeout
+                    metadata_file = await self.sftp.open(metadata_path, "r")
+                    content = await metadata_file.read()
+                    await metadata_file.close()
+                    metadata = BackupMetadata(
+                        **json.loads(content), metadata_file=metadata_path
+                    )
+                    if metadata.file_path in files:
+                        return
+                for file in files:
+                    with suppress(SFTPNoSuchFile):
+                        await self.sftp.unlink(file)
+        except BackupAgentError, OSError, SSHError:
+            LOGGER.warning(
+                "Failed to delete a partially uploaded backup, manual deletion from"
+                " the SFTP server may be required: %s",
+                ", ".join(files),
+                exc_info=True,
+            )
+        finally:
+            # Closing gracefully could wait forever for a server which stopped responding
+            self.abort()
 
     async def close(self) -> None:
         """Close the `BackupAgentClient` context manager."""
@@ -285,7 +347,9 @@ class BackupAgentClient:
         metadata: BackupMetadata = await self._load_metadata(backup_id)
         if not await self.sftp.exists(metadata.file_path):
             raise FileNotFoundError("Backup archive not found on remote location.")
-        reader = RemoteFileReader(self.cfg, self.hass, metadata.file_path, BUF_SIZE)
+        reader = RemoteFileReader(
+            self.cfg, self.hass, backup_id, metadata.file_path, BUF_SIZE
+        )
         return ResourceChunkIterator(
             reader.read, close=reader.abort, aclose=reader.aclose
         )
@@ -318,10 +382,10 @@ class BackupAgentClient:
         # Configure SSH Client Connection
         try:
             self._ssh = await connect(
-                host=self.cfg.runtime_data.host,
-                port=self.cfg.runtime_data.port,
+                host=self._data.host,
+                port=self._data.port,
                 options=await self.hass.async_add_executor_job(
-                    get_client_options, self.cfg.runtime_data
+                    get_client_options, self._data
                 ),
             )
         except PermissionDenied as e:
@@ -329,8 +393,8 @@ class BackupAgentClient:
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
                 translation_placeholders={
-                    "username": self.cfg.runtime_data.username,
-                    "host": self.cfg.runtime_data.host,
+                    "username": self._data.username,
+                    "host": self._data.host,
                 },
             ) from e
         except (OSError, SSHError) as e:
@@ -338,21 +402,21 @@ class BackupAgentClient:
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
                 translation_placeholders={
-                    "host": self.cfg.runtime_data.host,
+                    "host": self._data.host,
                 },
             ) from e
 
         # Configure SFTP Client Connection
         try:
             self._sftp = await self._ssh.start_sftp_client()
-            await self._sftp.chdir(self.cfg.runtime_data.backup_location)
+            await self._sftp.chdir(self._data.backup_location)
         except (SFTPNoSuchFile, SFTPPermissionDenied) as e:
             raise BackupAgentError(
                 translation_domain=DOMAIN,
                 translation_key="backup_location_unavailable",
                 translation_placeholders={
-                    "backup_location": self.cfg.runtime_data.backup_location,
-                    "host": self.cfg.runtime_data.host,
+                    "backup_location": self._data.backup_location,
+                    "host": self._data.host,
                 },
             ) from e
         except (OSError, SSHError) as e:
@@ -360,7 +424,7 @@ class BackupAgentClient:
                 translation_domain=DOMAIN,
                 translation_key="sftp_session_failed",
                 translation_placeholders={
-                    "host": self.cfg.runtime_data.host,
+                    "host": self._data.host,
                 },
             ) from e
 

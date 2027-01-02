@@ -1,6 +1,7 @@
 """Test the Music Assistant integration init."""
 
 import asyncio
+import dataclasses
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -603,6 +604,58 @@ async def test_player_removed_event(
     )
     assert PLAYER_1_ID not in config_entry.runtime_data.discovered_players
     assert hass.states.get(entity_id) is None
+
+
+async def test_player_renamed_on_server_updates_device_name(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test a player renamed on the server updates the existing device name.
+
+    The device name is only read from the player at entity creation, so a rename
+    on the server would otherwise never propagate to Home Assistant.
+    A name set by the user in Home Assistant must not be overwritten.
+    """
+    config_entry = await setup_integration_from_fixtures(hass, music_assistant_client)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, PLAYER_1_ID), config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.name == "Test Player 1"
+
+    # Player is renamed on the Music Assistant server
+    music_assistant_client.players._players[PLAYER_1_ID] = dataclasses.replace(
+        music_assistant_client.players._players[PLAYER_1_ID],
+        name="Küche EG",
+    )
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.PLAYER_UPDATED, PLAYER_1_ID
+    )
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, PLAYER_1_ID), config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.name == "Küche EG"
+    # a user-assigned name is never overwritten
+    assert device_entry.name_by_user is None
+
+    # renaming again in Home Assistant keeps the user's choice
+    device_registry.async_update_device(device_entry.id, name_by_user="My name")
+    music_assistant_client.players._players[PLAYER_1_ID] = dataclasses.replace(
+        music_assistant_client.players._players[PLAYER_1_ID],
+        name="Küche OG",
+    )
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.PLAYER_UPDATED, PLAYER_1_ID
+    )
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, PLAYER_1_ID), config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.name == "Küche OG"
+    assert device_entry.name_by_user == "My name"
 
 
 @pytest.mark.parametrize(

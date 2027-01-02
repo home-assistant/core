@@ -111,7 +111,7 @@ rules:
     status: exempt
     comment: |
       Light uses the default icon for its state.
-  reconfiguration-flow: todo
+  reconfiguration-flow: done
   repair-issues:
     status: exempt
     comment: |

@@ -26,6 +26,7 @@ homeassistant.helpers.script_variables
 homeassistant.helpers.singleton
 homeassistant.helpers.sun
 homeassistant.helpers.translation
+homeassistant.helpers.url_download
 homeassistant.helpers.validation_errors
 homeassistant.loader
 homeassistant.requirements
@@ -135,6 +136,7 @@ homeassistant.components.bluetooth_adapters.*
 homeassistant.components.bluetti_modbus.*
 homeassistant.components.bond.*
 homeassistant.components.bosch_alarm.*
+homeassistant.components.bosch_smart_camera.*
 homeassistant.components.braviatv.*
 homeassistant.components.bring.*
 homeassistant.components.brother.*
@@ -211,6 +213,7 @@ homeassistant.components.electrasmart.*
 homeassistant.components.electric_kiwi.*
 homeassistant.components.elgato.*
 homeassistant.components.elkm1.*
+homeassistant.components.emby.*
 homeassistant.components.emulated_hue.*
 homeassistant.components.energenie_power_sockets.*
 homeassistant.components.energieleser.*
@@ -429,6 +432,7 @@ homeassistant.components.media_player.*
 homeassistant.components.media_source.*
 homeassistant.components.melcloud_home.*
 homeassistant.components.met_eireann.*
+homeassistant.components.meteoalarm.*
 homeassistant.components.metoffice.*
 homeassistant.components.midea.*
 homeassistant.components.miele.*
@@ -637,6 +641,7 @@ homeassistant.components.switchbee.*
 homeassistant.components.switchbot_cloud.*
 homeassistant.components.switcher_kis.*
 homeassistant.components.synology_dsm.*
+homeassistant.components.system_bridge.*
 homeassistant.components.system_health.*
 homeassistant.components.system_log.*
 homeassistant.components.systemmonitor.*

@@ -643,7 +643,7 @@ async def test_self_referencing_delay_loop(
 
 
 @pytest.mark.parametrize(
-    ("advanced_input", "expected_advanced_options", "expected_state"),
+    ("delay_input", "expected_delay_options", "expected_state"),
     [
         (
             {"delay_on": {"seconds": 5}},
@@ -664,8 +664,8 @@ async def test_self_referencing_delay_loop(
 )
 async def test_config_flow_binary_sensor_delay_options(
     hass: HomeAssistant,
-    advanced_input: dict[str, Any],
-    expected_advanced_options: dict[str, Any],
+    delay_input: dict[str, Any],
+    expected_delay_options: dict[str, Any],
     expected_state: str,
 ) -> None:
     """Test delay options in the binary sensor config flow."""
@@ -691,7 +691,7 @@ async def test_config_flow_binary_sensor_delay_options(
             {
                 "name": "My template",
                 "state": "{{ true }}",
-                "additional_options": advanced_input,
+                "delay_options": delay_input,
             },
         )
         await hass.async_block_till_done()
@@ -703,7 +703,7 @@ async def test_config_flow_binary_sensor_delay_options(
         "name": "My template",
         "template_type": "binary_sensor",
         "state": "{{ true }}",
-        **expected_advanced_options,
+        **expected_delay_options,
     }
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -713,7 +713,7 @@ async def test_config_flow_binary_sensor_delay_options(
         "name": "My template",
         "template_type": "binary_sensor",
         "state": "{{ true }}",
-        **expected_advanced_options,
+        **expected_delay_options,
     }
     state = hass.states.get("binary_sensor.my_template")
     assert state.state == expected_state
@@ -752,10 +752,8 @@ async def test_config_flow_preview_binary_sensor_delay(
             "user_input": {
                 "name": "My template",
                 "state": "{{ is_state('binary_sensor.one', 'on') }}",
-                "additional_options": {
-                    "availability": "{{ True }}",
-                    "delay_on": {"seconds": 1},
-                },
+                "additional_options": {"availability": "{{ True }}"},
+                "delay_options": {"delay_on": {"seconds": 1}},
             },
         }
     )

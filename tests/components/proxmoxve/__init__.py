@@ -1,5 +1,8 @@
 """Tests for Proxmox VE integration."""
 
+from unittest.mock import MagicMock
+
+from aioproxmox.model import PVEPermissions
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.proxmoxve.const import DOMAIN
@@ -23,12 +26,13 @@ MERGED_PERMISSIONS = {
             **AUDITOR_PRIVILEGES,
             "Sys.Modify": 1,
             "Sys.PowerMgmt": 1,
+            "VM.Config.Disk": 1,
             "VM.PowerMgmt": 1,
             "VM.Snapshot": 1,
         }
         for path in ROOT_PROPAGATED_PATHS
     },
-    # PVEAuditor on VM 101 replaces the power and snapshot rights from /
+    # PVEAuditor on VM 101 replaces the power, disk, and snapshot rights from /
     "/vms/101": AUDITOR_PRIVILEGES,
 }
 
@@ -53,3 +57,13 @@ async def setup_integration(
             entity_registry.async_update_entity(entry.entity_id, disabled_by=None)
 
     await hass.async_block_till_done()
+
+
+def change_permissions(
+    client: MagicMock, permissions: dict[str, dict[str, int]]
+) -> None:
+    """Change the permissions in Proxmox VE, as aioproxmox reads them again."""
+    client.access.permissions.return_value = PVEPermissions.from_api_response(
+        permissions
+    )
+    client.permissions = client.access.permissions.return_value

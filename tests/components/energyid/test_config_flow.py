@@ -107,6 +107,45 @@ async def test_config_flow_user_step_success_claimed(hass: HomeAssistant) -> Non
         assert entry.data[CONF_DEVICE_ID] == entry.unique_id
 
 
+@pytest.mark.parametrize(
+    ("is_claimed", "step_id"),
+    [
+        pytest.param(True, "directives", id="claimed"),
+        pytest.param(False, "auth_and_claim", id="needs_claim"),
+    ],
+)
+async def test_config_flow_does_not_log_secret(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    is_claimed: bool,
+    step_id: str,
+) -> None:
+    """Test the provisioning secret is not in the debug log."""
+    mock_client = _mock_claimed_client()
+    mock_client.authenticate = AsyncMock(return_value=is_claimed)
+    mock_client.get_claim_info.return_value = {"claim_url": "http://claim.me"}
+
+    with patch(
+        "homeassistant.components.energyid.config_flow.WebhookClient",
+        return_value=mock_client,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_PROVISIONING_KEY: TEST_PROVISIONING_KEY,
+                CONF_PROVISIONING_SECRET: TEST_PROVISIONING_SECRET,
+            },
+        )
+        # The claim polling task must finish while the client is mocked
+        await hass.async_block_till_done()
+
+    assert result["step_id"] == step_id
+    assert TEST_PROVISIONING_SECRET not in caplog.text
+
+
 async def test_options_flow_enables_automatic_directive_discovery(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:

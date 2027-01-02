@@ -427,7 +427,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'oven_current_temperature',
-    'unique_id': 'said_oven_single-oven_current_temperature',
+    'unique_id': 'said_oven_single-oven_current_temperature_upper',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
@@ -486,7 +486,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'oven_state',
-    'unique_id': 'said_oven_single-oven_state',
+    'unique_id': 'said_oven_single-oven_state_upper',
     'unit_of_measurement': None,
   })
 # ---

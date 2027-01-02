@@ -2,6 +2,7 @@
 
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT, CONF_SSL
 
+ENTRY_ID = "01KCEMBY0000000000000000AB"
 SERVER_ID = "4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b"
 SERVER_NAME = "Media server"
 

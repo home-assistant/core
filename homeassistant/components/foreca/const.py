@@ -20,6 +20,9 @@ from homeassistant.components.weather import (
 DOMAIN = "foreca"
 ATTRIBUTION = "Data provided by Foreca"
 SUBENTRY_TYPE_LOCATION = "location"
+CONF_STATION = "station"
+# The most stations the Foreca API returns around a location.
+STATION_CHOICES = 6
 UPDATE_INTERVAL = timedelta(minutes=30)
 HOURLY_PERIODS = 168
 DAILY_PERIODS = 14

@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 from homeassistant.const import __version__ as HAVERSION
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.signal_type import SignalType
 
 if TYPE_CHECKING:
@@ -60,5 +61,6 @@ CONF_WARNING_ACCEPTED = "warning_accepted"
 # The id of the download profile, in the options of the config entry
 CONF_PROFILE = "profile"
 
-# Installs that need a restart get an issue per repository and version
-RESTART_ISSUE_PREFIX = "restart_required_"
+# The ids of repositories waiting for a restart. Not tied to the entry, a reload
+# does not load the installed code, only a restart does.
+DATA_PENDING_RESTART: HassKey[set[str]] = HassKey(f"{DOMAIN}_pending_restart")

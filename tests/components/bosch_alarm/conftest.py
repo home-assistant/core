@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from bosch_alarm_mode2.const import PANEL_FAMILY, PanelFeature, PanelModel
-from bosch_alarm_mode2.panel import Area, Door, Output, Point
+from bosch_alarm_mode2.panel import Area, Door, Output, Panel, Point
 from bosch_alarm_mode2.utils import Observable
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -188,6 +188,14 @@ def mock_panel(
         ) as mock_panel,
         patch("homeassistant.components.bosch_alarm.config_flow.Panel", new=mock_panel),
     ):
+        # Autospec turns the load selector constants into mocks.
+        mock_panel.configure_mock(
+            **{
+                name: value
+                for name, value in vars(Panel).items()
+                if name.startswith("LOAD_")
+            }
+        )
         client = mock_panel.return_value
         client.areas = {1: area}
         client.doors = {1: door}

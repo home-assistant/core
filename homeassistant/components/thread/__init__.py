@@ -5,6 +5,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
+from .border_router import (
+    ThreadBorderRouter,
+    async_change_channel,
+    async_register_border_router,
+)
 from .const import DOMAIN
 from .dataset_store import (
     DatasetAddResult,
@@ -13,15 +18,19 @@ from .dataset_store import (
     async_get_dataset,
     async_get_preferred_dataset,
 )
+from .llm_api import async_register_llm_api
 from .websocket_api import async_setup as async_setup_ws_api
 
 __all__ = [
     "DOMAIN",
     "DatasetAddResult",
     "DatasetEntry",
+    "ThreadBorderRouter",
     "async_add_dataset",
+    "async_change_channel",
     "async_get_dataset",
     "async_get_preferred_dataset",
+    "async_register_border_router",
 ]
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
@@ -36,6 +45,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         )
     async_setup_ws_api(hass)
+    async_register_llm_api(hass)
     return True
 
 

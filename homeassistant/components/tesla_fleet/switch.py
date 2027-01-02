@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Any, override
 
-from tesla_fleet_api.const import AutoSeat, Scope
+from tesla_fleet_api.const import Scope, Seat
 
 from homeassistant.components.switch import (
     SwitchDeviceClass,
@@ -44,21 +44,19 @@ VEHICLE_DESCRIPTIONS: tuple[TeslaFleetSwitchEntityDescription, ...] = (
     ),
     TeslaFleetSwitchEntityDescription(
         key="climate_state_auto_seat_climate_left",
-        on_func=lambda api: api.remote_auto_seat_climate_request(
-            AutoSeat.FRONT_LEFT, True
-        ),
+        on_func=lambda api: api.remote_auto_seat_climate_request(Seat.FRONT_LEFT, True),
         off_func=lambda api: api.remote_auto_seat_climate_request(
-            AutoSeat.FRONT_LEFT, False
+            Seat.FRONT_LEFT, False
         ),
         scopes=[Scope.VEHICLE_CMDS],
     ),
     TeslaFleetSwitchEntityDescription(
         key="climate_state_auto_seat_climate_right",
         on_func=lambda api: api.remote_auto_seat_climate_request(
-            AutoSeat.FRONT_RIGHT, True
+            Seat.FRONT_RIGHT, True
         ),
         off_func=lambda api: api.remote_auto_seat_climate_request(
-            AutoSeat.FRONT_RIGHT, False
+            Seat.FRONT_RIGHT, False
         ),
         scopes=[Scope.VEHICLE_CMDS],
     ),
@@ -161,7 +159,9 @@ class TeslaFleetVehicleSwitchEntity(TeslaFleetVehicleEntity, TeslaFleetSwitchEnt
         """Turn on the Switch."""
         self.raise_for_read_only(self.entity_description.scopes[0])
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.entity_description.on_func(self.api))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.entity_description.on_func(self.api)
+        )
         self._attr_is_on = True
         self.async_write_ha_state()
 
@@ -170,7 +170,9 @@ class TeslaFleetVehicleSwitchEntity(TeslaFleetVehicleEntity, TeslaFleetSwitchEnt
         """Turn off the Switch."""
         self.raise_for_read_only(self.entity_description.scopes[0])
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.entity_description.off_func(self.api))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.entity_description.off_func(self.api)
+        )
         self._attr_is_on = False
         self.async_write_ha_state()
 

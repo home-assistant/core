@@ -13,6 +13,7 @@ from aioproxmox.exceptions import (
     ProxmoxTimeoutError,
 )
 from aioproxmox.model.pve import ContainerResource, QemuResource
+from aioproxmox.privileges import Check, required_privileges
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -25,11 +26,14 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, ProxmoxPermission
+from .const import DOMAIN
 from .coordinator import ProxmoxConfigEntry, ProxmoxNodeData, ProxmoxStatusCoordinator
 from .entity import ProxmoxContainerEntity, ProxmoxNodeEntity, ProxmoxVMEntity
+from .helpers import has_privileges
 
 PARALLEL_UPDATES = 1
+
+NODE_POWER_CHECK = required_privileges("POST", "nodes/{node}/status")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -37,8 +41,7 @@ class ProxmoxNodeButtonNodeEntityDescription(ButtonEntityDescription):
     """Class to hold Proxmox node button description."""
 
     press_action: Callable[[ProxmoxStatusCoordinator, str], Coroutine[Any, Any, Any]]
-    permission: ProxmoxPermission = ProxmoxPermission.SYSPOWER
-    permission_target: str = "nodes"
+    check: Check | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,7 +51,7 @@ class ProxmoxVMButtonEntityDescription(ButtonEntityDescription):
     press_action: Callable[
         [ProxmoxStatusCoordinator, str, int], Coroutine[Any, Any, Any]
     ]
-    permission: ProxmoxPermission = ProxmoxPermission.POWER
+    check: Check | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,13 +61,14 @@ class ProxmoxContainerButtonEntityDescription(ButtonEntityDescription):
     press_action: Callable[
         [ProxmoxStatusCoordinator, str, int], Coroutine[Any, Any, Any]
     ]
-    permission: ProxmoxPermission = ProxmoxPermission.POWER
+    check: Check | None
 
 
 NODE_BUTTONS: tuple[ProxmoxNodeButtonNodeEntityDescription, ...] = (
     ProxmoxNodeButtonNodeEntityDescription(
         key="reboot",
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(node).reboot(),
+        check=NODE_POWER_CHECK,
         entity_category=EntityCategory.CONFIG,
         device_class=ButtonDeviceClass.RESTART,
     ),
@@ -74,13 +78,13 @@ NODE_BUTTONS: tuple[ProxmoxNodeButtonNodeEntityDescription, ...] = (
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(
             node
         ).shutdown(),
+        check=NODE_POWER_CHECK,
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxNodeButtonNodeEntityDescription(
         key="start_all",
         translation_key="start_all",
-        permission=ProxmoxPermission.POWER,
-        permission_target="vms",
+        check=required_privileges("POST", "nodes/{node}/startall"),
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(
             node
         ).startall(),
@@ -89,8 +93,7 @@ NODE_BUTTONS: tuple[ProxmoxNodeButtonNodeEntityDescription, ...] = (
     ProxmoxNodeButtonNodeEntityDescription(
         key="stop_all",
         translation_key="stop_all",
-        permission=ProxmoxPermission.POWER,
-        permission_target="vms",
+        check=required_privileges("POST", "nodes/{node}/stopall"),
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(
             node
         ).stopall(),
@@ -99,8 +102,7 @@ NODE_BUTTONS: tuple[ProxmoxNodeButtonNodeEntityDescription, ...] = (
     ProxmoxNodeButtonNodeEntityDescription(
         key="suspend_all",
         translation_key="suspend_all",
-        permission=ProxmoxPermission.POWER,
-        permission_target="vms",
+        check=required_privileges("POST", "nodes/{node}/suspendall"),
         press_action=lambda coordinator, node: coordinator.proxmox.nodes(
             node
         ).suspendall(),
@@ -115,6 +117,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.start()
         ),
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/start"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxVMButtonEntityDescription(
@@ -123,6 +126,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.stop()
         ),
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/stop"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxVMButtonEntityDescription(
@@ -130,6 +134,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.reboot()
         ),
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/reboot"),
         entity_category=EntityCategory.CONFIG,
         device_class=ButtonDeviceClass.RESTART,
     ),
@@ -139,6 +144,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.suspend()
         ),
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/suspend"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxVMButtonEntityDescription(
@@ -146,6 +152,9 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         translation_key="hibernate",
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.suspend(todisk=1)
+        ),
+        check=required_privileges(
+            "POST", "nodes/{node}/qemu/{vmid}/status/suspend", params={"todisk": 1}
         ),
         entity_category=EntityCategory.CONFIG,
     ),
@@ -155,6 +164,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.resume()
         ),
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/resume"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxVMButtonEntityDescription(
@@ -163,6 +173,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.reset()
         ),
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/reset"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxVMButtonEntityDescription(
@@ -171,6 +182,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).qemu(vmid).status.shutdown()
         ),
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/status/shutdown"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxVMButtonEntityDescription(
@@ -184,7 +196,7 @@ VM_BUTTONS: tuple[ProxmoxVMButtonEntityDescription, ...] = (
                 snap_state=False,
             )
         ),
-        permission=ProxmoxPermission.SNAPSHOT,
+        check=required_privileges("POST", "nodes/{node}/qemu/{vmid}/snapshot"),
         entity_category=EntityCategory.CONFIG,
     ),
 )
@@ -196,6 +208,7 @@ CONTAINER_BUTTONS: tuple[ProxmoxContainerButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).lxc(vmid).status.start()
         ),
+        check=required_privileges("POST", "nodes/{node}/lxc/{vmid}/status/start"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxContainerButtonEntityDescription(
@@ -204,6 +217,7 @@ CONTAINER_BUTTONS: tuple[ProxmoxContainerButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).lxc(vmid).status.stop()
         ),
+        check=required_privileges("POST", "nodes/{node}/lxc/{vmid}/status/stop"),
         entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxContainerButtonEntityDescription(
@@ -211,8 +225,18 @@ CONTAINER_BUTTONS: tuple[ProxmoxContainerButtonEntityDescription, ...] = (
         press_action=lambda coordinator, node, vmid: (
             coordinator.proxmox.nodes(node).lxc(vmid).status.reboot()
         ),
+        check=required_privileges("POST", "nodes/{node}/lxc/{vmid}/status/reboot"),
         entity_category=EntityCategory.CONFIG,
         device_class=ButtonDeviceClass.RESTART,
+    ),
+    ProxmoxContainerButtonEntityDescription(
+        key="shutdown",
+        translation_key="shutdown",
+        press_action=lambda coordinator, node, vmid: (
+            coordinator.proxmox.nodes(node).lxc(vmid).status.shutdown()
+        ),
+        check=required_privileges("POST", "nodes/{node}/lxc/{vmid}/status/shutdown"),
+        entity_category=EntityCategory.CONFIG,
     ),
     ProxmoxContainerButtonEntityDescription(
         key="snapshot_create",
@@ -224,7 +248,7 @@ CONTAINER_BUTTONS: tuple[ProxmoxContainerButtonEntityDescription, ...] = (
                 snap_name=f"homeassistant_snapshot_{dt_util.utcnow().strftime('%Y%m%d%H%M%S')}"
             )
         ),
-        permission=ProxmoxPermission.SNAPSHOT,
+        check=required_privileges("POST", "nodes/{node}/lxc/{vmid}/snapshot"),
         entity_category=EntityCategory.CONFIG,
     ),
 )
@@ -244,9 +268,10 @@ async def async_setup_entry(
             ProxmoxNodeButtonEntity(status_coordinator, entity_description, node)
             for node in nodes
             for entity_description in NODE_BUTTONS
-            if status_coordinator.permissions.has_permission(
-                f"/{entity_description.permission_target}/{node.node.node}",
-                entity_description.permission,
+            if has_privileges(
+                status_coordinator.permissions,
+                entity_description.check,
+                node=node.node.node,
             )
         )
 
@@ -258,9 +283,11 @@ async def async_setup_entry(
             ProxmoxVMButtonEntity(status_coordinator, entity_description, vm, node_data)
             for (node_data, vm) in vms
             for entity_description in VM_BUTTONS
-            if status_coordinator.permissions.has_vm_permission(
-                vm.vmid,
-                entity_description.permission,
+            if has_privileges(
+                status_coordinator.permissions,
+                entity_description.check,
+                node=node_data.node.node,
+                vmid=vm.vmid,
             )
         )
 
@@ -274,9 +301,11 @@ async def async_setup_entry(
             )
             for (node_data, container) in containers
             for entity_description in CONTAINER_BUTTONS
-            if status_coordinator.permissions.has_vm_permission(
-                container.vmid,
-                entity_description.permission,
+            if has_privileges(
+                status_coordinator.permissions,
+                entity_description.check,
+                node=node_data.node.node,
+                vmid=container.vmid,
             )
         )
 

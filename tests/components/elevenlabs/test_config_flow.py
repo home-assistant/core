@@ -79,6 +79,11 @@ async def test_user_step(
             id="invalid_api_key_code",
         ),
         pytest.param(
+            "mock_async_client_missing_permissions_error",
+            "missing_permissions",
+            id="missing_permissions",
+        ),
+        pytest.param(
             "mock_async_client_connect_error", "cannot_connect", id="cannot_connect"
         ),
     ],
@@ -505,6 +510,11 @@ async def test_reauth_flow(
             "mock_async_client_invalid_key_code_error",
             "invalid_api_key",
             id="invalid_api_key_code",
+        ),
+        pytest.param(
+            "mock_async_client_missing_permissions_error",
+            "missing_permissions",
+            id="missing_permissions",
         ),
         pytest.param("mock_async_client_voices_error", "unknown", id="unknown"),
         pytest.param(

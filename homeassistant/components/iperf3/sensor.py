@@ -1,6 +1,9 @@
 """Support for Iperf3 sensors."""
 
-from typing import Any, override
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -10,32 +13,52 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfDataRate
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
 
-from . import Iperf3ConfigEntry
-from .const import ATTR_DOWNLOAD, ATTR_UPLOAD, ATTR_VERSION, DATA_UPDATED
+from . import Iperf3ConfigEntry, Iperf3Data
+from .const import ATTR_DOWNLOAD, ATTR_UPLOAD, ATTR_VERSION, DATA_UPDATED, DOMAIN
 
 ATTR_PROTOCOL = "Protocol"
 ATTR_REMOTE_HOST = "Remote Server"
 ATTR_REMOTE_PORT = "Remote Port"
 
-SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
-    SensorEntityDescription(
-        key=ATTR_DOWNLOAD,
-        name=ATTR_DOWNLOAD.capitalize(),
-        icon="mdi:download",
+
+class Iperf3Sensor(StrEnum):
+    """Iperf3 sensors."""
+
+    DOWNLOAD = "download"
+    UPLOAD = "upload"
+
+
+@dataclass(kw_only=True, frozen=True)
+class Iperf3SensorEntityDescription(SensorEntityDescription):
+    """Iperf3 sensor entity description."""
+
+    value_fn: Callable[[dict[str, Any]], StateType]
+
+
+SENSOR_TYPES: tuple[Iperf3SensorEntityDescription, ...] = (
+    Iperf3SensorEntityDescription(
+        key=Iperf3Sensor.DOWNLOAD,
+        translation_key=Iperf3Sensor.DOWNLOAD,
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.DATA_RATE,
         native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        value_fn=lambda x: x.get(ATTR_DOWNLOAD),
     ),
-    SensorEntityDescription(
-        key=ATTR_UPLOAD,
-        name=ATTR_UPLOAD.capitalize(),
-        icon="mdi:upload",
+    Iperf3SensorEntityDescription(
+        key=Iperf3Sensor.UPLOAD,
+        translation_key=Iperf3Sensor.UPLOAD,
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.DATA_RATE,
         native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        value_fn=lambda x: x.get(ATTR_UPLOAD),
     ),
 )
 
@@ -50,32 +73,41 @@ async def async_setup_entry(
     client = config_entry.runtime_data
 
     async_add_entities(
-        Iperf3Sensor(client, config_entry, description) for description in SENSOR_TYPES
+        Iperf3SensorEntity(client, config_entry, description)
+        for description in SENSOR_TYPES
     )
 
 
-class Iperf3Sensor(RestoreSensor):
+class Iperf3SensorEntity(RestoreSensor):
     """A Iperf3 sensor implementation."""
 
-    _attr_attribution = "Data retrieved using Iperf3"
     _attr_should_poll = False
+    _attr_has_entity_name = True
+    entity_description: Iperf3SensorEntityDescription
 
     def __init__(
         self,
-        iperf3_data,
+        iperf3_data: Iperf3Data,
         entry: Iperf3ConfigEntry,
-        description: SensorEntityDescription,
+        description: Iperf3SensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
+        self._entry = entry
         self._iperf3_data = iperf3_data
-        self._attr_name = f"{description.name} {iperf3_data.host}"
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, entry.entry_id)},
+            sw_version=iperf3_data.data[ATTR_VERSION],
+            manufacturer="ESnet: Energy Sciences Network",
+        )
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
+        # State attributes are deprecated and can be removed in 2027.07.0
         return {
             ATTR_PROTOCOL: self._iperf3_data.protocol,
             ATTR_REMOTE_HOST: self._iperf3_data.host,
@@ -104,11 +136,26 @@ class Iperf3Sensor(RestoreSensor):
 
     def update(self) -> None:
         """Get the latest data and update the states."""
-        data = self._iperf3_data.data.get(self.entity_description.key)
+        data = self.entity_description.value_fn(self._iperf3_data.data)
         if data is not None:
-            self._attr_native_value = round(data, 2)
+            self._attr_native_value = data
 
     @callback
-    def _schedule_immediate_update(self, host):
+    def _schedule_immediate_update(self, host: str):
         if host == self._iperf3_data.host:
-            self.async_schedule_update_ha_state(True)
+            if TYPE_CHECKING:
+                assert isinstance(self.device_info, DeviceInfo)
+            if (
+                self._iperf3_data.data[ATTR_VERSION] is not None
+                and self.device_info.sw_version != self._iperf3_data.data[ATTR_VERSION]
+            ):
+                device_registry = dr.async_get(self.hass)
+                if device_entry := device_registry.async_get_device_by_identifier(
+                    (DOMAIN, self._entry.entry_id), self._entry.entry_id
+                ):
+                    device_registry.async_update_device(
+                        device_entry.id, sw_version=self._iperf3_data.data[ATTR_VERSION]
+                    )
+                    self.device_info.sw_version = self._iperf3_data.data[ATTR_VERSION]
+
+            self.async_schedule_update_ha_state(force_refresh=True)

@@ -33,6 +33,7 @@ def vlc_mock() -> MagicMock:
     status_result = MagicMock()
     status_result.audio_volume = 100
     status_result.state = "idle"
+    status_result.input_loc = None
     mock.status.return_value = status_result
     mock.get_length.return_value = MagicMock(length=0)
     mock.get_time.return_value = MagicMock(time=0)

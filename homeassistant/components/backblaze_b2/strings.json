@@ -4,7 +4,7 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     },
     "error": {
-      "bad_request": "The Backblaze B2 API rejected the request: {error_message}",
+      "bad_request": "The Backblaze B2 API rejected the request.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_bucket_name": "[%key:component::backblaze_b2::exceptions::invalid_bucket_name::message%]",
       "invalid_capability": "[%key:component::backblaze_b2::exceptions::invalid_capability::message%]",
@@ -60,7 +60,7 @@
   },
   "exceptions": {
     "bad_request": {
-      "message": "The Backblaze B2 API rejected the request: {error_message}"
+      "message": "[%key:component::backblaze_b2::config::error::bad_request%]"
     },
     "cannot_connect": {
       "message": "Cannot connect to endpoint"

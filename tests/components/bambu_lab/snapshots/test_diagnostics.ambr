@@ -57,7 +57,7 @@
       'sd_card_present': None,
       'speed_percentage': None,
       'speed_profile': 'standard',
-      'stage': None,
+      'stage': 'printing',
       'timelapse_enabled': None,
       'top_cover_open': None,
       'total_layers': 240,

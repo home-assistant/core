@@ -100,6 +100,9 @@
         "name": "Black pages remaining",
         "unit_of_measurement": "[%key:component::hp_printer::entity::sensor::total_pages::unit_of_measurement%]"
       },
+      "black_tank_level": {
+        "name": "Black tank level"
+      },
       "black_warranty_expiration_date": {
         "name": "Black warranty expiration date"
       },
@@ -150,6 +153,9 @@
         "name": "Cyan pages remaining",
         "unit_of_measurement": "[%key:component::hp_printer::entity::sensor::total_pages::unit_of_measurement%]"
       },
+      "cyan_tank_level": {
+        "name": "Cyan tank level"
+      },
       "cyan_warranty_expiration_date": {
         "name": "Cyan warranty expiration date"
       },
@@ -198,6 +204,9 @@
       "magenta_pages_remaining": {
         "name": "Magenta pages remaining",
         "unit_of_measurement": "[%key:component::hp_printer::entity::sensor::total_pages::unit_of_measurement%]"
+      },
+      "magenta_tank_level": {
+        "name": "Magenta tank level"
       },
       "magenta_warranty_expiration_date": {
         "name": "Magenta warranty expiration date"
@@ -306,6 +315,9 @@
       "yellow_pages_remaining": {
         "name": "Yellow pages remaining",
         "unit_of_measurement": "[%key:component::hp_printer::entity::sensor::total_pages::unit_of_measurement%]"
+      },
+      "yellow_tank_level": {
+        "name": "Yellow tank level"
       },
       "yellow_warranty_expiration_date": {
         "name": "Yellow warranty expiration date"

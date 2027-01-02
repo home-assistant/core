@@ -167,6 +167,9 @@
       "packet_id": {
         "name": "Packet ID"
       },
+      "progress": {
+        "name": "Progress"
+      },
       "raw": {
         "name": "Raw"
       },

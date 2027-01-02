@@ -14,6 +14,7 @@ from aiobambulab import (
     FilamentSource,
     Nozzle,
     PrinterFeature,
+    PrintStage,
     PrintState,
     RackSlot,
     RackSlotState,
@@ -27,10 +28,12 @@ from homeassistant.components.bambu_lab.const import DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
 
 from . import push_update, setup_integration
 
 PRINT_STATUS = "sensor.x1_carbon_print_status"
+CURRENT_STAGE = "sensor.x1_carbon_current_stage"
 PRINT_FINISH = "sensor.x1_carbon_print_finish"
 LOADED_FILAMENT = "sensor.x1_carbon_loaded_filament"
 LOADED_FILAMENT_TYPE = "sensor.x1_carbon_loaded_filament_type"
@@ -45,9 +48,15 @@ AMS_SLOT_1_REMAINING = "sensor.ams_a_slot_1_remaining"
 AMS_HT_SLOT = "sensor.ht_a_slot"
 AMS_DRYING_FINISH = "sensor.ams_a_drying_finish"
 AMS_HT_DRYING_FINISH = "sensor.ht_a_drying_finish"
+EXTERNAL_SPOOL = "sensor.x1_carbon_external_spool"
+LEFT_EXTERNAL_SPOOL = "sensor.x1_carbon_left_external_spool"
+RIGHT_EXTERNAL_SPOOL = "sensor.x1_carbon_right_external_spool"
 MOUNTED_HOTEND = "sensor.x1_carbon_hotend_rack_mounted_hotend"
 HOTEND_1 = "sensor.x1_carbon_hotend_rack_hotend_1"
 HOTEND_2 = "sensor.x1_carbon_hotend_rack_hotend_2"
+HOTEND_1_FILAMENT = "sensor.x1_carbon_hotend_rack_hotend_1_filament"
+HOTEND_2_FILAMENT = "sensor.x1_carbon_hotend_rack_hotend_2_filament"
+TOOL_RACK_HOTEND_1_FILAMENT = "sensor.x1_carbon_tool_rack_hotend_1_filament"
 ACTIVE_TOOL = "sensor.x1_carbon_tool_rack_active_tool"
 TOOL_1 = "sensor.x1_carbon_tool_rack_tool_1"
 
@@ -90,10 +99,13 @@ def mock_two_extruders(mock_bambu_lab_client: MagicMock) -> MagicMock:
         mock_bambu_lab_client.state,
         extruders={
             ExtruderPosition.LEFT: Extruder(
-                position=ExtruderPosition.LEFT, temperature=38
+                position=ExtruderPosition.LEFT, temperature=38, target_temperature=0
             ),
             ExtruderPosition.RIGHT: Extruder(
-                position=ExtruderPosition.RIGHT, temperature=220, active=True
+                position=ExtruderPosition.RIGHT,
+                temperature=218,
+                target_temperature=220,
+                active=True,
             ),
         },
     )
@@ -148,6 +160,7 @@ async def test_no_extruders(
 
     assert hass.states.get("sensor.x1_carbon_bed_temperature") is not None
     assert hass.states.get("sensor.x1_carbon_nozzle_temperature") is None
+    assert hass.states.get("sensor.x1_carbon_nozzle_target_temperature") is None
 
 
 async def test_update(
@@ -161,13 +174,75 @@ async def test_update(
     mock_bambu_lab_client.state = replace(
         mock_bambu_lab_client.state,
         print_state=PrintState.PAUSED,
+        stage=PrintStage.PAUSED_FILAMENT_RUNOUT,
         progress=43,
     )
     push_update(mock_bambu_lab_client)
     await hass.async_block_till_done()
 
     assert hass.states.get(PRINT_STATUS).state == "paused"
+    assert hass.states.get(CURRENT_STAGE).state == "paused_filament_runout"
     assert hass.states.get("sensor.x1_carbon_print_progress").state == "43"
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        pytest.param(0, "0", id="not_heating"),
+        pytest.param(100, "100", id="heating"),
+        pytest.param(None, STATE_UNKNOWN, id="not_reported"),
+    ],
+)
+async def test_target_temperatures(
+    hass: HomeAssistant,
+    mock_bambu_lab_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    target: int | None,
+    expected: str,
+) -> None:
+    """Test the target temperatures follow what the printer pushes."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        extruders={
+            ExtruderPosition.RIGHT: Extruder(
+                position=ExtruderPosition.RIGHT, target_temperature=target
+            )
+        },
+        bed_target_temperature=target,
+    )
+    push_update(mock_bambu_lab_client)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("sensor.x1_carbon_nozzle_target_temperature").state == expected
+    )
+    assert hass.states.get("sensor.x1_carbon_bed_target_temperature").state == expected
+
+
+async def test_current_stage_unknown(
+    hass: HomeAssistant,
+    mock_bambu_lab_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the stage is unknown when the printer reports one that is not known."""
+    mock_bambu_lab_client.state = replace(mock_bambu_lab_client.state, stage=None)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(CURRENT_STAGE).state == STATE_UNKNOWN
+
+
+async def test_current_stage_translations(hass: HomeAssistant) -> None:
+    """Test every stage of the library has a name."""
+    translations = await async_get_translations(hass, "en", "entity", [DOMAIN])
+
+    assert {
+        key.rsplit(".", 1)[1]
+        for key in translations
+        if key.startswith(f"component.{DOMAIN}.entity.sensor.current_stage.state.")
+    } == set(PrintStage)
 
 
 async def test_print_finish(
@@ -606,7 +681,11 @@ def mock_rack(mock_bambu_lab_client: MagicMock) -> MagicMock:
             1: RackSlot(
                 number=1,
                 state=RackSlotState.MOUNTED,
-                nozzle=Nozzle(diameter=0.4, type="HS01"),
+                nozzle=Nozzle(
+                    diameter=0.4,
+                    type="HS01",
+                    filament=Filament(type="PLA", name="PLA Basic", color="00AE42FF"),
+                ),
             ),
             2: RackSlot(
                 number=2,
@@ -818,4 +897,166 @@ async def test_rack_removed(
     assert (state := hass.states.get(MOUNTED_HOTEND)) is not None
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get(HOTEND_1)) is not None
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("filament", "expected_state", "expected_color"),
+    [
+        pytest.param(
+            Filament(type="PETG", name="PETG HF", color="FF6A13FF"),
+            "PETG HF",
+            "#FF6A13FF",
+            id="other_filament",
+        ),
+        pytest.param(
+            Filament(color="161616FF"),
+            STATE_UNKNOWN,
+            "#161616FF",
+            id="unknown_filament",
+        ),
+        pytest.param(None, "none", None, id="no_filament"),
+    ],
+)
+async def test_hotend_filament_update(
+    hass: HomeAssistant,
+    mock_rack: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    filament: Filament | None,
+    expected_state: str,
+    expected_color: str | None,
+) -> None:
+    """Test the filament of a hotend follows the printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(HOTEND_1_FILAMENT)) is not None
+    assert state.state == "PLA Basic"
+    assert state.attributes["color"] == "#00AE42FF"
+    assert (state := hass.states.get(HOTEND_2_FILAMENT)) is not None
+    assert state.state == "none"
+
+    rack = mock_rack.state.nozzle_rack
+    nozzle = replace(rack[1].nozzle, filament=filament)
+    mock_rack.state = replace(
+        mock_rack.state, nozzle_rack={**rack, 1: replace(rack[1], nozzle=nozzle)}
+    )
+    push_update(mock_rack)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(HOTEND_1_FILAMENT)) is not None
+    assert state.state == expected_state
+    assert state.attributes["color"] == expected_color
+
+
+@pytest.mark.usefixtures("mock_tool_rack")
+async def test_tool_rack_without_filament(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the tools of a printer that changes tools have no filament sensor."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(TOOL_1) is not None
+    assert hass.states.get(TOOL_RACK_HOTEND_1_FILAMENT) is None
+
+
+@pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
+@pytest.mark.usefixtures("mock_external_spool")
+async def test_external_spool_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the sensors of a printer with an external spool."""
+    with patch("homeassistant.components.bambu_lab._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_external_spool_of_each_extruder(
+    hass: HomeAssistant,
+    mock_two_extruders: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a printer with two extruders has a sensor for the spool of each."""
+    mock_two_extruders.state = replace(
+        mock_two_extruders.state,
+        external_spools={
+            ExtruderPosition.RIGHT: ExternalSpool(
+                extruder=ExtruderPosition.RIGHT,
+                filament=Filament(type="PLA", name="PLA Basic"),
+            ),
+            ExtruderPosition.LEFT: ExternalSpool(extruder=ExtruderPosition.LEFT),
+        },
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(RIGHT_EXTERNAL_SPOOL)) is not None
+    assert state.state == "PLA Basic"
+    assert (state := hass.states.get(LEFT_EXTERNAL_SPOOL)) is not None
+    assert state.state == "empty"
+    assert hass.states.get(EXTERNAL_SPOOL) is None
+
+
+@pytest.mark.parametrize(
+    ("filament", "expected_state", "expected_color"),
+    [
+        pytest.param(None, "empty", None, id="empty"),
+        pytest.param(
+            Filament(type="ABS", name="ABS-GF", color="161616FF"),
+            "ABS-GF",
+            "#161616FF",
+            id="other_filament",
+        ),
+        pytest.param(
+            Filament(color="161616FF"),
+            STATE_UNKNOWN,
+            "#161616FF",
+            id="unknown_filament",
+        ),
+    ],
+)
+async def test_external_spool_update(
+    hass: HomeAssistant,
+    mock_external_spool: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    filament: Filament | None,
+    expected_state: str,
+    expected_color: str | None,
+) -> None:
+    """Test the sensor of an external spool follows the printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL)) is not None
+    assert state.state == "PETG HF"
+
+    spools = mock_external_spool.state.external_spools
+    spool = replace(spools[ExtruderPosition.RIGHT], filament=filament)
+    mock_external_spool.state = replace(
+        mock_external_spool.state, external_spools={ExtruderPosition.RIGHT: spool}
+    )
+    push_update(mock_external_spool)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL)) is not None
+    assert state.state == expected_state
+    assert state.attributes["color"] == expected_color
+
+
+async def test_external_spool_removed(
+    hass: HomeAssistant,
+    mock_external_spool: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the sensor is unavailable once the printer no longer reports the spool."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_external_spool.state = replace(mock_external_spool.state, external_spools={})
+    push_update(mock_external_spool)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL)) is not None
     assert state.state == STATE_UNAVAILABLE

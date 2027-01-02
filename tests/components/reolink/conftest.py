@@ -54,6 +54,7 @@ TEST_CAM_MODEL = "RLC-123"
 TEST_DUO_MODEL = "Reolink Duo PoE"
 TEST_PRIVACY = True
 TEST_BC_PORT = 5678
+TEST_RTSP_URL = f"rtsp://{TEST_HOST}:554/Preview_01_sub"
 TEST_BC_CON = ConnectionEnum.tcp.value
 
 
@@ -92,7 +93,7 @@ def _init_host_mock(host_mock: MagicMock) -> None:
     host_mock.reboot = AsyncMock()
     host_mock.set_ptz_command = AsyncMock()
     host_mock.get_motion_state_all_ch = AsyncMock(return_value=False)
-    host_mock.get_stream_source = AsyncMock()
+    host_mock.get_stream_source = AsyncMock(return_value=TEST_RTSP_URL)
     host_mock.get_snapshot = AsyncMock()
     host_mock.get_encoding = AsyncMock(return_value="h264")
     host_mock.pull_point_request = AsyncMock()

@@ -167,7 +167,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PlexConfigEntry) -> None
     )
     server_id = plex_server.machine_identifier
 
-    entry.add_update_listener(async_options_updated)
+    entry.async_on_unload(entry.add_update_listener(async_options_updated))
 
     dispatchers = [
         async_dispatcher_connect(
@@ -270,6 +270,38 @@ async def async_options_updated(hass: HomeAssistant, entry: PlexConfigEntry) -> 
     # Guard incomplete setup during reauth flows
     if entry.state is ConfigEntryState.LOADED:
         entry.runtime_data.server.options = entry.options
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: PlexConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removal of Plex client devices that are no longer available."""
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
+    plex_server = config_entry.runtime_data.server
+    server_id = plex_server.machine_identifier
+    if (DOMAIN, server_id) in device_entry.identifiers:
+        return False
+
+    entity_registry = er.async_get(hass)
+    # The entity can be deleted separately, so also use the device's own identifiers
+    client_ids = {
+        identifier[1]
+        for identifier in device_entry.identifiers
+        if identifier[0] == DOMAIN
+    } | {
+        entity.unique_id.removeprefix(f"{server_id}:")
+        for entity in er.async_entries_for_device(
+            entity_registry, device_entry.id, include_disabled_entities=True
+        )
+        if entity.domain == MP_DOMAIN
+    }
+    if any(plex_server.is_client_available(client_id) for client_id in client_ids):
+        return False
+
+    for client_id in client_ids:
+        plex_server.async_forget_client(client_id)
+    return True
 
 
 @callback

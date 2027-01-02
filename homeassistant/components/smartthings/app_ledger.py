@@ -33,7 +33,9 @@ class SmartThingsAppLedger:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the app ledger."""
         self.hass = hass
-        self._store = Store[AppLedgerData](hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = Store[AppLedgerData](
+            hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
+        )
         self._data: AppLedgerData | None = None
         self.provisioning_lock = asyncio.Lock()
 

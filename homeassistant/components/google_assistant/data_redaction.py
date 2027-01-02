@@ -2,16 +2,20 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from homeassistant.core import callback
+from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.redact import REDACTED, async_redact_data, partial_redact
+from homeassistant.util.json import json_loads
 
 GOOGLE_MSG_TO_REDACT: dict[str, Callable[[str], str]] = {
     "agentUserId": partial_redact,
     "uuid": partial_redact,
     "webhookId": partial_redact,
 }
+
+ICE_SERVER_TO_REDACT = {"username", "credential"}
 
 MDNS_TXT_TO_REDACT = [
     "location_name",
@@ -55,6 +59,35 @@ def partial_redact_txt_dict(x: dict[str, str]) -> dict[str, str]:
     return result
 
 
+def partial_redact_ice_servers(x: str) -> str:
+    """Redact the credentials in a JSON string of ICE servers.
+
+    Anything else is fully redacted, so logging never fails.
+    """
+    try:
+        return json_dumps(
+            [
+                {
+                    key: REDACTED if key in ICE_SERVER_TO_REDACT else value
+                    for key, value in server.items()
+                }
+                for server in cast(list[dict[str, Any]], json_loads(x))
+            ]
+        )
+    except AttributeError, TypeError, ValueError:
+        return REDACTED
+
+
+def partial_redact_signaling_url(x: str) -> str:
+    """Redact the token at the end of a camera stream signaling URL.
+
+    Anything else is fully redacted, so logging never fails.
+    """
+    if not isinstance(x, str) or "/" not in x:
+        return REDACTED
+    return f"{x.rpartition('/')[0]}/{REDACTED}"
+
+
 def partial_redact_string(x: str, to_redact: str) -> str:
     """Redact only a specified string."""
     if x == to_redact:
@@ -69,6 +102,8 @@ def async_redact_msg(msg: dict[str, Any], agent_user_id: str) -> dict[str, Any]:
         msg,
         GOOGLE_MSG_TO_REDACT
         | {
+            "cameraStreamIceServers": partial_redact_ice_servers,
+            "cameraStreamSignalingUrl": partial_redact_signaling_url,
             "data": partial_redact_txt_list,
             "id": partial(partial_redact_string, to_redact=agent_user_id),
             "texts": partial_redact_txt_list,

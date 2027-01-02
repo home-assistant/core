@@ -66,8 +66,10 @@ rules:
   discovery:
     status: exempt
     comment: Nothing to discover.
-  docs-data-update: todo
-  docs-examples: todo
+  docs-data-update:
+    status: exempt
+    comment: Integration does not poll any device or receive updates.
+  docs-examples: done
   docs-known-limitations:
     status: exempt
     comment: No 'known limitations'.
@@ -77,15 +79,17 @@ rules:
   docs-supported-functions:
     status: exempt
     comment: Integration does not support physical devices.
-  docs-troubleshooting: todo
-  docs-use-cases: todo
+  docs-troubleshooting: done
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: Integration does not support physical devices.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
-  entity-translations: todo
+  entity-translations:
+    status: exempt
+    comment: Entity name is provided by the user and cannot be translated.
   exception-translations: done
   icon-translations:
     status: exempt

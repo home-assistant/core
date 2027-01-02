@@ -22,7 +22,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import LaMarzoccoConfigEntry, LaMarzoccoUpdateCoordinator
-from .entity import LaMarzoccoBaseEntity, LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .entity import (
+    LaMarzoccoBaseEntity,
+    LaMarzoccoEntity,
+    LaMarzoccoEntityDescription,
+    async_add_supported_entities,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -77,6 +82,8 @@ ENTITIES: tuple[LaMarzoccoSwitchEntityDescription, ...] = (
             lambda coordinator: (
                 coordinator.device.dashboard.model_name
                 not in (ModelName.LINEA_MINI_R, ModelName.LINEA_MICRA)
+                and WidgetType.CM_STEAM_BOILER_TEMPERATURE
+                in coordinator.device.dashboard.config
             )
         ),
         bt_offline_mode=True,
@@ -108,6 +115,8 @@ MAIN_SWITCH_ENTITY = LaMarzoccoSwitchEntityDescription(
                 MachineStatus, machine.dashboard.config[WidgetType.CM_MACHINE_STATUS]
             ).mode
             is MachineMode.BREWING_MODE
+            if WidgetType.CM_MACHINE_STATUS in machine.dashboard.config
+            else None
         )
     ),
     bt_offline_mode=True,
@@ -124,13 +133,16 @@ async def async_setup_entry(
     coordinator = entry.runtime_data.config_coordinator
     bluetooth_coordinator = entry.runtime_data.bluetooth_coordinator
 
-    entities: list[SwitchEntity] = []
-    entities.extend(
-        LaMarzoccoSwitchEntity(coordinator, description, bluetooth_coordinator)
-        for description in ENTITIES
-        if description.supported_fn(coordinator)
+    async_add_supported_entities(
+        coordinator,
+        async_add_entities,
+        ENTITIES,
+        lambda description: LaMarzoccoSwitchEntity(
+            coordinator, description, bluetooth_coordinator
+        ),
     )
 
+    entities: list[SwitchEntity] = []
     entities.extend(
         LaMarzoccoAutoOnOffSwitchEntity(coordinator, wake_up_sleep_entry)
         for wake_up_sleep_entry in (

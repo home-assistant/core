@@ -3,6 +3,7 @@
 import pytest
 from syrupy.assertion import SnapshotAssertion
 import whirlpool
+from whirlpool.types import CommandResult, CommandStatus
 
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
@@ -130,7 +131,7 @@ async def test_set_target_temperature_failure(
     """Test a failed request raises HomeAssistantError."""
     entity_id, mock_fixture, _ = oven_number_entity
     mock = request.getfixturevalue(mock_fixture)
-    mock.set_cook.return_value = False
+    mock.set_cook.return_value = CommandResult(CommandStatus.REFUSED)
     await init_integration(hass)
 
     with pytest.raises(HomeAssistantError):

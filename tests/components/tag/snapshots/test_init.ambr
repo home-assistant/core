@@ -18,6 +18,9 @@
     }),
     'key': 'tag',
     'minor_version': 3,
+    'owner': dict({
+      'domain': 'tag',
+    }),
     'version': 1,
   })
 # ---
@@ -39,6 +42,9 @@
     }),
     'key': 'tag',
     'minor_version': 3,
+    'owner': dict({
+      'domain': 'tag',
+    }),
     'version': 1,
   })
 # ---

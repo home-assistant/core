@@ -1,21 +1,24 @@
 """Philips Hue lights platform tests for V2 bridge/api."""
 
 import asyncio
+from copy import deepcopy
 from typing import Any
 from unittest.mock import Mock, patch
 
+import probatio
 import pytest
 
+from homeassistant.components.hue.const import DOMAIN, HueService
 from homeassistant.components.hue.v2.light import GRADIENT_COALESCE_DELAY
 from homeassistant.components.light import ColorMode
-from homeassistant.const import Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import color as color_util
 from homeassistant.util.json import JsonArrayType
 
-from .conftest import setup_platform
+from .conftest import replace_resources, setup_platform
 from .const import (
     FAKE_DEVICE,
     FAKE_GRADIENT_LIGHT,
@@ -44,6 +47,38 @@ def gradient_json(points: list[tuple[float, float]]) -> dict[str, Any]:
         "points": [{"color": {"xy": {"x": x, "y": y}}} for x, y in points],
         "mode": "interpolated_palette",
     }
+
+
+COLOR_LIGHT_ID = "02cba059-9c2c-4d45-97e4-4f79b1bfbaa1"
+COLOR_LIGHT_ENTITY_ID = "light.hue_light_with_color_and_color_temperature_1"
+WHITE_LIGHT_ID = "3a6710fa-4474-4eba-b533-5e6e72968feb"
+WHITE_LIGHT_ENTITY_ID = "light.test_room_hue_light_with_color_temperature_only"
+# A light which does not report the signaling feature
+NO_SIGNALING_LIGHT_ENTITY_ID = "light.hue_light_with_color_only"
+ZONE_GROUPED_LIGHT_ID = "f2416154-9607-43ab-a684-4453108a200e"
+ZONE_ENTITY_ID = "light.test_zone"
+
+ALL_SIGNALS = ["no_signal", "on_off", "on_off_color", "alternating"]
+SIGNAL_VALUES = {
+    COLOR_LIGHT_ID: ALL_SIGNALS,
+    WHITE_LIGHT_ID: ["no_signal", "on_off"],
+    ZONE_GROUPED_LIGHT_ID: ALL_SIGNALS,
+}
+
+
+@pytest.fixture
+def v2_resources_with_signaling(
+    v2_resources_test_data: JsonArrayType,
+) -> JsonArrayType:
+    """Return the V2 resources mock data with the signaling feature added."""
+    return replace_resources(
+        v2_resources_test_data,
+        [
+            {**resource, "signaling": {"signal_values": SIGNAL_VALUES[resource["id"]]}}
+            for resource in v2_resources_test_data
+            if resource["id"] in SIGNAL_VALUES
+        ],
+    )
 
 
 async def test_lights(
@@ -969,18 +1004,18 @@ async def test_grouped_lights(
     assert test_entity.attributes["max_color_temp_kelvin"] == 6535
     assert test_entity.attributes["min_color_temp_kelvin"] == 2000
     assert test_entity.attributes["is_hue_group"] is True
-    assert test_entity.attributes["hue_scenes"] == {"Dynamic Test Scene"}
+    assert test_entity.attributes["hue_scenes"] == ["Dynamic Test Scene"]
     assert test_entity.attributes["hue_type"] == "zone"
-    assert test_entity.attributes["lights"] == {
+    assert test_entity.attributes["lights"] == [
         "Hue light with color and color temperature 1",
-        "Hue light with color and color temperature gradient",
         "Hue light with color and color temperature 2",
-    }
-    assert test_entity.attributes["entity_id"] == {
-        "light.hue_light_with_color_and_color_temperature_gradient",
-        "light.hue_light_with_color_and_color_temperature_2",
+        "Hue light with color and color temperature gradient",
+    ]
+    assert test_entity.attributes["entity_id"] == [
         "light.hue_light_with_color_and_color_temperature_1",
-    }
+        "light.hue_light_with_color_and_color_temperature_2",
+        "light.hue_light_with_color_and_color_temperature_gradient",
+    ]
 
     # test light created for hue room
     test_entity = hass.states.get("light.test_room_test_room")
@@ -991,19 +1026,19 @@ async def test_grouped_lights(
     assert test_entity.attributes["max_color_temp_kelvin"] == 6535
     assert test_entity.attributes["min_color_temp_kelvin"] == 2202
     assert test_entity.attributes["is_hue_group"] is True
-    assert test_entity.attributes["hue_scenes"] == {
+    assert test_entity.attributes["hue_scenes"] == [
         "Regular Test Scene",
         "Smart Test Scene",
-    }
+    ]
     assert test_entity.attributes["hue_type"] == "room"
-    assert test_entity.attributes["lights"] == {
-        "Hue on/off light",
+    assert test_entity.attributes["lights"] == [
         "Hue light with color temperature only",
-    }
-    assert test_entity.attributes["entity_id"] == {
+        "Hue on/off light",
+    ]
+    assert test_entity.attributes["entity_id"] == [
         "light.test_room_hue_light_with_color_temperature_only",
         "light.test_room_hue_on_off_light",
-    }
+    ]
 
     # Test calling the turn on service on a grouped light
     test_light_id = "light.test_zone"
@@ -1533,6 +1568,368 @@ async def test_grouped_lights(
         )
 
 
+TARGETS = pytest.mark.parametrize(
+    ("entity_id", "path"),
+    [
+        pytest.param(
+            COLOR_LIGHT_ENTITY_ID,
+            f"clip/v2/resource/light/{COLOR_LIGHT_ID}",
+            id="light",
+        ),
+        pytest.param(
+            ZONE_ENTITY_ID,
+            f"clip/v2/resource/grouped_light/{ZONE_GROUPED_LIGHT_ID}",
+            id="grouped_light",
+        ),
+    ],
+)
+
+
+@TARGETS
+@pytest.mark.parametrize(
+    ("service_data", "signaling"),
+    [
+        pytest.param(
+            {"duration": 1},
+            {"signal": "on_off", "duration": 1000},
+            id="min_duration",
+        ),
+        pytest.param(
+            {"duration": 65534},
+            {"signal": "on_off", "duration": 65534000},
+            id="max_duration",
+        ),
+        pytest.param(
+            {"duration": {"minutes": 1, "seconds": 30}},
+            {"signal": "on_off", "duration": 90000},
+            id="duration_from_selector",
+        ),
+        pytest.param(
+            {"duration": 5, "rgb_color": [255, 0, 0]},
+            {
+                "signal": "on_off_color",
+                "duration": 5000,
+                "colors": [{"xy": {"x": 0.701, "y": 0.299}}],
+            },
+            id="color",
+        ),
+        pytest.param(
+            {
+                "duration": 5,
+                "rgb_color": [255, 0, 0],
+                "second_rgb_color": [0, 0, 255],
+            },
+            {
+                "signal": "alternating",
+                "duration": 5000,
+                "colors": [
+                    {"xy": {"x": 0.701, "y": 0.299}},
+                    {"xy": {"x": 0.136, "y": 0.04}},
+                ],
+            },
+            id="two_colors",
+        ),
+    ],
+)
+async def test_flash(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_with_signaling: JsonArrayType,
+    entity_id: str,
+    path: str,
+    service_data: dict[str, Any],
+    signaling: dict[str, Any],
+) -> None:
+    """Test flashing a light and a grouped light."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_with_signaling)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    await hass.services.async_call(
+        DOMAIN,
+        HueService.FLASH,
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
+        blocking=True,
+    )
+
+    assert mock_bridge_v2.mock_requests == [
+        {"method": "put", "path": path, "json": {"signaling": signaling}}
+    ]
+
+
+@TARGETS
+async def test_stop_flash(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_with_signaling: JsonArrayType,
+    entity_id: str,
+    path: str,
+) -> None:
+    """Test stopping the flash of a light and a grouped light."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_with_signaling)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    await hass.services.async_call(
+        DOMAIN, HueService.STOP_FLASH, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+    )
+
+    assert mock_bridge_v2.mock_requests == [
+        {
+            "method": "put",
+            "path": path,
+            "json": {"signaling": {"signal": "no_signal", "duration": 0}},
+        }
+    ]
+
+
+async def test_flash_multiple_targets(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_with_signaling: JsonArrayType,
+) -> None:
+    """Test only the targets which support flashing in a color are flashed."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_with_signaling)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    await hass.services.async_call(
+        DOMAIN,
+        HueService.FLASH,
+        {
+            TargetKey.ENTITY_ID: [
+                COLOR_LIGHT_ENTITY_ID,
+                NO_SIGNALING_LIGHT_ENTITY_ID,
+                WHITE_LIGHT_ENTITY_ID,
+                ZONE_ENTITY_ID,
+            ],
+            "duration": 5,
+            "rgb_color": [255, 0, 0],
+        },
+        blocking=True,
+    )
+
+    assert {request["path"] for request in mock_bridge_v2.mock_requests} == {
+        f"clip/v2/resource/light/{COLOR_LIGHT_ID}",
+        f"clip/v2/resource/grouped_light/{ZONE_GROUPED_LIGHT_ID}",
+    }
+    assert len(mock_bridge_v2.mock_requests) == 2
+
+
+async def test_flash_waits_for_all_requests_on_error(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_with_signaling: JsonArrayType,
+) -> None:
+    """Test an error is only raised after all requests have finished."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_with_signaling)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+    failed_request = hass.loop.create_future()
+    failed_request.set_exception(HomeAssistantError("Request failed"))
+    pending_request = hass.loop.create_future()
+
+    with patch.object(
+        mock_bridge_v2,
+        "async_request_call",
+        new=Mock(side_effect=[failed_request, pending_request]),
+    ) as mock_request_call:
+        flash = hass.async_create_task(
+            hass.services.async_call(
+                DOMAIN,
+                HueService.FLASH,
+                {
+                    TargetKey.ENTITY_ID: [COLOR_LIGHT_ENTITY_ID, ZONE_ENTITY_ID],
+                    "duration": 5,
+                },
+                blocking=True,
+            )
+        )
+        done, _ = await asyncio.wait([flash], timeout=0.1)
+        assert not done
+        assert mock_request_call.call_count == 2
+
+        pending_request.set_result(None)
+        with pytest.raises(HomeAssistantError, match="Request failed"):
+            await flash
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            HueService.FLASH,
+            {TargetKey.ENTITY_ID: NO_SIGNALING_LIGHT_ENTITY_ID, "duration": 5},
+            "flash_not_supported",
+            {"entities": NO_SIGNALING_LIGHT_ENTITY_ID},
+            id="no_signaling_feature",
+        ),
+        pytest.param(
+            HueService.FLASH,
+            {
+                TargetKey.ENTITY_ID: WHITE_LIGHT_ENTITY_ID,
+                "duration": 5,
+                "rgb_color": [255, 0, 0],
+            },
+            "flash_color_not_supported",
+            {"entities": WHITE_LIGHT_ENTITY_ID},
+            id="color_not_supported",
+        ),
+        pytest.param(
+            HueService.FLASH,
+            {
+                TargetKey.ENTITY_ID: [
+                    WHITE_LIGHT_ENTITY_ID,
+                    NO_SIGNALING_LIGHT_ENTITY_ID,
+                ],
+                "duration": 5,
+                "rgb_color": [255, 0, 0],
+                "second_rgb_color": [0, 0, 255],
+            },
+            "flash_two_colors_not_supported",
+            {"entities": f"{NO_SIGNALING_LIGHT_ENTITY_ID}, {WHITE_LIGHT_ENTITY_ID}"},
+            id="two_colors_not_supported_by_any_target",
+        ),
+        pytest.param(
+            HueService.FLASH,
+            {
+                TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID,
+                "duration": 5,
+                "second_rgb_color": [0, 0, 255],
+            },
+            "second_color_without_color",
+            None,
+            id="second_color_without_color",
+        ),
+        pytest.param(
+            HueService.STOP_FLASH,
+            {TargetKey.ENTITY_ID: NO_SIGNALING_LIGHT_ENTITY_ID},
+            "stop_flash_not_supported",
+            {"entities": NO_SIGNALING_LIGHT_ENTITY_ID},
+            id="stop_not_supported",
+        ),
+    ],
+)
+async def test_flash_validation(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_with_signaling: JsonArrayType,
+    service: str,
+    service_data: dict[str, Any],
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
+) -> None:
+    """Test nothing is sent if none of the targets support the request."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_with_signaling)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(DOMAIN, service, service_data, blocking=True)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == translation_placeholders
+    assert len(mock_bridge_v2.mock_requests) == 0
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        pytest.param({}, id="missing_duration"),
+        pytest.param({"duration": 0}, id="duration_too_short"),
+        pytest.param({"duration": 65535}, id="duration_too_long"),
+        pytest.param({"duration": 5, "rgb_color": [255, 0]}, id="invalid_color"),
+    ],
+)
+async def test_flash_invalid_schema(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_with_signaling: JsonArrayType,
+    service_data: dict[str, Any],
+) -> None:
+    """Test action data which does not match the schema is rejected."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_with_signaling)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    with pytest.raises(probatio.MultipleInvalid):
+        await hass.services.async_call(
+            DOMAIN,
+            HueService.FLASH,
+            {TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID, **service_data},
+            blocking=True,
+        )
+
+    assert len(mock_bridge_v2.mock_requests) == 0
+
+
+async def test_grouped_light_attribute_order(
+    hass: HomeAssistant, mock_bridge_v2: Mock, v2_resources_test_data: JsonArrayType
+) -> None:
+    """Test group attributes follow the order of the bridge without duplicates."""
+    test_data = deepcopy(v2_resources_test_data)
+    for resource in test_data:
+        if resource["type"] in ("room", "zone"):
+            resource["children"].reverse()
+    zone_scene = next(
+        resource
+        for resource in test_data
+        if resource["type"] == "scene" and resource["group"]["rtype"] == "zone"
+    )
+    test_data.extend(
+        {**zone_scene, "id": f"scene_{index}", "metadata": {"name": name}}
+        for index, name in enumerate(("Relax", "Energize", "Dynamic Test Scene"))
+    )
+    await mock_bridge_v2.api.load_test_data(test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    zone = hass.states.get("light.test_zone")
+    assert zone is not None
+    assert zone.attributes["lights"] == [
+        "Hue light with color and color temperature gradient",
+        "Hue light with color and color temperature 2",
+        "Hue light with color and color temperature 1",
+    ]
+    assert zone.attributes["entity_id"] == [
+        "light.hue_light_with_color_and_color_temperature_gradient",
+        "light.hue_light_with_color_and_color_temperature_2",
+        "light.hue_light_with_color_and_color_temperature_1",
+    ]
+    assert zone.attributes["hue_scenes"] == ["Dynamic Test Scene", "Relax", "Energize"]
+
+    room = hass.states.get("light.test_room_test_room")
+    assert room is not None
+    assert room.attributes["lights"] == [
+        "Hue on/off light",
+        "Hue light with color temperature only",
+    ]
+    assert room.attributes["entity_id"] == [
+        "light.test_room_hue_on_off_light",
+        "light.test_room_hue_light_with_color_temperature_only",
+    ]
+
+
+async def test_grouped_light_members_sharing_name(
+    hass: HomeAssistant, mock_bridge_v2: Mock, v2_resources_test_data: JsonArrayType
+) -> None:
+    """Test a name shared by two lights of a group is listed once."""
+    test_data = deepcopy(v2_resources_test_data)
+    resources = {resource["id"]: resource for resource in test_data}
+    zone = next(resource for resource in test_data if resource["type"] == "zone")
+    first_light, _, last_light = (resources[x["rid"]] for x in zone["children"])
+    for light in (first_light, last_light):
+        resources[light["owner"]["rid"]]["metadata"]["name"] = "Ceiling spot"
+    await mock_bridge_v2.api.load_test_data(test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    state = hass.states.get("light.test_zone")
+    assert state is not None
+    assert state.attributes["lights"] == [
+        "Ceiling spot",
+        "Hue light with color and color temperature 2",
+    ]
+    assert state.attributes["entity_id"] == [
+        "light.ceiling_spot",
+        "light.hue_light_with_color_and_color_temperature_2",
+        "light.ceiling_spot_2",
+    ]
+
+
 @pytest.mark.parametrize(
     "entity_id",
     [
@@ -1599,3 +1996,126 @@ async def test_light_with_null_mirek(
     assert test_light.attributes["color_mode"] == ColorMode.COLOR_TEMP
     # Falls back instead of converting the missing mirek value
     assert test_light.attributes["color_temp_kelvin"] == 5800
+
+
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param("light.hue_light_with_color_and_color_temperature_1", id="light"),
+        pytest.param("light.test_zone", id="grouped_light"),
+    ],
+)
+async def test_turn_on_with_brightness_clears_restore_brightness(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    entity_id: str,
+) -> None:
+    """Test brightness kept after a transition turn_off is not applied later."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {"entity_id": entity_id, "transition": 0.25},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "brightness_pct": 100},
+        blocking=True,
+    )
+    mock_bridge_v2.mock_requests.clear()
+
+    # A color only call must not bring back the brightness from before turn_off
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "color_temp_kelvin": 2210},
+        blocking=True,
+    )
+
+    assert len(mock_bridge_v2.mock_requests) == 1
+    assert "dimming" not in mock_bridge_v2.mock_requests[0]["json"]
+
+
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param("light.hue_light_with_color_and_color_temperature_1", id="light"),
+        pytest.param("light.test_zone", id="grouped_light"),
+    ],
+)
+async def test_flash_keeps_restore_brightness(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    entity_id: str,
+) -> None:
+    """Test a flash, which sends no brightness, keeps the brightness to restore."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+    brightness_pct = hass.states.get(entity_id).attributes["brightness"] / 255 * 100
+
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {"entity_id": entity_id, "transition": 0.25},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "flash": "short"},
+        blocking=True,
+    )
+    mock_bridge_v2.mock_requests.clear()
+
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+
+    assert len(mock_bridge_v2.mock_requests) == 1
+    assert mock_bridge_v2.mock_requests[0]["json"]["dimming"][
+        "brightness"
+    ] == pytest.approx(brightness_pct, abs=0.5)
+
+
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param("light.hue_light_with_color_and_color_temperature_1", id="light"),
+        pytest.param("light.test_zone", id="grouped_light"),
+    ],
+)
+async def test_restore_brightness_before_off_is_reported(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    entity_id: str,
+) -> None:
+    """Test brightness is restored when the bridge has not reported the off state yet."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+    brightness_pct = hass.states.get(entity_id).attributes["brightness"] / 255 * 100
+
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {"entity_id": entity_id, "transition": 0.25},
+        blocking=True,
+    )
+    # The bridge reports the off state with a delay
+    assert hass.states.get(entity_id).state == "on"
+    mock_bridge_v2.mock_requests.clear()
+
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+
+    assert len(mock_bridge_v2.mock_requests) == 1
+    assert mock_bridge_v2.mock_requests[0]["json"]["dimming"][
+        "brightness"
+    ] == pytest.approx(brightness_pct, abs=0.5)

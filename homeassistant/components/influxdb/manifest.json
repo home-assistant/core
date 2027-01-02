@@ -2,7 +2,7 @@
   "domain": "influxdb",
   "name": "InfluxDB",
   "categories": ["diy_makers.web_data_connectors"],
-  "codeowners": ["@mdegat01", "@Robbie1221"],
+  "codeowners": ["@mdegat01", "@RobBie1221"],
   "config_flow": true,
   "connectivity": ["network"],
   "dependencies": ["file_upload"],

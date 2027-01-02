@@ -76,7 +76,8 @@ class InsteonFanEntity(InsteonEntity, FanEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the fan."""
-        await self._insteon_device.async_fan_off()
+        result = await self._insteon_device.async_fan_off()
+        self._check_command_result(result)
 
     @override
     async def async_set_percentage(self, percentage: int) -> None:
@@ -85,4 +86,5 @@ class InsteonFanEntity(InsteonEntity, FanEntity):
             await self.async_turn_off()
             return
         on_level = math.ceil(percentage_to_ranged_value(SPEED_RANGE, percentage))
-        await self._insteon_device.async_on(group=2, on_level=on_level)
+        result = await self._insteon_device.async_on(group=2, on_level=on_level)
+        self._check_command_result(result)

@@ -74,7 +74,7 @@ def _raising_temporary_unit(exc: Exception) -> MagicMock:
     @asynccontextmanager
     async def _raise(*_args: object, **_kwargs: object) -> AsyncIterator[None]:
         raise exc
-        yield  # pragma: no cover
+        yield
 
     return patch(_TEMPORARY_UNIT_PATH, side_effect=_raise)
 

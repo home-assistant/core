@@ -89,15 +89,6 @@ def _ufp_with_alarm_hub(ufp: MockUFPFixture, alarm_hub: LinkStation) -> MockUFPF
     return ufp
 
 
-async def test_event_not_created_without_public_bootstrap(
-    hass: HomeAssistant, ufp_with_alarm_hub: MockUFPFixture
-) -> None:
-    """No alarm hub entity when the public bootstrap is unavailable."""
-    ufp_with_alarm_hub.api.has_public_bootstrap = False
-    await init_entry(hass, ufp_with_alarm_hub, [])
-    assert hass.states.get(HUB_EVENT) is None
-
-
 async def test_alarm_hub_in_diagnostics(
     hass: HomeAssistant,
     ufp_with_alarm_hub: MockUFPFixture,
@@ -337,28 +328,6 @@ async def test_alarm_hub_without_name(
     assert device.model == model
     assert device.model_id == device_type
     assert hass.states.get(f"event.{object_id}_{ALARM_HUB_MAC.lower()}") is not None
-
-
-async def test_alarm_hub_unavailable_when_public_bootstrap_lost(
-    hass: HomeAssistant,
-    ufp_with_alarm_hub: MockUFPFixture,
-    alarm_hub: LinkStation,
-) -> None:
-    """Losing the public bootstrap marks alarm hub entities unavailable."""
-    await init_entry(hass, ufp_with_alarm_hub, [])
-
-    entity_id = HUB_EVENT
-    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
-
-    ufp_with_alarm_hub.api.has_public_bootstrap = False
-    # A frame without a merged object makes the entities re-read the bootstrap.
-    msg = public_device_ws_message(None)
-    msg.old_obj = alarm_hub
-    assert ufp_with_alarm_hub.devices_ws_subscription is not None
-    ufp_with_alarm_hub.devices_ws_subscription(msg)
-    await hass.async_block_till_done()
-
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
 def _capture_events(hass: HomeAssistant, *entity_ids: str) -> list[HAEvent]:

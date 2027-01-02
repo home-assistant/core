@@ -143,6 +143,15 @@
       "device_uplink_mac": {
         "name": "Uplink MAC"
       },
+      "device_uplink_mlo_links": {
+        "name": "Uplink MLO links"
+      },
+      "device_uplink_rx_rate": {
+        "name": "Uplink RX rate"
+      },
+      "device_uplink_tx_rate": {
+        "name": "Uplink TX rate"
+      },
       "firewall_policy_schedule_status": {
         "name": "Schedule status",
         "state": {
@@ -171,6 +180,15 @@
       },
       "smartpower_ac_power_consumption": {
         "name": "AC power consumption"
+      },
+      "speedtest_download": {
+        "name": "Speedtest download"
+      },
+      "speedtest_ping": {
+        "name": "Speedtest ping"
+      },
+      "speedtest_upload": {
+        "name": "Speedtest upload"
       },
       "ups_battery_level": {
         "name": "Battery level"
@@ -233,6 +251,9 @@
       },
       "firewall_policy_schedule_day_wed": {
         "name": "Schedule Wednesday"
+      },
+      "network_internet_access": {
+        "name": "{network} internet access"
       },
       "poe_port_control": {
         "name": "PoE"

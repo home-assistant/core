@@ -469,10 +469,30 @@ async def test_conversation_agent(
 
 
 @pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    ("position", "unknown_event"),
+    [
+        pytest.param(
+            0,
+            'event: future_event\ndata: {"type":"future_event"}\n\n',
+            id="event",
+        ),
+        pytest.param(
+            # After message_start and content_block_start
+            2,
+            "event: content_block_delta\ndata: "
+            '{"type":"content_block_delta","index":0,'
+            '"delta":{"type":"future_delta","text":"Ignored"}}\n\n',
+            id="content_block_delta",
+        ),
+    ],
+)
 async def test_unknown_stream_event(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_create_stream: AsyncMock,
+    position: int,
+    unknown_event: str,
 ) -> None:
     """Ignore unknown SSE events decoded by the SDK and continue the response."""
     mock_create_stream.return_value = [create_content_block(0, ["Hello!"])]
@@ -482,15 +502,14 @@ async def test_unknown_stream_event(
         **kwargs: Unpack[MessageCreateParamsStreaming],
     ) -> AsyncStream[RawMessageStreamEvent]:
         stream = create_stream(**kwargs)
-        body = 'event: future_event\ndata: {"type":"future_event"}\n\n' + "".join(
-            [
-                f"event: {event.type}\ndata: {event.to_json(indent=None)}\n\n"
-                async for event in stream
-            ]
-        )
+        events = [
+            f"event: {event.type}\ndata: {event.to_json(indent=None)}\n\n"
+            async for event in stream
+        ]
+        events.insert(position, unknown_event)
         return AsyncStream(
             cast_to=RawMessageStreamEvent,
-            response=Response(200, content=body),
+            response=Response(200, content="".join(events)),
             client=mock_config_entry.runtime_data.client,
         )
 
@@ -2228,6 +2247,46 @@ async def test_extended_thinking_tool_call(
 
     assert chat_log.content == snapshot
     assert mock_create_stream.mock_calls[1][2]["messages"] == snapshot
+
+
+@pytest.mark.parametrize(
+    ("code_execution", "expected_callers"),
+    [
+        pytest.param(True, ["direct", "code_execution_20260120"], id="dynamic"),
+        pytest.param(False, None, id="basic"),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_web_tool_callers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+    code_execution: bool,
+    expected_callers: list[str] | None,
+) -> None:
+    """Allow direct calls to web tools alongside dynamic filtering."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        next(iter(mock_config_entry.subentries.values())),
+        data={
+            CONF_CHAT_MODEL: "claude-haiku-5-5",
+            CONF_CODE_EXECUTION: code_execution,
+            CONF_WEB_SEARCH: True,
+            CONF_WEB_FETCH: True,
+        },
+    )
+    await hass.async_block_till_done()
+    mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
+
+    await conversation.async_converse(
+        hass, "hello", None, Context(), agent_id=ENTITY_ID
+    )
+
+    tools = mock_create_stream.call_args.kwargs["tools"]
+    assert {tool["name"]: tool.get("allowed_callers") for tool in tools} == {
+        "web_search": expected_callers,
+        "web_fetch": expected_callers,
+    }
 
 
 @freeze_time("2025-10-31 12:00:00")

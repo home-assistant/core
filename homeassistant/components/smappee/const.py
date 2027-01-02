@@ -5,11 +5,8 @@ from datetime import timedelta
 from homeassistant.const import Platform
 
 DOMAIN = "smappee"
-DATA_CLIENT = "smappee_data"
 
-CONF_HOSTNAME = "hostname"
 CONF_SERIALNUMBER = "serialnumber"
-CONF_TITLE = "title"
 
 ENV_CLOUD = "cloud"
 ENV_LOCAL = "local"

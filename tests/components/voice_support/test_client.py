@@ -456,6 +456,38 @@ async def test_run_verdict_after_the_audio_ended(hass: HomeAssistant) -> None:
     assert await _drain(run) == WAKE
 
 
+async def test_run_closes_during_audio_end(hass: HomeAssistant) -> None:
+    """Test the app can close before the final send returns."""
+    websocket = FakeWebsocket()
+    release = asyncio.Event()
+
+    async def send_end(data: dict[str, Any]) -> None:
+        assert data == {"type": "audio-end"}
+        websocket.go_away()
+        await release.wait()
+
+    with patch.object(websocket, "send_json", send_end):
+        run = _run(hass, websocket, _audio(WAKE, COMMAND))
+        assert await run.async_wake_word() is None
+        assert not run.listening
+        assert not run.interrupted
+        release.set()
+        assert await _drain(run) == WAKE + COMMAND
+
+
+async def test_run_audio_end_send_fails(hass: HomeAssistant) -> None:
+    """Test a failed end marker leaves the complete recording available."""
+    websocket = FakeWebsocket()
+    with patch.object(
+        websocket, "send_json", side_effect=aiohttp.ClientConnectionError
+    ):
+        run = _run(hass, websocket, _audio(WAKE, COMMAND))
+        assert await run.async_wake_word() is None
+        assert not run.listening
+        assert not run.interrupted
+        assert await _drain(run) == WAKE + COMMAND
+
+
 async def test_run_final_event_timeout(hass: HomeAssistant) -> None:
     """Test a missing final app event does not prevent audio completion."""
     websocket = FakeWebsocket()

@@ -2,11 +2,15 @@
 
 from dataclasses import dataclass
 import logging
+from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_VER
+
+if TYPE_CHECKING:
+    from . import VoipConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,9 +29,9 @@ class DeviceContacts(dict[str, DeviceContact]):
 class VoipStore(Store):
     """Store for VOIP device contact information."""
 
-    def __init__(self, hass: HomeAssistant, storage_key: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: VoipConfigEntry) -> None:
         """Initialize the VOIP Storage."""
-        super().__init__(hass, STORAGE_VER, f"voip-{storage_key}")
+        super().__init__(hass, STORAGE_VER, f"voip-{entry.entry_id}", owner=entry)
 
     async def async_load_devices(self) -> DeviceContacts:
         """Load data from store as DeviceContacts."""

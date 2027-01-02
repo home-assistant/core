@@ -257,7 +257,10 @@
           "plate_step_9": "5",
           "plate_step_boost": "Boost",
           "plate_step_boost_2": "Boost 2",
-          "plate_step_warm": "Warming"
+          "plate_step_residual_heat_1": "Residual heat I",
+          "plate_step_residual_heat_2": "Residual heat II",
+          "plate_step_residual_heat_3": "Residual heat III",
+          "plate_step_warming": "Warming"
         }
       },
       "power_disk_level": {
@@ -917,7 +920,7 @@
           "table_linen": "Table linen",
           "tagliatelli_fresh": "Tagliatelli (fresh)",
           "tall_items": "Tall items",
-          "tart_flambe": "Tart flambè",
+          "tart_flambe": "Tarte flambée",
           "teltow_turnip_diced": "Teltow turnip (diced)",
           "teltow_turnip_sliced": "Teltow turnip (sliced)",
           "tiger_bread": "Tiger bread",
@@ -1067,6 +1070,7 @@
           "pre_dishwash": "Pre-cleaning",
           "pre_heating": "Pre-heating",
           "pre_wash": "Pre-wash",
+          "preparation": "Preparation",
           "process_finished": "Process finished",
           "process_running": "Process running",
           "program_running": "Program running",
@@ -1133,9 +1137,11 @@
         "name": "Status",
         "state": {
           "autocleaning": "Automatic cleaning",
+          "default": "Default",
           "failure": "Failure",
           "idle": "[%key:common::state::idle%]",
           "in_use": "In use",
+          "locked": "[%key:common::state::locked%]",
           "not_connected": "Not connected",
           "off": "[%key:common::state::off%]",
           "on": "[%key:common::state::on%]",

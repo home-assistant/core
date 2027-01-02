@@ -24,6 +24,7 @@ from homeassistant.components.valve import (
 )
 from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import area_registry as ar, entity_registry as er, intent
 from homeassistant.setup import async_setup_component
 
@@ -175,6 +176,37 @@ async def test_http_handle_intent_match_failure(
     assert data["speech"]["plain"]["speech"] == (
         "Multiple entities share the name (given name 'Garage Door')"
     )
+
+
+async def test_http_handle_intent_unauthorized(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_read_only_access_token: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a permission denial is returned as an intent error."""
+
+    class TestIntentHandler(intent.IntentHandler):
+        """Test Intent Handler."""
+
+        intent_type = "OrderBeer"
+
+        async def async_handle(self, intent_obj):
+            """Handle the intent."""
+            raise Unauthorized(context=intent_obj.context)
+
+    intent.async_register(hass, TestIntentHandler())
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client(hass_read_only_access_token)
+    resp = await client.post("/api/intent/handle", json={"name": "OrderBeer"})
+
+    assert resp.status == 200
+    data = await resp.json()
+    assert data["response_type"] == intent.IntentResponseType.ERROR.value
+    assert data["data"]["code"] == intent.IntentResponseErrorCode.FAILED_TO_HANDLE.value
+    assert data["speech"]["plain"]["speech"] == "Not authorized to handle OrderBeer"
+    assert "Error handling OrderBeer" not in caplog.text
 
 
 async def test_http_assistant(

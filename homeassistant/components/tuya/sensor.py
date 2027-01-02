@@ -15,6 +15,7 @@ from tuya_device_handlers.definition.sensor import (
 from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.common import (
     DPCodeEnumWrapper,
+    DPCodeIntegerWrapper,
     DPCodeTypeInformationWrapper,
 )
 from tuya_device_handlers.device_wrapper.sensor import (
@@ -50,6 +51,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    DEGREE,
     EntityCategory,
     UnitOfApparentPower,
     UnitOfDensity,
@@ -59,6 +61,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfRatio,
     UnitOfReactivePower,
+    UnitOfTemperature,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -1036,6 +1039,19 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
             translation_key="air_quality",
         ),
     ),
+    DeviceCategory.KT: (
+        TuyaSensorEntityDescription(
+            key=DPCode.TEMP_SET_BEER,
+            translation_key="beer_zone_target_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.TEMP_CURRENT_BEER,
+            translation_key="beer_zone_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    ),
     DeviceCategory.LDCG: (
         TuyaSensorEntityDescription(
             key=DPCode.BRIGHT_STATE,
@@ -1392,7 +1408,8 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
             key=DPCode.WIND_DIRECT,
             translation_key="wind_direction",
             device_class=SensorDeviceClass.WIND_DIRECTION,
-            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=DEGREE,
+            state_class=SensorStateClass.MEASUREMENT_ANGLE,
             wrapper_class=(WindDirectionEnumWrapper,),
         ),
         TuyaSensorEntityDescription(
@@ -1705,7 +1722,25 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
         *BATTERY_SENSORS,
     ),
     DeviceCategory.WG2: (*BATTERY_SENSORS,),
-    DeviceCategory.WK: (*BATTERY_SENSORS,),
+    DeviceCategory.WK: (
+        *BATTERY_SENSORS,
+        TuyaSensorEntityDescription(
+            key=DPCode.OUTTEMP,
+            translation_key="external_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            state_class=SensorStateClass.MEASUREMENT,
+            wrapper_class=(DPCodeIntegerWrapper,),
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.HUMTEMP,
+            translation_key="humidity",
+            device_class=SensorDeviceClass.HUMIDITY,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            wrapper_class=(DPCodeIntegerWrapper,),
+        ),
+    ),
     DeviceCategory.WKCZ: (
         TuyaSensorEntityDescription(
             key=DPCode.HUMIDITY_VALUE,

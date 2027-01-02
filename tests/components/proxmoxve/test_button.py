@@ -12,17 +12,30 @@ from aioproxmox.exceptions import (
     ProxmoxTimeoutError,
 )
 from aioproxmox.model import PVEPermissions
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import ButtonService
-from homeassistant.const import Platform, TargetKey
+from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from . import AUDIT_PERMISSIONS, setup_integration
+from . import (
+    AUDIT_PERMISSIONS,
+    AUDITOR_PRIVILEGES,
+    MERGED_PERMISSIONS,
+    change_permissions,
+    setup_integration,
+)
 
 BUTTON_DOMAIN = "button"
 
@@ -193,6 +206,7 @@ async def test_snapshot_button(
         ("button.ct_nginx_start", 200, "start"),
         ("button.ct_nginx_stop", 200, "stop"),
         ("button.ct_nginx_restart", 200, "reboot"),
+        ("button.ct_nginx_shut_down", 200, "shutdown"),
     ],
 )
 async def test_container_buttons(
@@ -395,3 +409,148 @@ async def test_buttons_only_allowed_buttons(
     )
 
     assert all(not entry.entity_id.startswith("button.") for entry in entries)
+
+
+@pytest.mark.parametrize(
+    ("privileges_on_root", "privileges_on_vms", "expected"),
+    [
+        # Power management on the guests only is not enough without a list
+        ({}, {"VM.PowerMgmt": 1, "VM.Config.Disk": 1}, set()),
+        ({"VM.PowerMgmt": 1}, {}, {"start_all", "stop_all"}),
+        (
+            {"VM.PowerMgmt": 1, "VM.Config.Disk": 1},
+            {},
+            {"start_all", "stop_all", "suspend_all"},
+        ),
+    ],
+)
+async def test_node_all_guests_buttons_need_privileges_on_root(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    privileges_on_root: dict[str, int],
+    privileges_on_vms: dict[str, int],
+    expected: set[str],
+) -> None:
+    """Test the buttons for all guests of a node follow the check on /."""
+    mock_proxmox_client.access.permissions.return_value = (
+        PVEPermissions.from_api_response(
+            {
+                **AUDIT_PERMISSIONS,
+                "/": {**AUDITOR_PRIVILEGES, **privileges_on_root},
+                "/vms": {**AUDITOR_PRIVILEGES, **privileges_on_vms},
+            }
+        )
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert {
+        key
+        for key in ("start_all", "stop_all", "suspend_all")
+        if entity_registry.async_get(f"button.pve1_{key}")
+    } == expected
+
+
+@pytest.mark.parametrize(
+    ("privileges", "expected"),
+    [
+        ({"VM.PowerMgmt": 1}, {"pause"}),
+        # The hibernate button is named Suspend
+        ({"VM.PowerMgmt": 1, "VM.Config.Disk": 1}, {"pause", "suspend"}),
+    ],
+)
+async def test_hibernate_button_needs_disk_privilege(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    privileges: dict[str, int],
+    expected: set[str],
+) -> None:
+    """Test suspending a VM to disk also needs VM.Config.Disk."""
+    mock_proxmox_client.access.permissions.return_value = (
+        PVEPermissions.from_api_response(
+            {**AUDIT_PERMISSIONS, "/vms": {**AUDITOR_PRIVILEGES, **privileges}}
+        )
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert {
+        key
+        for key in ("pause", "suspend")
+        if entity_registry.async_get(f"button.vm_web_{key}")
+    } == expected
+
+
+async def test_buttons_added_when_permissions_grow(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test granted permissions reload the entry, adding what they allow."""
+    mock_proxmox_client.access.permissions.return_value = (
+        PVEPermissions.from_api_response(AUDIT_PERMISSIONS)
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get("button.vm_web_start") is None
+
+    change_permissions(mock_proxmox_client, MERGED_PERMISSIONS)
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    # The timed coordinator refresh runs as a background task.
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_proxmox_client.connect.await_count == 2
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("button.vm_web_start").state == STATE_UNKNOWN
+
+
+async def test_buttons_unavailable_when_permissions_shrink(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a revoked permission leaves its button unavailable, not removed."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get("button.vm_web_start").state == STATE_UNKNOWN
+
+    change_permissions(mock_proxmox_client, AUDIT_PERMISSIONS)
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_proxmox_client.connect.await_count == 2
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("button.vm_web_start").state == STATE_UNAVAILABLE
+    assert entity_registry.async_get("button.vm_web_start") is not None
+
+
+async def test_button_customisation_survives_revoke_and_grant(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a button granted again comes back under the entity ID the user gave it."""
+    await setup_integration(hass, mock_config_entry)
+    entity_registry.async_update_entity(
+        "button.vm_web_start", new_entity_id="button.web_server_power_on"
+    )
+    await hass.async_block_till_done()
+
+    for permissions in (AUDIT_PERMISSIONS, MERGED_PERMISSIONS):
+        change_permissions(mock_proxmox_client, permissions)
+        freezer.tick(STATUS_UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_proxmox_client.connect.await_count == 3
+    assert hass.states.get("button.web_server_power_on").state == STATE_UNKNOWN
+    assert hass.states.get("button.vm_web_start") is None

@@ -178,9 +178,6 @@
           "on": "mdi:lock"
         }
       },
-      "cooking-oven-setting-sabbath_mode": {
-        "default": "mdi:volume-mute"
-      },
       "cup_warmer": {
         "default": "mdi:heat-wave"
       },
@@ -190,10 +187,10 @@
           "off": "mdi:snowflake-off"
         }
       },
-      "door-assistant_freezer": {
+      "door_assistant_freezer": {
         "default": "mdi:door"
       },
-      "door-assistant_fridge": {
+      "door_assistant_fridge": {
         "default": "mdi:door"
       },
       "eco_dry": {
@@ -217,10 +214,10 @@
       "hygiene_plus": {
         "default": "mdi:silverware-clean"
       },
-      "i_dos_1_active": {
+      "i_dos1_active": {
         "default": "mdi:numeric-1-circle"
       },
-      "i_dos_2_active": {
+      "i_dos2_active": {
         "default": "mdi:numeric-2-circle"
       },
       "power": {

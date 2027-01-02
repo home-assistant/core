@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -55,3 +56,26 @@ async def test_setup_no_devices_found(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert mock_config_entry.reason == "No Rachio devices found in the account"
+
+
+@pytest.mark.parametrize(
+    "mock_rachio", [[{"id": "shared-id", "name": "Shared Controller"}]], indirect=True
+)
+async def test_setup_does_not_log_personal_data(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_rachio: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test setup does not log the webhook URL or the account username."""
+    mock_rachio.notification.get_device_webhook.return_value = (
+        {"status": 412},
+        {"code": "7", "error": "Permission denied"},
+    )
+
+    await _setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Not adding controller 'Shared Controller'" in caplog.text
+    assert "http://example.com/webhook" not in caplog.text
+    assert "testuser" not in caplog.text

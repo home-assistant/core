@@ -231,10 +231,6 @@ async def async_setup_entry(
         async_dispatcher_connect(hass, data.channels_signal, _add_new_device)
     )
 
-    # Without the public bootstrap no cameras are enumerated, so the RTSP repair
-    # issues can't be checked
-    if not data.api.has_public_bootstrap:
-        return
     # Cameras which are gone or no longer adopted leave issues to be deleted
     with ir.async_refresh_issues(
         hass, DOMAIN, issue_id_pattern="rtsp_disabled_", config_entry_id=entry.entry_id

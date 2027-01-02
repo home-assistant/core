@@ -1,7 +1,9 @@
 """Support for Honeywell (US) Total Connect Comfort climate systems."""
 
+from dataclasses import asdict, dataclass
 import datetime as dt
-from typing import TYPE_CHECKING, Any, override
+import math
+from typing import TYPE_CHECKING, Any, Self, override
 
 from aiohttp import ClientConnectionError
 from aiosomecomfort import (
@@ -34,6 +36,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.temperature import display_temp
 from homeassistant.util.unit_conversion import TemperatureConverter
 
@@ -150,7 +153,51 @@ def remove_stale_devices(
             device_registry.async_remove_device(device_entry.id)
 
 
-class HoneywellUSThermostat(ClimateEntity):
+def _is_valid_setpoint(value: Any) -> bool:
+    return value is None or (
+        not isinstance(value, bool)
+        and isinstance(value, int | float)
+        and math.isfinite(value)
+    )
+
+
+@dataclass(kw_only=True)
+class HoneywellClimateExtraStoredData(ExtraStoredData):
+    """Object to hold extra stored data."""
+
+    away: bool
+    hvac_mode: str | None
+    setpoint_heat: float | None = None
+    setpoint_cool: float | None = None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the extra data."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize stored data from a dict."""
+        away = restored.get("away")
+        hvac_mode = restored.get("hvac_mode")
+        setpoint_heat = restored.get("setpoint_heat")
+        setpoint_cool = restored.get("setpoint_cool")
+        if (
+            not isinstance(away, bool)
+            or (hvac_mode is not None and not isinstance(hvac_mode, str))
+            or not _is_valid_setpoint(setpoint_heat)
+            or not _is_valid_setpoint(setpoint_cool)
+        ):
+            return None
+        return cls(
+            away=away,
+            hvac_mode=hvac_mode,
+            setpoint_heat=None if setpoint_heat is None else float(setpoint_heat),
+            setpoint_cool=None if setpoint_cool is None else float(setpoint_cool),
+        )
+
+
+class HoneywellUSThermostat(ClimateEntity, RestoreEntity):
     """Representation of a Honeywell US Thermostat."""
 
     _attr_has_entity_name = True
@@ -224,6 +271,38 @@ class HoneywellUSThermostat(ClimateEntity):
         self._attr_fan_modes = list(self._fan_mode_map)
 
         self._attr_supported_features |= ClimateEntityFeature.FAN_MODE
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> HoneywellClimateExtraStoredData:
+        """Return entity specific state data to be restored."""
+        setpoint_heat, setpoint_cool = self._active_setpoints()
+        return HoneywellClimateExtraStoredData(
+            away=self._away,
+            hvac_mode=self.hvac_mode,
+            setpoint_heat=setpoint_heat,
+            setpoint_cool=setpoint_cool,
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore away preset state on startup."""
+        await super().async_added_to_hass()
+        if (
+            (extra_data := await self.async_get_last_extra_data()) is not None
+            and (
+                stored := HoneywellClimateExtraStoredData.from_dict(
+                    extra_data.as_dict()
+                )
+            )
+            is not None
+            and stored.away
+            and stored.hvac_mode == self.hvac_mode
+            and self._is_active_permanent_hold()
+            and self._matches_active_setpoints(stored)
+        ):
+            self._away = True
+            self._away_hold = True
 
     @property
     @override
@@ -356,6 +435,36 @@ class HoneywellUSThermostat(ClimateEntity):
         heat_status = self._device.raw_ui_data.get("StatusHeat", 0)
         cool_status = self._device.raw_ui_data.get("StatusCool", 0)
         return MODE_PERMANENT_HOLD in (heat_status, cool_status)
+
+    def _is_active_permanent_hold(self) -> bool:
+        mode = self._device.system_mode
+        if mode not in HEATING_MODES | COOLING_MODES:
+            return False
+        heat_status = self._device.raw_ui_data.get("StatusHeat", 0)
+        cool_status = self._device.raw_ui_data.get("StatusCool", 0)
+        if mode in HEATING_MODES and heat_status != MODE_PERMANENT_HOLD:
+            return False
+        return mode not in COOLING_MODES or cool_status == MODE_PERMANENT_HOLD
+
+    def _active_setpoints(self) -> tuple[float | None, float | None]:
+        mode = self._device.system_mode
+        return (
+            self._device.setpoint_heat if mode in HEATING_MODES else None,
+            self._device.setpoint_cool if mode in COOLING_MODES else None,
+        )
+
+    def _matches_active_setpoints(
+        self, stored: HoneywellClimateExtraStoredData
+    ) -> bool:
+        mode = self._device.system_mode
+        setpoint_heat, setpoint_cool = self._active_setpoints()
+        if mode in HEATING_MODES and (
+            setpoint_heat is None or stored.setpoint_heat != setpoint_heat
+        ):
+            return False
+        return mode not in COOLING_MODES or (
+            setpoint_cool is not None and stored.setpoint_cool == setpoint_cool
+        )
 
     async def _set_temperature(self, **kwargs) -> None:
         """Set new target temperature."""

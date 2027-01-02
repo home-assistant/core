@@ -14,7 +14,12 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lg_thinq.const import DOMAIN
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import (
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    Platform,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import utcnow
@@ -38,6 +43,39 @@ async def test_sensor_entities(
         await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize("device_fixture", ["kimchi_refrigerator"])
+@pytest.mark.parametrize(
+    ("target_temperature", "expected_state", "expected_unit"),
+    [
+        pytest.param("KIMCHI", "kimchi", None, id="enum"),
+        pytest.param(3, "3", UnitOfTemperature.CELSIUS, id="number"),
+    ],
+)
+async def test_mixed_target_temperature(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    target_temperature: str | int,
+    expected_state: str,
+    expected_unit: str | None,
+) -> None:
+    """Test a profile that allows both a number and an enum."""
+    devices.async_get_device_status.return_value = {
+        "temperature": [
+            {"locationName": "BOTTOM", "targetTemperature": target_temperature}
+        ]
+    }
+    with patch("homeassistant.components.lg_thinq.PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.test_kimchi_refrigerator_bottom_temperature")
+    assert state is not None
+    assert state.state == expected_state
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
 
 @pytest.mark.parametrize(

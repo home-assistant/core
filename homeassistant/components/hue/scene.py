@@ -6,6 +6,7 @@ from typing import Any, override
 from aiohue.v2 import HueBridgeV2
 from aiohue.v2.controllers.events import EventType
 from aiohue.v2.controllers.scenes import ScenesController
+from aiohue.v2.models.resource import ResourceTypes
 from aiohue.v2.models.room import Room
 from aiohue.v2.models.scene import Scene as HueScene, ScenePut as HueScenePut
 from aiohue.v2.models.smart_scene import SmartScene as HueSmartScene, SmartSceneState
@@ -43,6 +44,10 @@ async def async_setup_entry(
         event_type: EventType, resource: HueScene | HueSmartScene
     ) -> None:
         """Add entity from Hue resource."""
+        # the bridge also allows scenes for e.g. the whole home, which have no device
+        if resource.group.rtype not in (ResourceTypes.ROOM, ResourceTypes.ZONE):
+            return
+
         if (group := api.scenes.get_group(resource.id)) is None:
             LOGGER.warning(
                 "Skipping Hue scene %s: group %s could not be resolved",

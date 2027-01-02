@@ -4,10 +4,15 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
+from bleak.exc import BleakError
 from freezegun import freeze_time
 from habluetooth import BluetoothServiceInfoBleak
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from syrupy.assertion import SnapshotAssertion
 from togrill_bluetooth.estimator import Estimate, Phase
@@ -16,11 +21,15 @@ from togrill_bluetooth.packets import (
     PacketA0Notify,
     PacketA1Notify,
     PacketA8Notify,
+    PacketACNotify,
+    WirelessProbe,
 )
 
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.components.togrill.coordinator import SCAN_INTERVAL
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.util import dt as dt_util
 
 from . import TOGRILL_SERVICE_INFO, setup_entry
@@ -148,6 +157,60 @@ async def test_device_disconnected(
     assert state.state == "unavailable"
 
 
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [
+        pytest.param(None, id="disconnected"),
+        pytest.param(BleakError("Some error"), id="disconnect_failed"),
+    ],
+)
+async def test_device_not_responding(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    mock_client_class: Mock,
+    disconnect_error: Exception | None,
+) -> None:
+    """Test that a device that stops responding is connected to again."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    entity_id = "sensor.pro_05_battery"
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0"
+
+    mock_client.write.side_effect = TimeoutError
+    mock_client.disconnect.side_effect = disconnect_error
+
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    mock_client.disconnect.assert_awaited_once()
+
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN)
+    )
+    await hass.async_block_till_done()
+    assert mock_client_class.connect.await_count == 1
+
+    mock_client.write.side_effect = None
+    mock_client.disconnect.side_effect = None
+
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0"
+    assert mock_client_class.connect.await_count == 2
+
+
 async def test_device_discovered(
     hass: HomeAssistant,
     mock_entry: MockConfigEntry,
@@ -266,6 +329,52 @@ async def test_cook_phase(
     state = hass.states.get("sensor.pro_05_probe_2_cook_phase")
     assert state
     assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("packets", "expected"),
+    [
+        pytest.param([], "28.0", id="ac_only"),
+        pytest.param([PacketA1Notify([10.0, None])], "10.0", id="a1_first"),
+        pytest.param([PacketA1Notify([None, None])], "28.0", id="a1_none"),
+        pytest.param([PacketA1Notify([])], "28.0", id="a1_missing_probe"),
+    ],
+)
+async def test_wireless_temperature(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    packets: list[PacketA1Notify],
+    expected: str,
+) -> None:
+    """Test probe temperatures from a wireless base."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    for packet in packets:
+        mock_client.mocked_notify(packet)
+    mock_client.mocked_notify(
+        PacketACNotify(
+            probes=[
+                WirelessProbe(
+                    probe=1,
+                    temperature=28.0,
+                    ambient=None,
+                    battery=96,
+                    chip_temperature=30,
+                )
+            ]
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.pro_05_probe_1_temperature")
+    assert state
+    assert state.state == expected
+
+    state = hass.states.get("sensor.pro_05_probe_2_temperature")
+    assert state
+    assert state.state == STATE_UNAVAILABLE
 
 
 async def test_cook_phase_collecting(

@@ -205,7 +205,7 @@ num2words==0.5.14
 # pymodbus does not follow SemVer, and it keeps getting
 # downgraded or upgraded by custom components
 # This ensures all use the same version
-pymodbus==3.13.1
+pymodbus==3.17.0
 
 # Pin pytest-rerunfailures to prevent accidental breaks
 pytest-rerunfailures==16.0.1
@@ -223,7 +223,7 @@ aiofile>=3.10.1
 caio<0.12.3
 
 # auth0-python v5.0 is a major rewrite with breaking changes
-# used by sharkiq==1.5.0
+# used by sharkiq==1.5.1
 # https://github.com/auth0/auth0-python/releases/tag/5.0.0
 auth0-python<5.0
 
@@ -247,6 +247,11 @@ pypasser<1.0.0
 # srptools 2.0.0 made the private key a keyword-only argument, which pyatv passes positionally
 # https://github.com/home-assistant/core/issues/189315
 srptools<2
+
+# jsonpickle 5.0.0 removed the backend argument from encode()/decode(),
+# which jaraco.net (used by jaraco.abode==6.4.0) still passes
+# https://github.com/home-assistant/core/issues/200226
+jsonpickle<5.0.0
 
 # Pin dependencies with '.pth' files to exact versions, only update manually!
 # https://github.com/Azure/azure-kusto-python/ -> '.pth' files removed with >=5.0.5

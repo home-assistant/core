@@ -62,6 +62,7 @@ class WazeTravelTimeServiceArgument(StrEnum):
     REALTIME = "realtime"
     AVOID_TOLL_ROADS = "avoid_toll_roads"
     AVOID_FERRIES = "avoid_ferries"
+    AVOID_HIGHWAYS = "avoid_highways"
     AVOID_SUBSCRIPTION_ROADS = "avoid_subscription_roads"
     INCL_FILTER = "incl_filter"
     EXCL_FILTER = "excl_filter"
@@ -112,6 +113,9 @@ SERVICE_GET_TRAVEL_TIMES_SCHEMA = probatio.Schema(
         ): BooleanSelector(),
         probatio.Optional(
             WazeTravelTimeServiceArgument.AVOID_FERRIES, default=False
+        ): BooleanSelector(),
+        probatio.Optional(
+            WazeTravelTimeServiceArgument.AVOID_HIGHWAYS, default=False
         ): BooleanSelector(),
         probatio.Optional(WazeTravelTimeServiceArgument.INCL_FILTER): TextSelector(
             TextSelectorConfig(
@@ -180,6 +184,7 @@ async def async_get_travel_times_service(service: ServiceCall) -> ServiceRespons
                 WazeTravelTimeServiceArgument.AVOID_SUBSCRIPTION_ROADS
             ],
             avoid_ferries=service.data[WazeTravelTimeServiceArgument.AVOID_FERRIES],
+            avoid_highways=service.data[WazeTravelTimeServiceArgument.AVOID_HIGHWAYS],
             realtime=service.data[WazeTravelTimeServiceArgument.REALTIME],
             units=service.data[WazeTravelTimeServiceArgument.UNITS],
             incl_filters=service.data.get(

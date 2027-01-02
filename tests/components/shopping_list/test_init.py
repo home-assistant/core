@@ -809,6 +809,25 @@ async def test_add_item_service_allows_duplicates(
     assert len(_get_shopping_data(hass).items) == 2
 
 
+async def test_complete_item_service_matches_exact_case(
+    hass: HomeAssistant, sl_setup: None
+) -> None:
+    """Keep service calls case-sensitive when Assist ignores case."""
+    data = _get_shopping_data(hass)
+    title_case = await data.async_add("Oat Milk")
+    lower_case = await data.async_add("oat milk")
+
+    await hass.services.async_call(
+        DOMAIN,
+        ShoppingListService.COMPLETE_ITEM,
+        {ShoppingListServiceArgument.NAME: "oat milk"},
+        blocking=True,
+    )
+
+    assert not title_case["complete"]
+    assert lower_case["complete"]
+
+
 async def test_remove_item_service(
     hass: HomeAssistant, sl_setup: None, snapshot: SnapshotAssertion
 ) -> None:

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from functools import partial
+from http import HTTPStatus
 import io
 import os
 from pathlib import Path
@@ -30,11 +31,18 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util, language as language_util
 from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, MAX_ARCHIVE_MEMBERS, MAX_DOWNLOAD_SIZE, RELEASE_LIMIT
+from ..const import (
+    DATA_PENDING_RESTART,
+    DOMAIN,
+    MAX_ARCHIVE_MEMBERS,
+    MAX_DOWNLOAD_SIZE,
+    RELEASE_LIMIT,
+)
 from ..enums import DisabledReason, MarketplaceSignal, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
     CatalogContentUnresolvedError,
+    DownloadFailedError,
     GitHubAnonymousRateLimitError,
     GitHubRateLimitError,
     MarketplaceError,
@@ -43,11 +51,12 @@ from ..exceptions import (
     RepositoryArchivedError,
     RepositoryBusyError,
     RepositoryExistsError,
+    RepositoryManifestUnreadableError,
 )
 from ..types import DownloadableContent
 from ..utils.backup import Backup
 from ..utils.decode import decode_content
-from ..utils.decorator import concurrent, return_none_on_exception
+from ..utils.decorator import concurrent
 from ..utils.file_system import (
     async_exists,
     async_lexists,
@@ -521,8 +530,6 @@ class Repository:
         self.repository_manifest = RepositoryManifest.from_dict({})
         self.validate = Validate()
         self.releases = RepositoryReleases()
-        self.pending_restart = False
-        self.installed_before = False
         # The last request for the repository on GitHub could not reach it
         self.unreachable = False
         self.tree: list[GitHubGitTreeEntryModel] = []
@@ -573,6 +580,22 @@ class Repository:
     def _content_name(self) -> str | None:
         """Return the name the installed content gives itself, if any."""
         return None
+
+    @property
+    def pending_restart(self) -> bool:
+        """Return if the repository waits for a restart of Home Assistant."""
+        return self.data.id in self.marketplace.hass.data.get(
+            DATA_PENDING_RESTART, set()
+        )
+
+    @pending_restart.setter
+    def pending_restart(self, pending: bool) -> None:
+        """Set if the repository waits for a restart of Home Assistant."""
+        waiting = self.marketplace.hass.data.setdefault(DATA_PENDING_RESTART, set())
+        if pending:
+            waiting.add(self.data.id)
+        else:
+            waiting.discard(self.data.id)
 
     @property
     def display_status(self) -> str:
@@ -1287,7 +1310,6 @@ class Repository:
         """Run the install steps around writing the content."""
         self._async_dispatch_install_progress(30)
         self.logger.info("%s Running installation steps", self.string)
-        self.installed_before = self.data.installed
         await install_repository()
         self._async_dispatch_install_progress(90)
         self.logger.info("%s Installation steps completed", self.string)
@@ -1350,13 +1372,6 @@ class Repository:
         self.additional_info = ""
         self.updated_info = False
         self._translated_readmes = None
-
-    @property
-    def restart_issue_translation_key(self) -> str:
-        """Return the translation of the repair asking to restart after the install."""
-        return (
-            "restart_required_update" if self.installed_before else "restart_required"
-        )
 
     async def async_post_installation(self) -> None:
         """Run post install steps."""
@@ -2115,31 +2130,48 @@ class Repository:
             else None
         )
 
-    @return_none_on_exception
     async def get_repository_manifest(
         self, *, version: str | None
     ) -> RepositoryManifest | None:
-        """Get the hacs.json file of the repository."""
+        """Get the hacs.json file of the repository, None when the version has none.
+
+        Raises RepositoryManifestUnreadableError when it could not be read.
+        """
         if (result := await self.get_repository_manifest_raw(version=version)) is None:
             return None
         return RepositoryManifest.from_dict(result, self.data.full_name)
 
-    @return_none_on_exception
     async def get_repository_manifest_raw(
         self,
         *,
         version: str | None,
     ) -> dict[str, Any] | None:
-        """Get the hacs.json file of the repository."""
+        """Get the hacs.json file of the repository, None when the version has none.
+
+        Only a 404 tells it is missing, any other failure raises.
+        """
         self.logger.debug("%s Getting hacs.json for version=%s", self.string, version)
-        result = await self.marketplace.async_download_file(
-            github_raw_file(
-                repository=self.data.full_name, ref=version, path="hacs.json"
-            ),
-            nolog=True,
-            handle_rate_limit=True,
-        )
-        return json_loads_object(result) if result else None
+        try:
+            result = await self.marketplace.async_download_file_or_raise(
+                github_raw_file(
+                    repository=self.data.full_name, ref=version, path="hacs.json"
+                ),
+                nolog=True,
+                handle_rate_limit=True,
+            )
+        except DownloadFailedError as exception:
+            if exception.status == HTTPStatus.NOT_FOUND:
+                return None
+            raise RepositoryManifestUnreadableError(
+                self.data.full_name, version, exception
+            ) from exception
+
+        try:
+            return json_loads_object(result)
+        except ValueError as exception:
+            raise RepositoryManifestUnreadableError(
+                self.data.full_name, version
+            ) from exception
 
     def _find_target_asset(
         self,
@@ -2350,7 +2382,16 @@ class Repository:
         repository is left as the GitHub API path expects to find it.
         """
         self.validate.errors.clear()
-        if (manifest := await self.get_repository_manifest(version=version)) is None:
+        try:
+            manifest = await self.get_repository_manifest(version=version)
+        except RepositoryManifestUnreadableError as exception:
+            raise CatalogContentUnresolvedError(
+                translation_domain=DOMAIN,
+                translation_key=exception.translation_key,
+                translation_placeholders=exception.translation_placeholders,
+            ) from exception
+
+        if manifest is None:
             raise CatalogContentUnresolvedError(
                 translation_domain=DOMAIN,
                 translation_key="catalog_version_without_manifest",

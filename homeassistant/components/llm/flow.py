@@ -12,7 +12,7 @@ flow interaction mechanics consistently:
    descriptions, schema fields, and errors.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -76,6 +76,7 @@ def format_result(
     fallback_title: str | None = None,
     extra_placeholders: Mapping[str, Any] | None = None,
     fallback_abort_description: str | None = None,
+    custom_serializer: Callable[[Any], Any] = cv.custom_serializer,
 ) -> JsonObjectType:
     """Format a DataEntryFlow result with resolved translations for LLM consumption.
 
@@ -88,7 +89,8 @@ def format_result(
     `flow_id` defaults to ``result["flow_id"]`` when omitted. `extra_placeholders`,
     when provided, are merged beneath the step's own `description_placeholders`.
     `fallback_title` and `fallback_abort_description` are used when the
-    corresponding keys are absent from `translations`.
+    corresponding keys are absent from `translations`. `custom_serializer`
+    describes the form fields that `probatio.to_field_list` cannot.
     """
     flow_type = result["type"]
     step_placeholders: Mapping[str, Any] | None = result.get("description_placeholders")
@@ -124,7 +126,7 @@ def format_result(
             raw_fields: list[dict[str, Any]] = []
             if (schema := result.get("data_schema")) is not None:
                 raw_fields = probatio.to_field_list(  # type: ignore[assignment]
-                    schema, custom_serializer=cv.custom_serializer
+                    schema, custom_serializer=custom_serializer
                 )
                 data_entry_flow.add_visible_conditions_to_serialized_schema(
                     schema, raw_fields

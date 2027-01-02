@@ -13,6 +13,15 @@ from homeassistant.helpers.entity import Entity
 from .const import DOMAIN
 
 
+def display_name(name: str) -> str:
+    """Return a Duotecno name as shown in Home Assistant.
+
+    "|" is a line break on Duotecno's OLED buttons ("Breakfast|short"): show it
+    as a space, and collapse the extra spaces this can leave.
+    """
+    return " ".join(name.replace("|", " ").split())
+
+
 class DuotecnoEntity(Entity):
     """Representation of a Duotecno entity."""
 
@@ -21,13 +30,13 @@ class DuotecnoEntity(Entity):
     def __init__(self, unit: BaseUnit) -> None:
         """Initialize a Duotecno entity."""
         self._unit = unit
-        self._attr_name = unit.get_name()
+        self._attr_name = display_name(unit.get_name())
         self._attr_device_info = DeviceInfo(
             identifiers={
                 (DOMAIN, str(unit.get_node_address())),
             },
             manufacturer="Duotecno",
-            name=unit.get_node_name(),
+            name=display_name(unit.get_node_name()),
         )
         self._attr_unique_id = f"{unit.get_node_address()}-{unit.get_number()}"
 

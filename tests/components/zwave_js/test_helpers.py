@@ -21,6 +21,7 @@ from homeassistant.components.zwave_js.helpers import (
     format_home_id_for_display,
     get_device_id,
     get_endpoint_device_id,
+    get_endpoint_device_id_ext,
     get_home_and_node_id_from_device_entry,
     get_value_state_schema,
 )
@@ -200,6 +201,40 @@ async def test_get_endpoint_device_id(
     ) == (DOMAIN, f"{home_id}-{group_node.node_id}-g1")
 
 
+async def test_get_endpoint_device_id_ext(
+    client: MagicMock, vision_security_zl7432: Node, aeotec_zwa046: Node
+) -> None:
+    """Test get_endpoint_device_id_ext for endpoint and group child devices."""
+    driver = client.driver
+    home_id = driver.controller.home_id
+
+    node = vision_security_zl7432
+    assert get_endpoint_device_id_ext(driver, node, node.endpoints[2]) == (
+        DOMAIN,
+        f"{home_id}-{node.node_id}-{node.manufacturer_id}:{node.product_type}:"
+        f"{node.product_id}-2",
+    )
+
+    group_node = aeotec_zwa046
+    assert get_endpoint_device_id_ext(
+        driver, group_node, group_node.endpoint_groups[1]
+    ) == (
+        DOMAIN,
+        f"{home_id}-{group_node.node_id}-{group_node.manufacturer_id}:"
+        f"{group_node.product_type}:{group_node.product_id}-g1",
+    )
+
+
+async def test_get_endpoint_device_id_ext_without_hardware(
+    client: MagicMock, vision_security_zl7432: Node
+) -> None:
+    """Test get_endpoint_device_id_ext without the node's hardware IDs."""
+    node = vision_security_zl7432
+    node.data["manufacturerId"] = None
+
+    assert get_endpoint_device_id_ext(client.driver, node, node.endpoints[2]) is None
+
+
 def _make_disc_info(node: Node, value: ZwaveValue) -> PlatformZwaveDiscoveryInfo:
     """Build a minimal discovery info for a node value."""
     return PlatformZwaveDiscoveryInfo(
@@ -332,8 +367,8 @@ async def test_endpoint_device_for_late_value(
         # A node device with both the node and the hardware identifier resolves to
         # the node.
         ({"3245146787-7", "3245146787-7-134:3:100"}, ("3245146787", 7)),
-        # A device kept after a node replace only has the hardware identifier, and
-        # must not resolve to the node that now has its node ID.
+        # A device that only has the hardware identifier must not resolve to the
+        # node that now has its node ID.
         ({"3245146787-7-134:3:100"}, None),
         # A SmartStart placeholder resolves to no node.
         ({"provision_3245146787-7"}, None),

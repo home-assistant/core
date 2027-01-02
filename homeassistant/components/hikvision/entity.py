@@ -61,7 +61,7 @@ class HikvisionEntity(Entity):
                 identifiers={(DOMAIN, self._data.device_id)},
                 name=self._data.device_name,
                 manufacturer="Hikvision",
-                model=self._data.device_type,
+                model=self._camera.device_model or self._data.device_type,
             )
 
     @property

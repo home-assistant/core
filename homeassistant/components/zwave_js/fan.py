@@ -44,12 +44,11 @@ from .discovery_data_template import (
     FanValueMappingDataTemplate,
     FixedFanValueMappingDataTemplate,
 )
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
 from .helpers import get_value_of_zwave_value
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
@@ -71,17 +70,11 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_fan(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_fan(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave fan."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            entities.append(info.entity_class(config_entry, driver, info))
-        else:
-            entities.append(ZwaveFan(config_entry, driver, info))
-
-        async_add_entities(entities)
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -105,7 +98,7 @@ class ZwaveFan(ZWaveBaseEntity, FanEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the fan."""
         super().__init__(config_entry, driver, info)
@@ -194,7 +187,7 @@ class ValueMappingZwaveFan(ZwaveFan):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the fan."""
         super().__init__(config_entry, driver, info)
@@ -341,7 +334,7 @@ class ZwaveThermostatFan(ZWaveBaseEntity, FanEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the thermostat fan."""
         super().__init__(config_entry, driver, info)
@@ -456,9 +449,9 @@ class ZwaveThermostatFan(ZWaveBaseEntity, FanEntity):
 
 FAN_VALUE_MAPPING_ENTITY_DESCRIPTION = FanEntityDescription(key="fan_value_mapping")
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Honeywell 39358 In-Wall Fan Control using switch multilevel CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -472,7 +465,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # GE/Jasco - In-Wall Smart Fan Control - 12730 / ZW4002
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -485,7 +478,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # GE/Jasco - In-Wall Smart Fan Controls - 14314 / ZW4002
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -501,7 +494,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # GE/Jasco - In-Wall Smart Fan Controls - 14287 / 55258 / ZW4002
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -514,7 +507,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # GE/Jasco - In-Wall Smart Fan Controls - 58446 / ZWA4013
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -527,7 +520,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # Leviton ZW4SF fan controllers using switch multilevel CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -540,7 +533,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # Leviton VRF01 fan controllers using switch multilevel CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -554,7 +547,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Inovelli LZW36 light / fan controller combo using switch multilevel CC
     # The fan is endpoint 2, the light is endpoint 1.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -574,7 +567,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # HomeSeer HS-FC200+
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         entity_class=ValueMappingZwaveFan,
         entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
@@ -593,7 +586,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
     ),
     # thermostat fan
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.FAN,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.THERMOSTAT_FAN_MODE},
@@ -605,5 +598,19 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             key="thermostat_fan",
             entity_registry_enabled_default=False,
         ),
+    ),
+]
+
+# Tried after the DISCOVERY_SCHEMAS of all platforms.
+GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
+    # Multilevel Switch CC
+    ZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ZwaveFan,
+        entity_description=FanEntityDescription(key="fan"),
+        device_class_generic={"Multilevel Switch"},
+        device_class_specific={"Fan Switch"},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
     ),
 ]

@@ -5693,7 +5693,7 @@
           "name": "Google Weather"
         },
         "google_wifi": {
-          "integration_type": "hub",
+          "integration_type": "device",
           "config_flow": true,
           "iot_class": "local_polling",
           "categories": [
@@ -5787,7 +5787,7 @@
           "name": "Govee Bluetooth"
         },
         "govee_light_local": {
-          "integration_type": "hub",
+          "integration_type": "device",
           "config_flow": true,
           "iot_class": "local_push",
           "categories": [
@@ -7573,10 +7573,11 @@
         "water"
       ],
       "connectivity": [
-        "cloud"
+        "cloud",
+        "network"
       ],
       "config_flow": true,
-      "iot_class": "cloud_polling"
+      "iot_class": "local_push"
     },
     "jvc_projector": {
       "name": "JVC Projector",
@@ -12337,6 +12338,15 @@
         }
       }
     },
+    "qrcode": {
+      "name": "QR Code",
+      "integration_type": "hub",
+      "categories": [
+        "ai_voice.image_recognition"
+      ],
+      "config_flow": false,
+      "iot_class": "calculated"
+    },
     "quadrafire": {
       "name": "Quadra-Fire",
       "integration_type": "virtual",
@@ -14434,8 +14444,8 @@
           "name": "Sony PlayStation 4"
         },
         "sony_projector": {
-          "integration_type": "hub",
-          "config_flow": false,
+          "integration_type": "device",
+          "config_flow": true,
           "iot_class": "local_polling",
           "categories": [
             "media_entertainment.tv_streaming"

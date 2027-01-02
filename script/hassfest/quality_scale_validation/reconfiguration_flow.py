@@ -26,12 +26,14 @@ def _has_step_reconfigure_function(module: ast.Module) -> bool:
     )
 
 
-def _is_infrared_consumer_flow(module: ast.Module) -> bool:
-    """Test if the module subclasses the infrared consumer config flow.
+def _is_consumer_flow(module: ast.Module) -> bool:
+    """Test if the module subclasses an infrared or radio frequency consumer flow.
 
-    It implements `async_step_reconfigure`.
+    They implement `async_step_reconfigure`.
     """
-    return has_base_class(module, {"InfraredConsumerConfigFlow"})
+    return has_base_class(
+        module, {"InfraredConsumerConfigFlow", "RadioFrequencyConsumerConfigFlow"}
+    )
 
 
 def validate(
@@ -46,8 +48,7 @@ def validate(
     config_flow = ast_parse_module(config_flow_file)
 
     if not (
-        _has_step_reconfigure_function(config_flow)
-        or _is_infrared_consumer_flow(config_flow)
+        _has_step_reconfigure_function(config_flow) or _is_consumer_flow(config_flow)
     ):
         return [
             "Integration does not support a reconfiguration flow "

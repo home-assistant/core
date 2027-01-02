@@ -25,7 +25,7 @@
       "discovery_failed": {
         "description": "No S20 switches were discovered on the network. Discovery may have failed if the switch is asleep. Please power toggle your switch before re-running discovery.",
         "menu_options": {
-          "edit": "Enter configuration manually",
+          "edit": "[%key:component::orvibo::config::step::user::menu_options::edit%]",
           "start_discovery": "Try discovering again"
         },
         "title": "Discovery failed"

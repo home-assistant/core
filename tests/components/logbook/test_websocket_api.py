@@ -38,7 +38,6 @@ from homeassistant.const import (
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
     ATTR_NAME,
-    ATTR_SERVICE,
     CONF_DOMAINS,
     CONF_ENTITIES,
     CONF_EXCLUDE,
@@ -50,6 +49,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant, ServiceCall, State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -2784,6 +2784,14 @@ async def test_subscribe_all_entities_are_continuous(
     assert msg["type"] == "event"
     assert msg["event"]["events"] == []
 
+    await websocket_client.send_json(
+        {"id": 8, "type": "unsubscribe_events", "subscription": 7}
+    )
+    msg = await asyncio.wait_for(websocket_client.receive_json(), 2)
+    assert msg["id"] == 8
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
     await websocket_client.close()
     await hass.async_block_till_done()
 
@@ -3572,18 +3580,18 @@ async def test_logbook_stream_parent_context_bridges_historical_to_live(
     hass.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "climate",
-            ATTR_SERVICE: "set_hvac_mode",
-            "service_data": {ATTR_ENTITY_ID: "climate.living_room"},
+            "domain": "climate",
+            "service": "set_hvac_mode",
+            "service_data": {TargetKey.ENTITY_ID: "climate.living_room"},
         },
         context=parent_context,
     )
     hass.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "homeassistant",
-            ATTR_SERVICE: "turn_on",
-            "service_data": {ATTR_ENTITY_ID: "switch.heater"},
+            "domain": "homeassistant",
+            "service": "turn_on",
+            "service_data": {TargetKey.ENTITY_ID: "switch.heater"},
         },
         context=child_context,
     )
@@ -3803,9 +3811,9 @@ async def test_logbook_stream_live_parent_service_call_only(
     hass.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "homeassistant",
-            ATTR_SERVICE: "turn_on",
-            "service_data": {ATTR_ENTITY_ID: "switch.heater"},
+            "domain": "homeassistant",
+            "service": "turn_on",
+            "service_data": {TargetKey.ENTITY_ID: "switch.heater"},
         },
         context=parent_context,
     )

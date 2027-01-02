@@ -13,7 +13,7 @@ from homeassistant.helpers.deprecation import (
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
-from .config import ScriptConfig
+from .config import ScriptConfig, async_get_config_editor
 from .const import (
     _DEPRECATED_ATTR_LAST_TRIGGERED as _DEPRECATED_ATTR_LAST_TRIGGERED,
     DOMAIN,
@@ -41,6 +41,7 @@ __all__ = [
     "UnavailableScriptEntity",
     "areas_in_script",
     "async_get_blueprints",
+    "async_get_config_editor",
     "blueprint_in_script",
     "devices_in_script",
     "entities_in_script",

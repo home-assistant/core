@@ -38,6 +38,9 @@
     }
   },
   "exceptions": {
+    "server_not_found": {
+      "message": "The Roon server was not found on the network"
+    },
     "setup_failed": {
       "message": "Failed to set up the Roon server {name}"
     }

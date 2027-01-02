@@ -25,7 +25,7 @@
     }),
     'manufacturer': 'Asus',
     'model': 'FAKE_MODEL',
-    'model_id': None,
+    'model_id': 'FAKE_MODEL',
     'name': 'myrouter.asuswrt.com',
     'name_by_user': None,
     'serial_number': None,

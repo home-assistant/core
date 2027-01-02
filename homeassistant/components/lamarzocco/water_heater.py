@@ -28,7 +28,11 @@ from .coordinator import (
     LaMarzoccoConfigEntry,
     LaMarzoccoUpdateCoordinator,
 )
-from .entity import LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .entity import (
+    LaMarzoccoEntity,
+    LaMarzoccoEntityDescription,
+    async_add_supported_entities,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -61,6 +65,9 @@ ENTITIES: tuple[LaMarzoccoWaterHeaterEntityDescription, ...] = (
         set_temperature_fn=lambda machine, temperature: (
             machine.set_coffee_target_temperature(temperature=temperature)
         ),
+        supported_fn=lambda coordinator: (
+            WidgetType.CM_COFFEE_BOILER in coordinator.device.dashboard.config
+        ),
     ),
     LaMarzoccoWaterHeaterEntityDescription(
         key="steam_boiler",
@@ -75,6 +82,8 @@ ENTITIES: tuple[LaMarzoccoWaterHeaterEntityDescription, ...] = (
         supported_fn=lambda coordinator: (
             coordinator.device.dashboard.model_name
             in (ModelName.GS3_AV, ModelName.GS3_MP)
+            and WidgetType.CM_STEAM_BOILER_TEMPERATURE
+            in coordinator.device.dashboard.config
         ),
     ),
 )
@@ -91,10 +100,13 @@ async def async_setup_entry(
         return
 
     coordinator = entry.runtime_data.config_coordinator
-    async_add_entities(
-        LaMarzoccoWaterHeaterEntity(coordinator, description, bluetooth_coordinator)
-        for description in ENTITIES
-        if description.supported_fn(coordinator)
+    async_add_supported_entities(
+        coordinator,
+        async_add_entities,
+        ENTITIES,
+        lambda description: LaMarzoccoWaterHeaterEntity(
+            coordinator, description, bluetooth_coordinator
+        ),
     )
 
 
@@ -131,14 +143,14 @@ class LaMarzoccoWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntity):
 
     @property
     @override
-    def current_operation(self) -> str:
+    def current_operation(self) -> str | None:
         """Return the operation of the boiler."""
         if not self._boiler.enabled:
             return STATE_OFF
-        machine_status = cast(
-            MachineStatus,
-            self.coordinator.device.dashboard.config[WidgetType.CM_MACHINE_STATUS],
-        )
+        config = self.coordinator.device.dashboard.config
+        if WidgetType.CM_MACHINE_STATUS not in config:
+            return None
+        machine_status = cast(MachineStatus, config[WidgetType.CM_MACHINE_STATUS])
         return MACHINE_MODE_TO_OPERATION[machine_status.mode]
 
     @property

@@ -133,21 +133,3 @@ def mock_russound_client() -> Generator[AsyncMock]:
         client.rio_version = API_VERSION
 
         yield client
-
-
-@pytest.fixture
-def mock_tcp_handler() -> Generator[Mock]:
-    """Mock the TCP connection handler."""
-    with patch(
-        "homeassistant.components.russound_rio.RussoundTcpConnectionHandler"
-    ) as mock_handler:
-        yield mock_handler
-
-
-@pytest.fixture
-def mock_serial_handler() -> Generator[Mock]:
-    """Mock the serial connection handler."""
-    with patch(
-        "homeassistant.components.russound_rio.RussoundSerialConnectionHandler"
-    ) as mock_handler:
-        yield mock_handler

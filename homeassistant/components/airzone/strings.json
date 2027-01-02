@@ -57,6 +57,19 @@
         "name": "MQTT online"
       }
     },
+    "climate": {
+      "heat_stages": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "air": "[%key:component::airzone::entity::select::heat_stages::state::air%]",
+              "combined": "[%key:component::airzone::entity::select::heat_stages::state::combined%]",
+              "radiant": "[%key:component::airzone::entity::select::heat_stages::state::radiant%]"
+            }
+          }
+        }
+      }
+    },
     "select": {
       "grille_angles": {
         "name": "Cold angle",

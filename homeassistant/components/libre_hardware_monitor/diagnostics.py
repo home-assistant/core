@@ -18,13 +18,13 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, config_entry: LibreHardwareMonitorConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    lhm_data: LibreHardwareMonitorData = config_entry.runtime_data.data
+    lhm_data: LibreHardwareMonitorData | None = config_entry.runtime_data.data
 
     return {
         "config_entry_data": {
             **async_redact_data(dict(config_entry.data), TO_REDACT),
         },
-        "lhm_data": _as_dict(lhm_data),
+        "lhm_data": _as_dict(lhm_data) if lhm_data is not None else None,
     }
 
 

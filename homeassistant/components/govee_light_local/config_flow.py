@@ -1,70 +1,104 @@
 """Config flow for Govee light local."""
 
-import asyncio
 import logging
+from typing import Any, override
 
-from govee_local_api import GoveeController
+from govee_local_api import GoveeDevice
+import probatio
 
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_DEVICE, CONF_IP_ADDRESS, CONF_MODEL
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_entry_flow
 
-from . import async_get_listening_addresses
-from .const import (
-    CONF_LISTENING_PORT_DEFAULT,
-    CONF_MULTICAST_ADDRESS_DEFAULT,
-    CONF_TARGET_PORT_DEFAULT,
-    DISCOVERY_TIMEOUT,
-    DOMAIN,
+from .const import CONF_FINGERPRINT, CONF_LEGACY_LAMPS, DOMAIN
+from .coordinator import (
+    NoListeningAddressesError,
+    async_acquire_coordinator,
+    async_release_coordinator,
 )
-from .coordinator import async_cleanup_controller, log_bound_addresses
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def _async_has_devices(hass: HomeAssistant) -> bool:
-    """Return if there are devices that can be discovered."""
+async def _async_scan(hass: HomeAssistant) -> list[GoveeDevice]:
+    """Return the answering lamps that can get an entry."""
 
-    listening_addresses = await async_get_listening_addresses(hass)
-    if not listening_addresses:
-        _LOGGER.debug("No enabled IPv4 addresses to listen on")
-        return False
-
-    controller: GoveeController = GoveeController(
-        loop=hass.loop,
-        logger=_LOGGER,
-        listening_addresses=listening_addresses,
-        broadcast_address=CONF_MULTICAST_ADDRESS_DEFAULT,
-        broadcast_port=CONF_TARGET_PORT_DEFAULT,
-        listening_port=CONF_LISTENING_PORT_DEFAULT,
-        discovery_enabled=True,
-        discovery_interval=1,
-        update_enabled=False,
-    )
-
+    # A second controller would take replies away from the one the set up
+    # entries share, so the scan goes through that one.
     try:
-        _LOGGER.debug("Starting discovery on %s", listening_addresses)
-        # Probe through whichever adapters bind; only a total failure aborts.
-        await controller.start(require_all=False)
+        coordinator = await async_acquire_coordinator(hass)
+    except NoListeningAddressesError:
+        _LOGGER.debug("No enabled IPv4 addresses to listen on")
+        return []
     except OSError as ex:
         _LOGGER.error("Start failed, errno: %d", ex.errno)
-        return False
-
-    log_bound_addresses(controller)
+        return []
 
     try:
-        async with asyncio.timeout(delay=DISCOVERY_TIMEOUT):
-            while not controller.devices:
-                await asyncio.sleep(delay=1)
-    except TimeoutError:
-        _LOGGER.debug("No devices found")
+        devices = await coordinator.async_scan()
+    except OSError as ex:
+        _LOGGER.error("Scan failed, errno: %d", ex.errno)
+        return []
     finally:
-        # cleanup() clears the device registry, so count before tearing down.
-        devices_count = len(controller.devices)
-        await async_cleanup_controller(controller)
+        await async_release_coordinator(hass, coordinator)
 
-    return devices_count > 0
+    # Lamps of the entry for every lamp get their entry from it.
+    pending = {
+        fingerprint
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for fingerprint in entry.data.get(CONF_LEGACY_LAMPS, {})
+    }
+    return [device for device in devices if device.fingerprint not in pending]
 
 
-config_entry_flow.register_discovery_flow(
-    DOMAIN, "Govee light local", _async_has_devices
-)
+class GoveeConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for Govee light local."""
+
+    VERSION = 2
+
+    _devices: dict[str, GoveeDevice]
+
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Scan for lamps and let the user pick one."""
+        if user_input is not None:
+            device = self._devices[user_input[CONF_DEVICE]]
+            await self.async_set_unique_id(device.fingerprint)
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title=device.sku, data={CONF_IP_ADDRESS: device.ip}
+            )
+
+        self._devices = {
+            device.fingerprint: device for device in await _async_scan(self.hass)
+        }
+        if not self._devices:
+            return self.async_abort(reason="no_devices_found")
+        return self.async_show_form(
+            step_id="user",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_DEVICE): probatio.In(
+                        {
+                            fingerprint: f"{device.sku} ({device.ip})"
+                            for fingerprint, device in self._devices.items()
+                        }
+                    )
+                }
+            ),
+        )
+
+    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
+        """Add a lamp that the entry for every lamp had already set up."""
+        await self.async_set_unique_id(import_data[CONF_FINGERPRINT])
+        # The address is not known for a lamp that has not answered yet.
+        if (ip_address := import_data[CONF_IP_ADDRESS]) is not None:
+            self._abort_if_unique_id_configured(updates={CONF_IP_ADDRESS: ip_address})
+        else:
+            self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=import_data[CONF_MODEL],
+            data={CONF_IP_ADDRESS: ip_address},
+        )

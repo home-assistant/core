@@ -27,6 +27,8 @@ from .coordinator import SystemMonitorCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 CONF_ARG = "arg"
 
 
@@ -67,6 +69,7 @@ class SysMonitorBinarySensorEntityDescription(BinarySensorEntityDescription):
 
     value_fn: Callable[[SystemMonitorSensor], bool | None]
     add_to_update: Callable[[SystemMonitorSensor], tuple[str, str]]
+    available_fn: Callable[[SystemMonitorSensor], bool] = lambda entity: True
 
 
 PROCESS_TYPES: tuple[SysMonitorBinarySensorEntityDescription, ...] = (
@@ -93,6 +96,7 @@ BINARY_SENSOR_TYPES: tuple[SysMonitorBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
         add_to_update=lambda entity: ("battery", ""),
         entity_registry_enabled_default=False,
+        available_fn=lambda entity: entity.coordinator.data.battery is not None,
     ),
 )
 
@@ -193,3 +197,9 @@ class SystemMonitorSensor(
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self.entity_description.value_fn(self)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the binary sensor is available."""
+        return super().available and self.entity_description.available_fn(self)

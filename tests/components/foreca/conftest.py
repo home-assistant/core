@@ -23,7 +23,7 @@ from homeassistant.components.foreca.const import DOMAIN, SUBENTRY_TYPE_LOCATION
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_API_KEY, CONF_LATITUDE, CONF_LONGITUDE
 
-from . import load_observation
+from . import load_observation, load_observations
 
 CURRENT = CurrentWeather(
     time="2026-09-01T17:00+03:00",
@@ -261,6 +261,18 @@ def mock_foreca_client(
             return precipitation_totals
         return DEFAULT
 
+    async def observations_latest(
+        location: str,
+        *,
+        stations: int | None = None,
+        precipitation: str | None = None,
+        rounding: int | None = None,
+    ) -> Any:
+        """Answer with every station of the recorded response."""
+        if precipitation == "latest":
+            return load_observations("observation_precipitation_totals_helsinki.json")
+        return DEFAULT
+
     with (
         patch(
             "homeassistant.components.foreca.ForecaApiClient",
@@ -292,13 +304,25 @@ def mock_foreca_client(
                 "observation_hourly_precipitation_helsinki.json"
             ),
         )
+        client.observations_latest = AsyncMock(
+            side_effect=observations_latest,
+            return_value=load_observations(
+                "observation_hourly_precipitation_helsinki.json"
+            ),
+        )
         client.air_quality_hourly = AsyncMock(return_value=[AIR_QUALITY])
         client.air_quality_daily = AsyncMock(return_value=[AIR_QUALITY_DAILY])
         yield client
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
+def location_data() -> dict[str, Any]:
+    """Return the data of the config entry's location."""
+    return {CONF_LATITUDE: 60.17, CONF_LONGITUDE: 24.94}
+
+
+@pytest.fixture
+def mock_config_entry(location_data: dict[str, Any]) -> MockConfigEntry:
     """Return a mock config entry with one location subentry."""
     return MockConfigEntry(
         domain=DOMAIN,
@@ -307,7 +331,7 @@ def mock_config_entry() -> MockConfigEntry:
         data={CONF_API_KEY: "test-key"},
         subentries_data=[
             ConfigSubentryData(
-                data={CONF_LATITUDE: 60.17, CONF_LONGITUDE: 24.94},
+                data=location_data,
                 subentry_id="01JZ4Q1F0RECALOCATION000001",
                 subentry_type=SUBENTRY_TYPE_LOCATION,
                 title="Helsinki",

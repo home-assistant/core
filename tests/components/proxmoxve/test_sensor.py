@@ -1,9 +1,18 @@
 """Tests for the Proxmox VE sensor platform."""
 
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
+from aioproxmox.exceptions import (
+    ProxmoxAPIError,
+    ProxmoxAuthError,
+    ProxmoxConnectionError,
+    ProxmoxError,
+)
 from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
+    NodeRRDData,
+    NodeRRDRow,
     NodeStorageResource,
     NodeStorageResources,
     OperationalStatus,
@@ -19,9 +28,11 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import PVEVMUSER_PERMISSIONS, setup_integration
 
@@ -29,6 +40,15 @@ from . import PVEVMUSER_PERMISSIONS, setup_integration
 @pytest.fixture(autouse=True)
 def enable_all_entities(entity_registry_enabled_by_default: None) -> None:
     """Make sure all entities are enabled."""
+
+
+async def _setup_with_network_rate(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Set up and run the first refresh after the rate sensors are added."""
+    await setup_integration(hass, config_entry)
+    async_fire_time_changed(hass, dt_util.utcnow() + STATUS_UPDATE_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 @pytest.mark.freeze_time("2026-05-03T12:00:00+00:00")
@@ -44,7 +64,7 @@ async def test_all_entities(
         "homeassistant.components.proxmoxve.PLATFORMS",
         [Platform.SENSOR],
     ):
-        await setup_integration(hass, mock_config_entry)
+        await _setup_with_network_rate(hass, mock_config_entry)
         await snapshot_platform(
             hass,
             entity_registry,
@@ -135,6 +155,180 @@ async def test_sensors_according_to_permissions(
 
     assert "sensor.pve1_status" in {e.entity_id for e in entries}
     assert "sensor.pve1_cpu" not in {e.entity_id for e in entries}
+    assert "sensor.pve1_network_input_rate" not in {e.entity_id for e in entries}
+    # Without Sys.Audit there is no rate sensor, so its rrddata is not read
+    mock_proxmox_client._node_mock.rrddata.assert_not_awaited()
+
+
+async def test_node_network_rate_not_read_while_disabled(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test rrddata is not read while both network rate sensors are disabled."""
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await _setup_with_network_rate(hass, mock_config_entry)
+        rrddata = mock_proxmox_client._node_mock.rrddata
+        assert rrddata.await_count == 1
+
+        for entity_id in (
+            "sensor.pve1_network_input_rate",
+            "sensor.pve1_network_output_rate",
+        ):
+            entity_registry.async_update_entity(
+                entity_id, disabled_by=er.RegistryEntryDisabler.USER
+            )
+        rrddata.reset_mock()
+        # Disabling removes the entities; the next regular refresh follows
+        freezer.tick(STATUS_UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_proxmox_client.cluster.resources.await_count > 2
+    rrddata.assert_not_awaited()
+
+
+async def test_node_network_rate_without_rrd_rows(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the node network rate is unknown when Proxmox has no rate yet."""
+    mock_proxmox_client._node_mock.rrddata.return_value = NodeRRDData(
+        rows=[NodeRRDRow(time=1798484400, cpu=0.09)]
+    )
+
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await _setup_with_network_rate(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.pve1_network_output_rate").state == STATE_UNKNOWN
+
+
+async def test_node_network_rate_only_from_recent_rows(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a rate older than the row before the newest one is not shown."""
+    mock_proxmox_client._node_mock.rrddata.return_value = NodeRRDData(
+        rows=[
+            NodeRRDRow(time=1798484100, netin=1000.0, netout=500.0),
+            NodeRRDRow(time=1798484220, netout=250.0),
+            NodeRRDRow(time=1798484280),
+            NodeRRDRow(time=1798484340),
+        ]
+    )
+
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await _setup_with_network_rate(hass, mock_config_entry)
+
+    # Each direction on its own: only netout has a value in the last 2 minutes
+    assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.pve1_network_output_rate").state == "0.002"
+
+
+async def test_node_network_rate_fetch_failure(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failing rrddata read only affects the network rate sensors."""
+    mock_proxmox_client._node_mock.rrddata.side_effect = ProxmoxAPIError(
+        500, "Internal Server Error", "nodes/pve1/rrddata"
+    )
+
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await _setup_with_network_rate(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.pve1_network_output_rate").state == STATE_UNAVAILABLE
+    # The other resources of the node still came through
+    assert hass.states.get("sensor.pve1_backup_duration").state not in (
+        STATE_UNAVAILABLE,
+        STATE_UNKNOWN,
+    )
+    assert hass.states.get("sensor.ct_nginx_memory_usage").state != STATE_UNAVAILABLE
+
+    # Logged once while it keeps failing, and once when it works again
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert caplog.text.count("Failed to fetch the network rate of node pve1") == 1
+
+    # Offline for a refresh, so its RRD is not read, then back with a working read
+    online = mock_proxmox_client.cluster_resources.resources
+    mock_proxmox_client.cluster_resources.resources = [
+        replace(resource, status=OperationalStatus.OFFLINE)
+        if resource.id == "node/pve1"
+        else resource
+        for resource in online
+    ]
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "works again" not in caplog.text
+
+    mock_proxmox_client.cluster_resources.resources = online
+    mock_proxmox_client._node_mock.rrddata.side_effect = None
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "Fetching the network rate of node pve1 works again" in caplog.text
+    assert hass.states.get("sensor.pve1_network_input_rate").state == "6.1569766"
+
+
+@pytest.mark.parametrize(
+    ("exception", "flow_sources"),
+    [
+        pytest.param(
+            ProxmoxAuthError("Invalid credentials"), [SOURCE_REAUTH], id="auth"
+        ),
+        pytest.param(ProxmoxConnectionError("Host is down"), [], id="connection"),
+    ],
+)
+async def test_node_network_rate_connection_lost(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    exception: ProxmoxError,
+    flow_sources: list[str],
+) -> None:
+    """Test losing the login or connection in the rrddata read fails the refresh."""
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await _setup_with_network_rate(hass, mock_config_entry)
+    assert hass.states.get("sensor.ct_nginx_memory_usage").state != STATE_UNAVAILABLE
+
+    mock_proxmox_client._node_mock.rrddata.side_effect = exception
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("sensor.ct_nginx_memory_usage").state == STATE_UNAVAILABLE
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == flow_sources
 
 
 async def test_sensors_for_offline_node(

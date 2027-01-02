@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Generator
 from contextlib import asynccontextmanager
-from types import MappingProxyType
+import json
 from unittest.mock import AsyncMock, MagicMock, Mock, _Call, call, patch
 
 from freezegun import freeze_time
@@ -32,21 +32,17 @@ from homeassistant.components.conversation import (
     ToolResultContent,
     UserContent,
 )
-from homeassistant.components.google_generative_ai_conversation.const import (
-    DEFAULT_LIVE_NAME,
-    LIVE_MODEL,
-    RECOMMENDED_LIVE_OPTIONS,
-)
+from homeassistant.components.google_generative_ai_conversation.const import LIVE_MODEL
 from homeassistant.components.google_generative_ai_conversation.entity import (
     ERROR_GETTING_RESPONSE,
 )
 from homeassistant.components.tts import PcmFormat
-from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent, llm
 
 from . import API_ERROR_500
+from .conftest import MockLiveSession
 
 from tests.components.conversation import (
     MockChatLog,
@@ -63,76 +59,6 @@ def freeze_the_time() -> Generator[None]:
     """Freeze the time."""
     with freeze_time("2024-05-24 12:00:00", tz_offset=0):
         yield
-
-
-@pytest.fixture
-async def mock_init_live_component(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Set up the integration with a Live agent."""
-    hass.config_entries.async_add_subentry(
-        mock_config_entry,
-        ConfigSubentry(
-            data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
-            subentry_type="live",
-            title=DEFAULT_LIVE_NAME,
-            subentry_id="ulid-live",
-            unique_id=None,
-        ),
-    )
-    with patch("google.genai.models.AsyncModels.get"):
-        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-
-
-class MockLiveSession:
-    """Live session that answers each model step with prepared messages."""
-
-    def __init__(self) -> None:
-        """Initialize the session."""
-        self.steps: list[list[LiveServerMessage] | Exception] = []
-        self.send_client_content = AsyncMock()
-        self.send_realtime_input = AsyncMock()
-        self.send_tool_response = AsyncMock()
-
-    async def receive(self) -> AsyncGenerator[LiveServerMessage]:
-        """Yield the messages of the next model step, until its turn completes.
-
-        A step without a completed turn waits for more messages forever.
-        """
-        step = self.steps.pop(0) if self.steps else []
-        if isinstance(step, Exception):
-            raise step
-        for message in step:
-            # Like waiting for the websocket
-            await asyncio.sleep(0)
-            yield message
-        if not (
-            step
-            and step[-1].server_content is not None
-            and step[-1].server_content.turn_complete
-        ):
-            await asyncio.Event().wait()
-
-
-@pytest.fixture
-def mock_live_session() -> MockLiveSession:
-    """Return the Live session of the agent."""
-    return MockLiveSession()
-
-
-@pytest.fixture
-def mock_live_connect(mock_live_session: MockLiveSession) -> Generator[MagicMock]:
-    """Mock connecting to the Live API."""
-
-    @asynccontextmanager
-    async def connect(**kwargs: object) -> AsyncIterator[MockLiveSession]:
-        yield mock_live_session
-
-    with patch(
-        "google.genai.live.AsyncLive.connect", MagicMock(side_effect=connect)
-    ) as mock_connect:
-        yield mock_connect
 
 
 class MockAudioInput:
@@ -671,3 +597,38 @@ async def test_converse_error(
 
     assert result.response.response_type is intent.IntentResponseType.ERROR
     assert result.response.speech["plain"]["speech"] == "Error preparing LLM API"
+
+
+@pytest.mark.usefixtures("mock_init_live_component", "mock_chat_log")
+async def test_live_api_ws_uri(hass: HomeAssistant) -> None:
+    """Verify real Live API WebSocket connection uses v1beta endpoint."""
+    captured_uris: list[str] = []
+    mock_ws = AsyncMock()
+    mock_ws.send = AsyncMock()
+    mock_ws.recv = AsyncMock(
+        side_effect=[
+            json.dumps({"setupComplete": {"sessionId": "test-session"}}).encode(),
+            json.dumps(
+                {
+                    "serverContent": {
+                        "outputTranscription": {"text": "Hi!"},
+                        "turnComplete": True,
+                    }
+                }
+            ).encode(),
+        ]
+    )
+
+    @asynccontextmanager
+    async def fake_ws_connect(uri: str, **kwargs: object) -> AsyncIterator[AsyncMock]:
+        captured_uris.append(uri)
+        yield mock_ws
+
+    with patch("google.genai.live.ws_connect", side_effect=fake_ws_connect):
+        result = await conversation.async_converse(
+            hass, "hello", CONVERSATION_ID, Context(), agent_id=AGENT_ID
+        )
+
+    assert len(captured_uris) == 1
+    assert "v1beta.GenerativeService.BidiGenerateContent" in captured_uris[0]
+    assert result.response.speech["plain"]["speech"] == "Hi!"

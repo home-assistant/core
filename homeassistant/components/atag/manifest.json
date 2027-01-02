@@ -2,7 +2,7 @@
   "domain": "atag",
   "name": "Atag",
   "categories": ["climate.thermostats_heating"],
-  "codeowners": ["@MatsNL"],
+  "codeowners": ["@MatsNl"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/atag",

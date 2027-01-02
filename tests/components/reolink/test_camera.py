@@ -24,7 +24,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import TEST_CAM_NAME
+from .conftest import TEST_CAM_NAME, TEST_RTSP_URL
 
 from tests.components.camera.common import SomeTestProvider
 
@@ -85,11 +85,20 @@ async def test_camera(
 
 
 @pytest.mark.parametrize(
-    ("protocol", "two_way_audio_supported", "expected_two_way_audio"),
+    ("stream_url", "two_way_audio_supported", "expected_two_way_audio"),
     [
-        pytest.param("rtsp", True, True, id="supported"),
-        pytest.param("rtsp", False, False, id="not_supported"),
-        pytest.param("rtmp", True, False, id="not_rtsp"),
+        pytest.param(TEST_RTSP_URL, True, True, id="supported"),
+        pytest.param(TEST_RTSP_URL, False, False, id="not_supported"),
+        pytest.param(
+            "rtmp://test_host/bcs/channel0_main.bcs", True, False, id="rtmp_stream"
+        ),
+        # lens 1 resolves to FLV even when the host is configured for RTSP
+        pytest.param(
+            "http://test_host/flv?app=bcs&stream=channel0_ext.bcs",
+            True,
+            False,
+            id="flv_stream",
+        ),
     ],
 )
 async def test_camera_two_way_audio(
@@ -97,12 +106,12 @@ async def test_camera_two_way_audio(
     hass_ws_client: WebSocketGenerator,
     config_entry: MockConfigEntry,
     reolink_host: MagicMock,
-    protocol: str,
+    stream_url: str,
     two_way_audio_supported: bool,
     expected_two_way_audio: bool,
 ) -> None:
     """Test two way audio capability of the camera entity."""
-    reolink_host.protocol = protocol
+    reolink_host.get_stream_source.return_value = stream_url
     reolink_host.supported.side_effect = lambda ch, capability, sub=None: {
         "ext_stream": False,
         "two_way_audio": two_way_audio_supported,

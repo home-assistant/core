@@ -234,3 +234,30 @@ async def test_get_service_validation_errors(
             return_response=True,
         )
     mock_myuplink_client.async_get_device_points_json.assert_not_called()
+
+
+async def test_service_device_without_myuplink_id(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test targeting a device of the config entry that isn't a myUplink device."""
+    await setup_integration(hass, mock_config_entry)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={("other_domain", "other_id")},
+    )
+
+    with pytest.raises(ServiceValidationError, match="Invalid device targeted"):
+        await hass.services.async_call(
+            DOMAIN,
+            MyUplinkService.SET_DATAPOINT,
+            {
+                CommonServiceArgument.DEVICE_ID: device.id,
+                MyUplinkServiceArgument.DATAPOINT_ID: 12345,
+                MyUplinkServiceArgument.VALUE: "test",
+            },
+            blocking=True,
+        )
+    mock_myuplink_client.async_set_device_points.assert_not_called()

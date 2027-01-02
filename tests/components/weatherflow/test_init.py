@@ -2,9 +2,11 @@
 
 from datetime import timedelta
 import json
+import logging
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -156,10 +158,12 @@ async def test_multiple_stations_single_entry(
 async def test_device_unavailable_and_recovery(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     mock_config_entry: MockConfigEntry,
     mock_udp_endpoint: LocalEndpoint,
 ) -> None:
-    """Test device entities mark unavailable on timeout and recover on activity."""
+    """Test device entities mark unavailable on timeout and log once per transition."""
+    caplog.set_level(logging.INFO, logger="homeassistant.components.weatherflow")
     await setup_integration(hass, mock_config_entry, mock_udp_endpoint)
 
     temp_entity = "sensor.st_00000001_temperature"
@@ -181,16 +185,36 @@ async def test_device_unavailable_and_recovery(
     await hass.async_block_till_done()
     assert hass.states.get(temp_entity).state == "22.37"
 
-    # Missing broadcasts past the timeout marks entities unavailable.
+    # Missing broadcasts past the timeout marks entities unavailable and logs once.
     freezer.tick(timedelta(seconds=20))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert hass.states.get(temp_entity).state == STATE_UNAVAILABLE
     assert hass.states.get(event_entity).state == STATE_UNAVAILABLE
+    unavailable_logs = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.INFO
+        and "WeatherFlow device ST-00000001 is unavailable" in record.message
+    ]
+    assert len(unavailable_logs) == 1
+
+    # Staying offline does not log again.
+    freezer.tick(DEVICE_TIMEOUT)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (
+        sum(
+            1
+            for record in caplog.records
+            if "WeatherFlow device ST-00000001 is unavailable" in record.message
+        )
+        == 1
+    )
 
     # A new broadcast with a changed value restores availability without
-    # publishing the stale pre-timeout reading first.
+    # publishing the stale pre-timeout reading first, and logs recovery once.
     recovery_states: list[str] = []
 
     @callback
@@ -213,6 +237,25 @@ async def test_device_unavailable_and_recovery(
     assert recovery_states == ["18.5"]
     assert hass.states.get(temp_entity).state == "18.5"
     assert hass.states.get(event_entity).state != STATE_UNAVAILABLE
+    online_logs = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.INFO
+        and "WeatherFlow device ST-00000001 is back online" in record.message
+    ]
+    assert len(online_logs) == 1
+
+    # Subsequent broadcasts do not log recovery again.
+    mock_udp_endpoint.feed_datagram(obs_packet, HUB_ADDRESS)
+    await hass.async_block_till_done()
+    assert (
+        sum(
+            1
+            for record in caplog.records
+            if "WeatherFlow device ST-00000001 is back online" in record.message
+        )
+        == 1
+    )
 
 
 async def test_device_timeout_scales_with_report_interval(

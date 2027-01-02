@@ -253,6 +253,13 @@ SENSOR_DESCRIPTIONS: dict[AttributeType, HomeeSensorEntityDescription] = {
     ),
 }
 
+SENSOR_DESCRIPTIONS_EDITABLE: dict[AttributeType, HomeeSensorEntityDescription] = {
+    AttributeType.VENTILATION_LEVEL: HomeeSensorEntityDescription(
+        key="ventilation_level",
+        state_class=SensorStateClass.MEASUREMENT,
+    )
+}
+
 
 @dataclass(frozen=True, kw_only=True)
 class HomeeNodeSensorEntityDescription(SensorEntityDescription):
@@ -319,6 +326,18 @@ async def async_setup_entry(
                 )
                 for attribute in node.attributes
                 if attribute.type in SENSOR_DESCRIPTIONS and not attribute.editable
+            )
+            # In some cases it may be necessary to also use attributes
+            # that are editable as sensors.
+            entities.extend(
+                HomeeSensor(
+                    hass,
+                    attribute,
+                    config_entry,
+                    SENSOR_DESCRIPTIONS_EDITABLE[attribute.type],
+                )
+                for attribute in node.attributes
+                if attribute.type in SENSOR_DESCRIPTIONS_EDITABLE
             )
 
         if entities:

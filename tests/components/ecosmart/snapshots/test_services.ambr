@@ -1,4 +1,22 @@
 # serializer version: 1
+# name: test_get_final_prices
+  dict({
+    'prices': list([
+      dict({
+        'price': 12.5258,
+        'price_excl_gst': 10.892,
+        'price_type': 'final',
+        'start_time': '2026-08-19T12:00:00+00:00',
+      }),
+      dict({
+        'price': 16.7567,
+        'price_excl_gst': 14.571,
+        'price_type': 'interim',
+        'start_time': '2026-08-20T12:00:00+00:00',
+      }),
+    ]),
+  })
+# ---
 # name: test_get_forecasts
   dict({
     'forecasts': list([

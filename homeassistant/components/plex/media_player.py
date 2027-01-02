@@ -495,7 +495,7 @@ class PlexMediaPlayer(MediaPlayerEntity):
     def media_seek(self, position: float) -> None:
         """Send the seek command."""
         if self.device and "playback" in self._device_protocol_capabilities:
-            self.device.seekTo(position * 1000, self._active_media_plexapi_type)
+            self.device.seekTo(int(position * 1000), self._active_media_plexapi_type)
 
     @override
     def media_next_track(self) -> None:

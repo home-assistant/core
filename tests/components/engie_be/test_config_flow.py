@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioengiebelgium import (
     EngieBeAuthenticationError,
+    EngieBeCaptchaRequiredError,
     EngieBeCommunicationError,
     EngieBeError,
     EngieBeMfaError,
@@ -80,6 +81,7 @@ async def test_full_flow(
     [
         (EngieBeCommunicationError("boom"), "cannot_connect", False),
         (EngieBeAuthenticationError("boom"), "invalid_auth", False),
+        (EngieBeCaptchaRequiredError("boom"), "captcha_required", False),
         (EngieBeError("boom"), "unknown", True),
     ],
 )
@@ -159,6 +161,12 @@ async def test_mfa_wrong_code_can_retry(
     [
         pytest.param(
             EngieBeAuthenticationError("boom"), "invalid_auth", False, id="invalid_auth"
+        ),
+        pytest.param(
+            EngieBeCaptchaRequiredError("boom"),
+            "captcha_required",
+            False,
+            id="captcha_required",
         ),
         pytest.param(
             EngieBeCommunicationError("boom"),
@@ -351,6 +359,11 @@ async def test_reauth_flow(
         pytest.param(
             EngieBeAuthenticationError("boom"), "invalid_auth", id="invalid_auth"
         ),
+        pytest.param(
+            EngieBeCaptchaRequiredError("boom"),
+            "captcha_required",
+            id="captcha_required",
+        ),
         pytest.param(EngieBeError("boom"), "unknown", id="unknown"),
     ],
 )
@@ -504,6 +517,11 @@ async def test_reconfigure_flow(
         ),
         pytest.param(
             EngieBeAuthenticationError("boom"), "invalid_auth", id="invalid_auth"
+        ),
+        pytest.param(
+            EngieBeCaptchaRequiredError("boom"),
+            "captcha_required",
+            id="captcha_required",
         ),
         pytest.param(EngieBeError("boom"), "unknown", id="unknown"),
     ],

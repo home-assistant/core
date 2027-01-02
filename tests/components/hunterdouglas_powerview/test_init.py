@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiopvapi.helpers.aiorequest import PvApiEmptyData, PvApiMaintenance
+from aiopvapi.resources.model import PowerviewData
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -157,19 +158,28 @@ async def test_stale_shade_devices_removed_on_setup(
         {"side_effect": PvApiMaintenance},
         {"side_effect": TimeoutError},
         {"return_value": None},
+        {"return_value": PowerviewData([], {})},
     ],
-    ids=["maintenance", "hub_error", "no_data"],
+    ids=["maintenance", "hub_error", "no_data", "empty_shades"],
 )
 async def test_refresh_failures(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
     get_shades_kwargs: dict,
 ) -> None:
-    """Test shade entities become unavailable when the hub update fails."""
+    """Test shade entities become unavailable without removing devices on update failure."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+
+    existing_devices = {
+        device.id
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
 
     with patch(
         "homeassistant.components.hunterdouglas_powerview.Shades.get_shades",
@@ -182,6 +192,12 @@ async def test_refresh_failures(
     covers = hass.states.async_all("cover")
     assert covers
     assert all(state.state == STATE_UNAVAILABLE for state in covers)
+    assert {
+        device.id
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    } == existing_devices
 
 
 @pytest.mark.usefixtures("mock_hunterdouglas_hub")

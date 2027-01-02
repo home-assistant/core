@@ -23,7 +23,9 @@ set_system_mode:
     period:
       example: '{"days": 28}'
       selector:
-        object:
+        duration:
+          enable_day: true
+          enable_second: false
     duration:
       example: "18:00"
       selector:
