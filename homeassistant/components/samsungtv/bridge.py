@@ -198,6 +198,7 @@ class SamsungTVBridge(ABC):
         # Mark the end of a shutdown command (need to wait 15 seconds before
         # sending the next command to avoid turning the TV back ON).
         self._end_of_power_off: datetime | None = None
+        self._sending_power_off = False
 
     def register_reauth_callback(self, func: CALLBACK_TYPE) -> None:
         """Register a callback function."""
@@ -249,21 +250,32 @@ class SamsungTVBridge(ABC):
     @property
     def power_off_in_progress(self) -> bool:
         """Return if power off has been recently requested."""
-        return (
+        return self._sending_power_off or (
             self._end_of_power_off is not None
             and self._end_of_power_off > dt_util.utcnow()
         )
 
+    def clear_power_off(self) -> None:
+        """Clear the power off deadline, a power off being sent stays in progress."""
+        self._end_of_power_off = None
+
     async def async_power_off(self) -> None:
         """Send power off command to remote and close."""
         self._end_of_power_off = dt_util.utcnow() + SCAN_INTERVAL_PLUS_OFF_TIME
-        await self._async_send_power_off()
+        self._sending_power_off = True
+        sent = False
+        try:
+            sent = await self._async_send_power_off()
+        finally:
+            self._sending_power_off = False
+            if not sent:
+                self.clear_power_off()
         # Force closing of remote session to provide instant UI feedback
         await self.async_close_remote()
 
     @abstractmethod
-    async def _async_send_power_off(self) -> None:
-        """Send power off command."""
+    async def _async_send_power_off(self) -> bool:
+        """Send power off command, return False if there is no connection."""
 
     @abstractmethod
     async def async_close_remote(self) -> None:
@@ -380,14 +392,15 @@ class SamsungTVLegacyBridge(SamsungTVBridge):
                 await asyncio.sleep(KEY_PRESS_TIMEOUT)
             await self._async_send_key(key)
 
-    async def _async_send_key(self, key: str) -> None:
-        """Send a key using legacy protocol."""
+    async def _async_send_key(self, key: str) -> bool:
+        """Send a key using legacy protocol, return False if there is no connection."""
         # recreate connection if connection was dead
         retry_count = 1
         for attempt in range(retry_count + 1):
             try:
-                if remote := await self._async_get_remote():
-                    await remote.control(key)
+                if not (remote := await self._async_get_remote()):
+                    return False
+                await remote.control(key)
             except (ResponseError, UnauthorizedError) as err:
                 # We got a response so it's on.
                 raise HomeAssistantError(
@@ -404,12 +417,13 @@ class SamsungTVLegacyBridge(SamsungTVBridge):
                         translation_placeholders={"host": self.host},
                     ) from err
             else:
-                return
+                return True
+        return False
 
     @override
-    async def _async_send_power_off(self) -> None:
+    async def _async_send_power_off(self) -> bool:
         """Send power off command to remote."""
-        await self.async_send_keys(["KEY_POWEROFF"])
+        return await self._async_send_key("KEY_POWEROFF")
 
     @override
     async def async_close_remote(self) -> None:
@@ -447,17 +461,18 @@ class SamsungTVWSBaseBridge[
 
     async def _async_send_commands(
         self, commands: list[_CommandT], key_press_delay: float | None = None
-    ) -> None:
-        """Send the commands using websocket protocol."""
+    ) -> bool:
+        """Send the commands, return False if there is no connection."""
         # recreate connection if connection was dead
         retry_count = 1
         for attempt in range(retry_count + 1):
             try:
-                if remote := await self._async_get_remote():
-                    await remote.send_commands(
-                        commands,  # type: ignore[arg-type]
-                        key_press_delay=key_press_delay,
-                    )
+                if not (remote := await self._async_get_remote()):
+                    return False
+                await remote.send_commands(
+                    commands,  # type: ignore[arg-type]
+                    key_press_delay=key_press_delay,
+                )
             except (BrokenPipeError, WebSocketException) as err:
                 # BrokenPipe can occur when the commands is sent to fast
                 # WebSocketException can occur when timed out
@@ -476,7 +491,8 @@ class SamsungTVWSBaseBridge[
                     translation_placeholders={"host": self.host},
                 ) from err
             else:
-                return
+                return True
+        return False
 
     async def _async_get_remote(self) -> _RemoteT | None:
         """Create or return a remote control instance."""
@@ -750,7 +766,7 @@ class SamsungTVWSBridge(
                 )
 
     @override
-    async def _async_send_power_off(self) -> None:
+    async def _async_send_power_off(self) -> bool:
         """Send power off command to remote."""
         if self._get_device_spec("FrameTVSupport") == "true":
             # A single long press only toggles Art mode on recent Frame firmware
@@ -759,9 +775,8 @@ class SamsungTVWSBridge(
                 commands.append(SendRemoteKey.press("KEY_POWER"))
                 commands.append(SamsungTVSleepCommand(FRAME_POWER_OFF_PRESS_INTERVAL))
             commands.append(SendRemoteKey.release("KEY_POWER"))
-            await self._async_send_commands(commands, key_press_delay=0)
-        else:
-            await self._async_send_commands([SendRemoteKey.click("KEY_POWER")])
+            return await self._async_send_commands(commands, key_press_delay=0)
+        return await self._async_send_commands([SendRemoteKey.click("KEY_POWER")])
 
 
 class SamsungTVEncryptedBridge(
@@ -887,7 +902,7 @@ class SamsungTVEncryptedBridge(
         return self._remote
 
     @override
-    async def _async_send_power_off(self) -> None:
+    async def _async_send_power_off(self) -> bool:
         """Send power off command to remote."""
         power_off_commands: list[SamsungTVEncryptedCommand] = []
         if self._short_model in ENCRYPTED_MODEL_USES_POWER_OFF:
@@ -907,4 +922,4 @@ class SamsungTVEncryptedBridge(
                 self._power_off_warning_logged = True
             power_off_commands.append(SendEncryptedRemoteKey.click("KEY_POWEROFF"))
             power_off_commands.append(SendEncryptedRemoteKey.click("KEY_POWER"))
-        await self._async_send_commands(power_off_commands)
+        return await self._async_send_commands(power_off_commands)

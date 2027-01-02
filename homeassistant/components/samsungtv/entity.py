@@ -69,6 +69,12 @@ class SamsungTVEntity(CoordinatorEntity[SamsungTVDataUpdateCoordinator], Entity)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
+        if self._bridge.power_off_in_progress:
+            return
+        await self.coordinator.async_refresh()
+        if self.coordinator.is_on is False:
+            # KEY_POWER toggles the TV, so don't send it when it's off
+            return
         await self._bridge.async_power_off()
         await self.coordinator.async_refresh()
 
@@ -76,6 +82,7 @@ class SamsungTVEntity(CoordinatorEntity[SamsungTVDataUpdateCoordinator], Entity)
         """Turn the remote on."""
         if self._turn_on_action:
             LOGGER.debug("Attempting to turn on %s via automation", self.entity_id)
+            self._bridge.clear_power_off()
             await self._turn_on_action.async_run(self.hass, self._context)
             return
         raise HomeAssistantError(
