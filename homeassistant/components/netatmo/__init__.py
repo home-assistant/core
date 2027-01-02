@@ -1,10 +1,11 @@
 """The Netatmo integration."""
 
+from datetime import datetime, timedelta
 import logging
 
 from homeassistant.components import cloud
 from homeassistant.const import CONF_WEBHOOK_ID, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import (
     aiohttp_client,
@@ -17,16 +18,20 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from . import api
 from .const import DOMAIN, PLATFORMS
 from .coordinator import NetatmoConfigEntry, NetatmoDataHandler
+from .energy_statistics import async_import_energy_statistics
 from .services import async_setup_services
 from .webhook import NetatmoWebhookManager
 
 _LOGGER = logging.getLogger(__name__)
+
+ENERGY_STATISTICS_INTERVAL = timedelta(hours=1)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -36,6 +41,29 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
 
     return True
+
+
+@callback
+def _async_schedule_energy_statistics(
+    hass: HomeAssistant, entry: NetatmoConfigEntry
+) -> None:
+    """Import the recorded energy now and then every hour."""
+    if "recorder" not in hass.config.components:
+        return
+
+    @callback
+    def _import(_: datetime | None = None) -> None:
+        # A background task of the entry is canceled when the entry unloads.
+        entry.async_create_background_task(
+            hass,
+            async_import_energy_statistics(hass, entry.runtime_data.account),
+            "netatmo energy statistics",
+        )
+
+    _import()
+    entry.async_on_unload(
+        async_track_time_interval(hass, _import, ENERGY_STATISTICS_INTERVAL)
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NetatmoConfigEntry) -> None:
@@ -87,6 +115,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NetatmoConfigEntry) -> N
     data_handler = NetatmoDataHandler(hass, entry, auth)
     entry.runtime_data = data_handler
     await data_handler.async_setup()
+    _async_schedule_energy_statistics(hass, entry)
 
     webhook_manager = NetatmoWebhookManager(hass, entry)
     data_handler.webhook_manager = webhook_manager
