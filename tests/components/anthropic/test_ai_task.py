@@ -26,10 +26,11 @@ from homeassistant.components.anthropic.const import (
     CONF_EFFORT,
     CONF_FAST_MODE,
     CONF_THINKING_TYPE,
+    CONF_TOOL_SEARCH,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er, selector
+from homeassistant.helpers import entity_registry as er, llm, selector
 
 from . import create_content_block, create_server_tool_use_block
 
@@ -67,6 +68,41 @@ async def test_generate_data(
     )
 
     assert result.data == "The test data"
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_generate_data_tool_search(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+    mock_llm_api: llm.API,
+) -> None:
+    """Test an AI task uses the tool search of Anthropic, not code mode."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        next(
+            subentry
+            for subentry in mock_config_entry.subentries.values()
+            if subentry.subentry_type == "ai_task_data"
+        ),
+        data={CONF_CHAT_MODEL: "claude-sonnet-4-6", CONF_TOOL_SEARCH: True},
+    )
+    await hass.async_block_till_done()
+    mock_create_stream.return_value = [create_content_block(0, ["The test data"])]
+
+    await ai_task.async_generate_data(
+        hass,
+        task_name="Test Task",
+        entity_id="ai_task.claude_ai_task",
+        instructions="Generate test data",
+        llm_api=mock_llm_api,
+    )
+
+    tools = mock_create_stream.call_args.kwargs["tools"]
+    assert [tool["name"] for tool in tools] == [
+        *(f"tool_{index}" for index in range(30)),
+        "tool_search_tool_bm25",
+    ]
 
 
 @pytest.mark.usefixtures("mock_init_component")

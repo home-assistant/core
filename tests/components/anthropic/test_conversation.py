@@ -3155,6 +3155,39 @@ async def test_tool_search(
             assert tool["defer_loading"] is True
 
 
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize("tool_search", [True, False])
+async def test_tools_of_other_api(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+    mock_llm_api: llm.API,
+    tool_search: bool,
+) -> None:
+    """Test Claude gets the tools of an API other than Assist, without code mode."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        next(iter(mock_config_entry.subentries.values())),
+        data={
+            CONF_LLM_HASS_API: [mock_llm_api.id],
+            CONF_CHAT_MODEL: "claude-sonnet-4-6",
+            CONF_TOOL_SEARCH: tool_search,
+        },
+    )
+    await hass.async_block_till_done()
+    mock_create_stream.return_value = [create_content_block(0, ["Hello!"])]
+
+    await conversation.async_converse(
+        hass, "Hi", None, Context(), agent_id="conversation.claude_conversation"
+    )
+
+    tools = mock_create_stream.call_args.kwargs["tools"]
+    assert {tool["name"]: tool.get("defer_loading", False) for tool in tools} == {
+        **{f"tool_{index}": tool_search for index in range(30)},
+        **({"tool_search_tool_bm25": False} if tool_search else {}),
+    }
+
+
 @freeze_time("2025-10-31 12:00:00")
 @pytest.mark.usefixtures("mock_init_component")
 async def test_tool_search_error(

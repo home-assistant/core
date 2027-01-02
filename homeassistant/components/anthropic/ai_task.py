@@ -48,6 +48,8 @@ class AnthropicTaskEntity(
         | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
     )
     _attr_translation_key = "ai_task_data"
+    # Anthropic has its own tool search
+    _attr_code_mode = False
 
     @override
     async def _async_generate_data(

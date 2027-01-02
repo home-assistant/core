@@ -12,6 +12,7 @@ from typing import Any, Literal, TypedDict, cast
 
 import probatio
 
+from homeassistant.components.llm import code_mode as llm_code_mode
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import chat_session, frame, intent, llm, template
@@ -869,11 +870,17 @@ class ChatLog:
         user_llm_hass_api: str | Sequence[str | llm.API] | llm.API | None = None,
         user_llm_prompt: str | None = None,
         user_extra_system_prompt: str | None = None,
+        *,
+        code_mode: bool = True,
     ) -> None:
         """Set the LLM system prompt.
 
         The LLM API can be given as ids of registered APIs, API objects, or a
         list that mixes both.
+
+        When there are many tools next to those of Assist, the model gets code
+        mode: tools to search those other tools and to run code that calls them.
+        Set code_mode to False to always give the model all tools directly.
         """
         llm_api: llm.APIInstance | None = None
         if isinstance(user_llm_hass_api, llm.API):
@@ -890,6 +897,7 @@ class ChatLog:
             llm_context.context.user_id if llm_context.context else None,
             llm_context.device_id,
             api_ids,
+            code_mode,
         )
 
         if (
@@ -945,6 +953,13 @@ class ChatLog:
                     response=intent_response,
                 ) from err
 
+        # Code mode replaces tools, so remember the tools of the API.
+        llm_tools: list[llm.Tool] = llm_api.tools if llm_api else []
+        if code_mode and llm_api is not None:
+            llm_api = llm_code_mode.async_create_api_instance(
+                llm_api, self.conversation_id
+            )
+
         user_name: str | None = None
 
         if (
@@ -971,15 +986,19 @@ class ChatLog:
 
         # Append current date and time to the prompt if the
         # corresponding tool is not provided
-        llm_tools: list[llm.Tool] = llm_api.tools if llm_api else []
         if time_tool_name := next(
-            (tool.name for tool in llm_tools if tool.name.endswith("GetDateTime")),
+            (
+                tool.name
+                for tool in (llm_api.tools if llm_api else [])
+                if tool.name.endswith("GetDateTime")
+            ),
             None,
         ):
             prompt_parts.append(
                 llm.GET_DATE_TIME_PROMPT.format(tool_name=time_tool_name)
             )
-        else:
+        # With code mode, the prompt of the API says how to get the time.
+        elif not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
             prompt_parts.append(
                 await self._async_expand_prompt_template(
                     llm_context,

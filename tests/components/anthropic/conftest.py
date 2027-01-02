@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncGenerator, Generator, Iterable
 import datetime as dt
-from typing import Literal, Unpack
+from typing import Literal, Unpack, override
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 from anthropic import AsyncStream
@@ -23,6 +23,7 @@ from anthropic.types import (
 )
 from anthropic.types.message_create_params import MessageCreateParamsStreaming
 from anthropic.types.raw_message_delta_event import Delta
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -81,6 +82,51 @@ def mock_config_entry_with_assist(
         data={CONF_LLM_HASS_API: llm.LLM_API_ASSIST},
     )
     return mock_config_entry
+
+
+class MockTool(llm.Tool):
+    """Tool that is not part of the Assist API."""
+
+    description = "Test tool"
+    parameters = probatio.Schema({})
+
+    def __init__(self, name: str) -> None:
+        """Init the class."""
+        self.name = name
+
+    @override
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: llm.ToolInput,
+        llm_context: llm.LLMContext,
+    ) -> llm.ToolResult:
+        """Call the tool."""
+        raise NotImplementedError
+
+
+class MockAPI(llm.API):
+    """API other than Assist with enough tools for code mode."""
+
+    @override
+    async def async_get_api_instance(
+        self, llm_context: llm.LLMContext
+    ) -> llm.APIInstance:
+        """Return the instance of the API."""
+        return llm.APIInstance(
+            api=self,
+            api_prompt="",
+            llm_context=llm_context,
+            tools=[MockTool(f"tool_{index}") for index in range(30)],
+        )
+
+
+@pytest.fixture
+def mock_llm_api(hass: HomeAssistant) -> llm.API:
+    """Register an API other than Assist."""
+    api = MockAPI(hass=hass, id="other", name="Other")
+    llm.async_register_api(hass, api)
+    return api
 
 
 @pytest.fixture
