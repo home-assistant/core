@@ -351,7 +351,7 @@ async def test_data_wire_parameters(
 @pytest.mark.parametrize(
     ("model", "expected_image_support"),
     [
-        ("models/gemini-2.5-flash-image", True),
+        ("models/gemini-3.1-flash-lite-image", True),
         ("gemini-nano-banana-2.1", True),
         ("gemini-2.5-flash", False),
     ],
@@ -380,7 +380,7 @@ async def test_image_support_without_recommended_settings(
 
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
-    "model", ["models/gemini-2.5-flash-image", "gemini-nano-banana-2.1"]
+    "model", ["models/gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1"]
 )
 async def test_image_wire_parameters(
     hass: HomeAssistant,
