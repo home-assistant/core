@@ -1508,6 +1508,32 @@ async def test_light_modes(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
+    ("effect_list", "expected"),
+    [
+        pytest.param(["", "random"], ["random"], id="empty"),
+        pytest.param(["  ", "random"], ["random"], id="whitespace"),
+        pytest.param(["", "random", 1], ["random", 1], id="non_string"),
+    ],
+)
+async def test_modes_skip_blank_settings(
+    hass: HomeAssistant, effect_list: list[str | int], expected: list[str | int]
+) -> None:
+    """Test blank names are not sent to Google as mode settings."""
+    trt = trait.ModesTrait(
+        hass,
+        State(
+            "light.living_room",
+            light.STATE_ON,
+            attributes={LightEntityCapabilityAttribute.EFFECT_LIST: effect_list},
+        ),
+        BASIC_CONFIG,
+    )
+
+    settings = trt.sync_attributes()["availableModes"][0]["settings"]
+    assert [setting["setting_name"] for setting in settings] == expected
+
+
+@pytest.mark.parametrize(
     ("component", "press_service"),
     [
         (button, ButtonService.PRESS),
