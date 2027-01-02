@@ -26,6 +26,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     ATTR_COMPRESSOR_FREQUENCY,
     ATTR_COOL_ENERGY,
+    ATTR_DEMAND_CONTROL,
+    ATTR_DEMAND_CONTROL_MAX_POWER,
     ATTR_ENERGY_TODAY,
     ATTR_FAN_SPEED,
     ATTR_HEAT_ENERGY,
@@ -36,6 +38,9 @@ from .const import (
     ATTR_TARGET_HUMIDITY,
     ATTR_TOTAL_ENERGY_TODAY,
     ATTR_TOTAL_POWER,
+    DAIKIN_DEMAND_CONTROL_MODES,
+    MODE_AUTO,
+    MODE_MANUAL,
 )
 from .coordinator import DaikinConfigEntry, DaikinCoordinator
 from .entity import DaikinEntity
@@ -48,7 +53,35 @@ PARALLEL_UPDATES = 0
 class DaikinSensorEntityDescription(SensorEntityDescription):
     """Describes Daikin sensor entity."""
 
-    value_func: Callable[[Appliance], float | None]
+    value_func: Callable[[Appliance], str | float | None]
+
+
+def _demand_control_mode(device: Appliance) -> str | None:
+    """Return the active demand control mode."""
+    attrs = device.get_demand_control()
+    match attrs.get("en_demand"):
+        case "0":
+            return "off"
+        case "1":
+            mode = attrs.get("mode")
+            return next(
+                (
+                    name
+                    for name, value in DAIKIN_DEMAND_CONTROL_MODES.items()
+                    if str(value) == mode
+                ),
+                None,
+            )
+        case _:
+            return None
+
+
+def _demand_control_max_power(device: Appliance) -> int | None:
+    """Return the maximum power, which only applies to the manual mode."""
+    if _demand_control_mode(device) != MODE_MANUAL:
+        return None
+    max_power = device.get_demand_control().get("max_pow", "")
+    return int(max_power) if max_power.isdigit() else None
 
 
 SENSOR_TYPES: tuple[DaikinSensorEntityDescription, ...] = (
@@ -155,6 +188,21 @@ SENSOR_TYPES: tuple[DaikinSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         value_func=lambda device: device.fan_speed,
     ),
+    DaikinSensorEntityDescription(
+        key=ATTR_DEMAND_CONTROL,
+        translation_key="demand_control_mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=["off", MODE_AUTO, MODE_MANUAL],
+        value_func=_demand_control_mode,
+    ),
+    DaikinSensorEntityDescription(
+        key=ATTR_DEMAND_CONTROL_MAX_POWER,
+        translation_key="demand_control_max_power",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=PERCENTAGE,
+        value_func=_demand_control_max_power,
+    ),
 )
 
 
@@ -183,6 +231,9 @@ async def async_setup_entry(
         sensors.append(ATTR_HEAT_EXCHANGER_TEMPERATURE)
     if daikin_api.device.support_fan_speed:
         sensors.append(ATTR_FAN_SPEED)
+    if daikin_api.device.support_demand_control:
+        sensors.append(ATTR_DEMAND_CONTROL)
+        sensors.append(ATTR_DEMAND_CONTROL_MAX_POWER)
 
     entities = [
         DaikinSensor(daikin_api, description)
@@ -207,6 +258,6 @@ class DaikinSensor(DaikinEntity, SensorEntity):
 
     @property
     @override
-    def native_value(self) -> float | None:
+    def native_value(self) -> str | float | None:
         """Return the state of the sensor."""
         return self.entity_description.value_func(self.device)

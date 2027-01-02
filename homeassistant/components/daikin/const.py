@@ -12,6 +12,8 @@ ATTR_HUMIDITY = "humidity"
 ATTR_COMPRESSOR_FREQUENCY = "compressor_frequency"
 ATTR_HEAT_EXCHANGER_TEMPERATURE = "heat_exchanger_temperature"
 ATTR_FAN_SPEED = "fan_speed"
+ATTR_DEMAND_CONTROL = "demand_control"
+ATTR_DEMAND_CONTROL_MAX_POWER = "demand_control_max_power"
 
 ATTR_ENERGY_TODAY = "energy_today"
 ATTR_COOL_ENERGY = "cool_energy"
@@ -22,6 +24,14 @@ ATTR_TOTAL_ENERGY_TODAY = "total_energy_today"
 
 ATTR_STATE_ON = "on"
 ATTR_STATE_OFF = "off"
+
+MODE_MANUAL = "manual"
+MODE_AUTO = "auto"
+
+DAIKIN_DEMAND_CONTROL_MODES: dict[str, int] = {
+    MODE_MANUAL: 0,
+    MODE_AUTO: 2,
+}
 
 KEY_MAC = "mac"
 KEY_IP = "ip"

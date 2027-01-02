@@ -7,6 +7,12 @@
       "cool_energy_consumption": {
         "default": "mdi:snowflake"
       },
+      "demand_control_max_power": {
+        "default": "mdi:meter-electric-outline"
+      },
+      "demand_control_mode": {
+        "default": "mdi:meter-electric-outline"
+      },
       "fan_speed": {
         "default": "mdi:fan"
       },
