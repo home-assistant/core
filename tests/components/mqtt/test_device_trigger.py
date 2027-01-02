@@ -1056,8 +1056,9 @@ async def test_late_discovery_after_invalid_topic_template(
     device_registry: dr.DeviceRegistry,
     service_calls: list[ServiceCall],
     mqtt_mock_entry: MqttMockHAClientGenerator,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a rejected late discovery does not block a later valid discovery."""
+    """Test rejected late discoveries do not affect a later valid discovery."""
     await mqtt_mock_entry()
     device_entry = device_registry.async_get_or_create(
         config_entry_id=hass.config_entries.async_entries("mqtt")[0].entry_id,
@@ -1088,8 +1089,12 @@ async def test_late_discovery_after_invalid_topic_template(
         "subtype": "button_1",
     }
     discovery_topic = "homeassistant/device_automation/bla1/config"
-    async_fire_mqtt_message(hass, discovery_topic, json.dumps(config))
-    await hass.async_block_till_done()
+    # Two are needed, a single leaked listener does not cause a conflict
+    for payload in ("rejected_1", "rejected_2"):
+        async_fire_mqtt_message(
+            hass, discovery_topic, json.dumps({**config, "payload": payload})
+        )
+        await hass.async_block_till_done()
     async_fire_mqtt_message(
         hass,
         discovery_topic,
@@ -1100,6 +1105,83 @@ async def test_late_discovery_after_invalid_topic_template(
     async_fire_mqtt_message(hass, "foobar/triggers/button1", "")
     await hass.async_block_till_done()
     assert len(service_calls) == 1
+
+    # Listeners left behind by the rejected discoveries would also handle this update
+    async_fire_mqtt_message(
+        hass,
+        discovery_topic,
+        json.dumps(
+            {
+                **config,
+                "topic": "foobar/triggers/button2",
+                "type": "button_long_press",
+            }
+        ),
+    )
+    await hass.async_block_till_done()
+    assert "Cannot update device trigger" not in caplog.text
+    async_fire_mqtt_message(hass, "foobar/triggers/button2", "")
+    await hass.async_block_till_done()
+    assert len(service_calls) == 2
+
+
+async def test_topic_template_invalid_for_one_automation(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    service_calls: list[ServiceCall],
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an automation that could not attach does not block updates for another."""
+    await mqtt_mock_entry()
+    config: dict[str, Any] = {
+        "automation_type": "trigger",
+        "device": {"identifiers": ["0AFFD2"]},
+        "topic": "{{ prefix }}/button1",
+        "type": "button_short_press",
+        "subtype": "button_1",
+    }
+    discovery_topic = "homeassistant/device_automation/bla1/config"
+    async_fire_mqtt_message(hass, discovery_topic, json.dumps(config))
+    await hass.async_block_till_done()
+    device_entry = device_registry.async_get_device_by_identifier(
+        ("mqtt", "0AFFD2"), hass.config_entries.async_entries("mqtt")[0].entry_id
+    )
+    assert device_entry is not None
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                {
+                    "trigger_variables": {"prefix": prefix},
+                    "trigger": {
+                        "platform": "device",
+                        "domain": DOMAIN,
+                        "device_id": device_entry.id,
+                        "type": "button_short_press",
+                        "subtype": "button_1",
+                    },
+                    "action": {"service": "test.automation"},
+                }
+                for prefix in ("$share/group", "foobar")
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    assert "Shared subscriptions ($share/) are not supported" in caplog.text
+    async_fire_mqtt_message(hass, "foobar/button1", "")
+    await hass.async_block_till_done()
+    assert len(service_calls) == 1
+
+    # The automation that could not attach does not block an update
+    async_fire_mqtt_message(
+        hass, discovery_topic, json.dumps({**config, "topic": "{{ prefix }}/button2"})
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "foobar/button2", "")
+    await hass.async_block_till_done()
+    assert len(service_calls) == 2
 
 
 async def test_no_resubscribe_same_topic(
