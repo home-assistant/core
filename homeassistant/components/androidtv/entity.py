@@ -8,7 +8,7 @@ from typing import Any, Concatenate
 from androidtv.exceptions import LockNotAcquiredException
 
 from homeassistant.const import CONF_HOST, CONF_NAME
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
@@ -33,11 +33,13 @@ type _ReturnFuncType[_T, **_P, _R] = Callable[
 
 def adb_decorator[_ADBDeviceT: AndroidTVEntity, **_P, _R](
     override_available: bool = False,
+    raise_on_error: bool = False,
 ) -> Callable[[_FuncType[_ADBDeviceT, _P, _R]], _ReturnFuncType[_ADBDeviceT, _P, _R]]:
     """Wrap ADB methods and catch exceptions.
 
     Allows for overriding the available status of the ADB connection via the
-    `override_available` parameter.
+    `override_available` parameter. Set `raise_on_error` to report failures to
+    the caller instead of only logging them.
     """
 
     def _adb_decorator(
@@ -50,6 +52,11 @@ def adb_decorator[_ADBDeviceT: AndroidTVEntity, **_P, _R](
             self: _ADBDeviceT, *args: _P.args, **kwargs: _P.kwargs
         ) -> _R | None:
             """Call an ADB-related method and catch exceptions."""
+            # The connection is shared, another entity may have closed it
+            if raise_on_error and not (self.available and self.aftv.available):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="not_connected"
+                )
             if not self.available and not override_available:
                 return None
 
@@ -64,6 +71,10 @@ def adb_decorator[_ADBDeviceT: AndroidTVEntity, **_P, _R](
                     ),
                     func.__name__,
                 )
+                if raise_on_error:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="connection_in_use"
+                    ) from None
                 return None
             except self.exceptions as err:
                 if self.available:
@@ -77,11 +88,17 @@ def adb_decorator[_ADBDeviceT: AndroidTVEntity, **_P, _R](
 
                 await self.aftv.adb_close()
                 self._attr_available = False
+                if raise_on_error:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="command_failed",
+                        translation_placeholders={"error": str(err)},
+                    ) from err
                 return None
             except ServiceValidationError:
                 # Service validation error is thrown because raised by remote services
                 raise
-            except Exception as err:  # noqa: BLE001
+            except Exception as err:
                 # An unforeseen exception occurred. Close the ADB connection so that
                 # it doesn't happen over and over again.
                 if self.available:
@@ -94,6 +111,12 @@ def adb_decorator[_ADBDeviceT: AndroidTVEntity, **_P, _R](
 
                 await self.aftv.adb_close()
                 self._attr_available = False
+                if raise_on_error:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="command_failed",
+                        translation_placeholders={"error": str(err)},
+                    ) from err
                 return None
 
         return _adb_exception_catcher

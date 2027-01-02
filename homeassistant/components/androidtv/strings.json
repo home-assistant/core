@@ -55,8 +55,17 @@
     "cannot_connect_python_adb": {
       "message": "Could not connect to the device at {address} using the Python ADB implementation with ADB key {adbkey}"
     },
+    "command_failed": {
+      "message": "The ADB command failed: {error}"
+    },
+    "connection_in_use": {
+      "message": "The ADB connection to the device is in use"
+    },
     "failed_send": {
       "message": "Failed to send command {cmd}"
+    },
+    "not_connected": {
+      "message": "There is no ADB connection to the device"
     }
   },
   "options": {
