@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, Mock, patch
 import zoneinfo
 
 from caldav.calendarobjectresource import Event
-from caldav.elements import ical
+from caldav.elements import dav, ical
 from caldav.elements.base import BaseElement
 from caldav.lib.error import DAVError
 from caldav.lib.http_sync import requests as caldav_requests
@@ -1509,7 +1509,8 @@ async def test_config_entry_initial_color_existing_entity(
     )
     await hass.config_entries.async_setup(config_entry.entry_id)
 
-    calendars[0].get_property.assert_not_called()
+    calendars[0].get_property.assert_called_once()
+    assert isinstance(calendars[0].get_property.call_args.args[0], dav.SyncToken)
     entity = entity_registry.async_get("calendar.new")
     assert entity
     assert entity.options.get(CALENDAR_DOMAIN, {}).get("color") == "#0000FF"

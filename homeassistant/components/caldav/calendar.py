@@ -270,6 +270,7 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
             DAVError,
         ) as err:
             raise HomeAssistantError(f"CalDAV save error: {err}") from err
+        await self.coordinator.async_refresh_after_write()
 
     @callback
     @override
