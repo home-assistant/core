@@ -75,6 +75,11 @@
       "battery_voltage": {
         "name": "Battery voltage"
       }
+    },
+    "switch": {
+      "auto_lock": {
+        "name": "Auto-lock enabled"
+      }
     }
   },
   "exceptions": {
