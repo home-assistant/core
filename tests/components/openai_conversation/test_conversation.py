@@ -11,13 +11,19 @@ from openai.types.responses import (
     ResponseError,
     ResponseErrorEvent,
     ResponseStreamEvent,
+    ResponseUsage,
 )
 from openai.types.responses.response import IncompleteDetails
+from openai.types.responses.response_usage import (
+    InputTokensDetails,
+    OutputTokensDetails,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation
+from homeassistant.components.conversation import trace
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import async_register_timer_handler
 from homeassistant.components.openai_conversation.const import (
@@ -248,6 +254,55 @@ async def test_failed_response(
 
     assert result.response.response_type is intent.IntentResponseType.ERROR, result
     assert result.response.speech["plain"]["speech"] == message, result.response.speech
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        pytest.param((), id="completed"),
+        pytest.param((IncompleteDetails(reason="max_output_tokens"),), id="incomplete"),
+        pytest.param(
+            (ResponseError(code="server_error", message="Server error"),), id="failed"
+        ),
+    ],
+)
+async def test_token_usage_trace(
+    hass: HomeAssistant,
+    mock_init_component: None,
+    mock_create_stream: AsyncMock,
+    end: tuple[IncompleteDetails | ResponseError, ...],
+) -> None:
+    """Test the conversation trace has the token usage."""
+    trace.async_clear_traces()
+    mock_create_stream.return_value = [
+        (
+            *create_message_item(id="msg_A", text="Hello", output_index=0),
+            ResponseUsage(
+                input_tokens=2000,
+                input_tokens_details=InputTokensDetails(
+                    cache_write_tokens=0, cached_tokens=1536
+                ),
+                output_tokens=30,
+                output_tokens_details=OutputTokensDetails(reasoning_tokens=0),
+                total_tokens=2030,
+            ),
+            *end,
+        )
+    ]
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        None,
+        Context(),
+        agent_id="conversation.openai_conversation",
+    )
+
+    assert [
+        event["data"]["stats"]
+        for event in trace.async_get_traces()[0].as_dict()["events"]
+        if "stats" in (event["data"] or {})
+    ] == [{"input_tokens": 2000, "cached_input_tokens": 1536, "output_tokens": 30}]
 
 
 async def test_conversation_agent(

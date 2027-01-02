@@ -91,6 +91,12 @@ VICARE_UNIT_TO_HA_UNIT = {
     VICARE_WH: UnitOfEnergy.WATT_HOUR,
 }
 
+NOISE_REDUCTION_LEVEL_API_TO_HA = {
+    "notReduced": "not_reduced",
+    "slightlyReduced": "slightly_reduced",
+    "maxReduced": "max_reduced",
+}
+
 
 @dataclass(frozen=True)
 class ViCareSensorEntityDescription(SensorEntityDescription, ViCareRequiredKeysMixin):
@@ -1217,6 +1223,15 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
     ViCareSensorEntityDescription(
+        key="noise_reduction_level",
+        translation_key="noise_reduction_level",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(NOISE_REDUCTION_LEVEL_API_TO_HA.values()),
+        value_getter=lambda api: NOISE_REDUCTION_LEVEL_API_TO_HA[
+            api.getNoiseReductionLevel()
+        ],
+    ),
+    ViCareSensorEntityDescription(
         key="spf_total",
         translation_key="spf_total",
         state_class=SensorStateClass.MEASUREMENT,
@@ -1308,6 +1323,32 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
         value_getter=lambda api: api.getFuelNeed(),
         unit_getter=lambda api: api.getFuelUnit(),
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_level",
+        translation_key="fuel_level",
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelCurrent(),
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_capacity",
+        translation_key="fuel_capacity",
+        device_class=SensorDeviceClass.WEIGHT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelCapacity(),
+        entity_registry_enabled_default=False,
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_minimum",
+        translation_key="fuel_minimum",
+        device_class=SensorDeviceClass.WEIGHT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelMinimal(),
+        entity_registry_enabled_default=False,
     ),
     ViCareSensorEntityDescription(
         key="ash_level",

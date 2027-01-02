@@ -36,6 +36,9 @@ class MySensorsDiscoverySchema:
     # different ways to report the same state, in order of preference.
     primary_value_types: tuple[int, ...]
 
+    # The child must also have a value for all of these.
+    required_value_types: frozenset[int] = frozenset()
+
 
 @dataclass(frozen=True, kw_only=True)
 class MySensorsEntityInfo:

@@ -217,10 +217,12 @@ async def test_child_invalid_schema(
     present_node(receive_message)
     # Value type 3 is V_PERCENTAGE in 2.3 and V_DIMMER in 1.4.
     receive_message("1;1;0;0;4;\n")
+    receive_message("1;1;1;0;3;30\n")
     receive_message("1;1;1;0;3;40\n")
     await hass.async_block_till_done()
 
-    assert f"S_DIMMER requires value_type {missing_value_type}" in caplog.text
+    # The warning is not repeated for each message.
+    assert caplog.text.count(f"S_DIMMER requires value_type {missing_value_type}") == 1
     assert not get_child_entity_ids(entity_registry, integration, 1, 1)
 
     receive_message("1;1;1;0;2;1\n")
@@ -237,6 +239,45 @@ async def test_child_invalid_schema(
     assert state
     assert state.state == "on"
     assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 102
+
+
+@pytest.mark.parametrize(
+    ("child_type", "child_type_name", "value_type", "payload"),
+    [
+        pytest.param(26, "S_RGB_LIGHT", 40, "ff0000", id="S_RGB_LIGHT"),
+        pytest.param(27, "S_RGBW_LIGHT", 41, "ff000000", id="S_RGBW_LIGHT"),
+    ],
+)
+async def test_color_light_requires_status(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    integration: MockConfigEntry,
+    receive_message: Callable[[str], None],
+    caplog: pytest.LogCaptureFixture,
+    child_type: int,
+    child_type_name: str,
+    value_type: int,
+    payload: str,
+) -> None:
+    """Test a color light child is only added when it has a status."""
+    present_node(receive_message)
+    receive_message(f"1;1;0;0;{child_type};\n")
+    receive_message(f"1;1;1;0;{value_type};{payload}\n")
+    await hass.async_block_till_done()
+
+    assert f"{child_type_name} requires value_type V_STATUS" in caplog.text
+    assert not get_child_entity_ids(entity_registry, integration, 1, 1)
+
+    receive_message("1;1;1;0;2;1\n")
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, f"{integration.entry_id}-1-1-{value_type}"
+    )
+    assert entity_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "on"
 
 
 async def test_child_update_other_platform(
@@ -417,7 +458,8 @@ async def test_child_discovery_mapping(
     } == expected_entities
 
 
-@pytest.mark.parametrize("config_entry", ["2.4"], indirect=True)
+# The value types are named V_LIGHT and V_DIMMER in protocol version 1.4.
+@pytest.mark.parametrize("config_entry", ["1.4", "2.3", "2.4"], indirect=True)
 @pytest.mark.parametrize(
     ("value_type", "payload"),
     [pytest.param(2, "1", id="V_STATUS"), pytest.param(3, "50", id="V_PERCENTAGE")],

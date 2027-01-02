@@ -11,7 +11,10 @@
     "step": {
       "user": {
         "data": {
-          "station_id": "Station ID (Defaults to nearest station)"
+          "station_id": "Station"
+        },
+        "data_description": {
+          "station_id": "The weather station to get the measurements from. Defaults to the station closest to your home location."
         },
         "description": "Set up GeoSphere Austria to integrate with Home Assistant."
       }

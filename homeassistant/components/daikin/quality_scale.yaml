@@ -1,0 +1,106 @@
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency: done
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: The integration does not provide any conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: The integration does not provide any triggers.
+  entity-event-setup:
+    status: exempt
+    comment: Entities do not subscribe to events.
+  entity-unique-id:
+    status: todo
+    comment: SKYFi entities use the host as unique ID.
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: todo
+    comment: A rejected request (HTTP 403) is not raised as a Home Assistant error.
+  config-entry-unloading: done
+  docs-configuration-parameters:
+    status: exempt
+    comment: The integration has no options flow.
+  docs-installation-parameters:
+    status: todo
+    comment: The documentation does not describe the host.
+  entity-unavailable: done
+  integration-owner: done
+  log-when-unavailable:
+    status: todo
+    comment: pydaikin logs an error on every failed poll.
+  parallel-updates: done
+  reauthentication-flow: done
+  test-coverage:
+    status: todo
+    comment: climate.py is below 95% coverage.
+
+  # Gold
+  devices: done
+  diagnostics:
+    status: todo
+    comment: The Wi-Fi name and the adapter ID and password are not redacted.
+  discovery-update-info:
+    status: todo
+    comment: Zeroconf discovery does not update the host of a configured entry.
+  discovery: done
+  docs-data-update:
+    status: todo
+    comment: The documentation does not describe how data is updated.
+  docs-examples: done
+  docs-known-limitations:
+    status: todo
+    comment: The documentation has no known limitations section.
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting:
+    status: todo
+    comment: The documentation has no troubleshooting section.
+  docs-use-cases:
+    status: todo
+    comment: The documentation does not describe use cases.
+  dynamic-devices:
+    status: exempt
+    comment: Each config entry is a single device.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations:
+    status: todo
+    comment: Raw error text is used as a placeholder.
+  icon-translations: done
+  reconfiguration-flow:
+    status: todo
+    comment: There is no reconfigure step in the config flow.
+  repair-issues:
+    status: todo
+    comment: No repair issue is raised when the adapter needs a firmware update.
+  stale-devices:
+    status: exempt
+    comment: Each config entry is a single device.
+
+  # Platinum
+  async-dependency:
+    status: todo
+    comment: pydaikin's UDP discovery uses blocking sockets.
+  inject-websession: done
+  strict-typing:
+    status: todo
+    comment: The integration is not in .strict-typing, and pydaikin has no py.typed marker.

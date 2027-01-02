@@ -9,20 +9,32 @@ from mysensors.sensor import ChildSensor
 from homeassistant.const import Platform
 from homeassistant.core import callback
 
+from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import CHILD_CALLBACK
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
+from .device_tracker import DISCOVERY_SCHEMAS as DEVICE_TRACKER_SCHEMAS
+from .light import DISCOVERY_SCHEMAS as LIGHT_SCHEMAS
 from .models import (
     MySensorsConfigEntry,
     MySensorsDiscoveredChild,
     MySensorsDiscoverySchema,
     MySensorsEntityInfo,
 )
+from .remote import DISCOVERY_SCHEMAS as REMOTE_SCHEMAS
+from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
+from .text import DISCOVERY_SCHEMAS as TEXT_SCHEMAS
 
 _LOGGER = logging.getLogger(__name__)
 
 # The platforms that are not here yet use the type tables in const.py.
 DISCOVERY_SCHEMAS: dict[Platform, list[MySensorsDiscoverySchema]] = {
+    Platform.CLIMATE: CLIMATE_SCHEMAS,
     Platform.COVER: COVER_SCHEMAS,
+    Platform.DEVICE_TRACKER: DEVICE_TRACKER_SCHEMAS,
+    Platform.LIGHT: LIGHT_SCHEMAS,
+    Platform.REMOTE: REMOTE_SCHEMAS,
+    Platform.SWITCH: SWITCH_SCHEMAS,
+    Platform.TEXT: TEXT_SCHEMAS,
 }
 SUPPORTED_CHILD_TYPES = {
     child_type
@@ -39,12 +51,12 @@ def async_handle_child_value(entry: MySensorsConfigEntry, msg: Message) -> set[s
     Return the signals that update the known entities.
     """
     child = msg.gateway.sensors[msg.node_id].children[msg.child_id]
-    if child.type not in SUPPORTED_CHILD_TYPES:
-        return set()
-
     new_entities = async_discover_child(entry, msg.node_id, child)
 
-    discovered_child = entry.runtime_data.discovered_children[msg.node_id][child.id]
+    node_children = entry.runtime_data.discovered_children[msg.node_id]
+    if (discovered_child := node_children.get(child.id)) is None:
+        return set()
+
     platform_value_types: defaultdict[Platform, set[int]] = defaultdict(set)
     for entity_info in discovered_child.entities:
         platform_value_types[entity_info.schema.platform].add(entity_info.value_type)
@@ -67,7 +79,8 @@ def async_discover_child(
     entry: MySensorsConfigEntry, node_id: int, child: ChildSensor
 ) -> list[MySensorsEntityInfo]:
     """Add the entities that are new for a child, and return their info."""
-    if child.type not in SUPPORTED_CHILD_TYPES:
+    presentation = entry.runtime_data.gateway.const.Presentation
+    if child.type not in presentation or child.type not in SUPPORTED_CHILD_TYPES:
         return []
 
     discovered_child = entry.runtime_data.discovered_children[node_id].setdefault(
@@ -77,7 +90,7 @@ def async_discover_child(
         # Only a new value type can give a new entity.
         return []
 
-    new_entities = _find_new_entities(child, discovered_child)
+    new_entities = _find_new_entities(entry, node_id, child, discovered_child)
 
     for entity_info in new_entities:
         schema = entity_info.schema
@@ -99,9 +112,13 @@ def async_discover_child(
 
 @callback
 def _find_new_entities(
-    child: ChildSensor, discovered_child: MySensorsDiscoveredChild
+    entry: MySensorsConfigEntry,
+    node_id: int,
+    child: ChildSensor,
+    discovered_child: MySensorsDiscoveredChild,
 ) -> list[MySensorsEntityInfo]:
     """Match a child against the schemas and return the info of its new entities."""
+    const = entry.runtime_data.gateway.const
     new_entities: list[MySensorsEntityInfo] = []
     for schemas in DISCOVERY_SCHEMAS.values():
         for schema in schemas:
@@ -119,6 +136,21 @@ def _find_new_entities(
                 None,
             )
             if value_type is None:
+                continue
+            if missing_value_types := (
+                schema.required_value_types - child.values.keys()
+            ):
+                _LOGGER.warning(
+                    "Invalid %s on node %s, %s platform: %s requires value_type %s",
+                    child,
+                    node_id,
+                    schema.platform,
+                    const.Presentation(child.type).name,
+                    ", ".join(
+                        const.SetReq(missing_value_type).name
+                        for missing_value_type in sorted(missing_value_types)
+                    ),
+                )
                 continue
             new_entities.append(
                 MySensorsEntityInfo(schema=schema, value_type=value_type)

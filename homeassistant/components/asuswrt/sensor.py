@@ -40,6 +40,9 @@ from .const import (
 )
 from .router import AsusWrtRouter
 
+# Coordinator is used to centralize the data updates
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True)
 class AsusWrtSensorEntityDescription(SensorEntityDescription):

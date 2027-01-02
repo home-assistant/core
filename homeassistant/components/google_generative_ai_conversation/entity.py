@@ -4,7 +4,6 @@ import asyncio
 import base64
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, replace
-import datetime as dt
 import mimetypes
 from pathlib import Path
 import re
@@ -44,6 +43,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.json import json_dumps
+from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import (
     CONF_CHAT_MODEL,
@@ -392,15 +393,9 @@ def _format_tool(
     )
 
 
-def _validate_tool_results(value: Any) -> Any:
-    """Recursively convert non-json-serializable types."""
-    if isinstance(value, (dt.time, dt.date)):
-        return value.isoformat()
-    if isinstance(value, list):
-        return [_validate_tool_results(item) for item in value]
-    if isinstance(value, dict):
-        return {k: _validate_tool_results(v) for k, v in value.items()}
-    return value
+def _validate_tool_results(value: JsonObjectType) -> JsonObjectType:
+    """Convert values that the Google SDK cannot serialize, such as dates and objects."""
+    return json_loads_object(json_dumps(value))
 
 
 def _create_google_tool_response_parts(
@@ -479,18 +474,18 @@ def _convert_content(
     )
     details: PartDetails | None = None
 
-    if content.content:
+    if (text := content.content or "") or any(
+        d.part_type == "text" for d in part_details
+    ):
         index = 0
         for details in part_details:
             if details.part_type == "text":
                 if index < details.index:
-                    parts.append(
-                        Part.from_text(text=content.content[index : details.index])
-                    )
+                    parts.append(Part.from_text(text=text[index : details.index]))
                     index = details.index
                 parts.append(
                     Part.from_text(
-                        text=content.content[index : index + details.length],
+                        text=text[index : index + details.length],
                     )
                 )
                 if details.thought_signature:
@@ -498,24 +493,22 @@ def _convert_content(
                         details.thought_signature
                     )
                 index += details.length
-        if index < len(content.content):
-            parts.append(Part.from_text(text=content.content[index:]))
+        if index < len(text):
+            parts.append(Part.from_text(text=text[index:]))
 
-    if content.thinking_content:
+    if (thinking := content.thinking_content or "") or any(
+        d.part_type == "thought" for d in part_details
+    ):
         index = 0
         for details in part_details:
             if details.part_type == "thought":
                 if index < details.index:
-                    parts.append(
-                        Part.from_text(
-                            text=content.thinking_content[index : details.index]
-                        )
-                    )
+                    parts.append(Part.from_text(text=thinking[index : details.index]))
                     parts[-1].thought = True
                     index = details.index
                 parts.append(
                     Part.from_text(
-                        text=content.thinking_content[index : index + details.length],
+                        text=thinking[index : index + details.length],
                     )
                 )
                 parts[-1].thought = True
@@ -524,8 +517,8 @@ def _convert_content(
                         details.thought_signature
                     )
                 index += details.length
-        if index < len(content.thinking_content):
-            parts.append(Part.from_text(text=content.thinking_content[index:]))
+        if index < len(thinking):
+            parts.append(Part.from_text(text=thinking[index:]))
             parts[-1].thought = True
 
     if content.tool_calls:
@@ -702,17 +695,19 @@ async def _transform_stream(
             for part in response_parts:
                 chunk: conversation.AssistantContentDeltaDict = {}
 
-                if part.text:
+                if part.text is not None:
                     if part.thought:
-                        chunk["thinking_content"] = part.text
                         part_type: Literal["thought", "text"] = "thought"
                         part_index = thinking_content_index
                         thinking_content_index += len(part.text)
                     else:
-                        chunk["content"] = part.text
                         part_type = "text"
                         part_index = content_index
                         content_index += len(part.text)
+                    if part.text and part.thought:
+                        chunk["thinking_content"] = part.text
+                    elif part.text:
+                        chunk["content"] = part.text
                     if part.thought_signature:
                         part_details.append(
                             PartDetails(
@@ -742,8 +737,10 @@ async def _transform_stream(
                                 ).decode("utf-8"),
                             )
                         )
+                    tool_call_index += 1
 
-                yield chunk
+                if chunk:
+                    yield chunk
 
         if part_details:
             yield {"native": ContentDetails(part_details=part_details)}

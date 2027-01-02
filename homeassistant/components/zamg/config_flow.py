@@ -28,47 +28,51 @@ class ZamgConfigFlow(ConfigFlow, domain=DOMAIN):
             self._client = ZamgData()
             self._client.session = async_get_clientsession(self.hass)
 
-        if user_input is None:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            station_id = user_input[CONF_STATION_ID]
+
+            # Check if already configured
+            await self.async_set_unique_id(station_id)
+            self._abort_if_unique_id_configured()
+
+            self._client.set_default_station(station_id)
             try:
-                stations = await self._client.zamg_stations()
-                closest_station_id = await self._client.closest_station(
-                    self.hass.config.latitude,
-                    self.hass.config.longitude,
-                )
+                await self._client.update()
             except (ZamgApiError, ZamgNoDataError) as err:
                 LOGGER.error("Config_flow: Received error from ZAMG: %s", err)
-                return self.async_abort(reason="cannot_connect")
-            LOGGER.debug("config_flow: closest station = %s", closest_station_id)
-            user_input = {}
-
-            schema = probatio.Schema(
-                {
-                    probatio.Required(
-                        CONF_STATION_ID, default=closest_station_id
-                    ): probatio.In(
-                        {
-                            station: f"{stations[station][2]} ({station})"
-                            for station in stations
-                        }
-                    )
-                }
-            )
-            return self.async_show_form(step_id="user", data_schema=schema)
-
-        station_id = user_input[CONF_STATION_ID]
-
-        # Check if already configured
-        await self.async_set_unique_id(station_id)
-        self._abort_if_unique_id_configured()
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_create_entry(
+                    title=self._client.get_station_name,
+                    data={CONF_STATION_ID: station_id},
+                )
 
         try:
-            self._client.set_default_station(station_id)
-            await self._client.update()
+            stations = await self._client.zamg_stations()
+            closest_station_id = await self._client.closest_station(
+                self.hass.config.latitude,
+                self.hass.config.longitude,
+            )
         except (ZamgApiError, ZamgNoDataError) as err:
             LOGGER.error("Config_flow: Received error from ZAMG: %s", err)
             return self.async_abort(reason="cannot_connect")
+        LOGGER.debug("config_flow: closest station = %s", closest_station_id)
 
-        return self.async_create_entry(
-            title=self._client.get_station_name,
-            data={CONF_STATION_ID: station_id},
+        schema = probatio.Schema(
+            {
+                probatio.Required(
+                    CONF_STATION_ID, default=closest_station_id
+                ): probatio.In(
+                    {
+                        station: f"{stations[station][2]} ({station})"
+                        for station in stations
+                    }
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
         )

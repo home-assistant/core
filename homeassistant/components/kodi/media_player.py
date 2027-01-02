@@ -423,6 +423,7 @@ class KodiEntity(MediaPlayerEntity):
                 "file",
                 "uniqueid",
                 "thumbnail",
+                "art",
                 "artist",
                 "albumartist",
                 "showtitle",
@@ -508,10 +509,16 @@ class KodiEntity(MediaPlayerEntity):
     @override
     def media_image_url(self):
         """Image url of current playing media."""
-        if (thumbnail := self._item.get("thumbnail")) is None:
-            return None
+        if url := self._kodi.thumbnail_url(self._item.get("thumbnail")):
+            return url
 
-        return self._kodi.thumbnail_url(thumbnail)
+        # Kodi sends an empty thumbnail for an item without thumb art, and a web
+        # URL, which pykodi cannot serve, for a live TV programme
+        art = self._item.get("art", {})
+        for art_type in ("poster", "thumb", "season.poster", "tvshow.poster"):
+            if url := self._kodi.thumbnail_url(art.get(art_type)):
+                return url
+        return None
 
     @property
     @override

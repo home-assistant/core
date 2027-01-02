@@ -225,6 +225,7 @@ def mock_oven_single_cavity_api():
     mock_oven.appliance_info = Mock(category="oven", model_number="12345", raw_info={})
     mock_oven.get_cavity_state.return_value = oven.CavityState.Standby
     mock_oven.get_cook_mode.return_value = oven.CookMode.Bake
+    mock_oven.get_supported_cook_modes.return_value = None
     mock_oven.get_online.return_value = True
     mock_oven.get_oven_cavity_exists.side_effect = lambda cavity: (
         cavity == oven.Cavity.Upper
@@ -249,6 +250,7 @@ def mock_oven_dual_cavity_api():
     mock_oven.appliance_info = Mock(category="oven", model_number="12345", raw_info={})
     mock_oven.get_cavity_state.return_value = oven.CavityState.Standby
     mock_oven.get_cook_mode.return_value = oven.CookMode.Bake
+    mock_oven.get_supported_cook_modes.return_value = None
     mock_oven.get_online.return_value = True
     mock_oven.get_oven_cavity_exists.side_effect = lambda cavity: (
         cavity

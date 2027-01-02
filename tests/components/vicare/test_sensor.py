@@ -82,6 +82,42 @@ async def test_all_entities(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
+@pytest.mark.parametrize(
+    ("level", "expected_state"),
+    [
+        ("notReduced", "not_reduced"),
+        ("slightlyReduced", "slightly_reduced"),
+        ("maxReduced", "max_reduced"),
+    ],
+)
+async def test_noise_reduction_level(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    level: str,
+    expected_state: str,
+) -> None:
+    """Test the state for each noise reduction level of a heat pump."""
+    fixtures: list[Fixture] = [
+        Fixture({"type:heatpump"}, "vicare/Vitocal262A.json"),
+    ]
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
+        patch(f"{MODULE}.PLATFORMS", [Platform.SENSOR]),
+        patch(
+            "PyViCare.PyViCareHeatPump.HeatPump.getNoiseReductionLevel",
+            return_value=level,
+        ),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.model0_noise_reduction_level")
+    assert state is not None
+    assert state.state == expected_state
+
+
 async def test_room_devices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
