@@ -148,7 +148,9 @@ class VeSyncButtonEntity[T: VeSyncBaseDevice[Any]](ButtonEntity, VeSyncBaseEntit
     @override
     async def async_press(self) -> None:
         """Press the button."""
-        await self._async_send_command(self.entity_description.press_fn(self.device))
+        await self._async_send_command(
+            self.entity_description.press_fn(self.device), hold=False
+        )
         # Sensors read the new values from the next poll.
         await self.coordinator.async_request_refresh()
 
@@ -180,6 +182,6 @@ class VeSyncFryerButtonEntity(ButtonEntity, VeSyncBaseEntity[VeSyncFryer]):
     async def async_press(self) -> None:
         """Press the button."""
         await self._async_send_command(
-            self.entity_description.press_fn(self.device, self._chamber)
+            self.entity_description.press_fn(self.device, self._chamber), hold=False
         )
         await self.coordinator.async_request_refresh()

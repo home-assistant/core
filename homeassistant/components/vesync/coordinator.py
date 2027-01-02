@@ -1,6 +1,7 @@
 """Class to manage VeSync data updates."""
 
 import asyncio
+from collections import defaultdict
 from datetime import timedelta
 import logging
 import time
@@ -27,6 +28,12 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# The VeSync cloud answers status requests from a copy it refreshes about every
+# 180 s, so a poll in that window after a command would undo the change.
+COMMAND_GRACE_PERIOD = 200
+# Commands that keep arriving must not stop readings and connection status for good
+MAX_COMMAND_HOLD = 600
 
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
 
@@ -139,6 +146,10 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Initialize."""
         self.manager = manager
+        self._held_until: dict[str, float] = {}
+        self._polled_at: dict[str, float] = {}
+        self._failing: set[str] = set()
+        self._device_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
         self.device_list_lock = asyncio.Lock()
@@ -158,6 +169,47 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
 
         return time.time() - self.update_time >= UPDATE_INTERVAL_ENERGY
 
+    def device_lock(self, device: VeSyncBaseDevice) -> asyncio.Lock:
+        """Return the lock that keeps polls and commands of a device apart."""
+        return self._device_locks[device_id(device)]
+
+    @callback
+    def async_mark_command(self, device: VeSyncBaseDevice) -> None:
+        """Hold a device out of polling after a command and refresh its entities."""
+        key = device_id(device)
+        now = time.monotonic()
+        self._held_until[key] = min(
+            now + COMMAND_GRACE_PERIOD,
+            self._polled_at.setdefault(key, now) + MAX_COMMAND_HOLD,
+        )
+        self.async_update_listeners()
+
+    def _is_held(self, device: VeSyncBaseDevice) -> bool:
+        """Return True if the device was changed from HA too recently to poll."""
+        key = device_id(device)
+        until = self._held_until.get(key)
+        if until is None:
+            return False
+        if until <= time.monotonic():
+            del self._held_until[key]
+            return False
+        return True
+
+    async def _async_poll_device(self, device: VeSyncBaseDevice) -> bool:
+        """Update a device and return False if a command holds it."""
+        lock = self.device_lock(device)
+        now = time.monotonic()
+        polled_at = self._polled_at.setdefault(device_id(device), now)
+        if lock.locked() and now - polled_at < MAX_COMMAND_HOLD:
+            # Waiting for a slow command would delay the other devices
+            return False
+        async with lock:
+            if self._is_held(device):
+                return False
+            self._polled_at[device_id(device)] = time.monotonic()
+            await device.update()
+            return True
+
     def should_check_firmware(self) -> bool:
         """Test if the firmware check interval has been exceeded."""
         return time.time() - self.firmware_update_time >= UPDATE_INTERVAL_FIRMWARE
@@ -166,7 +218,33 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         """Fetch data from API endpoint."""
         try:
-            await self.manager.update_all_devices()
+            all_devices = list(self.manager.devices)
+            devices = [device for device in all_devices if not self._is_held(device)]
+            results = await asyncio.gather(
+                *(self._async_poll_device(device) for device in devices),
+                return_exceptions=True,
+            )
+            # Rejected credentials affect every device, so they need a reauth
+            if login_error := next(
+                (r for r in results if isinstance(r, VeSyncLoginError)), None
+            ):
+                raise login_error
+            for device, result in zip(devices, results, strict=True):
+                key = device_id(device)
+                if isinstance(result, VeSyncError):
+                    if key not in self._failing:
+                        self._failing.add(key)
+                        _LOGGER.info(
+                            "Could not update device %s: %s", device.device_name, result
+                        )
+                elif isinstance(result, BaseException):
+                    raise result
+                elif result and key in self._failing:
+                    self._failing.remove(key)
+                    _LOGGER.info("Device %s is updating again", device.device_name)
+            errors = [r for r in results if isinstance(r, VeSyncError)]
+            if errors and len(errors) == len(all_devices):
+                raise errors[0]
 
             if self.should_update_energy():
                 self.update_time = time.time()

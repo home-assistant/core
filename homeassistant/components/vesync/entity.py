@@ -1,5 +1,6 @@
 """Common entity for VeSync Component."""
 
+import asyncio
 from collections.abc import Awaitable
 from typing import Any, override
 
@@ -53,20 +54,32 @@ class VeSyncBaseEntity[T: VeSyncBaseDevice[Any]](
             and self.device.state.connection_status == ConnectionStatus.ONLINE
         )
 
-    async def _async_send_command(self, command: Awaitable[bool]) -> None:
+    async def _async_send_command(
+        self, command: Awaitable[bool], *, hold: bool = True
+    ) -> None:
         """Await a device command and raise if it fails."""
-        # Drop the previous call's response so a stale message is never shown
-        self.device.last_response = None
         try:
-            success = await command
-        except VeSyncError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="api_response_error"
-            ) from err
-        if success:
-            return
+            # A poll running at the same time could overwrite the new state
+            async with self.coordinator.device_lock(self.device):
+                # Drop the previous call's response so a stale message is never shown
+                self.device.last_response = None
+                try:
+                    success = await command
+                except VeSyncError as err:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="api_response_error"
+                    ) from err
+                if success:
+                    if hold:
+                        self.coordinator.async_mark_command(self.device)
+                    return
+                response = self.device.last_response
+        finally:
+            # Avoids a never awaited warning if cancelled while waiting for the lock
+            if asyncio.iscoroutine(command):
+                command.close()
         # The VeSync message is untranslated, but often explains the failure
-        if (response := self.device.last_response) is not None:
+        if response is not None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_failed",
