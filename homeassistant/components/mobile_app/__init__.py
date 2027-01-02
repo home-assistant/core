@@ -2,9 +2,13 @@
 # pylint: disable=home-assistant-use-runtime-data  # Uses legacy hass.data[DOMAIN] pattern
 
 import asyncio
+from collections.abc import Callable
 from contextlib import suppress
 from functools import partial
 from typing import Any, override
+from urllib.parse import urlparse
+
+import probatio
 
 from homeassistant.auth import EVENT_USER_REMOVED
 from homeassistant.components import cloud, intent, notify as hass_notify
@@ -14,7 +18,7 @@ from homeassistant.components.webhook import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_WEBHOOK_ID, Platform
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -42,6 +46,7 @@ from .const import (
     CONF_CLOUDHOOK_URL,
     CONF_USER_ID,
     DATA_CONFIG_ENTRIES,
+    DATA_CUSTOM_CLOUDHOOK_URLS,
     DATA_DELETED_IDS,
     DATA_DEVICES,
     DATA_LIVE_ACTIVITY_CLEANUP_CANCEL,
@@ -89,6 +94,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.data[DOMAIN] = {
         DATA_CONFIG_ENTRIES: {},
+        DATA_CUSTOM_CLOUDHOOK_URLS: {},
         DATA_DELETED_IDS: app_config.get(DATA_DELETED_IDS, []),
         DATA_DEVICES: {},
         DATA_LIVE_ACTIVITY_TOKENS: app_config[DATA_LIVE_ACTIVITY_TOKENS],
@@ -127,6 +133,40 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.bus.async_listen(EVENT_USER_REMOVED, _handle_user_removed)
 
     return True
+
+
+@callback
+def async_register_cloudhook_url(
+    hass: HomeAssistant, webhook_id: str, url: str
+) -> Callable[[], None]:
+    """Register a fallback HTTPS cloudhook URL for a mobile app webhook.
+
+    The URL is only returned by get_config when Home Assistant Cloud does not
+    provide one. Call the returned callback when unloading the integration.
+    """
+    urls: dict[str, str] = hass.data[DOMAIN][DATA_CUSTOM_CLOUDHOOK_URLS]
+    if webhook_id in urls:
+        raise ValueError("A custom cloudhook URL is already registered")
+
+    try:
+        url = cv.url(url)
+    except probatio.Invalid, ValueError:
+        raise ValueError("Invalid cloudhook URL") from None
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("Cloudhook URL must be an absolute HTTPS URL")
+
+    urls[webhook_id] = url
+    registered = True
+
+    @callback
+    def unregister() -> None:
+        nonlocal registered
+        if registered:
+            urls.pop(webhook_id, None)
+            registered = False
+
+    return unregister
 
 
 async def _async_setup_cloudhook(

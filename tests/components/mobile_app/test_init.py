@@ -14,6 +14,7 @@ from pytest_homeassistant.common import (
     async_mock_service,
 )
 
+from homeassistant.components import mobile_app
 from homeassistant.components.cloud import CloudNotAvailable
 from homeassistant.components.mobile_app.const import (
     ATTR_DEVICE_ID,
@@ -37,7 +38,120 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from .const import CALL_SERVICE, REGISTER_CLEARTEXT
+from .const import CALL_SERVICE, CUSTOM_CLOUDHOOK_URL, REGISTER_CLEARTEXT
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://relay.example.com/secret", id="http"),
+        pytest.param("https://:443/secret", id="missing-host"),
+        pytest.param("https://relay.example.com:bad/secret", id="invalid-port"),
+        pytest.param("https://[secret]/", id="invalid-ipv6"),
+    ],
+)
+async def test_invalid_custom_cloudhook_url(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    url: str,
+) -> None:
+    """Test invalid URLs are rejected without disclosing credentials."""
+    webhook_id = create_registrations[1][CONF_WEBHOOK_ID]
+    with pytest.raises(ValueError, match="[Cc]loudhook URL") as exc:
+        mobile_app.async_register_cloudhook_url(hass, webhook_id, url)
+    assert "secret" not in str(exc.value)
+    assert webhook_id not in str(exc.value)
+
+
+async def test_replace_custom_cloudhook_url(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test replacing a URL requires unregistering the previous one."""
+    webhook_id = create_registrations[1][CONF_WEBHOOK_ID]
+    unregister = mobile_app.async_register_cloudhook_url(
+        hass, webhook_id, CUSTOM_CLOUDHOOK_URL
+    )
+    replacement = "https://relay.example.com/replacement"
+    with pytest.raises(ValueError, match="already registered"):
+        mobile_app.async_register_cloudhook_url(hass, webhook_id, replacement)
+
+    unregister()
+    mobile_app.async_register_cloudhook_url(hass, webhook_id, replacement)
+    # The original owner may still have the callback registered for unload.
+    unregister()
+    resp = await webhook_client.post(
+        f"/api/webhook/{webhook_id}", json={"type": "get_config"}
+    )
+    assert resp.status == HTTPStatus.OK
+    assert (await resp.json())[CONF_CLOUDHOOK_URL] == replacement
+
+
+@pytest.mark.usefixtures("create_registrations")
+async def test_reload_preserves_custom_cloudhook_url(
+    hass: HomeAssistant, webhook_client: TestClient
+) -> None:
+    """Test a reload preserves the exact URL and its unregister callback."""
+    entry = hass.config_entries.async_entries(DOMAIN)[1]
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    unregister = mobile_app.async_register_cloudhook_url(
+        hass, webhook_id, CUSTOM_CLOUDHOOK_URL
+    )
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.data[CONF_WEBHOOK_ID] == webhook_id
+    webhook_url = f"/api/webhook/{webhook_id}"
+    resp = await webhook_client.post(webhook_url, json={"type": "get_config"})
+    assert resp.status == HTTPStatus.OK
+    assert (await resp.json())[CONF_CLOUDHOOK_URL] == CUSTOM_CLOUDHOOK_URL
+
+    unregister()
+    resp = await webhook_client.post(webhook_url, json={"type": "get_config"})
+    assert resp.status == HTTPStatus.OK
+    assert CONF_CLOUDHOOK_URL not in await resp.json()
+
+
+@pytest.mark.usefixtures("create_registrations")
+async def test_unregister_custom_cloudhook_after_removal(hass: HomeAssistant) -> None:
+    """Test the integration can unregister after the app entry was removed."""
+    entry = hass.config_entries.async_entries(DOMAIN)[1]
+    unregister = mobile_app.async_register_cloudhook_url(
+        hass, entry.data[CONF_WEBHOOK_ID], CUSTOM_CLOUDHOOK_URL
+    )
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert hass.config_entries.async_get_entry(entry.entry_id) is None
+
+    unregister()
+    unregister()
+
+
+async def test_unregister_custom_cloudhook_after_reregistration(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test unregistering a retired webhook leaves the new URL intact."""
+    old_id = create_registrations[1][CONF_WEBHOOK_ID]
+    unregister = mobile_app.async_register_cloudhook_url(
+        hass, old_id, CUSTOM_CLOUDHOOK_URL
+    )
+    resp = await webhook_client.post(
+        "/api/mobile_app/registrations", json=REGISTER_CLEARTEXT
+    )
+    assert resp.status == HTTPStatus.CREATED
+    new_id = (await resp.json())[CONF_WEBHOOK_ID]
+    assert new_id != old_id
+    replacement = "https://relay.example.com/replacement"
+    mobile_app.async_register_cloudhook_url(hass, new_id, replacement)
+
+    unregister()
+    unregister()
+    resp = await webhook_client.post(
+        f"/api/webhook/{new_id}", json={"type": "get_config"}
+    )
+    assert resp.status == HTTPStatus.OK
+    assert (await resp.json())[CONF_CLOUDHOOK_URL] == replacement
 
 
 @pytest.mark.usefixtures("create_registrations")

@@ -20,6 +20,7 @@ CONF_TITLE = "title"
 CONF_USER_ID = "user_id"
 
 DATA_CONFIG_ENTRIES = "config_entries"
+DATA_CUSTOM_CLOUDHOOK_URLS = "custom_cloudhook_urls"
 DATA_DELETED_IDS = "deleted_ids"
 DATA_DEVICES = "devices"
 

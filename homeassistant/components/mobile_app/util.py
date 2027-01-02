@@ -28,6 +28,7 @@ from .const import (
     CONF_CLOUDHOOK_URL,
     CONF_USER_ID,
     DATA_CONFIG_ENTRIES,
+    DATA_CUSTOM_CLOUDHOOK_URLS,
     DATA_DELETED_IDS,
     DATA_DEVICES,
     DATA_LIVE_ACTIVITY_TOKENS,
@@ -106,6 +107,7 @@ async def async_retire_webhook(
 ) -> None:
     """Retire the webhook of a registration and delete its cloudhook."""
     webhook_id = registration[CONF_WEBHOOK_ID]
+    hass.data[DOMAIN][DATA_CUSTOM_CLOUDHOOK_URLS].pop(webhook_id, None)
     hass.data[DOMAIN][DATA_DELETED_IDS].append(webhook_id)
     hass.data[DOMAIN][DATA_LIVE_ACTIVITY_TOKENS].pop(webhook_id, None)
     store = hass.data[DOMAIN][DATA_STORE]

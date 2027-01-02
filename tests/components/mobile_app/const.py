@@ -5,6 +5,11 @@ CALL_SERVICE = {
     "data": {"domain": "test", "service": "mobile_app", "service_data": {"foo": "bar"}},
 }
 
+CUSTOM_CLOUDHOOK_URL = (
+    "https://relay.example.com/hooks/secret%2Ftoken"
+    "?key=abc%2Bdef%2F%3D%26%25&scope=a%20b&tag=1&tag=2"
+)
+
 FIRE_EVENT = {
     "type": "fire_event",
     "data": {"event_type": "test_event", "event_data": {"hello": "yo world"}},
