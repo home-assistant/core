@@ -12,6 +12,8 @@ from pykoplenti import (
     ApiException,
     AuthenticationException,
     ExtendedApiClient,
+    InternalCommunicationException,
+    SettingsData,
 )
 
 from homeassistant.config_entries import ConfigEntry
@@ -42,6 +44,7 @@ class Plenticore:
         self._shutdown_remove_listener = None
 
         self.device_info = {}
+        self.settings_data: dict[str, list[SettingsData]] = {}
 
     @property
     def host(self) -> str:
@@ -110,6 +113,26 @@ class Plenticore:
             ),
         )
 
+        # Fetch the available settings once for all platforms: the number,
+        # select and switch platforms each need them at setup and the
+        # inverter serves their requests sequentially.
+        try:
+            self.settings_data = await self._client.get_settings()
+        except (ApiException, ClientError, TimeoutError) as err:
+            try:
+                await self.async_unload()
+            except (ApiException, ClientError, TimeoutError) as logout_err:
+                _LOGGER.debug("Error logging out from %s: %s", self.host, logout_err)
+            if not isinstance(
+                err, (InternalCommunicationException, ClientError, TimeoutError)
+            ):
+                raise
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"host": self.host},
+            ) from err
+
         return True
 
     async def _async_shutdown(self, event):
@@ -122,9 +145,12 @@ class Plenticore:
         """Unload the Plenticore API client."""
         if self._shutdown_remove_listener:
             self._shutdown_remove_listener()
+            self._shutdown_remove_listener = None
 
-        await self._client.logout()
-        self._client = None
+        try:
+            await self._client.logout()
+        finally:
+            self._client = None
         _LOGGER.debug("Logged out from %s", self.host)
 
 

@@ -95,7 +95,7 @@ async def async_setup_entry(
 
     entities = []
 
-    available_settings_data = await plenticore.client.get_settings()
+    available_settings_data = plenticore.settings_data
     settings_data_update_coordinator = SettingDataUpdateCoordinator(
         hass, entry, _LOGGER, "Settings Data", timedelta(seconds=30), plenticore
     )
