@@ -7,7 +7,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pyatmo
 from pyatmo.modules.module import EnergyHistoryMixin
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 from pytest_homeassistant.typing import RecorderInstanceContextManager
 
@@ -238,3 +238,49 @@ async def test_gateway_energy_hour_left_out(
     assert stored
     for rows in stored.values():
         assert [row["sum"] for row in rows] == [0.5, 1.5, 1.85]
+
+
+async def test_gateway_energy_hourly_import(
+    recorder_mock: Recorder,
+    netatmo_auth: None,
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The energy is imported every hour until the entry is unloaded."""
+    now = datetime(2026, 1, 10, 12, 30, tzinfo=dt_util.UTC)
+    freezer.move_to(now)
+    eleven = now.replace(hour=11, minute=0)
+    noon = eleven + timedelta(hours=1)
+
+    async def _advance(delta: timedelta) -> None:
+        freezer.tick(delta)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    with selected_platforms([]):
+        with _history((eleven, 250), (noon, 300)):
+            assert await hass.config_entries.async_setup(config_entry.entry_id)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            first = await _stored(hass, eleven)
+
+            await _advance(timedelta(minutes=59))
+            before_interval = await _stored(hass, eleven)
+
+            await _advance(timedelta(minutes=1, seconds=1))
+            second = await _stored(hass, eleven)
+
+        assert first
+        for rows in first.values():
+            assert [row["sum"] for row in rows] == [0.25]
+        # Noon has ended by now, but the hour between two imports has not.
+        assert before_interval == first
+        assert second.keys() == first.keys()
+        for rows in second.values():
+            assert [row["sum"] for row in rows] == [0.25, 0.55]
+
+        with patch.object(EnergyHistoryMixin, "async_update_measures") as update:
+            assert await hass.config_entries.async_unload(config_entry.entry_id)
+            await _advance(timedelta(hours=2))
+
+        update.assert_not_called()
