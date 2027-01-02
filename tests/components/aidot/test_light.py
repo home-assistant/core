@@ -17,6 +17,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.aidot.coordinator import UPDATE_DEVICE_LIST_INTERVAL
 from homeassistant.components.light import (
+    ColorMode,
     LightEntityCapabilityAttribute,
     LightEntityFeature,
     LightEntityStateAttribute,
@@ -252,6 +253,43 @@ async def test_turn_on_with_color_clears_effect(
         hass.states.get(ENTITY_LIGHT).attributes[LightEntityStateAttribute.EFFECT]
         is None
     )
+
+
+async def test_color_mode_during_effect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mocked_device_client: MagicMock,
+) -> None:
+    """Test only brightness is reported while an effect runs."""
+    mocked_device_client.info.preset_names = ["Sunrise", "Party"]
+    await async_init_integration(hass, mock_config_entry)
+
+    for service_data in (
+        {LightServiceArgument.COLOR_TEMP_KELVIN: 3000},
+        {LightServiceArgument.EFFECT: "Party"},
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_LIGHT, **service_data},
+            blocking=True,
+        )
+
+    attributes = hass.states.get(ENTITY_LIGHT).attributes
+    assert attributes[LightEntityStateAttribute.EFFECT] == "Party"
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] is None
+
+    status = mocked_device_client.status
+    status.effect = ""
+    coordinator = mock_config_entry.runtime_data.device_coordinators["device_id"]
+    coordinator.async_set_updated_data(status)
+    await hass.async_block_till_done()
+
+    attributes = hass.states.get(ENTITY_LIGHT).attributes
+    assert attributes[LightEntityStateAttribute.EFFECT] is None
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
 
 
 async def test_effect_state_update(
