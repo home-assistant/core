@@ -51,6 +51,8 @@ WEBHOOK_LIMIT_REACHED_CODE = "WH009"
 WEBHOOK_REARM_GRACE = 150
 # Netatmo refuses a registration that follows a drop too closely
 WEBHOOK_REARM_PAUSE = 10
+# How many times a re-arm is tried per load when the drop keeps failing
+WEBHOOK_REARM_MAX_ATTEMPTS = 3
 
 SUBEVENT_TYPE_MAP = {
     "outdoor": "",
@@ -320,6 +322,7 @@ class NetatmoWebhookManager:
         self._attempt_delay = WEBHOOK_RETRY_DELAY
         self._cancel_attempt: CALLBACK_TYPE | None = None
         self._cancel_rearm: CALLBACK_TYPE | None = None
+        self._rearm_attempts = 0
         self._rearm_used = False
 
     @callback
@@ -371,7 +374,9 @@ class NetatmoWebhookManager:
 
     @callback
     def _schedule_rearm(self, registration: pyatmo.WebhookRegistration | None) -> None:
-        """Arm a re-arm for a registration Netatmo had already, once per load.
+        """Arm a re-arm for a registration Netatmo had already.
+
+        Done once per load, or a few times if the drop fails.
 
         Netatmo sends no activation for a registration that is unchanged, so
         after an unclean restart nothing proves the webhook is delivering. A
@@ -401,13 +406,18 @@ class NetatmoWebhookManager:
             if not self._registered or data_handler.webhook_delivering:
                 return
 
-            self._rearm_used = True
+            self._rearm_attempts += 1
             _LOGGER.debug("No webhook activation received, registering again")
 
             try:
                 await data_handler.auth.async_dropwebhook()
             except pyatmo.ApiError, TimeoutError, aiohttp.ClientError:
+                # The registration may still be there, so adding it again would
+                # not send an activation either. Leave room for another re-arm.
                 _LOGGER.debug("The webhook could not be dropped to register again")
+                self._rearm_used = self._rearm_attempts >= WEBHOOK_REARM_MAX_ATTEMPTS
+            else:
+                self._rearm_used = True
 
             self._registered = False
             self._attempt_delay = WEBHOOK_REARM_PAUSE

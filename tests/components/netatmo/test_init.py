@@ -2622,6 +2622,45 @@ async def test_an_unchanged_registration_is_re_armed_once(
         assert auth.async_addwebhook.call_count == 2
 
 
+@pytest.mark.parametrize(
+    ("drop_results", "drops"),
+    [
+        pytest.param([pyatmo.ApiError("Unavailable"), None], 2, id="second_succeeds"),
+        pytest.param([TimeoutError, TimeoutError, None], 3, id="third_succeeds"),
+        pytest.param([aiohttp.ClientError] * 10, 3, id="gives_up"),
+    ],
+)
+async def test_a_re_arm_is_retried_when_the_drop_fails(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    drop_results: list[Any],
+    drops: int,
+) -> None:
+    """Test that a failed drop leaves a bounded number of further re-arms."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        auth.async_addwebhook.return_value = (
+            pyatmo.WebhookRegistration.ALREADY_REGISTERED
+        )
+        auth.async_dropwebhook.side_effect = drop_results
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        for attempt in range(1, drops + 1):
+            await _advance(hass, freezer, TEST_REARM_GRACE + 1)
+            assert auth.async_dropwebhook.call_count == attempt
+            assert auth.async_addwebhook.call_count == attempt
+
+            await _advance(hass, freezer, TEST_REARM_PAUSE + 1)
+            assert auth.async_addwebhook.call_count == attempt + 1
+
+        for _ in range(3):
+            await _advance(hass, freezer, TEST_REARM_GRACE + TEST_REARM_PAUSE + 1)
+        assert auth.async_dropwebhook.call_count == drops
+        assert auth.async_addwebhook.call_count == drops + 1
+
+
 async def test_a_delivering_webhook_is_not_re_armed(
     hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:
