@@ -44,6 +44,12 @@ from .const import (
     VacuumServiceArgument,
 )
 from .entity import Segment, StateVacuumEntity, StateVacuumEntityDescription
+from .room_settings import (
+    RoomSetting,
+    RoomSettingOption,
+    RoomSettings,
+    RoomSettingValue,
+)
 from .services import async_setup_services
 from .websocket import async_register_websocket_handlers
 
@@ -90,6 +96,10 @@ __all__ = [
     "SERVICE_TOGGLE",
     "SERVICE_TURN_OFF",
     "SERVICE_TURN_ON",
+    "RoomSetting",
+    "RoomSettingOption",
+    "RoomSettingValue",
+    "RoomSettings",
     "Segment",
     "StateVacuumEntity",
     "StateVacuumEntityDescription",
