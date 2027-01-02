@@ -4,7 +4,7 @@ from typing import NotRequired, TypedDict, override
 
 from aiohttp import ClientSession
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -118,6 +118,10 @@ def async_setup_html5_entities(
 
     @callback
     def async_add_new(*targets: str) -> None:
+        if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            # The platforms are already reset. The next setup finds the new
+            # registration in the file.
+            return
         new = [t for t in targets if t in registrations and t not in added]
         added.update(new)
         async_add_entities(

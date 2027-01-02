@@ -2,14 +2,19 @@
 
 from http import HTTPStatus
 import json
-from unittest.mock import AsyncMock, MagicMock, Mock
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from pywebpush import WebPushException
 
-from homeassistant.components.html5.const import DOMAIN
+from homeassistant.components.html5.const import (
+    DATA_REGISTRATIONS,
+    DOMAIN,
+    SIGNAL_REGISTRATION_UPDATED,
+)
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
@@ -20,6 +25,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 
 from .test_notify import REGISTER_URL, SUBSCRIPTION_1, SUBSCRIPTION_2
@@ -82,6 +88,30 @@ async def test_new_registration_adds_entities(
     assert device_registry.async_get_device_by_identifier(
         (DOMAIN, f"{config_entry.entry_id}_my-laptop"), config_entry.entry_id
     )
+
+
+@pytest.mark.usefixtures("setup_with_http")
+async def test_registration_while_unloading_adds_no_entities(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test a browser registering as the entry unloads gets no entities."""
+    unload_platforms = hass.config_entries.async_unload_platforms_or_raise
+
+    async def unload_then_register(*args: Any) -> None:
+        await unload_platforms(*args)
+        # The platforms are gone but the entry's own cleanup has not run yet
+        hass.data[DATA_REGISTRATIONS]["my-laptop"] = SUBSCRIPTION_2
+        async_dispatcher_send(hass, SIGNAL_REGISTRATION_UPDATED, "my-laptop")
+
+    with patch.object(
+        hass.config_entries, "async_unload_platforms_or_raise", unload_then_register
+    ):
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+    assert _states(hass, "my_laptop") == [None, None]
 
 
 @pytest.mark.usefixtures("setup_with_http", "mock_save")
