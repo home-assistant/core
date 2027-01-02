@@ -26,7 +26,7 @@ class IntegrationAlert:
     integration: str
     filename: str
     date_updated: str | None
-    resolved_by_core_update: bool
+    resolved_in_version: str | None
 
     @property
     def issue_id(self) -> str:
@@ -111,8 +111,9 @@ class AlertUpdateCoordinator(DataUpdateCoordinator[dict[str, IntegrationAlert]])
                     integration=integration["package"],
                     filename=alert["filename"],
                     date_updated=alert.get("updated"),
-                    resolved_by_core_update="resolved_in_version"
-                    in alert.get("homeassistant", {}),
+                    resolved_in_version=alert.get("homeassistant", {}).get(
+                        "resolved_in_version"
+                    ),
                 )
 
                 result[integration_alert.issue_id] = integration_alert

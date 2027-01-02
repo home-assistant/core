@@ -17,6 +17,7 @@ from aiohasupervisor.models import (
     SupervisorOptions,
     YellowOptions,
 )
+from awesomeversion import AwesomeVersion
 
 from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.auth.models import User
@@ -140,6 +141,7 @@ __all__ = [
     "HassioNotReadyError",
     "SupervisorError",
     "YellowOptions",
+    "async_check_core_updates",
     "async_update_diagnostics",
     "get_addons_info",
     "get_addons_list",
@@ -177,6 +179,19 @@ DEPRECATION_URL = (
     "https://www.home-assistant.io/blog/2025/05/22/"
     "deprecating-core-and-supervised-installation-methods-and-32-bit-systems/"
 )
+
+
+@callback
+def async_check_core_updates(hass: HomeAssistant, version: AwesomeVersion) -> None:
+    """Check for updates if Supervisor does not offer this Core version yet."""
+    if (coordinator := hass.data.get(MAIN_COORDINATOR)) is None or (
+        (latest := coordinator.data.core.version_latest) is not None
+        and AwesomeVersion(latest) >= version
+    ):
+        return
+    coordinator.config_entry.async_create_background_task(
+        hass, coordinator.async_check_updates(), "Check for Core updates"
+    )
 
 
 def _is_32_bit() -> bool:
@@ -569,7 +584,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         ):
             async_start_queued_core_update(hass)
             await asyncio.gather(
-                coordinator.async_refresh_after_supervisor_restart(),
+                coordinator.async_refresh_without_reload(),
                 jobs_coordinator.async_refresh(),
             )
             async_dispatcher_send(hass, SIGNAL_SUPERVISOR_RESTARTED)

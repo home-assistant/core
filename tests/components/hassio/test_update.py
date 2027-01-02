@@ -21,19 +21,22 @@ from aiohasupervisor.models import (
     Job,
     JobsInfo,
     OSUpdate,
+    ReloadUpdatesOptions,
     ResolutionInfo,
     StoreAddonUpdate,
 )
+from awesomeversion import AwesomeVersion
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.backup import BackupManagerError, ManagerBackup
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.backup.manager import AgentBackupStatus
-from homeassistant.components.hassio import DOMAIN
+from homeassistant.components.hassio import DOMAIN, async_check_core_updates
 from homeassistant.components.hassio.const import (
     REQUEST_REFRESH_DELAY,
     SIGNAL_SUPERVISOR_RESTARTED,
@@ -46,12 +49,12 @@ from homeassistant.components.hassio.update_helper import (
     QUEUED_CORE_UPDATE_TIMEOUT,
     update_core,
 )
-from homeassistant.const import __version__ as HAVERSION
+from homeassistant.const import EVENT_COMPONENT_LOADED, __version__ as HAVERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.setup import async_setup_component
+from homeassistant.setup import ATTR_COMPONENT, async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import supervisor_started
@@ -2705,3 +2708,135 @@ async def test_update_progress_after_entity_id_change(
     state = hass.states.get("update.renamed")
     assert state.attributes["in_progress"] is True
     assert state.attributes["update_percentage"] == 50
+
+
+@pytest.mark.usefixtures("setup_core_update")
+async def test_core_update_check_retries_after_error(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    homeassistant_info: AsyncMock,
+) -> None:
+    """Test that a failed update check does not prevent the next one."""
+    fix = AwesomeVersion("1.0.1")
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value, version_latest="1.0.1"
+    )
+    entity_id = "update.home_assistant_core_update"
+
+    supervisor_client.reload_updates.side_effect = SupervisorError("Unavailable")
+    async_check_core_updates(hass, fix)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).attributes["latest_version"] == "1.0.0dev222"
+
+    supervisor_client.reload_updates.side_effect = None
+    async_check_core_updates(hass, fix)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).attributes["latest_version"] == "1.0.1"
+    assert supervisor_client.reload_updates.await_count == 2
+
+
+@pytest.mark.parametrize("integration", ["homeassistant", "hassio"])
+@pytest.mark.parametrize(
+    ("offered_version", "fix_version", "expected_checks"),
+    [
+        pytest.param("2026.12.2", "2026.12.2", 1, id="fix-offered"),
+        pytest.param("2026.12.2", "2026.12.3", 2, id="revised-fix"),
+        pytest.param("2026.12.1", "2026.12.2", 2, id="fix-not-offered-yet"),
+    ],
+)
+async def test_alert_resolved_in_newer_core_checks_for_updates(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    supervisor_client: AsyncMock,
+    homeassistant_info: AsyncMock,
+    integration: str,
+    offered_version: str,
+    fix_version: str,
+    expected_checks: int,
+) -> None:
+    """Test that alerts trigger update checks until the Core fix is offered."""
+    config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+    config_entry.add_to_hass(hass)
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value,
+        version="2026.12.1",
+        version_latest="2026.12.1",
+        update_available=False,
+    )
+    assert await async_setup_component(hass, "homeassistant", {})
+    with patch.dict(os.environ, MOCK_ENVIRON):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = "update.home_assistant_core_update"
+    assert hass.states.get(entity_id).state == "off"
+
+    ordinary = {
+        "id": "ordinary",
+        "filename": "ordinary.markdown",
+        "homeassistant": {"affected_from_version": "2026.1.0"},
+        "supervisor": {"resolved_in_version": "2027.1.0"},
+        "integrations": [{"package": "homeassistant"}],
+    }
+    security = {
+        "id": "security",
+        "filename": "security.markdown",
+        "integrations": [{"package": integration}],
+    }
+    fixed = security | {"homeassistant": {"resolved_in_version": "2026.12.1"}}
+    feed_url = "https://alerts.home-assistant.io/alerts.json"
+    aioclient_mock.get(feed_url, json=[ordinary, fixed])
+    aioclient_mock.get(
+        "https://alerts.home-assistant.io/alerts/ordinary.json",
+        json={"title": "Ordinary", "content": "An ordinary alert"},
+    )
+
+    with patch(
+        "homeassistant.components.homeassistant_alerts.coordinator.__version__",
+        "2026.12.1",
+    ):
+        assert await async_setup_component(hass, "homeassistant_alerts", {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    supervisor_client.reload_updates.assert_not_called()
+
+    affected = security | {"homeassistant": {"resolved_in_version": "2026.12.2"}}
+    second = affected | {"id": "second", "filename": "second.markdown"}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(feed_url, json=[ordinary, affected, second])
+    for alert in (affected, second):
+        aioclient_mock.get(
+            f"https://alerts.home-assistant.io/alerts/{alert['id']}.json",
+            json={"title": alert["id"], "content": "Security alert"},
+        )
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value,
+        version_latest=offered_version,
+        update_available=offered_version != "2026.12.1",
+    )
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "homeassistant"})
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # The alert must not start a Supervisor update
+    supervisor_client.reload_updates.assert_awaited_once_with(
+        ReloadUpdatesOptions(auto_update_supervisor=False)
+    )
+    assert hass.states.get(entity_id).attributes["latest_version"] == offered_version
+
+    revised = affected | {"homeassistant": {"resolved_in_version": fix_version}}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(feed_url, json=[ordinary, revised, second])
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value,
+        version_latest=fix_version,
+        update_available=True,
+    )
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "homeassistant"})
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert supervisor_client.reload_updates.await_count == expected_checks
+    assert hass.states.get(entity_id).state == "on"
+    assert hass.states.get(entity_id).attributes["latest_version"] == fix_version

@@ -25,6 +25,7 @@ from aiohasupervisor.models import (
     NetworkInfo,
     NFSMountResponse,
     OSInfo,
+    ReloadUpdatesOptions,
     ResponseData,
     RootInfo,
     StoreInfo,
@@ -1647,10 +1648,21 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         self.is_hass_os = False
         self.supervisor_client = get_supervisor_client(hass)
 
-    async def async_refresh_after_supervisor_restart(self) -> None:
+    async def async_refresh_without_reload(self) -> None:
         """Refresh Supervisor data without reloading available updates."""
         async with self._debounced_refresh.async_lock():
             await super()._async_refresh(log_failures=True)
+
+    async def async_check_updates(self) -> None:
+        """Reload available updates without starting a Supervisor update."""
+        try:
+            await self.supervisor_client.reload_updates(
+                ReloadUpdatesOptions(auto_update_supervisor=False)
+            )
+        except SupervisorError as err:
+            _LOGGER.warning("Error on Supervisor API: %s", err)
+            return
+        await self.async_refresh_without_reload()
 
     @callback
     def async_push_panel(self, addon: str, panel: IngressPanel) -> None:

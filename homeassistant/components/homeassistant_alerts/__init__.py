@@ -2,6 +2,9 @@
 
 import logging
 
+from awesomeversion import AwesomeVersion
+
+from homeassistant.components.hassio import async_check_core_updates
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -80,7 +83,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     # Only the Supervisor can update Home Assistant Core
                     learn_more_url=(
                         _async_core_update_url(hass)
-                        if coordinator.supervisor and alert.resolved_by_core_update
+                        if coordinator.supervisor
+                        and alert.resolved_in_version is not None
                         else None
                     ),
                     severity=IssueSeverity.WARNING,
@@ -98,6 +102,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     def async_schedule_update_alerts() -> None:
         if not coordinator.last_update_success:
             return
+
+        if fixes := [
+            AwesomeVersion(alert.resolved_in_version)
+            for alert in coordinator.data.values()
+            if alert.resolved_in_version is not None
+        ]:
+            async_check_core_updates(hass, max(fixes))
 
         hass.async_create_background_task(
             async_update_alerts(), "homeassistant_alerts update", eager_start=True
