@@ -7,7 +7,13 @@ from homeassistant.const import CONF_HOST, CONF_MAC, CONF_UNIQUE_ID
 from homeassistant.core import HomeAssistant
 
 from . import PanasonicVieraConfigEntry
-from .const import ATTR_UDN, CONF_APP_ID, CONF_ENCRYPTION_KEY, CONF_ON_ACTION
+from .const import (
+    ATTR_UDN,
+    CONF_APP_ID,
+    CONF_ENCRYPTION_KEY,
+    CONF_INPUT_SOURCES,
+    CONF_ON_ACTION,
+)
 
 # The UPnP identifiers of a TV all embed its MAC address, and the turn-on
 # action may carry credentials, such as a SecureOn password
@@ -17,6 +23,7 @@ TO_REDACT = {
     CONF_UNIQUE_ID,
     CONF_APP_ID,
     CONF_ENCRYPTION_KEY,
+    CONF_INPUT_SOURCES,
     CONF_ON_ACTION,
     ATTR_UDN,
     "viera:X_DMSUDN",

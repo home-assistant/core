@@ -35,6 +35,30 @@
     },
     "invalid_source": {
       "message": "The TV does not recognize the input {source}."
+    },
+    "tv_off": {
+      "message": "Turn on the TV before selecting an input."
+    },
+    "unknown_input": {
+      "message": "No input is configured for {source}."
+    }
+  },
+  "options": {
+    "error": {
+      "duplicate_name": "Give each input a different name."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "hdmi1": "HDMI 1",
+          "hdmi2": "HDMI 2",
+          "hdmi3": "HDMI 3",
+          "hdmi4": "HDMI 4",
+          "tv": "TV"
+        },
+        "description": "If your TV does not list its inputs, give each input you use a different name. Leave unused inputs blank. Home Assistant shows the last input it requested. If the TV reports its inputs, those take priority.",
+        "title": "Input names"
+      }
     }
   }
 }
