@@ -106,11 +106,19 @@ async def test_service(
     call_assertion(mock_adguard)
 
 
+@pytest.mark.parametrize(
+    ("platforms", "status_calls"),
+    [
+        pytest.param([Platform.SWITCH], 1, id="with-switches"),
+        pytest.param([], 0, id="without-switches"),
+    ],
+)
 async def test_pause_protection_refreshes_state(
     hass: HomeAssistant,
     mock_adguard: AsyncMock,
+    status_calls: int,
 ) -> None:
-    """Test pausing protection refreshes the protection state."""
+    """Refresh protection after pausing only when its switch is enabled."""
     mock_adguard.status.reset_mock()
 
     await hass.services.async_call(
@@ -121,7 +129,7 @@ async def test_pause_protection_refreshes_state(
     )
     await hass.async_block_till_done()
 
-    mock_adguard.status.assert_called_once()
+    assert mock_adguard.status.await_count == status_calls
 
 
 @pytest.mark.parametrize(
