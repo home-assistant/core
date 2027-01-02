@@ -6,6 +6,7 @@ identities derive from the inverter's serial number, which the config flow
 stores as the config entry unique ID.
 """
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, override
 
 from solaredged import (
@@ -68,7 +69,9 @@ def _control_subsystem(component: ControlComponent) -> str:
     return SUBSYSTEM_SITE_CONTROL
 
 
-def attachment_identity(component: Battery | Meter, index: int) -> str:
+def attachment_identity(
+    components: Sequence[Battery] | Sequence[Meter], index: int
+) -> str:
     """Return what tells an attached device apart from the next in its place.
 
     One that reports a serial number is known by it, so replacing it is a
@@ -76,8 +79,20 @@ def attachment_identity(component: Battery | Meter, index: int) -> str:
     every meter or battery reports one, and then the slot it is wired to is all
     there is. That fallback says so, since a bare number could be a serial
     itself.
+
+    A serial number is not always unique, either: an inverter with a built-in
+    production meter and an import/export meter reports both under one. The
+    first in slot order keeps the serial number alone, which is the identity it
+    had before this was told apart, and any later one adds its slot.
     """
-    return component.serial_number or f"slot_{index}"
+    serial_number = components[index - 1].serial_number
+    if not serial_number:
+        return f"slot_{index}"
+    if any(
+        earlier.serial_number == serial_number for earlier in components[: index - 1]
+    ):
+        return f"{serial_number}_slot_{index}"
+    return serial_number
 
 
 def inverter_device_info(solaredge: SolarEdge, serial_number: str) -> DeviceInfo:
@@ -155,8 +170,9 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
         index: int,
     ) -> None:
         """Initialize a SolarEdge Modbus meter entity."""
-        meter = entry.runtime_data.solaredge.meters[index - 1]
-        identity = attachment_identity(meter, index)
+        meters = entry.runtime_data.solaredge.meters
+        meter = meters[index - 1]
+        identity = attachment_identity(meters, index)
         super().__init__(
             entry=entry,
             subsystem=f"meters[{index - 1}]",
@@ -188,8 +204,9 @@ class SolarEdgeModbusBatteryEntity(SolarEdgeModbusEntity):
         index: int,
     ) -> None:
         """Initialize a SolarEdge Modbus battery entity."""
-        battery = entry.runtime_data.solaredge.batteries[index - 1]
-        identity = attachment_identity(battery, index)
+        batteries = entry.runtime_data.solaredge.batteries
+        battery = batteries[index - 1]
+        identity = attachment_identity(batteries, index)
         super().__init__(
             entry=entry,
             subsystem=f"batteries[{index - 1}]",

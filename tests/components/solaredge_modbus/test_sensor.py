@@ -17,10 +17,12 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.solaredge_modbus.const import SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import (
     BATTERY_RATED_ENERGY,
+    METER_SERIAL_NUMBER,
+    SERIAL_NUMBER,
     STORAGE_CAPACITY_BASE,
     add_second_meter,
     add_storage_capacity,
@@ -180,6 +182,40 @@ async def test_two_meters_are_told_apart(
 
     assert hass.states.get("sensor.meter_2_power").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.meter_1_power").state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_meters_sharing_a_serial_number(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """Two meters that report one serial number are still two meters.
+
+    An inverter with a built-in production meter and an import/export meter
+    reports both under the same serial number. The first keeps the identity it
+    always had, so its history carries on; the second is told apart by its slot.
+    """
+    add_second_meter(mock_modbus_unit, METER_SERIAL_NUMBER)
+
+    await _setup_sensor_platform(hass, mock_config_entry)
+
+    first = entity_registry.async_get("sensor.meter_1_power")
+    second = entity_registry.async_get("sensor.meter_2_power")
+    assert first is not None
+    assert second is not None
+    assert first.unique_id == f"{SERIAL_NUMBER}_meter_{METER_SERIAL_NUMBER}_ac_power"
+    assert second.unique_id == (
+        f"{SERIAL_NUMBER}_meter_{METER_SERIAL_NUMBER}_slot_2_ac_power"
+    )
+    assert first.device_id != second.device_id
+    assert hass.states.get("sensor.meter_2_power") is not None
+
+    second_device = device_registry.async_get(second.device_id)
+    assert second_device is not None
+    assert second_device.serial_number == METER_SERIAL_NUMBER
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
