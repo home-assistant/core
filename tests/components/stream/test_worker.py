@@ -1510,18 +1510,12 @@ def test_known_parameter_sets_switch() -> None:
     assert muxer._parameter_sets_changed(first)
 
 
-@pytest.mark.parametrize(
-    ("segment_end", "last_part"),
-    [
-        pytest.param(820, 0.02, id="before-rounded-boundary"),
-        pytest.param(850, 0.05, id="at-rounded-boundary"),
-        pytest.param(900, 0.05, id="after-rounded-boundary"),
-    ],
-)
-def test_last_part_after_rounded_part(segment_end: int, last_part: float) -> None:
-    """Test a segment that ends before the rounded up end of its previous part."""
-    hass = MagicMock()
+def _rounded_part_muxer(hass: MagicMock, codec: str) -> StreamMuxer:
+    """Return a muxer with 1 s parts that outputs at once."""
     hass.loop.call_soon_threadsafe = lambda target, *args: target(*args)
+    video_stream = MagicMock(spec=av.VideoStream)
+    video_stream.name = codec
+    video_stream.time_base = fractions.Fraction(1, 1000)
     settings = StreamSettings(
         ll_hls=True,
         min_segment_duration=5.9,
@@ -1529,57 +1523,119 @@ def test_last_part_after_rounded_part(segment_end: int, last_part: float) -> Non
         hls_advance_part_limit=3,
         hls_part_timeout=2,
     )
-    video_stream = MagicMock(spec=av.VideoStream)
-    video_stream.name = "h264"
-    video_stream.time_base = fractions.Fraction(1, 1000)
-    muxer = StreamMuxer(hass, video_stream, None, None, MagicMock(), settings)
+    return StreamMuxer(hass, video_stream, None, None, MagicMock(), settings)
 
-    def packet(dts: int) -> av.Packet:
-        packet = av.Packet()
-        packet.time_base = fractions.Fraction(1, 1000)
-        packet.dts = dts
-        return packet
 
+def _video_packet(muxer: StreamMuxer, dts: int, is_keyframe: bool = False) -> MagicMock:
+    """Return a video packet of the muxer's input stream."""
+    return MagicMock(
+        spec=av.Packet,
+        stream=muxer._input_video_stream,
+        time_base=fractions.Fraction(1, 1000),
+        dts=dts,
+        pts=dts,
+        is_keyframe=is_keyframe,
+    )
+
+
+@pytest.mark.parametrize(
+    ("segment_end", "expected"),
+    [
+        pytest.param(820, [(0.82, b"firstlast")], id="before-rounded-end"),
+        pytest.param(850, [(0.85, b"firstlast")], id="at-rounded-end"),
+        pytest.param(900, [(0.85, b"first"), (0.05, b"last")], id="after-rounded-end"),
+    ],
+)
+def test_last_part_after_rounded_part(
+    segment_end: int, expected: list[tuple[float, bytes]]
+) -> None:
+    """Test the parts of a segment end with it after a part that is rounded up."""
+    muxer = _rounded_part_muxer(MagicMock(), "h264")
     with patch.object(
         muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
     ):
         muxer.reset(0)
         segment = muxer._segment = MagicMock()
+        muxer._memory_file.write(b"first")
         # 0.8 s is rounded up to 0.85 of the part target duration
-        muxer.flush(packet(800), last_part=False)
-        muxer.flush(packet(segment_end), last_part=True)
+        muxer.check_flush_part(_video_packet(muxer, 800))
+        segment.async_add_part.assert_not_called()
+        muxer._memory_file.write(b"last")
+        muxer.flush(_video_packet(muxer, segment_end), last_part=True)
 
-    parts = [call.args[0].duration for call in segment.async_add_part.call_args_list]
-    assert parts == pytest.approx([0.85, last_part])
+    parts = [call.args[0] for call in segment.async_add_part.call_args_list]
+    assert [(pytest.approx(part.duration), part.data) for part in parts] == expected
     assert segment.async_add_part.call_args.args[1] == segment_end / 1000
+
+
+@pytest.mark.parametrize(
+    ("keyframe", "segment_end", "expected"),
+    [
+        pytest.param(
+            False, 840, [(0.84, b"firstsecondlast")], id="segment-ends-before"
+        ),
+        pytest.param(
+            False,
+            900,
+            [(0.85, b"first"), (0.05, b"secondlast")],
+            id="segment-ends-after",
+        ),
+        pytest.param(
+            True, 900, [(0.85, b"first"), (0.05, b"secondlast")], id="keyframe"
+        ),
+    ],
+)
+def test_fragment_before_rounded_part_end(
+    keyframe: bool, segment_end: int, expected: list[tuple[float, bytes]]
+) -> None:
+    """Test a fragment that ends before the rounded up end of the part before it."""
+    muxer = _rounded_part_muxer(MagicMock(), "h264")
+    with patch.object(
+        muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
+    ):
+        muxer.reset(0)
+        segment = muxer._segment = MagicMock()
+        muxer._memory_file.write(b"first")
+        muxer.check_flush_part(_video_packet(muxer, 400))
+        muxer._part_has_keyframe = keyframe
+        muxer._memory_file.write(b"second")
+        muxer.check_flush_part(_video_packet(muxer, 820))
+        muxer._memory_file.write(b"last")
+        muxer.flush(_video_packet(muxer, segment_end), last_part=True)
+
+    parts = [call.args[0] for call in segment.async_add_part.call_args_list]
+    assert [(pytest.approx(part.duration), part.data) for part in parts] == expected
+
+
+def test_rounded_part_is_output_at_its_end() -> None:
+    """Test a part that is rounded up waits for the packet at its end."""
+    muxer = _rounded_part_muxer(MagicMock(), "h264")
+    with patch.object(
+        muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
+    ):
+        muxer.reset(0)
+        segment = muxer._segment = MagicMock()
+        muxer._memory_file.write(b"first")
+        muxer.check_flush_part(_video_packet(muxer, 800))
+        muxer.check_flush_part(_video_packet(muxer, 840))
+        segment.async_add_part.assert_not_called()
+        muxer.check_flush_part(_video_packet(muxer, 850))
+        segment.async_add_part.assert_called_once()
+        muxer.check_flush_part(_video_packet(muxer, 900))
+        # A part that is not rounded up does not wait
+        muxer._memory_file.write(b"second")
+        muxer.check_flush_part(_video_packet(muxer, 1750))
+
+    parts = [call.args for call in segment.async_add_part.call_args_list]
+    assert [
+        (pytest.approx(part.duration), part.data, segment_duration)
+        for part, segment_duration in parts
+    ] == [(0.85, b"first", 0), (0.9, b"second", 0)]
 
 
 def test_init_change_after_rounded_part() -> None:
     """Test an init change before the rounded up end of the previous part."""
-    hass = MagicMock()
-    hass.loop.call_soon_threadsafe = lambda target, *args: target(*args)
-    settings = StreamSettings(
-        ll_hls=True,
-        min_segment_duration=5.9,
-        part_target_duration=1,
-        hls_advance_part_limit=3,
-        hls_part_timeout=2,
-    )
-    video_stream = MagicMock(spec=av.VideoStream)
-    video_stream.name = "hevc"
-    video_stream.time_base = fractions.Fraction(1, 1000)
-    muxer = StreamMuxer(hass, video_stream, None, None, MagicMock(), settings)
-
-    def packet(dts: int, is_keyframe: bool) -> MagicMock:
-        return MagicMock(
-            spec=av.Packet,
-            stream=video_stream,
-            time_base=fractions.Fraction(1, 1000),
-            dts=dts,
-            pts=dts,
-            is_keyframe=is_keyframe,
-        )
-
+    muxer = _rounded_part_muxer(MagicMock(), "hevc")
     with (
         patch.object(
             muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
@@ -1589,13 +1645,16 @@ def test_init_change_after_rounded_part() -> None:
         muxer.reset(0)
         muxer._first_keyframe = False
         segment = muxer._segment = MagicMock()
+        muxer._memory_file.write(b"first")
         # 0.8 s is rounded up to 0.85 of the part target duration
-        muxer.flush(packet(800, False), last_part=False)
-        muxer.mux_packet(packet(820, True))
+        muxer.check_flush_part(_video_packet(muxer, 800))
+        muxer._memory_file.write(b"last")
+        muxer.mux_packet(_video_packet(muxer, 820, is_keyframe=True))
 
-    parts = [call.args[0].duration for call in segment.async_add_part.call_args_list]
-    assert parts == pytest.approx([0.85, 0.02])
-    assert segment.async_add_part.call_args.args[1] == 0.82
+    (call,) = segment.async_add_part.call_args_list
+    assert call.args[0].duration == pytest.approx(0.82)
+    assert call.args[0].data == b"firstlast"
+    assert call.args[1] == 0.82
     assert segment.cut_short
 
 

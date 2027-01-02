@@ -255,10 +255,11 @@ class StreamMuxer:
     _output_video_stream: av.VideoStream
     _output_audio_stream: av.audio.AudioStream | None
     _segment: Segment | None
-    # the following 3 member variables are used for Part formation
+    # the following 2 member variables are used for Part formation
     _memory_file_pos: int
     _part_start_dts: float
-    _part_media_start_dts: int
+    # A part that is rounded up to an end the stream has not reached yet
+    _held_part: Part | None
 
     def __init__(
         self,
@@ -440,7 +441,7 @@ class StreamMuxer:
                 )
         self._video_dts_shift = video_dts_shift
         self._part_start_dts = self._segment_start_dts = video_dts
-        self._part_media_start_dts = video_dts
+        self._held_part = None
         self._segment = None
         self._memory_file = BytesIO()
         self._memory_file_pos = 0
@@ -564,6 +565,13 @@ class StreamMuxer:
 
     def check_flush_part(self, packet: av.Packet) -> None:
         """Check for and mark a part segment boundary and record its duration."""
+        if self._held_part:
+            assert packet.dts is not None
+            if packet.dts < self._part_start_dts:
+                # A fragment that ends here goes into the next part
+                return
+            self._output_part(self._held_part)
+            self._held_part = None
         if self._memory_file_pos == self._memory_file.tell():
             return
         if self._segment is None:
@@ -575,6 +583,13 @@ class StreamMuxer:
             self.flush(packet, last_part=False)
         else:  # These are the ends of the part segments
             self.flush(packet, last_part=False)
+
+    def _output_part(self, part: Part, segment_duration: float = 0) -> None:
+        """Add a part to the segment, with the segment's duration for the last part."""
+        assert self._segment
+        self._hass.loop.call_soon_threadsafe(
+            self._segment.async_add_part, part, segment_duration
+        )
 
     def flush(self, packet: av.Packet, last_part: bool) -> None:
         """Output a part from the most recent bytes in the memory_file.
@@ -592,6 +607,9 @@ class StreamMuxer:
         [0.85x,1.0x] tolerance band allowed by LL-HLS, we need to fudge
         some durations a bit by reporting them as being within that
         range.
+        A Part that is rounded up is held until the stream reaches its
+        rounded end. If the segment ends first, the Part becomes one with
+        the last Part, so the Parts end where the segment ends.
         Note that repeated adjustments may cause drift between the part
         durations in the metadata and those in the media and result in
         playback issues in some clients.
@@ -622,34 +640,28 @@ class StreamMuxer:
         # Undo dts adjustments if we don't have ll_hls
         if not self._stream_settings.ll_hls:
             adjusted_dts = packet.dts
-        part_start_dts = self._part_start_dts
-        if last_part and packet.dts <= part_start_dts:
-            # The previous part was rounded up past the end of the segment
-            part_start_dts = self._part_media_start_dts
         assert self._segment
         if last_part:
             self._segment.cut_short = (
                 packet.dts - self._segment_start_dts
             ) * packet.time_base < self._stream_settings.min_segment_duration
         self._memory_file.seek(self._memory_file_pos)
-        self._hass.loop.call_soon_threadsafe(
-            self._segment.async_add_part,
-            Part(
-                duration=float((adjusted_dts - part_start_dts) * packet.time_base),
-                has_keyframe=self._part_has_keyframe,
-                data=self._memory_file.read(),
-            ),
-            (
-                (
-                    segment_duration := float(
-                        (adjusted_dts - self._segment_start_dts) * packet.time_base
-                    )
-                )
-                if last_part
-                else 0
-            ),
+        part = Part(
+            duration=float((adjusted_dts - self._part_start_dts) * packet.time_base),
+            has_keyframe=self._part_has_keyframe,
+            data=self._memory_file.read(),
         )
         if last_part:
+            if held_part := self._held_part:
+                if part.duration <= 0:
+                    part.duration += held_part.duration
+                    part.data = held_part.data + part.data
+                else:
+                    self._output_part(held_part)
+            segment_duration = float(
+                (adjusted_dts - self._segment_start_dts) * packet.time_base
+            )
+            self._output_part(part, segment_duration)
             # If we've written the last part, we can close the memory_file.
             self._memory_file.close()  # We don't need the BytesIO object anymore
             self._start_time += dt.timedelta(seconds=segment_duration)
@@ -660,7 +672,10 @@ class StreamMuxer:
             # setting them here.
             self._memory_file_pos = self._memory_file.tell()
             self._part_start_dts = adjusted_dts
-            self._part_media_start_dts = packet.dts
+            if adjusted_dts > packet.dts:
+                self._held_part = part
+            else:
+                self._output_part(part)
         self._part_has_keyframe = False
 
     def close(self) -> None:
