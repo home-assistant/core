@@ -29,6 +29,53 @@ class ConversationTraceEventType(enum.StrEnum):
     """The content added to the chat log during the turn."""
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TokenStats:
+    """Normalized token usage statistics for a single LLM call."""
+
+    input_tokens: int = 0
+    """Total input tokens, including cached reads and cache writes."""
+
+    cached_input_tokens: int = 0
+    """Subset of input tokens served from a prompt cache (cache read hits)."""
+
+    cache_creation_input_tokens: int | None = None
+    """Subset of input tokens written to a prompt cache, if reported by the provider."""
+
+    output_tokens: int = 0
+    """Non-thinking output tokens (visible text and tool calls), excluding thought tokens."""
+
+    thought_tokens: int = 0
+    """Internal thinking or reasoning tokens, disjoint from output_tokens."""
+
+    @property
+    def uncached_input_tokens(self) -> int:
+        """Return input tokens neither served from nor written to a prompt cache."""
+        return max(
+            self.input_tokens
+            - self.cached_input_tokens
+            - (self.cache_creation_input_tokens or 0),
+            0,
+        )
+
+    @property
+    def total_output_tokens(self) -> int:
+        """Return total generated output tokens (output_tokens + thought_tokens)."""
+        return self.output_tokens + self.thought_tokens
+
+    def as_dict(self) -> dict[str, int]:
+        """Return token statistics formatted for conversation trace events."""
+        stats = {
+            "input_tokens": self.input_tokens,
+            "cached_input_tokens": self.cached_input_tokens,
+            "output_tokens": self.output_tokens,
+            "thought_tokens": self.thought_tokens,
+        }
+        if self.cache_creation_input_tokens is not None:
+            stats["cache_creation_input_tokens"] = self.cache_creation_input_tokens
+        return stats
+
+
 @dataclass(frozen=True)
 class ConversationTraceEvent:
     """Event emitted during a conversation."""

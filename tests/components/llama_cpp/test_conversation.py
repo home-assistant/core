@@ -23,12 +23,17 @@ from openai.types.chat.chat_completion_chunk import (
     ChoiceDeltaToolCallFunction,
 )
 from openai.types.chat.chat_completion_message_tool_call import Function
-from openai.types.completion_usage import CompletionUsage
+from openai.types.completion_usage import (
+    CompletionTokensDetails,
+    CompletionUsage,
+    PromptTokensDetails,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation
+from homeassistant.components.conversation import trace
 from homeassistant.components.llama_cpp.const import CONF_STREAMING
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
@@ -941,3 +946,177 @@ async def test_conversation_agent_structured_error(
         result.response.speech["plain"]["speech"]
         == "Your account or API key has insufficient credits: Insufficient Balance"
     )
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected_stats"),
+    [
+        pytest.param(
+            CompletionUsage(
+                prompt_tokens=1000,
+                completion_tokens=120,
+                total_tokens=1120,
+                prompt_tokens_details=PromptTokensDetails(
+                    cached_tokens=600,
+                    cache_write_tokens=100,
+                ),
+                completion_tokens_details=CompletionTokensDetails(
+                    reasoning_tokens=80,
+                ),
+            ),
+            [
+                {
+                    "input_tokens": 1000,
+                    "cached_input_tokens": 600,
+                    "cache_creation_input_tokens": 100,
+                    "output_tokens": 40,
+                    "thought_tokens": 80,
+                }
+            ],
+            id="with_details",
+        ),
+        pytest.param(
+            CompletionUsage(
+                prompt_tokens=200,
+                completion_tokens=30,
+                total_tokens=230,
+            ),
+            [
+                {
+                    "input_tokens": 200,
+                    "cached_input_tokens": 0,
+                    "output_tokens": 30,
+                    "thought_tokens": 0,
+                }
+            ],
+            id="without_details",
+        ),
+        pytest.param(
+            None,
+            [],
+            id="no_usage",
+        ),
+    ],
+)
+async def test_token_stats_reported_non_streaming(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,
+    mock_completion: AsyncMock,
+    usage: CompletionUsage | None,
+    expected_stats: list[dict[str, int]],
+) -> None:
+    """Test normalized token stats are traced for non-streaming responses."""
+    trace.async_clear_traces()
+    mock_completion.return_value = ChatCompletion(
+        id="chatcmpl-1234567890ABCDEFGHIJKLMNOPQRS",
+        choices=[
+            Choice(
+                finish_reason="stop",
+                index=0,
+                message=ChatCompletionMessage(
+                    content="Hello!",
+                    role="assistant",
+                ),
+            )
+        ],
+        created=1700000000,
+        model="gpt-3.5-turbo-0613",
+        object="chat.completion",
+        usage=usage,
+    )
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.llama_cpp_conversation",
+    )
+
+    assert isinstance(mock_completion.call_args.kwargs["stream_options"], Omit)
+    trace_events = trace.async_get_traces()[-1].as_dict()["events"]
+    stats_events = [
+        event["data"]["stats"]
+        for event in trace_events
+        if event["event_type"] == "agent_detail" and "stats" in event["data"]
+    ]
+    assert stats_events == expected_stats
+
+
+@pytest.mark.parametrize(("config_entry_options"), [{CONF_STREAMING: True}])
+async def test_token_stats_reported_streaming(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,
+    mock_completion: AsyncMock,
+) -> None:
+    """Test normalized token stats are traced from the trailing streaming usage chunk."""
+    trace.async_clear_traces()
+
+    async def mock_stream() -> AsyncGenerator[ChatCompletionChunk]:
+        yield ChatCompletionChunk(
+            id="chatcmpl-1234567890ABCDEFGHIJKLMNOPQRS",
+            choices=[
+                ChunkChoice(
+                    index=0,
+                    delta=ChoiceDelta(role="assistant", content="Hello"),
+                    finish_reason=None,
+                )
+            ],
+            created=1700000000,
+            model="gpt-3.5-turbo-0613",
+            object="chat.completion.chunk",
+        )
+        yield ChatCompletionChunk(
+            id="chatcmpl-1234567890ABCDEFGHIJKLMNOPQRS",
+            choices=[
+                ChunkChoice(
+                    index=0,
+                    delta=ChoiceDelta(content="!"),
+                    finish_reason="stop",
+                )
+            ],
+            created=1700000000,
+            model="gpt-3.5-turbo-0613",
+            object="chat.completion.chunk",
+        )
+        yield ChatCompletionChunk(
+            id="chatcmpl-1234567890ABCDEFGHIJKLMNOPQRS",
+            choices=[],
+            created=1700000000,
+            model="gpt-3.5-turbo-0613",
+            object="chat.completion.chunk",
+            usage=CompletionUsage(
+                prompt_tokens=800,
+                completion_tokens=90,
+                total_tokens=890,
+                prompt_tokens_details=PromptTokensDetails(cached_tokens=500),
+                completion_tokens_details=CompletionTokensDetails(reasoning_tokens=60),
+            ),
+        )
+
+    mock_completion.return_value = mock_stream()
+
+    result = await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.llama_cpp_conversation",
+    )
+
+    assert result.response.speech["plain"]["speech"] == "Hello!"
+    assert mock_completion.call_args.kwargs["stream_options"] == {"include_usage": True}
+    trace_events = trace.async_get_traces()[-1].as_dict()["events"]
+    stats_events = [
+        event["data"]["stats"]
+        for event in trace_events
+        if event["event_type"] == "agent_detail" and "stats" in event["data"]
+    ]
+    assert stats_events == [
+        {
+            "input_tokens": 800,
+            "cached_input_tokens": 500,
+            "output_tokens": 30,
+            "thought_tokens": 60,
+        }
+    ]

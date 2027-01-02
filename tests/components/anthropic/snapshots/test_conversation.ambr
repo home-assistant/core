@@ -213,6 +213,7 @@
         'input_tokens': 0,
         'output_tokens': 0,
         'stop_reason': 'end_turn',
+        'thought_tokens': 0,
         'uncached_input_tokens': 0,
       }),
       'usage': dict({
@@ -235,6 +236,7 @@
         'input_tokens': 0,
         'output_tokens': 0,
         'stop_reason': 'end_turn',
+        'thought_tokens': 0,
         'uncached_input_tokens': 0,
       }),
       'usage': dict({
@@ -259,6 +261,7 @@
         'input_tokens': 0,
         'output_tokens': 0,
         'stop_reason': 'end_turn',
+        'thought_tokens': 0,
         'uncached_input_tokens': 0,
       }),
       'usage': dict({
@@ -284,6 +287,7 @@
         'input_tokens': 0,
         'output_tokens': 0,
         'stop_reason': 'end_turn',
+        'thought_tokens': 0,
         'uncached_input_tokens': 0,
       }),
       'usage': dict({
@@ -308,6 +312,7 @@
         'input_tokens': 0,
         'output_tokens': 0,
         'stop_reason': 'end_turn',
+        'thought_tokens': 0,
         'uncached_input_tokens': 0,
       }),
       'usage': dict({
@@ -2463,6 +2468,7 @@
         'input_tokens': 200,
         'output_tokens': 10,
         'stop_reason': 'interrupted',
+        'thought_tokens': 0,
         'uncached_input_tokens': 100,
       }),
       'usage': dict({
@@ -2490,6 +2496,7 @@
         'input_tokens': 200,
         'output_tokens': 10,
         'stop_reason': 'interrupted',
+        'thought_tokens': 0,
         'uncached_input_tokens': 100,
       }),
       'usage': dict({
@@ -2517,6 +2524,7 @@
         'input_tokens': 200,
         'output_tokens': 0,
         'stop_reason': 'interrupted',
+        'thought_tokens': 0,
         'uncached_input_tokens': 100,
       }),
       'usage': dict({
@@ -2544,6 +2552,7 @@
         'input_tokens': 200,
         'output_tokens': 10,
         'stop_reason': 'interrupted',
+        'thought_tokens': 0,
         'uncached_input_tokens': 100,
       }),
       'usage': dict({
@@ -2571,6 +2580,7 @@
         'input_tokens': 200,
         'output_tokens': 12,
         'stop_reason': 'end_turn',
+        'thought_tokens': 0,
         'uncached_input_tokens': 100,
       }),
       'usage': dict({
@@ -2590,8 +2600,9 @@
         'cache_creation_input_tokens': 30,
         'cached_input_tokens': 90,
         'input_tokens': 230,
-        'output_tokens': 40,
+        'output_tokens': 32,
         'stop_reason': 'end_turn',
+        'thought_tokens': 8,
         'uncached_input_tokens': 110,
       }),
       'usage': dict({
@@ -2628,6 +2639,7 @@
         'input_tokens': 0,
         'output_tokens': 0,
         'stop_reason': 'end_turn',
+        'thought_tokens': 0,
         'uncached_input_tokens': 0,
       }),
       'usage': dict({
@@ -2661,8 +2673,9 @@
         'cache_creation_input_tokens': 20,
         'cached_input_tokens': 80,
         'input_tokens': 200,
-        'output_tokens': 10,
+        'output_tokens': 6,
         'stop_reason': 'end_turn',
+        'thought_tokens': 4,
         'uncached_input_tokens': 100,
       }),
       'usage': dict({
@@ -2698,8 +2711,9 @@
         'cache_creation_input_tokens': 20,
         'cached_input_tokens': 80,
         'input_tokens': 200,
-        'output_tokens': 10,
+        'output_tokens': 1,
         'stop_reason': 'end_turn',
+        'thought_tokens': 9,
         'uncached_input_tokens': 100,
       }),
       'usage': dict({

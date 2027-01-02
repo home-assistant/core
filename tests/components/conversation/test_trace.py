@@ -171,3 +171,80 @@ async def test_converation_trace_homeassistant_error(
     result = last_trace.get("result")
     assert result
     assert result["response"]["speech"]["plain"]["speech"] == "Failed to talk to agent"
+
+
+@pytest.mark.parametrize(
+    (
+        "stats",
+        "expected_uncached_input_tokens",
+        "expected_total_output_tokens",
+        "expected_dict",
+    ),
+    [
+        pytest.param(
+            conversation.TokenStats(
+                input_tokens=1000,
+                cached_input_tokens=700,
+                output_tokens=40,
+                thought_tokens=60,
+            ),
+            300,
+            100,
+            {
+                "input_tokens": 1000,
+                "cached_input_tokens": 700,
+                "output_tokens": 40,
+                "thought_tokens": 60,
+            },
+            id="without_cache_creation",
+        ),
+        pytest.param(
+            conversation.TokenStats(
+                input_tokens=1000,
+                cached_input_tokens=600,
+                cache_creation_input_tokens=150,
+                output_tokens=25,
+                thought_tokens=75,
+            ),
+            250,
+            100,
+            {
+                "input_tokens": 1000,
+                "cached_input_tokens": 600,
+                "cache_creation_input_tokens": 150,
+                "output_tokens": 25,
+                "thought_tokens": 75,
+            },
+            id="with_cache_creation",
+        ),
+        pytest.param(
+            conversation.TokenStats(
+                input_tokens=100,
+                cached_input_tokens=120,
+                cache_creation_input_tokens=0,
+                output_tokens=10,
+                thought_tokens=0,
+            ),
+            0,
+            10,
+            {
+                "input_tokens": 100,
+                "cached_input_tokens": 120,
+                "cache_creation_input_tokens": 0,
+                "output_tokens": 10,
+                "thought_tokens": 0,
+            },
+            id="clamped_uncached_and_explicit_zero_cache_creation",
+        ),
+    ],
+)
+def test_token_stats(
+    stats: conversation.TokenStats,
+    expected_uncached_input_tokens: int,
+    expected_total_output_tokens: int,
+    expected_dict: dict[str, int],
+) -> None:
+    """Test TokenStats derived properties and trace dictionary serialization."""
+    assert stats.uncached_input_tokens == expected_uncached_input_tokens
+    assert stats.total_output_tokens == expected_total_output_tokens
+    assert stats.as_dict() == expected_dict
