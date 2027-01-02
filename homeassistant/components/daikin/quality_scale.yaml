@@ -88,8 +88,8 @@ rules:
     status: todo
     comment: There is no reconfigure step in the config flow.
   repair-issues:
-    status: exempt
-    comment: There are no user-actionable issues to raise.
+    status: todo
+    comment: No repair issue is raised when the adapter needs a firmware update.
   stale-devices:
     status: exempt
     comment: Each config entry is a single device.
