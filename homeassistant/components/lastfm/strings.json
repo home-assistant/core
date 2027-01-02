@@ -38,6 +38,7 @@
         "data_description": {
           "api_secret": "When authenticated access is enabled, leave blank to keep the existing secret. When changing the API key, enter its matching secret.",
           "enable_authentication": "Allows access to your own hidden listening information. Disabling this removes the saved authentication credentials; hidden listening information will no longer be accessible.",
+
           "main_user": "Select the Last.fm account to authorize."
         },
         "description": "Update the API credentials for this integration. Request an API account at {api_account_url}."
@@ -63,8 +64,17 @@
     }
   },
   "exceptions": {
+    "scrobble_failed": {
+      "message": "Scrobbling to Last.fm failed. Check the Home Assistant logs for details."
+    },
+    "timestamp_out_of_range": {
+      "message": "The timestamp must be in the past 14 days and not in the future."
+    },
     "update_failed": {
       "message": "Could not retrieve data from Last.fm for any of the configured users"
+    },
+    "user_not_authorized": {
+      "message": "{username} is not authorized to scrobble. Enable authenticated access with Reconfigure for the main user, or authorize additional users with Configure."
     }
   },
   "options": {
@@ -78,12 +88,54 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "authorize": {
+        "description": "Log in as the selected user on Last.fm, then [open the authorization page]({auth_url}), allow access and press Submit.",
+        "title": "Authorize on Last.fm"
+      },
       "init": {
         "data": {
           "users": "[%key:component::lastfm::config::step::friends::data::users%]"
         },
         "description": "[%key:component::lastfm::config::step::friends::description%]"
+      },
+      "scrobble_failed": {
+        "description": "Authorization did not complete. Make sure you are logged in as the correct user.",
+        "menu_options": {
+          "scrobble_menu": "Back",
+          "scrobble_user": "Try again"
+        },
+        "title": "Authorization failed"
+      },
+      "scrobble_menu": {
+        "description": "You can enable manual scrobbling for additional users, one at a time. Each user has to authorize this integration on Last.fm.\n\nAuthorized for scrobbling: {authorized_users}",
+        "menu_options": {
+          "finish": "Finish",
+          "scrobble_user": "Authorize a user for scrobbling"
+        },
+        "title": "Scrobbling (optional)"
+      },
+      "scrobble_user": {
+        "data": {
+          "username": "Username"
+        },
+        "description": "Choose the user to authorize.",
+        "title": "Authorize a user"
       }
+    }
+  },
+  "services": {
+    "scrobble": {
+      "description": "Manually scrobbles a track to the Last.fm account of the selected user.",
+      "fields": {
+        "album": { "description": "Album name.", "name": "Album" },
+        "artist": { "description": "Artist name.", "name": "Artist" },
+        "timestamp": {
+          "description": "When the track was played. Defaults to now. Must be within the past 14 days.",
+          "name": "Timestamp"
+        },
+        "title": { "description": "Track name.", "name": "Title" }
+      },
+      "name": "Scrobble"
     }
   }
 }
