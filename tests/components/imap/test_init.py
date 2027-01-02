@@ -944,21 +944,21 @@ async def test_last_message_stored_on_stop(
 @pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
 @pytest.mark.usefixtures("mock_imap_protocol", "hass_storage")
-async def test_setup_waits_for_startup(hass: HomeAssistant) -> None:
-    """Test the setup waits until Home Assistant has started."""
+async def test_event_waits_for_startup(hass: HomeAssistant) -> None:
+    """Test the event is sent once Home Assistant has started."""
     hass.set_state(CoreState.not_running)
     events = async_capture_events(hass, "imap_content")
     config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
     config_entry.add_to_hass(hass)
-    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "1"
     assert not events
 
     hass.set_state(CoreState.running)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert config_entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done()
     assert [event.data["initial"] for event in events] == [True]
 
 

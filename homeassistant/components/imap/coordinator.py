@@ -20,13 +20,14 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     CONTENT_TYPE_TEXT_PLAIN,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
     TemplateError,
 )
 from homeassistant.helpers.json import json_bytes
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.template import Template
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -391,7 +392,14 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
                 )
                 return
 
-            self.hass.bus.fire(EVENT_IMAP, data)
+            if self.hass.state in (CoreState.not_running, CoreState.starting):
+                # Automations do not listen for events until Home Assistant has started
+                async_at_started(
+                    self.hass,
+                    callback(lambda hass: hass.bus.async_fire(EVENT_IMAP, data)),
+                )
+            else:
+                self.hass.bus.fire(EVENT_IMAP, data)
             self._last_message_id = message_id
             _LOGGER.debug(
                 "Message with id %s (%s) processed,"
