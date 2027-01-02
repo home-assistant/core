@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+from aiohttp import NonHttpUrlClientError
 from aiopyarr import exceptions
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -234,6 +235,50 @@ async def test_url_rewrite(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == DEFAULT_NAME
     assert result["data"][CONF_URL] == expected_url
+
+
+async def test_hyphenated_hostname(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test the client connects to a hyphenated hostname."""
+    mock_connection(aioclient_mock, url="https://radarr-se.example.com:443")
+
+    with patch_async_setup_entry():
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={CONF_SOURCE: SOURCE_USER},
+            data=MOCK_USER_INPUT | {CONF_URL: "https://radarr-se.example.com"},
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == "https://radarr-se.example.com:443/"
+
+
+async def test_unsupported_scheme(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a mistyped scheme is not turned into a plain HTTP request."""
+    aioclient_mock.get(
+        "htp://radarr.local:7878/api/v3/system/status",
+        exc=NonHttpUrlClientError("htp://radarr.local:7878"),
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={CONF_SOURCE: SOURCE_USER},
+        data=MOCK_USER_INPUT | {CONF_URL: "htp://radarr.local:7878"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_connection(aioclient_mock)
+    with patch_async_setup_entry():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=MOCK_USER_INPUT
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.freeze_time("2021-12-03 00:00:00+00:00")

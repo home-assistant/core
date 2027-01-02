@@ -5,7 +5,6 @@ from typing import Any, override
 
 from aiohttp import ClientConnectorError
 from aiopyarr import exceptions
-from aiopyarr.models.host_configuration import PyArrHostConfiguration
 from aiopyarr.radarr_client import RadarrClient
 import probatio
 from yarl import URL
@@ -16,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DEFAULT_NAME, DEFAULT_URL, DOMAIN
+from .helpers import create_host_configuration
 
 
 class RadarrConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -105,13 +105,8 @@ async def validate_input(
     hass: HomeAssistant, data: dict[str, Any]
 ) -> tuple[str, str, str] | None:
     """Validate the user input allows us to connect."""
-    host_configuration = PyArrHostConfiguration(
-        api_token=data.get(CONF_API_KEY, ""),
-        verify_ssl=data[CONF_VERIFY_SSL],
-        url=data[CONF_URL],
-    )
     radarr = RadarrClient(
-        host_configuration=host_configuration,
+        host_configuration=create_host_configuration(data),
         session=async_get_clientsession(hass),
     )
     if CONF_API_KEY not in data:

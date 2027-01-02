@@ -2,6 +2,7 @@
 
 from typing import override
 
+from homeassistant.const import CONF_URL
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -31,7 +32,7 @@ class RadarrEntity(CoordinatorEntity[RadarrDataUpdateCoordinator[T]]):
     def device_info(self) -> DeviceInfo:
         """Return device information about the Radarr instance."""
         device_info = DeviceInfo(
-            configuration_url=self.coordinator.host_configuration.url,
+            configuration_url=self.coordinator.config_entry.data[CONF_URL],
             entry_type=DeviceEntryType.SERVICE,
             identifiers={(DOMAIN, self.coordinator.config_entry.entry_id)},
             manufacturer=DEFAULT_NAME,

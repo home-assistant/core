@@ -2,10 +2,9 @@
 
 from dataclasses import fields
 
-from aiopyarr.models.host_configuration import PyArrHostConfiguration
 from aiopyarr.radarr_client import RadarrClient
 
-from homeassistant.const import CONF_API_KEY, CONF_URL, CONF_VERIFY_SSL, Platform
+from homeassistant.const import CONF_VERIFY_SSL, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -23,6 +22,7 @@ from .coordinator import (
     RadarrDataUpdateCoordinator,
     StatusDataUpdateCoordinator,
 )
+from .helpers import create_host_configuration
 from .services import async_setup_services
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR]
@@ -38,11 +38,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: RadarrConfigEntry) -> None:
     """Set up Radarr from a config entry."""
-    host_configuration = PyArrHostConfiguration(
-        api_token=entry.data[CONF_API_KEY],
-        verify_ssl=entry.data[CONF_VERIFY_SSL],
-        url=entry.data[CONF_URL],
-    )
+    host_configuration = create_host_configuration(entry.data)
     radarr = RadarrClient(
         host_configuration=host_configuration,
         session=async_get_clientsession(hass, entry.data[CONF_VERIFY_SSL]),
