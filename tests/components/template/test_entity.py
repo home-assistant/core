@@ -704,3 +704,106 @@ async def test_entity_id_changed_before_templates_start(
 
     assert hass.states.get("sensor.new").state == "sensor.new b"
     assert "Error handling entity_id change" not in caplog.text
+
+
+def _trigger_config() -> dict:
+    config = _config(
+        "sensor",
+        name="{{ trigger.event.data.name }}",
+        state="{{ 1 }}",
+        icon="{{ 'mdi:stove' }}",
+    )
+    config["template"]["trigger"] = {"platform": "event", "event_type": "test_event"}
+    return config
+
+
+@pytest.mark.parametrize(
+    "apply_config",
+    [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
+)
+@pytest.mark.parametrize(
+    ("config", "custom_name", "friendly_name", "original_name"),
+    [
+        pytest.param(
+            _trigger_config(),
+            None,
+            "Kitchen",
+            "Kitchen",
+            id="trigger",
+        ),
+        pytest.param(
+            _trigger_config(),
+            "My kitchen",
+            "My kitchen",
+            None,
+            id="trigger_custom_name",
+        ),
+        pytest.param(
+            _config(
+                "sensor",
+                name="{{ this.attributes.get('room', 'Unknown') }}",
+                state="{{ 1 }}",
+                icon="{{ 'mdi:stove' }}",
+                attributes={"room": "Kitchen"},
+            ),
+            None,
+            "Kitchen",
+            "Kitchen",
+            id="state_this",
+        ),
+        pytest.param(
+            _config(
+                "sensor",
+                name="{{ 'Kitchen' }}",
+                state="{{ 1 }}",
+                icon="{{ 'mdi:stove' }}",
+            ),
+            "My kitchen",
+            "My kitchen",
+            "Kitchen",
+            id="state_custom_name",
+        ),
+    ],
+)
+async def test_restored_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config: dict,
+    custom_name: str | None,
+    friendly_name: str,
+    original_name: str | None,
+    apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
+) -> None:
+    """Test the name of an entity after a reload or restart."""
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    hass.bus.async_fire("test_event", {"name": "Kitchen"})
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity("sensor.test", name=custom_name)
+    await hass.async_block_till_done()
+    original_names = set()
+    friendly_names = set()
+
+    @callback
+    def registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        original_names.add(entity_registry.async_get("sensor.test").original_name)
+
+    @callback
+    def state_changed(event: Event[EventStateChangedData]) -> None:
+        friendly_names.add(event.data["new_state"].attributes.get("friendly_name"))
+
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_updated)
+    hass.bus.async_listen(EVENT_STATE_CHANGED, state_changed)
+
+    await apply_config(hass, config)
+
+    assert "My kitchen" not in original_names
+    assert entity_registry.async_get("sensor.test").original_name == original_name
+    assert friendly_names == {friendly_name}
+    assert hass.states.get("sensor.test").attributes["icon"] == "mdi:stove"
+
+    hass.bus.async_fire("test_event", {"name": "Kitchen"})
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get("sensor.test").original_name == "Kitchen"

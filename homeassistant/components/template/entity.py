@@ -463,6 +463,13 @@ class AbstractTemplateEntity(Entity):
                 or attr not in last_state.attributes
             ):
                 continue
+            # With a custom name, the friendly name does not contain the original name
+            if (
+                conf_key == CONF_NAME
+                and self.registry_entry is not None
+                and self.registry_entry.name is not None
+            ):
+                continue
             value = last_state.attributes[attr]
             self.restore_attribute(conf_key, _attr, value)
 
