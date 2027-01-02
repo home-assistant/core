@@ -94,7 +94,7 @@
         "state_attributes": {
           "fan_mode": {
             "state": {
-              "vlow": "Very low"
+              "vlow": "[%key:common::state::very_low%]"
             }
           }
         }
