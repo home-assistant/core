@@ -886,15 +886,25 @@ class AnthropicDeltaStream:
             self._usage.get("cache_creation_input_tokens") or 0
         )
         cached_input_tokens = self._usage.get("cache_read_input_tokens") or 0
+        output_tokens_details = self._usage.get("output_tokens_details")
+        thought_tokens = (
+            output_tokens_details.get("thinking_tokens") or 0
+            if isinstance(output_tokens_details, dict)
+            else 0
+        )
+        token_stats = conversation.TokenStats(
+            input_tokens=uncached_input_tokens
+            + cache_creation_input_tokens
+            + cached_input_tokens,
+            cached_input_tokens=cached_input_tokens,
+            cache_creation_input_tokens=cache_creation_input_tokens,
+            output_tokens=self._usage["output_tokens"],
+            thought_tokens=thought_tokens,
+        )
         return {
             "stats": {
-                "input_tokens": uncached_input_tokens
-                + cache_creation_input_tokens
-                + cached_input_tokens,
-                "uncached_input_tokens": uncached_input_tokens,
-                "cache_creation_input_tokens": cache_creation_input_tokens,
-                "cached_input_tokens": cached_input_tokens,
-                "output_tokens": self._usage["output_tokens"],
+                **token_stats.as_dict(),
+                "uncached_input_tokens": token_stats.uncached_input_tokens,
                 "stop_reason": self.stop_reason or "interrupted",
             },
             "usage": self._usage.copy(),

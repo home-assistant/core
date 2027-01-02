@@ -11,13 +11,19 @@ from openai.types.responses import (
     ResponseError,
     ResponseErrorEvent,
     ResponseStreamEvent,
+    ResponseUsage,
 )
 from openai.types.responses.response import IncompleteDetails
+from openai.types.responses.response_usage import (
+    InputTokensDetails,
+    OutputTokensDetails,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation
+from homeassistant.components.conversation import trace
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import async_register_timer_handler
 from homeassistant.components.openai_conversation.const import (
@@ -1044,3 +1050,112 @@ async def test_model_args(
     assert model_args.pop("safety_identifier") == result.conversation_id
     assert model_args.pop("prompt_cache_key") == subentry.subentry_id
     assert model_args == snapshot
+
+
+@pytest.mark.parametrize(
+    ("events", "expected_response_type", "expected_stats"),
+    [
+        pytest.param(
+            [
+                *create_message_item(id="msg_A", text="Hi!", output_index=0),
+                ResponseUsage(
+                    input_tokens=1000,
+                    input_tokens_details=InputTokensDetails(
+                        cached_tokens=600,
+                        cache_write_tokens=100,
+                    ),
+                    output_tokens=120,
+                    output_tokens_details=OutputTokensDetails(reasoning_tokens=80),
+                    total_tokens=1120,
+                ),
+            ],
+            intent.IntentResponseType.ACTION_DONE,
+            {
+                "input_tokens": 1000,
+                "cached_input_tokens": 600,
+                "cache_creation_input_tokens": 100,
+                "output_tokens": 120,
+                "thought_tokens": 80,
+            },
+            id="completed_with_reasoning_and_cache",
+        ),
+        pytest.param(
+            [
+                ResponseUsage(
+                    input_tokens=500,
+                    input_tokens_details=InputTokensDetails(
+                        cached_tokens=0,
+                        cache_write_tokens=0,
+                    ),
+                    output_tokens=50,
+                    output_tokens_details=OutputTokensDetails(reasoning_tokens=50),
+                    total_tokens=550,
+                ),
+                IncompleteDetails(reason="max_output_tokens"),
+            ],
+            intent.IntentResponseType.ERROR,
+            {
+                "input_tokens": 500,
+                "cached_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "output_tokens": 50,
+                "thought_tokens": 50,
+            },
+            id="incomplete_all_reasoning",
+        ),
+        pytest.param(
+            [
+                ResponseUsage(
+                    input_tokens=200,
+                    input_tokens_details=InputTokensDetails(
+                        cached_tokens=50,
+                        cache_write_tokens=0,
+                    ),
+                    output_tokens=10,
+                    output_tokens_details=OutputTokensDetails(reasoning_tokens=0),
+                    total_tokens=210,
+                ),
+                ResponseError(code="server_error", message="Boom"),
+            ],
+            intent.IntentResponseType.ERROR,
+            {
+                "input_tokens": 200,
+                "cached_input_tokens": 50,
+                "cache_creation_input_tokens": 0,
+                "output_tokens": 10,
+                "thought_tokens": 0,
+            },
+            id="failed_with_usage",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_token_stats_reported(
+    hass: HomeAssistant,
+    mock_create_stream: AsyncMock,
+    events: list[
+        ResponseStreamEvent | ResponseUsage | IncompleteDetails | ResponseError
+    ],
+    expected_response_type: intent.IntentResponseType,
+    expected_stats: dict[str, int],
+) -> None:
+    """Test normalized token stats are traced for completed, incomplete, and failed responses."""
+    trace.async_clear_traces()
+    mock_create_stream.return_value = [events]
+
+    result = await conversation.async_converse(
+        hass,
+        "Hello",
+        None,
+        Context(),
+        agent_id="conversation.openai_conversation",
+    )
+
+    assert result.response.response_type is expected_response_type
+    trace_events = trace.async_get_traces()[-1].as_dict()["events"]
+    stats_events = [
+        event["data"]["stats"]
+        for event in trace_events
+        if event["event_type"] == "agent_detail" and "stats" in event["data"]
+    ]
+    assert stats_events == [expected_stats]

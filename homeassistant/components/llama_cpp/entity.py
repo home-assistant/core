@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from openai import AsyncOpenAI
 from openai._streaming import AsyncStream
 from openai._types import Omit
+from openai.types import CompletionUsage
 from openai.types.chat import (
     ChatCompletion,
     ChatCompletionAssistantMessageParam,
@@ -217,64 +218,87 @@ def _convert_content_to_param(
     )
 
 
+def _token_stats_from_usage(usage: CompletionUsage) -> conversation.TokenStats:
+    """Convert OpenAI-compatible completion usage to normalized TokenStats."""
+    prompt_details = usage.prompt_tokens_details
+    completion_details = usage.completion_tokens_details
+    return conversation.TokenStats(
+        input_tokens=usage.prompt_tokens,
+        cached_input_tokens=(
+            prompt_details.cached_tokens or 0 if prompt_details else 0
+        ),
+        cache_creation_input_tokens=(
+            prompt_details.cache_write_tokens if prompt_details else None
+        ),
+        output_tokens=usage.completion_tokens,
+        thought_tokens=(
+            completion_details.reasoning_tokens or 0 if completion_details else 0
+        ),
+    )
+
+
 async def _transform_stream(
+    chat_log: conversation.ChatLog,
     result: AsyncStream[ChatCompletionChunk],
 ) -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
     """Transform an OpenAI delta stream into HA format."""
     current_tool_call: dict[str, Any] | None = None
     yielded_role = False
+    last_usage: CompletionUsage | None = None
 
-    async for chunk in result:
-        LOGGER.debug("Received chunk: %s", chunk)
-        if not chunk.choices:
-            continue
-        choice = chunk.choices[0]
-        # The chunk that carries finish_reason can still carry a delta: some
-        # servers send the last words or the last piece of tool call arguments
-        # with it, so the delta is handled before the stream ends.
-        delta = choice.delta
-
-        if current_tool_call is None and not delta.tool_calls:
-            yield_dict: conversation.AssistantContentDeltaDict = {}
-            if not yielded_role and delta.role == "assistant":
-                yield_dict["role"] = "assistant"
-                yielded_role = True
-            if delta.content is not None:
-                yield_dict["content"] = delta.content
-            if yield_dict:
-                yield yield_dict
-        for delta_tool_call in delta.tool_calls or ():
-            if not delta_tool_call.function:
+    try:
+        async for chunk in result:
+            LOGGER.debug("Received chunk: %s", chunk)
+            if chunk.usage is not None:
+                last_usage = chunk.usage
+            if not chunk.choices:
                 continue
-            if (
-                current_tool_call
-                and delta_tool_call.index == current_tool_call["index"]
-            ):
-                current_tool_call["tool_args"] += (
-                    delta_tool_call.function.arguments or ""
-                )
-            else:
-                if current_tool_call:
-                    yield {
-                        "tool_calls": [
-                            llm.ToolInput(
-                                id=current_tool_call["id"],
-                                tool_name=current_tool_call["tool_name"],
-                                tool_args=_decode_tool_arguments(
-                                    current_tool_call["tool_args"]
-                                ),
-                            )
-                        ]
-                    }
-                current_tool_call = {
-                    "index": delta_tool_call.index,
-                    "id": delta_tool_call.id,
-                    "tool_name": delta_tool_call.function.name,
-                    "tool_args": delta_tool_call.function.arguments or "",
-                }
+            choice = chunk.choices[0]
+            # The chunk that carries finish_reason can still carry a delta: some
+            # servers send the last words or the last piece of tool call arguments
+            # with it, so the delta is handled before the stream ends.
+            delta = choice.delta
 
-        if choice.finish_reason:
-            if current_tool_call:
+            if current_tool_call is None and not delta.tool_calls:
+                yield_dict: conversation.AssistantContentDeltaDict = {}
+                if not yielded_role and delta.role == "assistant":
+                    yield_dict["role"] = "assistant"
+                    yielded_role = True
+                if delta.content is not None:
+                    yield_dict["content"] = delta.content
+                if yield_dict:
+                    yield yield_dict
+            for delta_tool_call in delta.tool_calls or ():
+                if not delta_tool_call.function:
+                    continue
+                if (
+                    current_tool_call
+                    and delta_tool_call.index == current_tool_call["index"]
+                ):
+                    current_tool_call["tool_args"] += (
+                        delta_tool_call.function.arguments or ""
+                    )
+                else:
+                    if current_tool_call:
+                        yield {
+                            "tool_calls": [
+                                llm.ToolInput(
+                                    id=current_tool_call["id"],
+                                    tool_name=current_tool_call["tool_name"],
+                                    tool_args=_decode_tool_arguments(
+                                        current_tool_call["tool_args"]
+                                    ),
+                                )
+                            ]
+                        }
+                    current_tool_call = {
+                        "index": delta_tool_call.index,
+                        "id": delta_tool_call.id,
+                        "tool_name": delta_tool_call.function.name,
+                        "tool_args": delta_tool_call.function.arguments or "",
+                    }
+
+            if choice.finish_reason and current_tool_call:
                 yield {
                     "tool_calls": [
                         llm.ToolInput(
@@ -288,7 +312,12 @@ async def _transform_stream(
                         )
                     ]
                 }
-            break
+                current_tool_call = None
+    finally:
+        if last_usage is not None:
+            chat_log.async_trace(
+                {"stats": _token_stats_from_usage(last_usage).as_dict()}
+            )
 
 
 class LlamaCppBaseLLMEntity(Entity):
@@ -388,6 +417,7 @@ class LlamaCppBaseLLMEntity(Entity):
                     ),
                     user=chat_log.conversation_id,
                     stream=cast(Any, streaming),
+                    stream_options={"include_usage": True} if streaming else Omit(),
                 )
 
             convert_message: Callable[[Any], Any]
@@ -395,13 +425,17 @@ class LlamaCppBaseLLMEntity(Entity):
             if streaming:
                 convert_message = _convert_content_to_param
                 async_generator = _transform_stream(
-                    cast(AsyncStream[ChatCompletionChunk], result)
+                    chat_log,
+                    cast(AsyncStream[ChatCompletionChunk], result),
                 )
             else:
+                completion = cast(ChatCompletion, result)
+                if completion.usage is not None:
+                    chat_log.async_trace(
+                        {"stats": _token_stats_from_usage(completion.usage).as_dict()}
+                    )
                 convert_message = _convert_content_to_chat_message
-                async_generator = _transform_response(
-                    cast(ChatCompletion, result).choices[0].message
-                )
+                async_generator = _transform_response(completion.choices[0].message)
 
             # Streamed responses raise API errors while being consumed
             with api_error_handler():

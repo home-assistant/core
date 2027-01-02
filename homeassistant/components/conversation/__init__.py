@@ -50,7 +50,11 @@ from .models import (
     ConversationResult,
 )
 from .services import async_setup_services
-from .trace import ConversationTraceEventType, async_conversation_trace_append
+from .trace import (
+    ConversationTraceEventType,
+    TokenStats,
+    async_conversation_trace_append,
+)
 from .util import async_get_result_from_chat_log, get_config_intents
 
 __all__ = [
@@ -75,6 +79,7 @@ __all__ = [
     "ConversationTraceEventType",
     "ConverseError",
     "SystemContent",
+    "TokenStats",
     "ToolResultContent",
     "ToolResultContentDeltaDict",
     "UserContent",
