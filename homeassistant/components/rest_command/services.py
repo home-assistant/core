@@ -34,6 +34,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.reload import async_integration_yaml_config
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util.ssl import SSLCipherList
 
 from .const import (
@@ -259,7 +260,8 @@ async def _async_reload_service_handler(service: ServiceCall) -> None:
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the REST command services."""
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         DOMAIN,
         RestCommandService.RELOAD,
         _async_reload_service_handler,
