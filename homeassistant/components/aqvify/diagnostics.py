@@ -21,10 +21,12 @@ async def async_get_config_entry_diagnostics(
     device_data_raw_data = {
         key: device.raw_data
         for key, device in entry.runtime_data.coordinator.data.device_data.items()
+        if getattr(device, "raw_data", None) is not None
     }
     device_aggr_raw_data = {
         key: device.raw_data
         for key, device in entry.runtime_data.aggr_data_coordinator.data.items()
+        if getattr(device, "raw_data", None) is not None
     }
 
     return {
