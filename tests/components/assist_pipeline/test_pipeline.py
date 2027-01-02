@@ -131,6 +131,7 @@ async def test_load_pipelines(hass: HomeAssistant) -> None:
             "tts_voice": "Arnold Schwarzenegger",
             "wake_word_entity": "wakeword_entity_1",
             "wake_word_id": "wakeword_id_1",
+            "greeting": "Hello there!",
         },
         {
             "conversation_engine": "conversation_engine_2",
@@ -659,6 +660,7 @@ async def test_update_pipeline(
         "wake_word_entity": "wake_work.test_1",
         "wake_word_id": "wake_word_id_1",
         "prefer_local_intents": False,
+        "greeting": None,
     }
 
     await async_update_pipeline(
@@ -703,7 +705,31 @@ async def test_update_pipeline(
         "wake_word_entity": "wake_work.test_1",
         "wake_word_id": "wake_word_id_1",
         "prefer_local_intents": False,
+        "greeting": None,
     }
+
+
+def test_pipeline_legacy_positional_id() -> None:
+    """Preserve the pipeline ID when using the legacy positional constructor."""
+    pipeline_id = "01GX8ZWBAQYWNB1XV3EXEZ75DY"
+    pipeline = Pipeline(
+        "conversation.home_assistant",
+        "en",
+        "en",
+        "Home Assistant",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        False,
+        pipeline_id,
+    )
+    assert pipeline.id == pipeline_id
+    assert pipeline.greeting is None
+    assert Pipeline.from_json(pipeline.to_json()) == pipeline
 
 
 def test_fallback_intent_filter() -> None:

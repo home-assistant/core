@@ -58,6 +58,7 @@ class Pipeline:
     prefer_local_intents: bool = False
 
     id: str = field(default_factory=ulid_util.ulid_now)
+    greeting: str | None = None
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Pipeline:
@@ -80,6 +81,7 @@ class Pipeline:
             wake_word_entity=data["wake_word_entity"],
             wake_word_id=data["wake_word_id"],
             prefer_local_intents=data.get("prefer_local_intents", False),
+            greeting=data.get("greeting"),
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -98,6 +100,7 @@ class Pipeline:
             "wake_word_entity": self.wake_word_entity,
             "wake_word_id": self.wake_word_id,
             "prefer_local_intents": self.prefer_local_intents,
+            "greeting": self.greeting,
         }
 
 

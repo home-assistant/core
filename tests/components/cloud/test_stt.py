@@ -166,12 +166,19 @@ async def test_migrating_pipelines(
     )
     assert hass_storage[STORAGE_KEY]["data"]["items"][0]["wake_word_entity"] is None
     assert hass_storage[STORAGE_KEY]["data"]["items"][0]["wake_word_id"] is None
-    assert hass_storage[STORAGE_KEY]["data"]["items"][1] == PIPELINE_DATA["items"][1]
-    assert hass_storage[STORAGE_KEY]["data"]["items"][2] == PIPELINE_DATA["items"][2]
+    assert hass_storage[STORAGE_KEY]["data"]["items"][1] == {
+        **PIPELINE_DATA["items"][1],
+        "greeting": None,
+    }
+    assert hass_storage[STORAGE_KEY]["data"]["items"][2] == {
+        **PIPELINE_DATA["items"][2],
+        "greeting": None,
+    }
 
     # A cloud pipeline with a custom name gets its engines migrated but keeps its name.
     assert hass_storage[STORAGE_KEY]["data"]["items"][3] == {
         **PIPELINE_DATA["items"][3],
+        "greeting": None,
         "stt_engine": entity_id,
         "tts_engine": "tts.home_assistant_link",
     }
@@ -219,7 +226,7 @@ async def test_renaming_pipelines_with_registered_entity_ids(
     )
     custom_pipeline = _pipeline(
         "01GX8ZWBAQTKFQNK4W7Q4CTRCX", "My assistant", stt_entity_id, tts_entity_id
-    )
+    ) | {"greeting": "Hello there!"}
     other_pipeline = _pipeline(
         "01GX8ZWBAQSV1HP3WGJPFWEJ8J",
         "Home Assistant Cloud",
@@ -248,9 +255,9 @@ async def test_renaming_pipelines_with_registered_entity_ids(
     # Only the cloud pipeline with the legacy default name is renamed, the
     # engines keep their registered entity ids.
     assert hass_storage[STORAGE_KEY]["data"]["items"] == [
-        {**default_pipeline, "name": "Home Assistant Link"},
+        {**default_pipeline, "name": "Home Assistant Link", "greeting": None},
         custom_pipeline,
-        other_pipeline,
+        {**other_pipeline, "greeting": None},
     ]
 
 

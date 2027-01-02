@@ -16,7 +16,11 @@ from voip_utils import SIP_PORT, RtpDatagramProtocol
 from voip_utils.sip import SipEndpoint, get_sip_endpoint
 
 from homeassistant.components import intent, tts
-from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
+from homeassistant.components.assist_pipeline import (
+    PipelineEvent,
+    PipelineEventType,
+    async_get_pipeline,
+)
 from homeassistant.components.assist_satellite import (
     AssistSatelliteAnnouncement,
     AssistSatelliteConfiguration,
@@ -137,6 +141,7 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         self._last_chunk_time: float | None = None
         self._rtp_port: int | None = None
         self._run_pipeline_after_announce: bool = False
+        self._greeting_pending = False
 
     @property
     @override
@@ -242,6 +247,7 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
 
         self._call_end_future = asyncio.Future()
         self._run_pipeline_after_announce = run_pipeline_after
+        self._greeting_pending = False
 
         if self._rtp_port is None:
             # Choose random port for RTP
@@ -379,6 +385,7 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
             self._check_hangup_task = None
         self.voip_device.set_is_active(False)
         self._announcement = None
+        self._greeting_pending = False
         if self._run_pipeline_task is not None:
             _LOGGER.debug("Cancelling running pipeline")
             self._run_pipeline_task.cancel()
@@ -397,6 +404,7 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         """Server is ready."""
         super().connection_made(transport)
         self.voip_device.set_is_active(True)
+        self._greeting_pending = self._announcement is None
         # If announcement isn't set, assume it was an incoming call and
         # initialize the chunk time for checking if the caller hung up
         if self._announcement is None:
@@ -458,10 +466,13 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
                         break
                     retry = False
 
-        # Play listening tone at the start of each cycle
-        await self._play_tone(Tones.LISTENING, silence_before=0.2)
-
         try:
+            if self._greeting_pending:
+                self._greeting_pending = False
+                await self._play_greeting()
+
+            # Play listening tone at the start of each cycle
+            await self._play_tone(Tones.LISTENING, silence_before=0.2)
             await self.async_accept_pipeline_from_satellite(
                 audio_stream=stt_stream(),
                 context=Context(user_id=self.config_entry.data["user"]),
@@ -496,6 +507,46 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
                 # Stop audio stream
                 await self._audio_queue.put(None)
             _LOGGER.debug("Pipeline finished")
+
+    async def _play_greeting(self) -> None:
+        """Play the selected assistant's optional incoming-call greeting."""
+        pipeline = async_get_pipeline(self.hass, self._resolve_pipeline())
+        if not pipeline.greeting or not pipeline.tts_engine:
+            return
+
+        try:
+            synthesis_deadline = (
+                asyncio.get_running_loop().time() + _PIPELINE_TIMEOUT_SEC
+            )
+            engine = tts.async_resolve_engine(self.hass, pipeline.tts_engine)
+            if engine is None:
+                _LOGGER.warning("Greeting TTS engine not found")
+                return
+
+            options: dict[str, Any] = {}
+            if pipeline.tts_voice is not None:
+                options[TextToSpeechCommonOption.VOICE] = pipeline.tts_voice
+            options.update(self._resolve_tts_options())
+
+            # RTP playback consumes the stream directly and does not need a URL.
+            stream = tts.async_create_stream(
+                self.hass,
+                engine=engine,
+                language=pipeline.tts_language,
+                options=options,
+            )
+            stream.async_set_message(pipeline.greeting)
+            await self._send_tts(
+                stream,
+                wait_for_tone=False,
+                complete_turn=False,
+                load_deadline=synthesis_deadline,
+            )
+        except Exception:
+            _LOGGER.warning("Unable to play the incoming-call greeting", exc_info=True)
+
+        # Discard audio received while speaking, before starting STT.
+        self._clear_audio_queue()
 
     async def _play_announcement(
         self, announcement: AssistSatelliteAnnouncement
@@ -577,13 +628,18 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         self,
         tts_stream: tts.ResultStream,
         wait_for_tone: bool = True,
+        complete_turn: bool = True,
+        load_deadline: float | None = None,
     ) -> None:
         """Send TTS audio to caller via RTP."""
         try:
             if self.transport is None:
                 return  # not connected
 
-            data = b"".join([chunk async for chunk in tts_stream.async_stream_result()])
+            async with asyncio.timeout_at(load_deadline):
+                data = b"".join(
+                    [chunk async for chunk in tts_stream.async_stream_result()]
+                )
 
             if tts_stream.extension != "wav":
                 raise ValueError(
@@ -627,11 +683,9 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
             _LOGGER.warning("TTS timeout")
             raise
         finally:
-            # Update satellite state
-            self.tts_response_finished()
-
-            # Signal pipeline to restart
-            self._tts_done.set()
+            if complete_turn:
+                self.tts_response_finished()
+                self._tts_done.set()
 
     async def _async_send_audio(self, audio_bytes: bytes, **kwargs):
         """Send audio in executor."""

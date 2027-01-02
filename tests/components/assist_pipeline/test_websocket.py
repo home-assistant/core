@@ -1053,6 +1053,7 @@ async def test_add_pipeline(
             "wake_word_entity": "wakeword_entity_1",
             "wake_word_id": "wakeword_id_1",
             "prefer_local_intents": True,
+            "greeting": "  Hello there!  ",
         }
     )
     msg = await client.receive_json()
@@ -1071,6 +1072,7 @@ async def test_add_pipeline(
         "wake_word_entity": "wakeword_entity_1",
         "wake_word_id": "wakeword_id_1",
         "prefer_local_intents": True,
+        "greeting": "Hello there!",
     }
 
     assert len(pipeline_store.data) == 2
@@ -1089,6 +1091,7 @@ async def test_add_pipeline(
         wake_word_entity="wakeword_entity_1",
         wake_word_id="wakeword_id_1",
         prefer_local_intents=True,
+        greeting="Hello there!",
     )
 
     await client.send_json_auto_id(
@@ -1277,6 +1280,7 @@ async def test_get_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "greeting": None,
     }
 
     # Get conversation agent as pipeline
@@ -1303,6 +1307,7 @@ async def test_get_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "greeting": None,
     }
 
     await client.send_json_auto_id(
@@ -1362,6 +1367,7 @@ async def test_get_pipeline(
         "wake_word_entity": "wakeword_entity_1",
         "wake_word_id": "wakeword_id_1",
         "prefer_local_intents": False,
+        "greeting": None,
     }
 
 
@@ -1390,6 +1396,7 @@ async def test_list_pipelines(
                 "wake_word_entity": None,
                 "wake_word_id": None,
                 "prefer_local_intents": False,
+                "greeting": None,
             }
         ],
         "preferred_pipeline": ANY,
@@ -1424,6 +1431,7 @@ async def test_list_pipelines_conversation_entity(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "greeting": None,
     }
 
 
@@ -1473,6 +1481,7 @@ async def test_update_pipeline(
             "tts_voice": "Arnold Schwarzenegger",
             "wake_word_entity": "wakeword_entity_1",
             "wake_word_id": "wakeword_id_1",
+            "greeting": "Hello there!",
         }
     )
     msg = await client.receive_json()
@@ -1513,6 +1522,7 @@ async def test_update_pipeline(
         "wake_word_entity": "new_wakeword_entity",
         "wake_word_id": "new_wakeword_id",
         "prefer_local_intents": False,
+        "greeting": "Hello there!",
     }
 
     assert len(pipeline_store.data) == 2
@@ -1530,6 +1540,7 @@ async def test_update_pipeline(
         tts_voice="new_tts_voice",
         wake_word_entity="new_wakeword_entity",
         wake_word_id="new_wakeword_id",
+        greeting="Hello there!",
     )
 
     await client.send_json_auto_id(
@@ -1547,6 +1558,7 @@ async def test_update_pipeline(
             "tts_voice": None,
             "wake_word_entity": None,
             "wake_word_id": None,
+            "greeting": None,
         }
     )
     msg = await client.receive_json()
@@ -1565,6 +1577,7 @@ async def test_update_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "greeting": None,
     }
 
     pipeline = pipeline_store.data[pipeline_id]
