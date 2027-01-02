@@ -488,6 +488,72 @@ async def test_refresh_cancelled(
     assert crd.last_update_success is False
 
 
+@pytest.mark.parametrize(
+    ("previous_update_success", "push_update", "expected_updates"),
+    [
+        pytest.param(True, False, [False], id="previous_success"),
+        pytest.param(False, False, [], id="previous_failure"),
+        pytest.param(False, True, [True, False], id="push_during_refresh"),
+    ],
+)
+async def test_refresh_cancelled_updates_listeners(
+    hass: HomeAssistant,
+    crd: update_coordinator.DataUpdateCoordinator[int],
+    previous_update_success: bool,
+    push_update: bool,
+    expected_updates: list[bool],
+) -> None:
+    """Test listeners are updated when a cancelled refresh changes the state."""
+    start = asyncio.Event()
+
+    async def _update() -> int:
+        start.set()
+        await asyncio.Event().wait()
+        return 0
+
+    updates: list[bool] = []
+    unsub = crd.async_add_listener(lambda: updates.append(crd.last_update_success))
+    crd.update_method = _update
+    crd.last_update_success = previous_update_success
+
+    with patch.object(crd, "_async_refresh_finished") as mock_finished:
+        task = hass.async_create_task(crd.async_refresh())
+        await start.wait()
+        if push_update:
+            crd.async_set_updated_data(1)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert updates == expected_updates
+    mock_finished.assert_called_once_with()
+    unsub()
+
+
+async def test_refresh_cancelled_on_ha_stop(
+    hass: HomeAssistant, crd: update_coordinator.DataUpdateCoordinator[int]
+) -> None:
+    """Test listeners are not updated when stopping cancels a running refresh."""
+    start = asyncio.Event()
+
+    async def _update() -> int:
+        start.set()
+        await asyncio.Event().wait()
+        return 0
+
+    update_callback = Mock()
+    crd.async_add_listener(update_callback)
+    crd.update_method = _update
+
+    async_fire_time_changed(hass, utcnow() + crd.update_interval)
+    await start.wait()
+    await hass.async_stop()
+
+    assert isinstance(crd.last_exception, asyncio.CancelledError)
+    update_callback.assert_not_called()
+
+
 async def test_update_interval(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

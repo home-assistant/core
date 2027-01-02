@@ -639,9 +639,15 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
 
         except asyncio.CancelledError as err:
             self.last_exception = err
+            # A push update can change this while the refresh is running
+            was_available = self.last_update_success
             self.last_update_success = False
 
             if (task := asyncio.current_task()) and task.cancelling() > 0:
+                self._async_refresh_finished()
+                # Stopping cancels running refreshes, the entities did not fail
+                if was_available and not self.hass.is_stopping:
+                    self.async_update_listeners()
                 raise
 
         except Exception as err:
