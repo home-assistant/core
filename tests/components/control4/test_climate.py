@@ -101,7 +101,7 @@ async def test_climate_entities(
             id="only_fan_running",
         ),
         pytest.param(
-            _make_climate_data(hvac_state="Heat"),
+            _make_climate_data(hvac_state="Heat", fan_state="On"),
             HVACAction.HEATING,
             id="heat",
         ),
