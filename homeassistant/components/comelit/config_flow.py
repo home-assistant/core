@@ -202,18 +202,19 @@ class ComelitConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_auth"
             except InvalidPin:
                 errors["base"] = "invalid_pin"
+            except InvalidVedoPin:
+                errors["base"] = "invalid_vedo_pin"
+            except InvalidVedoAuth:
+                errors["base"] = "invalid_vedo_auth"
             except Exception:  # noqa: BLE001
                 LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
+                data_updates = {CONF_PIN: user_input[CONF_PIN]}
+                if vedo_pin := user_input.get(CONF_VEDO_PIN):
+                    data_updates[CONF_VEDO_PIN] = vedo_pin
                 return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data={
-                        CONF_HOST: entry_data[CONF_HOST],
-                        CONF_PORT: entry_data.get(CONF_PORT, DEFAULT_PORT),
-                        CONF_PIN: user_input[CONF_PIN],
-                        CONF_TYPE: entry_data.get(CONF_TYPE, BRIDGE),
-                    },
+                    reauth_entry, data_updates=data_updates
                 )
 
         return self.async_show_form(
