@@ -54,9 +54,6 @@
     "cannot_connect": {
       "message": "Cannot connect to storage account {account_name}"
     },
-    "container_not_found": {
-      "message": "Storage container {container_name} not found"
-    },
     "invalid_auth": {
       "message": "Authentication failed for storage account {account_name}"
     }

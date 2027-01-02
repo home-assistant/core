@@ -30,6 +30,7 @@ from homeassistant.components.knx.storage.dpa import (
 )
 from homeassistant.components.knx.storage.entity_store_schema import (
     KNX_SCHEMA_FOR_PLATFORM,
+    REGISTRY_SCHEMA_FOR_PLATFORM,
 )
 from homeassistant.components.knx.storage.entity_suggestions.functional_blocks import (
     GroupSelectOptionRef,
@@ -678,6 +679,38 @@ def test_binary_sensor_functional_blocks(dpa: str) -> None:
     assert suggestion["unmatched"] == []
 
 
+@pytest.mark.parametrize(
+    ("dpa", "dpt_sub", "registry"),
+    [
+        # more specific than the "opening" the entity derives from DPT 1.019
+        pytest.param(FB343.WINDOW_STATUS, 19, {"device_class": "window"}, id="window"),
+        pytest.param(
+            FB345.PRESENCE_STATUS, 1, {"device_class": "occupancy"}, id="presence"
+        ),
+        # the entity derives "occupancy" from DPT 1.018 by itself
+        pytest.param(FB345.PRESENCE_STATUS, 18, {}, id="presence_by_dpt"),
+        pytest.param(FB803.RAIN_ALARM, 5, {"device_class": "moisture"}, id="rain"),
+        pytest.param(FB804.FROST_ALARM, 5, {"device_class": "cold"}, id="frost"),
+        pytest.param(FB802.WIND_ALARM, 5, {}, id="wind"),
+        pytest.param(FB1014.DIGITAL_INPUT_VALUE, 1, {}, id="digital_input"),
+    ],
+)
+def test_binary_sensor_suggested_device_class(
+    dpa: str, dpt_sub: int, registry: dict[str, str]
+) -> None:
+    """Test the device class a datapoint tells beyond the DPT is suggested."""
+    project = {
+        **_with_com_objects(**{"co-90": _com_object([dpa], ["7/0/9"])}),
+        "group_addresses": TEST_PROJECT["group_addresses"]
+        | {"7/0/9": _group_address("7/0/9", {"main": 1, "sub": dpt_sub})},
+    }
+    channel = _channel("Sensor", [functional_block(dpa)], ["co-90"])
+    suggestion = _build_platform_suggestion(project, channel, Platform.BINARY_SENSOR)
+    assert suggestion is not None
+    assert suggestion["registry"] == registry
+    assert REGISTRY_SCHEMA_FOR_PLATFORM[Platform.BINARY_SENSOR](registry) == registry
+
+
 def test_binary_sensor_invalid_dpt_dropped() -> None:
     """Test that a state GA with non-matching DPT yields no suggestion."""
     # 1/0/5 is DPT 5.001 - not a valid binary sensor address
@@ -692,6 +725,7 @@ def test_digital_output_suggestion() -> None:
     suggestion = _build_platform_suggestion(TEST_PROJECT, channel, Platform.SWITCH)
     assert suggestion is not None
     assert suggestion["knx"] == {"ga_switch": {"write": "7/1/1", "state": "7/1/2"}}
+    assert suggestion["registry"] == {}
     assert suggestion["unmatched"] == ["1018.54"]
     # FB 1018 is not representable as light
     assert _build_platform_suggestion(TEST_PROJECT, channel, Platform.LIGHT) is None

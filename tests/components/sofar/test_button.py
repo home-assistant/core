@@ -14,6 +14,7 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.sofar.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import (
@@ -153,7 +154,7 @@ async def test_rtc_sync_reported_to_hass(
 async def test_press_modbus_error(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Test a write failure propagates as-is."""
+    """Test a failed write raises a translated error."""
     _, connection = await _setup(hass, MOCK_SERIAL, MOCK_MODEL, seed_pv_inverter)
     entity_id = entity_registry.async_get_entity_id(
         BUTTON_DOMAIN, DOMAIN, f"{MOCK_SERIAL}_rtc_sync"
@@ -161,10 +162,11 @@ async def test_press_modbus_error(
     assert entity_id is not None
     connection.for_unit(1).fail_write(0x1004, ModbusError("busy"))
 
-    with pytest.raises(ModbusError, match="busy"):
+    with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
             {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
+    assert exc_info.value.translation_key == "write_failed"

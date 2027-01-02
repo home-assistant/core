@@ -40,7 +40,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import BROADLINK_DATA, DOMAIN
 from .entity import BroadlinkEntity
-from .helpers import data_packet
+from .helpers import data_packet, validate_rf_learn_frequency
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,8 +109,18 @@ async def async_setup_entry(
     device = hass.data[BROADLINK_DATA].devices[config_entry.entry_id]
     remote = BroadlinkRemote(
         device,
-        Store(hass, CODE_STORAGE_VERSION, f"broadlink_remote_{device.unique_id}_codes"),
-        Store(hass, FLAG_STORAGE_VERSION, f"broadlink_remote_{device.unique_id}_flags"),
+        Store(
+            hass,
+            CODE_STORAGE_VERSION,
+            f"broadlink_remote_{device.unique_id}_codes",
+            owner=DOMAIN,
+        ),
+        Store(
+            hass,
+            FLAG_STORAGE_VERSION,
+            f"broadlink_remote_{device.unique_id}_flags",
+            owner=DOMAIN,
+        ),
     )
     async_add_entities([remote], False)
 
@@ -420,6 +430,60 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         """Learn a radiofrequency command."""
         device = self._device
 
+        swept = (frequency := device.rf_learn_frequency) is None
+        if swept:
+            frequency = await self._async_sweep_rf_frequency(command)
+            await asyncio.sleep(1)
+        else:
+            validate_rf_learn_frequency(frequency)
+
+        try:
+            await device.async_request(device.api.find_rf_packet, frequency)
+
+        except (BroadlinkException, OSError) as err:
+            _LOGGER.debug("Failed to enter learning mode: %s", err)
+            raise
+
+        persistent_notification.async_create(
+            self.hass,
+            f"Press the '{command}' button again."
+            if swept
+            else f"Press the '{command}' button.",
+            title="Learn command",
+            notification_id="learn_command",
+        )
+
+        try:
+            start_time = dt_util.utcnow()
+            while (dt_util.utcnow() - start_time) < LEARNING_TIMEOUT:
+                await asyncio.sleep(LEARNING_POLL_INTERVAL)
+                try:
+                    code = await device.async_request(device.api.check_data)
+                except ReadError, StorageError:
+                    continue
+                return b64encode(code).decode("utf8")
+
+            raise TimeoutError(
+                "No radiofrequency code received within "
+                f"{LEARNING_TIMEOUT.total_seconds()} seconds"
+            )
+
+        except BroadlinkException, OSError, asyncio.CancelledError:
+            # Leave the device out of learning mode so a later learn starts
+            # clean, also when the action is cancelled while polling.
+            with suppress(BroadlinkException, OSError):
+                await device.async_request(device.api.cancel_sweep_frequency)
+            raise
+
+        finally:
+            persistent_notification.async_dismiss(
+                self.hass, notification_id="learn_command"
+            )
+
+    async def _async_sweep_rf_frequency(self, command: str) -> float:
+        """Sweep for the remote's carrier while its button is held."""
+        device = self._device
+
         try:
             await device.async_request(device.api.sweep_frequency)
 
@@ -443,12 +507,12 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
                 )
                 if is_found:
                     _LOGGER.debug("Radiofrequency detected: %s MHz", frequency)
-                    break
-            else:
-                raise TimeoutError(
-                    "No radiofrequency found within "
-                    f"{LEARNING_TIMEOUT.total_seconds()} seconds"
-                )
+                    return frequency
+
+            raise TimeoutError(
+                "No radiofrequency found within "
+                f"{LEARNING_TIMEOUT.total_seconds()} seconds"
+            )
 
         except BroadlinkException, OSError, asyncio.CancelledError:
             # Leave the device out of sweep mode so later learning still works,
@@ -460,42 +524,6 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         finally:
             persistent_notification.async_dismiss(
                 self.hass, notification_id="sweep_frequency"
-            )
-
-        await asyncio.sleep(1)
-
-        try:
-            await device.async_request(device.api.find_rf_packet, frequency)
-
-        except (BroadlinkException, OSError) as err:
-            _LOGGER.debug("Failed to enter learning mode: %s", err)
-            raise
-
-        persistent_notification.async_create(
-            self.hass,
-            f"Press the '{command}' button again.",
-            title="Learn command",
-            notification_id="learn_command",
-        )
-
-        try:
-            start_time = dt_util.utcnow()
-            while (dt_util.utcnow() - start_time) < LEARNING_TIMEOUT:
-                await asyncio.sleep(LEARNING_POLL_INTERVAL)
-                try:
-                    code = await device.async_request(device.api.check_data)
-                except ReadError, StorageError:
-                    continue
-                return b64encode(code).decode("utf8")
-
-            raise TimeoutError(
-                "No radiofrequency code received within "
-                f"{LEARNING_TIMEOUT.total_seconds()} seconds"
-            )
-
-        finally:
-            persistent_notification.async_dismiss(
-                self.hass, notification_id="learn_command"
             )
 
     @override

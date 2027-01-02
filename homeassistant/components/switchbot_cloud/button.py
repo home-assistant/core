@@ -45,10 +45,25 @@ ART_FRAME_PREVIOUS_BUTTON_DESCRIPTION = SwitchbotCloudButtonEntityDescription(
     command=ArtFrameCommands.PREVIOUS,
 )
 
+BOT_CUSTOM_MODE_ON_BUTTON_DESCRIPTION = SwitchbotCloudButtonEntityDescription(
+    key="mode_on",
+    translation_key="bot_custom_mode_on",
+    command=CommonCommands.ON,
+)
+
+BOT_CUSTOM_MODE_OFF_BUTTON_DESCRIPTION = SwitchbotCloudButtonEntityDescription(
+    key="mode_off",
+    translation_key="bot_custom_mode_off",
+    command=CommonCommands.OFF,
+)
 
 BUTTON_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Bot": (BOT_BUTTON_DESCRIPTION,),
     "AI Art Frame": (
+        ART_FRAME_NEXT_BUTTON_DESCRIPTION,
+        ART_FRAME_PREVIOUS_BUTTON_DESCRIPTION,
+    ),
+    "AI Art Frame 2": (
         ART_FRAME_NEXT_BUTTON_DESCRIPTION,
         ART_FRAME_PREVIOUS_BUTTON_DESCRIPTION,
     ),
@@ -64,6 +79,25 @@ async def async_setup_entry(
     data = config.runtime_data
     entities: list[SwitchBotCloudBot] = []
     for device, coordinator in data.devices.buttons:
+        if (
+            coordinator.data
+            and device.device_type == "Bot"
+            and coordinator.data.get("deviceMode") == "customizeMode"
+        ):
+            entities.append(
+                SwitchBotCloudBot(
+                    data.api, device, coordinator, BOT_CUSTOM_MODE_ON_BUTTON_DESCRIPTION
+                )
+            )
+            entities.append(
+                SwitchBotCloudBot(
+                    data.api,
+                    device,
+                    coordinator,
+                    BOT_CUSTOM_MODE_OFF_BUTTON_DESCRIPTION,
+                )
+            )
+            continue
         if not BUTTON_DESCRIPTIONS_BY_DEVICE_TYPES.get(device.device_type):
             continue
         description_set = BUTTON_DESCRIPTIONS_BY_DEVICE_TYPES[device.device_type]

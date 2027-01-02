@@ -4,6 +4,7 @@ from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any, override
 from urllib.parse import urlparse
+from xml.parsers.expat import ExpatError
 
 from huawei_lte_api.Client import Client
 from huawei_lte_api.Connection import Connection
@@ -16,7 +17,7 @@ from huawei_lte_api.exceptions import (
 )
 from huawei_lte_api.Session import GetResponseType
 import probatio
-from requests.exceptions import SSLError, Timeout
+from requests.exceptions import RequestException, SSLError, Timeout
 from url_normalize import url_normalize
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
@@ -56,6 +57,9 @@ from .const import (
 from .utils import get_device_macs, non_verifying_requests_session
 
 _LOGGER = logging.getLogger(__name__)
+
+# Errors of an unsupported or misbehaving endpoint, ValueError covers malformed JSON
+ENDPOINT_ERRORS = (ResponseErrorException, RequestException, ExpatError, ValueError)
 
 
 class HuaweiLteConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -132,9 +136,6 @@ class HuaweiLteConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors or {},
-            description_placeholders={
-                "sample_ip": "http://192.168.X.1",
-            },
         )
 
     async def _connect(
@@ -224,18 +225,18 @@ class HuaweiLteConfigFlow(ConfigFlow, domain=DOMAIN):
             client = Client(conn)
             try:
                 device_info = client.device.information()
-            except Exception:
+            except ENDPOINT_ERRORS:
                 _LOGGER.debug("Could not get device.information", exc_info=True)
                 try:
                     device_info = client.device.basic_information()
-                except Exception:
+                except ENDPOINT_ERRORS:
                     _LOGGER.debug(
                         "Could not get device.basic_information", exc_info=True
                     )
                     device_info = {}
             try:
                 wlan_settings = client.wlan.multi_basic_settings()
-            except Exception:
+            except ENDPOINT_ERRORS:
                 _LOGGER.debug("Could not get wlan.multi_basic_settings", exc_info=True)
                 wlan_settings = {}
             return device_info, wlan_settings
@@ -248,9 +249,10 @@ class HuaweiLteConfigFlow(ConfigFlow, domain=DOMAIN):
         assert conn
 
         def _get_info_and_disconnect() -> tuple[dict, dict]:
-            result = get_device_info(conn)
-            self._disconnect(conn)
-            return result
+            try:
+                return get_device_info(conn)
+            finally:
+                self._disconnect(conn)
 
         info, wlan_settings = await self.hass.async_add_executor_job(
             _get_info_and_disconnect
@@ -418,10 +420,4 @@ class HuaweiLteOptionsFlow(OptionsFlow):
                 ): bool,
             }
         )
-        return self.async_show_form(
-            step_id="init",
-            data_schema=data_schema,
-            description_placeholders={
-                "sample_ip": "http://192.168.X.1",
-            },
-        )
+        return self.async_show_form(step_id="init", data_schema=data_schema)

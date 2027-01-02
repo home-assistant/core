@@ -1,8 +1,7 @@
-"""The tests for evohome storage load & save."""
+"""The tests for evohome's tokens, as stored in its config entry."""
 
-from datetime import datetime, timedelta
-from typing import Any, Final, TypedDict
-from unittest.mock import MagicMock
+from datetime import timedelta
+from typing import Any, Final
 
 from evohomeasync.auth import SZ_SESSION_ID, SZ_SESSION_ID_EXPIRES
 from evohomeasync2.auth import (
@@ -10,192 +9,117 @@ from evohomeasync2.auth import (
     SZ_ACCESS_TOKEN_EXPIRES,
     SZ_REFRESH_TOKEN,
 )
-from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.evohome.const import DOMAIN, STORAGE_KEY, STORAGE_VER
-from homeassistant.components.evohome.storage import TokenManager, _TokenStoreT
-from homeassistant.const import CONF_USERNAME
+from homeassistant.components.evohome.const import DOMAIN
+from homeassistant.components.evohome.storage import TokenManager
+from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
-from .conftest import setup_evohome
-from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID, USERNAME
+from .conftest import mock_evohome_api, setup_evohome
+from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID
 
+# Fixed, as the tests can run long after they are collected
+_FAR_FUTURE: Final = "2099-01-01T00:00:00+00:00"
 
-class _EmptyStoreT(TypedDict):
-    pass
-
-
-def dt_pair(dt_dtm: datetime) -> tuple[datetime, str]:
-    """Return a datetime without milliseconds and its string representation."""
-    dt_str = dt_dtm.isoformat(timespec="seconds")  # e.g. 2024-07-28T00:57:29+01:00
-    return dt_util.parse_datetime(dt_str, raise_on_error=True), dt_str
-
-
-ACCESS_TOKEN_EXP_DTM, ACCESS_TOKEN_EXP_STR = dt_pair(dt_util.now() + timedelta(hours=1))
-_, SESSION_ID_EXP_STR = dt_pair(dt_util.now() + timedelta(minutes=15))
-
-_TEST_STORAGE_BASE: Final[_TokenStoreT] = {
-    CONF_USERNAME: USERNAME,
+_TOKENS_BASE: Final[dict[str, str]] = {
     SZ_REFRESH_TOKEN: REFRESH_TOKEN,
     SZ_ACCESS_TOKEN: ACCESS_TOKEN,
-    SZ_ACCESS_TOKEN_EXPIRES: ACCESS_TOKEN_EXP_STR,
+    SZ_ACCESS_TOKEN_EXPIRES: _FAR_FUTURE,
 }
 
-TEST_STORAGE_DATA: Final[dict[str, _TokenStoreT]] = {
-    "sans_session_id": _TEST_STORAGE_BASE,
-    "with_session_id": _TEST_STORAGE_BASE
-    | {
-        SZ_SESSION_ID: SESSION_ID,
-        SZ_SESSION_ID_EXPIRES: SESSION_ID_EXP_STR,
-    },  # pyright: ignore[reportAssignmentType]
-    "with_session_id_sans_expires": _TEST_STORAGE_BASE  # as cached by older versions
-    | {SZ_SESSION_ID: SESSION_ID},  # pyright: ignore[reportAssignmentType]
-}
-
-TEST_STORAGE_NULL: Final[dict[str, _EmptyStoreT | None]] = {
-    "store_is_absent": None,
-    "store_was_reset": {},
-}
-
-DOMAIN_STORAGE_ROOT: Final = {
-    "version": STORAGE_VER,
-    "minor_version": 1,
-    "key": STORAGE_KEY,
-}
+TEST_TOKENS: Final = [
+    pytest.param(_TOKENS_BASE, id="sans_session_id"),
+    pytest.param(
+        _TOKENS_BASE
+        | {
+            SZ_SESSION_ID: SESSION_ID,
+            SZ_SESSION_ID_EXPIRES: _FAR_FUTURE,
+        },
+        id="with_session_id",
+    ),
+]
 
 
-@pytest.mark.parametrize("install", ["minimal"])
-@pytest.mark.parametrize("idx", TEST_STORAGE_NULL)
-async def test_auth_tokens_null(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    config: dict[str, str],
-    idx: str,
-    install: str,
-) -> None:
-    """Test credentials manager when cache is empty."""
+def _assert_new_tokens(tokens: dict[str, Any]) -> None:
+    """Assert the tokens are those of a new token request."""
+    assert tokens[SZ_REFRESH_TOKEN] == f"new_{REFRESH_TOKEN}"
+    assert tokens[SZ_ACCESS_TOKEN] == f"new_{ACCESS_TOKEN}"
+    assert (
+        dt_util.parse_datetime(tokens[SZ_ACCESS_TOKEN_EXPIRES], raise_on_error=True)
+        > dt_util.now()
+    )
 
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": TEST_STORAGE_NULL[idx]}
 
-    async for _ in setup_evohome(hass, config, install=install):
+async def test_tokens_absent(hass: HomeAssistant, config: ConfigType) -> None:
+    """Test new tokens are stored in the entry if it has none."""
+
+    async for _ in setup_evohome(hass, config, install="minimal"):
         pass
 
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
-
-    # Confirm the expected tokens were cached to storage...
-    assert data[CONF_USERNAME] == USERNAME
-    assert data[SZ_REFRESH_TOKEN] == f"new_{REFRESH_TOKEN}"
-    assert data[SZ_ACCESS_TOKEN] == f"new_{ACCESS_TOKEN}"
-
-    assert (expires := data.get(SZ_ACCESS_TOKEN_EXPIRES)) is not None
-    assert dt_util.parse_datetime(expires, raise_on_error=True) > dt_util.now()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    _assert_new_tokens(entry.data[CONF_TOKEN])
+    assert entry.data == config | {CONF_TOKEN: entry.data[CONF_TOKEN]}
 
 
-@pytest.mark.parametrize("install", ["minimal"])
-@pytest.mark.parametrize("idx", TEST_STORAGE_DATA)
-async def test_auth_tokens_same(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    config: dict[str, str],
-    idx: str,
-    install: str,
+@pytest.mark.parametrize("tokens", TEST_TOKENS)
+async def test_tokens_valid(
+    hass: HomeAssistant, config: ConfigType, tokens: dict[str, str]
 ) -> None:
-    """Test credentials manager when cache contains valid data for this user."""
+    """Test the tokens of the entry are used while they are valid."""
 
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": TEST_STORAGE_DATA[idx]}
+    config[CONF_TOKEN] = tokens
 
-    async for _ in setup_evohome(hass, config, install=install):
-        pass
+    async for client in setup_evohome(hass, config, install="minimal"):
+        token_manager = client.return_value._token_manager
+        assert token_manager.access_token == ACCESS_TOKEN
 
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
-
-    # Confirm the expected tokens were cached to storage...
-    assert data[CONF_USERNAME] == USERNAME
-    assert data[SZ_REFRESH_TOKEN] == REFRESH_TOKEN
-    assert data[SZ_ACCESS_TOKEN] == ACCESS_TOKEN
-
-    assert (expires := data[SZ_ACCESS_TOKEN_EXPIRES]) is not None
-    assert dt_util.parse_datetime(expires, raise_on_error=True) == ACCESS_TOKEN_EXP_DTM
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    stored = entry.data[CONF_TOKEN]
+    assert stored[SZ_ACCESS_TOKEN] == ACCESS_TOKEN
+    assert stored[SZ_REFRESH_TOKEN] == REFRESH_TOKEN
+    assert stored[SZ_ACCESS_TOKEN_EXPIRES] == tokens[SZ_ACCESS_TOKEN_EXPIRES]
+    # the setup also needs a session id
+    assert stored[SZ_SESSION_ID] == tokens.get(SZ_SESSION_ID, f"new_{SESSION_ID}")
 
 
-@pytest.mark.parametrize("install", ["minimal"])
-@pytest.mark.parametrize("idx", TEST_STORAGE_DATA)
-async def test_auth_tokens_past(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    config: dict[str, str],
-    idx: str,
-    install: str,
+@pytest.mark.parametrize("tokens", TEST_TOKENS)
+async def test_tokens_expired(
+    hass: HomeAssistant, config: ConfigType, tokens: dict[str, str]
 ) -> None:
-    """Test credentials manager when cache contains expired data for this user."""
+    """Test the tokens of the entry are replaced after they expire."""
 
-    # Make this access token have expired in the past...
-    _, dt_str = dt_pair(dt_util.now() - timedelta(hours=1))
-
-    test_data = TEST_STORAGE_DATA[idx].copy()  # shallow copy is OK here
-    test_data[SZ_ACCESS_TOKEN_EXPIRES] = dt_str
-
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": test_data}
-
-    async for _ in setup_evohome(hass, config, install=install):
-        pass
-
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
-
-    # Confirm the expected tokens were cached to storage...
-    assert data[CONF_USERNAME] == USERNAME
-    assert data[SZ_REFRESH_TOKEN] == f"new_{REFRESH_TOKEN}"
-    assert data[SZ_ACCESS_TOKEN] == f"new_{ACCESS_TOKEN}"
-
-    assert (expires := data[SZ_ACCESS_TOKEN_EXPIRES]) is not None
-    assert dt_util.parse_datetime(expires, raise_on_error=True) > dt_util.now()
-
-
-@pytest.mark.parametrize("install", ["minimal"])
-@pytest.mark.parametrize("idx", TEST_STORAGE_DATA)
-async def test_auth_tokens_diff(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    config: dict[str, str],
-    idx: str,
-    install: str,
-) -> None:
-    """Test credentials manager when cache contains data for a different user."""
-
-    # Make this access token be for a different user...
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": TEST_STORAGE_DATA[idx]}
-    config[CONF_USERNAME] = f"new_{USERNAME}"
-
-    async for _ in setup_evohome(hass, config, install=install):
-        pass
-
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
-
-    # Confirm the expected tokens were cached to storage...
-    assert data[CONF_USERNAME] == f"new_{USERNAME}"
-    assert data[SZ_REFRESH_TOKEN] == f"new_{REFRESH_TOKEN}"
-    assert data[SZ_ACCESS_TOKEN] == f"new_{ACCESS_TOKEN}"
-
-    assert (expires := data[SZ_ACCESS_TOKEN_EXPIRES]) is not None
-    assert dt_util.parse_datetime(expires, raise_on_error=True) > dt_util.now()
-
-
-async def test_session_id_sans_expires(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test a cached session id without an expiry is reused, for 15 minutes."""
-
-    freezer.move_to("2024-07-10T12:00:00+00:00")
-
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {
-        "data": TEST_STORAGE_DATA["with_session_id_sans_expires"]
+    config[CONF_TOKEN] = tokens | {
+        SZ_ACCESS_TOKEN_EXPIRES: (dt_util.utcnow() - timedelta(hours=1)).isoformat()
     }
 
-    token_manager = TokenManager(hass, USERNAME, "password", MagicMock())
+    async for _ in setup_evohome(hass, config, install="minimal"):
+        pass
 
-    assert await token_manager.get_session_id() == SESSION_ID
-    assert token_manager.session_id_expires == dt_util.utcnow() + timedelta(minutes=15)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    _assert_new_tokens(entry.data[CONF_TOKEN])
+    assert entry.data[CONF_TOKEN][SZ_SESSION_ID] == tokens.get(
+        SZ_SESSION_ID, f"new_{SESSION_ID}"
+    )
+
+
+async def test_session_id_stored(
+    hass: HomeAssistant, config: ConfigType, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test a new session id is stored in the entry, only if there is an entry."""
+
+    mock_config_entry.add_to_hass(hass)
+    credentials = (config[CONF_USERNAME], config[CONF_PASSWORD])
+
+    with mock_evohome_api("minimal"):
+        token_manager = TokenManager(hass, *credentials)
+        assert await token_manager.get_session_id() == f"new_{SESSION_ID}"
+        assert mock_config_entry.data == config
+
+        token_manager = TokenManager(hass, *credentials, mock_config_entry)
+        assert await token_manager.get_session_id() == f"new_{SESSION_ID}"
+
+    assert mock_config_entry.data[CONF_TOKEN][SZ_SESSION_ID] == f"new_{SESSION_ID}"

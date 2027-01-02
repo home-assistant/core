@@ -1,6 +1,7 @@
 """Component for handling Air Quality data for your location."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 from typing import Final
 
@@ -8,22 +9,26 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
 from .const import (
-    ATTR_AQI,
-    ATTR_CO,
-    ATTR_CO2,
-    ATTR_N2O,
-    ATTR_NO,
-    ATTR_NO2,
-    ATTR_OZONE,
-    ATTR_PM_0_1,
-    ATTR_PM_2_5,
-    ATTR_PM_10,
-    ATTR_SO2,
+    _DEPRECATED_ATTR_AQI as _DEPRECATED_ATTR_AQI,
+    _DEPRECATED_ATTR_CO as _DEPRECATED_ATTR_CO,
+    _DEPRECATED_ATTR_CO2 as _DEPRECATED_ATTR_CO2,
+    _DEPRECATED_ATTR_N2O as _DEPRECATED_ATTR_N2O,
+    _DEPRECATED_ATTR_NO as _DEPRECATED_ATTR_NO,
+    _DEPRECATED_ATTR_NO2 as _DEPRECATED_ATTR_NO2,
+    _DEPRECATED_ATTR_OZONE as _DEPRECATED_ATTR_OZONE,
+    _DEPRECATED_ATTR_PM_0_1 as _DEPRECATED_ATTR_PM_0_1,
+    _DEPRECATED_ATTR_PM_2_5 as _DEPRECATED_ATTR_PM_2_5,
+    _DEPRECATED_ATTR_PM_10 as _DEPRECATED_ATTR_PM_10,
+    _DEPRECATED_ATTR_SO2 as _DEPRECATED_ATTR_SO2,
     DOMAIN,
     AirQualityEntityStateAttribute,
 )
@@ -83,3 +88,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

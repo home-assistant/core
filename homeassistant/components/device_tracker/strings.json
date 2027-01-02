@@ -61,7 +61,7 @@
         "step": {
           "confirm": {
             "description": "The `device_tracker.see` action is deprecated and will be removed in Home Assistant Core 2027.5.\n\nUse a [template device tracker]({docs_url}) instead, then remove any use of this action from your automations and scripts and select **Submit** to close this issue.",
-            "title": "Detected use of deprecated action device_tracker.see"
+            "title": "[%key:component::device_tracker::issues::deprecated_see_action::title%]"
           }
         }
       },

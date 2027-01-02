@@ -64,7 +64,7 @@ class CometBlueDataUpdateCoordinator(DataUpdateCoordinator[CometBlueCoordinatorD
 
         LOGGER.debug("Updating device %s with '%s'", self.name, payload)
         retry_count = 0
-        while retry_count < MAX_RETRIES:
+        while True:
             retry_count += 1
             try:
                 async with self.device:
@@ -96,7 +96,6 @@ class CometBlueDataUpdateCoordinator(DataUpdateCoordinator[CometBlueCoordinatorD
                         "error": str(ex),
                     },
                 ) from ex
-        return None  # pragma: no cover
 
     @override
     async def _async_update_data(self) -> CometBlueCoordinatorData:

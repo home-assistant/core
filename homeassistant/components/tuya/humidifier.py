@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.humidifier import (
     HumidifierDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.humidifier import (
     HumidifierDeviceClass,
@@ -38,7 +39,7 @@ class TuyaHumidifierEntityDescription(
     humidity: DPCode | None = None
 
 
-HUMIDIFIERS: dict[DeviceCategory, TuyaHumidifierEntityDescription] = {
+HUMIDIFIERS: dict[str, TuyaHumidifierEntityDescription] = {
     DeviceCategory.CS: TuyaHumidifierEntityDescription(
         key=DPCode.SWITCH,
         dpcode=(DPCode.SWITCH, DPCode.SWITCH_SPRAY),
@@ -62,14 +63,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya (de)humidifier dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya (de)humidifier."""
         entities: list[TuyaHumidifierEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if (description := HUMIDIFIERS.get(device.category)) and (
                 definition := get_default_definition(
                     device,
@@ -83,7 +85,7 @@ async def async_setup_entry(
                 )
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -98,7 +100,7 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaHumidifierEntityDescription,
         definition: HumidifierDefinition,
@@ -118,6 +120,9 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             )
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
+            )
+            self._attr_target_humidity_step = (
+                definition.target_humidity_wrapper.value_step
             )
 
         # Determine mode support and provided modes

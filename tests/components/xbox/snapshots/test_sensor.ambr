@@ -357,15 +357,17 @@
 # name: test_sensors[sensor.erics273_now_playing-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'achievements': '57 / 121',
+      'achievements_total': 121,
+      'achievements_unlocked': 57,
       'developer': 'Mojang Studios',
       <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: 'https://store-images.s-microsoft.com/image/apps.11144.13851379342944008.b2fc5ef4-8c3f-4b02-8c42-1e88e52dd0f1.6a2c9c4f-1a34-4a3f-9a2e-0f3a5a07a6bd',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'erics273 Now playing',
-      'gamerscore': '1105 / 2500',
+      'gamerscore_current': 1105,
+      'gamerscore_total': 2500,
       'genres': 'Action & adventure, Family & kids',
       'min_age': 7,
       'platform': 'Xbox One',
-      'progress': '44 %',
+      'progress': 44,
       'publisher': 'Xbox Game Studios',
       'release_date': datetime.date(2017, 9, 19),
       'short_description': 'Explore infinite worlds and build everything from the simplest of homes to the grandest of castles.',
@@ -846,15 +848,17 @@
 # name: test_sensors[sensor.gsr_ae_now_playing-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'achievements': '2 / 43',
+      'achievements_total': 43,
+      'achievements_unlocked': 2,
       'developer': 'Mistwalker / Artoon',
       <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: 'https://store-images.s-microsoft.com/image/apps.35072.13670972585585116.70570f0d-17aa-4f97-b692-5412fa183673.25a97451-9369-4f6b-b66b-3427913235eb',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GSR Ae Now playing',
-      'gamerscore': '10 / 1000',
+      'gamerscore_current': 10,
+      'gamerscore_total': 1000,
       'genres': 'Role Playing',
       'min_age': 13,
       'platform': 'Xbox 360',
-      'progress': '1 %',
+      'progress': 1,
       'publisher': 'Microsoft',
       'release_date': datetime.date(2016, 12, 14),
       'short_description': 'Hironobu Sakaguchi, the Father of the Final Fantasy series, and Artoon present the world of Blue Dragon on Xbox 360. Featuring the character design of Akira Toriyama, the Father of "Dragon Ball Z", and music by Nobuo Uematsu, the composer for Final Fantasy, Blue Dragon is an epic role-playing game (RPG) centered on five youngsters who possess miraculous strength and magical power to control shadow creatures that mirror the actions of their masters.',
@@ -1335,10 +1339,12 @@
 # name: test_sensors[sensor.ikken_hissatsuu_now_playing-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'achievements': None,
+      'achievements_total': None,
+      'achievements_unlocked': None,
       'developer': None,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Ikken Hissatsuu Now playing',
-      'gamerscore': None,
+      'gamerscore_current': None,
+      'gamerscore_total': None,
       'genres': None,
       'min_age': None,
       'platform': None,

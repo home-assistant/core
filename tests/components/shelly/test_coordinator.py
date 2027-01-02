@@ -499,6 +499,7 @@ def _inject_config_changed(
     ("component", "changed", "reload_count"),
     [
         pytest.param("plugs_ui", {"leds"}, 0, id="plugs_ui"),
+        pytest.param("plugpm_ui", {"leds"}, 0, id="plugpm_ui"),
         pytest.param("powerstrip_ui", {"leds"}, 0, id="powerstrip_ui"),
         pytest.param("ui", {"brightness"}, 0, id="wall_display_ui"),
         pytest.param("switch:0", {"in_locked"}, 0, id="switch_state_key"),
@@ -508,7 +509,10 @@ def _inject_config_changed(
         pytest.param("cover:0", {"in_locked"}, 0, id="cover_state_key"),
         pytest.param("cover:0", {"name"}, 1, id="cover_other_key"),
         pytest.param(
-            "thermostat:0", {"enable", "target_C"}, 0, id="thermostat_state_keys"
+            "thermostat:0",
+            {"enable", "target_C", "target_F"},
+            0,
+            id="thermostat_state_keys",
         ),
         pytest.param("thermostat:0", {"type"}, 1, id="thermostat_other_key"),
     ],

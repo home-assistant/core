@@ -41,6 +41,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:swap-vertical-circle-outline',
             'original_name': 'Calibrate',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -89,6 +90,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:heart',
             'original_name': 'Favorite',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -137,6 +139,7 @@
             'original_device_class': 'identify',
             'original_icon': None,
             'original_name': 'Identify',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -190,6 +193,7 @@
             'original_device_class': 'shade',
             'original_icon': None,
             'original_name': None,
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -254,6 +258,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:power-plug-outline',
             'original_name': 'Power source',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -309,6 +314,7 @@
             'original_device_class': 'battery',
             'original_icon': None,
             'original_name': 'Battery',
+            'original_unit_of_measurement': '%',
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -389,6 +395,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:swap-vertical-circle-outline',
             'original_name': 'Calibrate',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -437,6 +444,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:heart',
             'original_name': 'Favorite',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -485,6 +493,7 @@
             'original_device_class': 'identify',
             'original_icon': None,
             'original_name': 'Identify',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -538,6 +547,7 @@
             'original_device_class': 'shade',
             'original_icon': None,
             'original_name': None,
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -602,6 +612,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:power-plug-outline',
             'original_name': 'Power source',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -657,6 +668,7 @@
             'original_device_class': 'battery',
             'original_icon': None,
             'original_name': 'Battery',
+            'original_unit_of_measurement': '%',
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -737,6 +749,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:swap-vertical-circle-outline',
             'original_name': 'Calibrate',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -785,6 +798,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:heart',
             'original_name': 'Favorite',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -833,6 +847,7 @@
             'original_device_class': 'identify',
             'original_icon': None,
             'original_name': 'Identify',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -886,6 +901,7 @@
             'original_device_class': 'shade',
             'original_icon': None,
             'original_name': None,
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -950,6 +966,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:power-plug-outline',
             'original_name': 'Power source',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1005,6 +1022,7 @@
             'original_device_class': 'battery',
             'original_icon': None,
             'original_name': 'Battery',
+            'original_unit_of_measurement': '%',
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1085,6 +1103,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:swap-vertical-circle-outline',
             'original_name': 'Calibrate',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1133,6 +1152,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:heart',
             'original_name': 'Favorite',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1181,6 +1201,7 @@
             'original_device_class': 'identify',
             'original_icon': None,
             'original_name': 'Identify',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1234,6 +1255,7 @@
             'original_device_class': 'shade',
             'original_icon': None,
             'original_name': None,
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1298,6 +1320,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:power-plug-outline',
             'original_name': 'Power source',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1353,6 +1376,7 @@
             'original_device_class': 'battery',
             'original_icon': None,
             'original_name': 'Battery',
+            'original_unit_of_measurement': '%',
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1437,6 +1461,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close All',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1486,6 +1511,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Bed 2',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1535,6 +1561,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Bed 3',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1584,6 +1611,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Bed 4',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1633,6 +1661,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Family',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1682,6 +1711,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Kitchen',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1731,6 +1761,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Lounge Room',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1780,6 +1811,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Master Bed',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1829,6 +1861,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Close Study',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1878,6 +1911,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open All',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1927,6 +1961,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Bed 2',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -1976,6 +2011,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Bed 3',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -2025,6 +2061,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Bed 4',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -2074,6 +2111,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Family',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -2123,6 +2161,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Kitchen',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -2172,6 +2211,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Lounge Room',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -2221,6 +2261,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Master Bed',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -2270,6 +2311,7 @@
             'original_device_class': None,
             'original_icon': 'mdi:blinds',
             'original_name': 'Open Study',
+            'original_unit_of_measurement': None,
             'platform': 'hunterdouglas_powerview',
             'previous_unique_id': None,
             'state': dict({
@@ -2420,6 +2462,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:swap-vertical-circle-outline',
           'original_name': 'Calibrate',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2468,6 +2511,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:heart',
           'original_name': 'Favorite',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2516,6 +2560,7 @@
           'original_device_class': 'identify',
           'original_icon': None,
           'original_name': 'Identify',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2569,6 +2614,7 @@
           'original_device_class': 'shade',
           'original_icon': None,
           'original_name': None,
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2633,6 +2679,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:power-plug-outline',
           'original_name': 'Power source',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2688,6 +2735,7 @@
           'original_device_class': 'battery',
           'original_icon': None,
           'original_name': 'Battery',
+          'original_unit_of_measurement': '%',
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2794,6 +2842,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:swap-vertical-circle-outline',
           'original_name': 'Calibrate',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2842,6 +2891,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:heart',
           'original_name': 'Favorite',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2890,6 +2940,7 @@
           'original_device_class': 'identify',
           'original_icon': None,
           'original_name': 'Identify',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2938,6 +2989,7 @@
           'original_device_class': 'shade',
           'original_icon': None,
           'original_name': None,
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -2997,6 +3049,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:power-plug-outline',
           'original_name': 'Power source',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3052,6 +3105,7 @@
           'original_device_class': 'battery',
           'original_icon': None,
           'original_name': 'Battery',
+          'original_unit_of_measurement': '%',
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3104,6 +3158,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:signal',
           'original_name': 'Signal strength',
+          'original_unit_of_measurement': '%',
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': None,
@@ -3219,6 +3274,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close All',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3268,6 +3324,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Bed 2',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3317,6 +3374,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Bed 3',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3366,6 +3424,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Bed 4',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3415,6 +3474,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Family',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3464,6 +3524,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Kitchen',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3513,6 +3574,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Lounge Room',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3562,6 +3624,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Master Bed',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3611,6 +3674,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Close Study',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3660,6 +3724,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open All',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3709,6 +3774,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Bed 2',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3758,6 +3824,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Bed 3',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3807,6 +3874,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Bed 4',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3856,6 +3924,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Family',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3905,6 +3974,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Kitchen',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -3954,6 +4024,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Lounge Room',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -4003,6 +4074,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Master Bed',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({
@@ -4052,6 +4124,7 @@
           'original_device_class': None,
           'original_icon': 'mdi:blinds',
           'original_name': 'Open Study',
+          'original_unit_of_measurement': None,
           'platform': 'hunterdouglas_powerview',
           'previous_unique_id': None,
           'state': dict({

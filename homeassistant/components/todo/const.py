@@ -1,8 +1,16 @@
 """Constants for the To-do integration."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedAlias,
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -14,15 +22,9 @@ DOMAIN: Final = "todo"
 DATA_COMPONENT: HassKey[EntityComponent[TodoListEntity]] = HassKey(DOMAIN)
 
 ATTR_DUE = "due"
-ATTR_DUE_DATE = "due_date"
-ATTR_DUE_DATETIME = "due_datetime"
-ATTR_DESCRIPTION = "description"
-ATTR_ITEM = "item"
-ATTR_RENAME = "rename"
-ATTR_STATUS = "status"
 
 
-class TodoServices(StrEnum):
+class TodoService(StrEnum):
     """Services for the To-do integration."""
 
     ADD_ITEM = "add_item"
@@ -63,3 +65,27 @@ class TodoServiceArgument(StrEnum):
     ITEM = "item"
     RENAME = "rename"
     STATUS = "status"
+
+
+_DEPRECATED_TodoServices = DeprecatedAlias(
+    TodoService, "homeassistant.components.todo.TodoService", "2028.2.0"
+)
+
+_DEPRECATED_ATTR_DESCRIPTION = DeprecatedConstantEnum(
+    TodoServiceArgument.DESCRIPTION, "2028.2.0"
+)
+_DEPRECATED_ATTR_DUE_DATE = DeprecatedConstantEnum(
+    TodoServiceArgument.DUE_DATE, "2028.2.0"
+)
+_DEPRECATED_ATTR_DUE_DATETIME = DeprecatedConstantEnum(
+    TodoServiceArgument.DUE_DATETIME, "2028.2.0"
+)
+_DEPRECATED_ATTR_ITEM = DeprecatedConstantEnum(TodoServiceArgument.ITEM, "2028.2.0")
+_DEPRECATED_ATTR_RENAME = DeprecatedConstantEnum(TodoServiceArgument.RENAME, "2028.2.0")
+_DEPRECATED_ATTR_STATUS = DeprecatedConstantEnum(TodoServiceArgument.STATUS, "2028.2.0")
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

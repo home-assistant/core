@@ -45,6 +45,7 @@ def get_update_manager(device: BroadlinkDevice[_ApiT]) -> BroadlinkUpdateManager
         "SP3S": BroadlinkSP2UpdateManager,
         "SP4": BroadlinkSP4UpdateManager,
         "SP4B": BroadlinkSP4UpdateManager,
+        "LIFAAIR": BroadlinkLIFAAIRUpdateManager,
     }
     return update_managers[device.api.type](device)
 
@@ -252,3 +253,26 @@ class BroadlinkThermostatUpdateManager(BroadlinkUpdateManager[blk.hysen]):
     async def async_fetch_data(self) -> dict[str, Any]:
         """Fetch data from the device."""
         return await self.device.async_request(self.device.api.get_full_status)
+
+    async def async_sync_time(self) -> None:
+        """Set the device clock to the local time."""
+        now = dt_util.now()
+        await self.device.async_request(
+            self.device.api.set_time,
+            hour=now.hour,
+            minute=now.minute,
+            second=now.second,
+            day=now.isoweekday(),
+        )
+        await self.coordinator.async_request_refresh()
+
+
+class BroadlinkLIFAAIRUpdateManager(BroadlinkUpdateManager[blk.lifaair]):
+    """Manages updates for LIFAair."""
+
+    SCAN_INTERVAL = timedelta(seconds=10)
+
+    @override
+    async def async_fetch_data(self) -> dict[str, Any]:
+        """Fetch data from the device."""
+        return await self.device.async_request(self.device.api.get_state)

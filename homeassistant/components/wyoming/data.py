@@ -110,7 +110,9 @@ async def load_wyoming_info(
 
     for _ in range(retries + 1):
         try:
-            async with AsyncTcpClient(host, port) as client, asyncio.timeout(timeout):
+            # The timeout must also cover connecting, which has no deadline of
+            # its own and can hang on an unreachable host.
+            async with asyncio.timeout(timeout), AsyncTcpClient(host, port) as client:
                 # Describe -> Info
                 await client.write_event(Describe().event())
                 while True:

@@ -1,0 +1,13 @@
+blueprint:
+  name: Test sensor with orphaned actions
+  description: Creates a sensor with actions but without triggers
+  domain: template
+  input:
+    actions:
+      name: Actions
+      description: The actions to run
+      selector:
+        action:
+actions: !input actions
+sensor:
+  state: "{{ 'ok' }}"

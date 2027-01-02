@@ -3,6 +3,7 @@
 from datetime import timedelta
 import logging
 from typing import Final
+from zoneinfo import ZoneInfo
 
 from energyzero import Interval
 
@@ -12,6 +13,7 @@ DEFAULT_ELECTRICITY_PRICE_INTERVAL = "hourly"
 
 DOMAIN: Final = "energyzero"
 LOGGER = logging.getLogger(__package__)
+GAS_TIME_ZONE = ZoneInfo("Europe/Amsterdam")
 SCAN_INTERVAL = timedelta(minutes=10)
 THRESHOLD_HOUR: Final = 14
 

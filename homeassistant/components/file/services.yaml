@@ -2,10 +2,12 @@
 read_file:
   fields:
     file_name:
+      required: true
       example: "www/my_file.json"
       selector:
         text:
     file_encoding:
+      required: true
       example: "JSON"
       selector:
         select:

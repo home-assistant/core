@@ -1,13 +1,15 @@
 """LLM tools for the config integration."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Container, Iterator, Mapping
 from contextlib import suppress
 import heapq
+import logging
 from typing import TYPE_CHECKING, Any, Literal, override
 
 import probatio
 
 from homeassistant import config_entries, data_entry_flow
+from homeassistant.auth.models import TOKEN_TYPE_NORMAL
 from homeassistant.components.llm import LLMTools, flow as llm_flow
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS,
@@ -22,7 +24,12 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     SubentryFlowResult,
 )
-from homeassistant.const import ATTR_RESTORED, CONF_UNIT_OF_MEASUREMENT
+from homeassistant.const import (
+    ATTR_RESTORED,
+    CONF_ENTITY_ID,
+    CONF_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import DependencyError, HomeAssistantError
 from homeassistant.generated.integration_categories import INTEGRATION_CATEGORIES
@@ -32,10 +39,12 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     floor_registry as fr,
+    issue_registry as ir,
     label_registry as lr,
     translation,
 )
-from homeassistant.helpers.entity import get_unit_of_measurement
+from homeassistant.helpers.collection import DATA_HELPER_COLLECTIONS
+from homeassistant.helpers.entity import entity_sources, get_unit_of_measurement
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     SHORT_ID_MIN_LENGTH,
@@ -44,7 +53,10 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_resolve_short_config_entry_id as _resolve_short_entry_id,
+    format_short_config_entry_ids,
     format_short_ids,
+    substitute_translation_placeholders,
 )
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.typing import VolDictType
@@ -53,13 +65,24 @@ from homeassistant.loader import (
     async_get_integration,
     async_get_integration_descriptions,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
+from .config_entries import async_set_config_entry_disabled_by
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
 from .core import UPDATE_CONFIG_SCHEMA, async_update_config
+from .helper_flow import (
+    HelperFlowResult,
+    async_get_flow_manager,
+    async_get_helper_item,
+    helper_field_serializer,
+)
 
 _SEARCH_LIMIT = 15
 _STATUS_VALUES = ["loaded", "error", "not_loaded"]
+_ISSUE_SEVERITY_ORDER = {
+    severity.value: idx for idx, severity in enumerate(ir.IssueSeverity)
+}
 _STATUS_STATES: dict[str, set[ConfigEntryState]] = {
     "loaded": {ConfigEntryState.LOADED},
     "error": {
@@ -74,7 +97,10 @@ _STATUS_STATES: dict[str, set[ConfigEntryState]] = {
         ConfigEntryState.UNLOAD_IN_PROGRESS,
     },
 }
+_LOGGER = logging.getLogger(__name__)
+
 _NON_EMPTY_STRING = probatio.All(str, probatio.Strip, probatio.NonEmpty())
+_MAX_REFRESH_TOKENS = 100
 _DOMAIN_STRING = probatio.All(str, probatio.Strip, probatio.Lower, probatio.NonEmpty())
 _OAUTH_RUNTIME_ERRORS = ("No current request in context", "No header in request")
 type _FlowCategory = Literal["config", "options", "config_subentries"]
@@ -85,28 +111,6 @@ _UPDATE_CORE_CONFIG_SCHEMA = probatio.Schema(UPDATE_CONFIG_SCHEMA)
 def _resolve_language(hass: HomeAssistant, language: str | None) -> str:
     """Resolve a translation language code from an LLMContext language."""
     return language if language and language != "*" else (hass.config.language or "en")
-
-
-def _format_short_entry_ids(entries: Iterable[ConfigEntry]) -> dict[str, str]:
-    """Return a mapping of full entry_id to short '<domain>:<suffix>' ID."""
-    return format_short_ids((entry.domain, entry.entry_id) for entry in entries)
-
-
-def _resolve_short_entry_id(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
-    """Resolve a ConfigEntry from a '<domain>:<suffix>' short ID."""
-    domain, sep, suffix = entry_id.partition(":")
-    if not sep or not domain or len(suffix) < SHORT_ID_MIN_LENGTH:
-        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
-
-    matches = [
-        candidate
-        for candidate in hass.config_entries.async_entries(domain)
-        if candidate.entry_id.endswith(suffix)
-    ]
-    if len(matches) != 1:
-        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
-
-    return matches[0]
 
 
 def _resolve_short_subentry_id(entry: ConfigEntry, subentry_id: str) -> ConfigSubentry:
@@ -145,8 +149,13 @@ def _error_result(error: str) -> ToolResult:
     return ToolResult(data={"error": error}, error=True)
 
 
-def _format_config_entry(entry: ConfigEntry, short_id: str) -> JsonObjectType:
-    """Format a ConfigEntry into a compact dictionary for LLM consumption."""
+def _format_config_entry(
+    entry: ConfigEntry, short_id: str, subentry_ids: set[str] | None = None
+) -> JsonObjectType:
+    """Format a ConfigEntry into a compact dictionary for LLM consumption.
+
+    With subentry_ids, only those subentries are included.
+    """
     result: JsonObjectType = {
         "entry_id": short_id,
         "domain": entry.domain,
@@ -188,7 +197,10 @@ def _format_config_entry(entry: ConfigEntry, short_id: str) -> JsonObjectType:
                 "title": subentry.title,
             }
             for subentry in entry.subentries.values()
+            if subentry_ids is None or subentry.subentry_id in subentry_ids
         ]
+        if not result["subentries"]:
+            del result["subentries"]
     return result
 
 
@@ -197,6 +209,7 @@ def _iter_searchable_matches(
     descriptions: dict[str, Any],
     title_trans: dict[str, str],
     category: str | None,
+    storage_helpers: Container[str],
 ) -> Iterator[tuple[int, str, str, str, list[str]]]:
     """Yield (rank, sort_name, domain, name, categories) for matching config-flow integrations.
 
@@ -205,15 +218,20 @@ def _iter_searchable_matches(
     - 1: all query words match domain or name
     - 2: all query words match domain, name, or brand
     """
+    custom: dict[str, Any] = descriptions["custom"]["integration"]
+    # Custom integrations and helpers both replace the brand member with their domain
+    overrides: dict[str, Any] = descriptions["custom"]["helper"] | custom
     sources: list[tuple[str, dict[str, Any], str]] = []
-    for key, info in (
-        descriptions["core"]["integration"] | descriptions["custom"]["integration"]
-    ).items():
+    for key, info in descriptions["core"]["integration"].items():
         if "integration_type" in info:
             sources.append((key, info, ""))
         elif sub := info.get("integrations"):
             brand = info.get("name", key).casefold()
-            sources.extend((dom, meta, brand) for dom, meta in sub.items())
+            # A custom integration replacing a brand member stays under its brand
+            sources.extend(
+                (dom, overrides.get(dom, meta), brand) for dom, meta in sub.items()
+            )
+    sources.extend((key, info, "") for key, info in custom.items())
     sources.extend(
         (dom, meta, "")
         for dom, meta in (
@@ -225,7 +243,7 @@ def _iter_searchable_matches(
     seen: set[str] = set()
     for domain, meta, brand in sources:
         # Exclude YAML-only, hardware, virtual, and IoT-standard-only entries for now.
-        if domain in seen or not meta.get("config_flow"):
+        if domain in seen or not (meta.get("config_flow") or domain in storage_helpers):
             continue
         name = (
             meta.get("name") or title_trans.get(f"component.{domain}.title") or domain
@@ -305,7 +323,7 @@ class GetConfigEntriesTool(Tool):
         if domain_filter is not None:
             entries = [entry for entry in entries if entry.domain in domain_filter]
 
-        short_ids = _format_short_entry_ids(entries)
+        short_ids = format_short_config_entry_ids(entries)
 
         if status_filter is not None:
             allowed_states = _STATUS_STATES[status_filter]
@@ -386,6 +404,67 @@ class ReloadConfigEntryTool(Tool):
         return ToolResult(data={"result": result})
 
 
+class SetConfigEntryEnabledTool(Tool):
+    """LLM tool to enable or disable a config entry."""
+
+    name = "config__set_config_entry_enabled"
+    title = "Enable or disable config entry"
+    description = (
+        "Enable or disable a config entry and its devices and entities without "
+        "deleting the configuration. Use config__get_config_entries to find the entry_id. "
+        "If require_restart is true in the result, tell the user to restart Home "
+        "Assistant to apply the change."
+    )
+    integration = DOMAIN
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entry_id", description="The config entry ID (e.g. 'hue:8K2M')."
+            ): _NON_EMPTY_STRING,
+            probatio.Required(
+                "enabled", description="True to enable the entry, false to disable it."
+            ): bool,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the updated entry and whether Home Assistant needs a restart."""
+        args = self.parameters(tool_input.tool_args)
+        entry_id: str = args["entry_id"]
+        try:
+            entry = _resolve_short_entry_id(hass, entry_id)
+        except HomeAssistantError as err:
+            return _error_result(str(err))
+
+        if entry.source == config_entries.SOURCE_IGNORE:
+            return _error_result(f"Config entry '{entry_id}' is ignored.")
+
+        disabled_by = (
+            None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
+        )
+        try:
+            require_restart = await async_set_config_entry_disabled_by(
+                hass, entry.entry_id, disabled_by
+            )
+        except config_entries.UnknownEntry:
+            return _error_result(f"Config entry '{entry_id}' not found.")
+
+        return ToolResult(
+            data={
+                "result": {
+                    **_format_config_entry(entry, entry_id),
+                    "require_restart": require_restart,
+                }
+            }
+        )
+
+
 class SearchIntegrationsTool(Tool):
     """LLM Tool to search available integrations and helpers."""
 
@@ -452,7 +531,13 @@ class SearchIntegrationsTool(Tool):
         )
 
         matches = list(
-            _iter_searchable_matches(query, descriptions, title_trans, category)
+            _iter_searchable_matches(
+                query,
+                descriptions,
+                title_trans,
+                category,
+                hass.data.get(DATA_HELPER_COLLECTIONS, {}),
+            )
         )
         best = heapq.nsmallest(offset + _SEARCH_LIMIT, matches)[offset:]
         result: JsonObjectType = {
@@ -474,7 +559,8 @@ class SearchIntegrationsTool(Tool):
 def _resolve_short_flow_id(
     hass: HomeAssistant, flow_id: str
 ) -> tuple[
-    data_entry_flow.FlowManager[Any, Any, Any], ConfigFlowResult | SubentryFlowResult
+    data_entry_flow.FlowManager[Any, Any, Any],
+    ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
 ]:
     """Resolve an active flow from a '<domain>:<suffix>' short ID."""
     domain, sep, suffix = flow_id.partition(":")
@@ -485,13 +571,20 @@ def _resolve_short_flow_id(
     matches: list[
         tuple[
             data_entry_flow.FlowManager[Any, Any, Any],
-            ConfigFlowResult | SubentryFlowResult,
+            ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
         ]
     ] = [
         (flow_mgr, flw)
         for flw in flow_mgr.async_progress_by_handler(domain)
         if flw["flow_id"].endswith(suffix)
     ]
+
+    helper_mgr = async_get_flow_manager(hass)
+    matches.extend(
+        (helper_mgr, flw)
+        for flw in helper_mgr.async_progress_by_handler(domain)
+        if flw["flow_id"].endswith(suffix)
+    )
 
     options_mgr = hass.config_entries.options
     subentry_mgr = hass.config_entries.subentries
@@ -544,7 +637,7 @@ def _build_external_step_error(domain: str, *, is_new_entry: bool = True) -> Too
 async def _async_finalize_flow_step(
     hass: HomeAssistant,
     flow_mgr: data_entry_flow.FlowManager[Any, Any, Any],
-    result: ConfigFlowResult | SubentryFlowResult,
+    result: ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
     domain: str,
     language: str | None,
     *,
@@ -554,6 +647,7 @@ async def _async_finalize_flow_step(
 ) -> ToolResult:
     """Handle external/OAuth steps or format a DataEntryFlow result with translations."""
     flow_type = result["type"]
+    is_helper = flow_mgr is async_get_flow_manager(hass)
     if (
         flow_type is data_entry_flow.FlowResultType.EXTERNAL_STEP
         or result.get("step_id") == "pick_implementation"
@@ -606,11 +700,16 @@ async def _async_finalize_flow_step(
         flow_id=flow_id,
         fallback_title=title_trans.get(f"component.{domain}.title"),
         fallback_abort_description=fallback_abort,
+        custom_serializer=(
+            helper_field_serializer if is_helper else cv.custom_serializer
+        ),
     )
+    if is_helper and flow_type is data_entry_flow.FlowResultType.CREATE_ENTRY:
+        formatted["entity_id"] = result["data"][CONF_ENTITY_ID]
     if flow_type is data_entry_flow.FlowResultType.CREATE_ENTRY and isinstance(
         created_entry := result.get("result"), ConfigEntry
     ):
-        formatted["entry_id"] = _format_short_entry_ids(
+        formatted["entry_id"] = format_short_config_entry_ids(
             hass.config_entries.async_entries(created_entry.domain)
         )[created_entry.entry_id]
 
@@ -670,7 +769,7 @@ class GetFlowsInProgressTool(Tool):
         title_trans = await translation.async_get_translations(
             hass, lang, "title", handlers
         )
-        short_entry_ids = _format_short_entry_ids(
+        short_entry_ids = format_short_config_entry_ids(
             hass.config_entries.async_entries(
                 include_ignore=True, include_disabled=True
             )
@@ -755,7 +854,8 @@ class StartFlowTool(Tool):
         "Assistant and return its initial step.\n"
         "- 'config' (default): set up a new integration or helper instance by 'domain'.\n"
         "- 'options': update runtime options on a loaded config entry by 'entry_id' "
-        "(requires supports_options).\n"
+        "(requires supports_options), or change a helper without a config entry, "
+        "like a counter or input_boolean, by 'entity_id'.\n"
         "- 'reconfigure': update connection or authentication settings on an existing "
         "config entry by 'entry_id' (requires supports_reconfigure), or on an existing "
         "subentry by also passing 'subentry_id'.\n"
@@ -792,6 +892,14 @@ class StartFlowTool(Tool):
                 ),
             ): _NON_EMPTY_STRING,
             probatio.Optional(
+                "entity_id",
+                description=(
+                    "The entity_id of a helper without a config entry when "
+                    "flow_type is 'options' (e.g. 'counter.visitors'). Submit all "
+                    "its fields, as a field that is left out is reset."
+                ),
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
                 "subentry_type",
                 description=(
                     "Subentry type key from supported_subentry_types when adding a "
@@ -818,11 +926,19 @@ class StartFlowTool(Tool):
         flow_type: str = args["flow_type"]
         domain: str | None = args.get("domain")
         entry_id: str | None = args.get("entry_id")
+        entity_id: str | None = args.get("entity_id")
         subentry_type: str | None = args.get("subentry_type")
         subentry_id: str | None = args.get("subentry_id")
 
         if domain is not None and entry_id is not None:
             return _error_result("Cannot specify both 'domain' and 'entry_id'.")
+        if entity_id is not None and (
+            flow_type != "options" or domain is not None or entry_id is not None
+        ):
+            return _error_result(
+                "'entity_id' is only valid when flow_type is 'options', without "
+                "'domain' and 'entry_id'."
+            )
         if (subentry_type is not None or subentry_id is not None) and flow_type not in (
             "subentry",
             "reconfigure",
@@ -844,11 +960,24 @@ class StartFlowTool(Tool):
                 )
             if domain is None:
                 return _error_result("'domain' is required when flow_type is 'config'.")
-            flow_mgr = hass.config_entries.flow
+            flow_mgr = (
+                async_get_flow_manager(hass)
+                if domain in hass.data.get(DATA_HELPER_COLLECTIONS, {})
+                else hass.config_entries.flow
+            )
             handler = domain
             target_domain = domain
             context = {"source": config_entries.SOURCE_USER}
             unsupported_msg = f"Integration '{domain}' does not exist or does not support config flows."
+        elif entity_id is not None:
+            try:
+                target_domain, item_id = async_get_helper_item(hass, entity_id)
+            except HomeAssistantError as err:
+                return _error_result(str(err))
+            flow_mgr = async_get_flow_manager(hass)
+            handler = target_domain
+            context = {"item_id": item_id}
+            unsupported_msg = f"Helper '{entity_id}' does not support options."
         else:
             if entry_id is None:
                 return _error_result(
@@ -957,7 +1086,7 @@ class ConfigureFlowTool(Tool):
         "- To cancel/abort the flow, set 'abort' to true."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=True
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(
@@ -1270,6 +1399,259 @@ def _check_sensor_options(
         )
 
 
+class ListUsersTool(Tool):
+    """LLM Tool to list the users."""
+
+    name = "config__list_users"
+    title = "List users"
+    description = (
+        "List the users of Home Assistant, sorted by name, with the 'id' that "
+        "other tools need as user ID. 'username' is the login name of a user of "
+        "the Home Assistant auth provider. An inactive user cannot log in. A "
+        "local-only user can only log in from the local network. 'mfa_modules' "
+        "names the multi-factor authentication modules that the user has set up: "
+        "with an empty list, the user logs in without a second factor. A login "
+        "with the trusted networks auth provider never asks for the second "
+        "factor. Users that Home Assistant made for itself are not listed."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the users."""
+        users: list[JsonObjectType] = []
+        for user in await hass.auth.async_get_users():
+            if user.system_generated:
+                continue
+            info: JsonObjectType = {
+                "id": user.id,
+                "name": user.name,
+                "is_owner": user.is_owner,
+                "is_admin": user.is_admin,
+                "is_active": user.is_active,
+                "local_only": user.local_only,
+                "mfa_modules": list[JsonValueType](
+                    (await hass.auth.async_get_enabled_mfa(user)).values()
+                ),
+            }
+            for credentials in user.credentials:
+                if credentials.auth_provider_type == "homeassistant":
+                    info["username"] = credentials.data["username"]
+            users.append(info)
+        users.sort(key=lambda user: (str(user["name"]).casefold(), str(user["id"])))
+        return ToolResult(data={"users": list[JsonValueType](users)})
+
+
+class ListRefreshTokensTool(Tool):
+    """LLM Tool to list the sessions and long-lived access tokens of the users."""
+
+    name = "config__list_refresh_tokens"
+    title = "List sessions and tokens"
+    description = (
+        "List the login sessions and the long-lived access tokens of the users, "
+        "the last used first. Use this to check who has access, or to find "
+        "sessions and tokens that look unused. Type 'normal' is a login "
+        "session of a browser or an app, with the address of the app as "
+        "client_id. Type 'long_lived_access_token' is a token that the user made "
+        "for a script or a service, with its name as client_name. Home Assistant "
+        "keeps no login history: last_used_at is the time and last_used_ip "
+        "the address of the last recorded use, and the address can be null. "
+        "For a login session "
+        "that is the last time it got a new access token. For a long-lived "
+        "access token it is the time it was made, the last HTTP request with "
+        "it, or the last time a connection logged in with it. A connection "
+        "that stays open does not update them, so an old time does not prove "
+        "that a session or token is unused. A login session "
+        "is removed at expire_at unless it is used before then. An entry "
+        "without expire_at is not removed. A long-lived access token "
+        "normally has none, and the lifespan that the user gave the token is "
+        "not returned. Times are in UTC. "
+        f"Returns at most {_MAX_REFRESH_TOKENS} entries of 'total'. When "
+        "there are more, 'next_offset' is set: pass it as 'offset' to get the "
+        "next entries."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "user_id",
+                description=(
+                    "Only list the sessions and tokens of this user. "
+                    "config__list_users gives the user IDs."
+                ),
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "offset",
+                description=(
+                    "Number of entries to skip. Use the next_offset of the "
+                    "previous result."
+                ),
+                default=0,
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=0)),
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the sessions and tokens."""
+        args = self.parameters(tool_input.tool_args)
+        if (user_id := args.get("user_id")) is None:
+            users = [
+                user
+                for user in await hass.auth.async_get_users()
+                if not user.system_generated
+            ]
+        elif (user := await hass.auth.async_get_user(user_id)) is None:
+            raise HomeAssistantError(f"User '{user_id}' not found.")
+        else:
+            users = [user]
+
+        offset: int = args["offset"]
+        tokens = sorted(
+            (token for user in users for token in user.refresh_tokens.values()),
+            key=lambda token: (token.last_used_at or token.created_at, token.id),
+            reverse=True,
+        )
+        result: JsonObjectType = {
+            "tokens": list[JsonValueType](
+                {
+                    "id": token.id,
+                    "user_id": token.user.id,
+                    "user_name": token.user.name,
+                    "type": token.token_type,
+                    "client_name": token.client_name,
+                    "client_id": token.client_id,
+                    "auth_provider_type": token.credential.auth_provider_type
+                    if token.credential
+                    else None,
+                    "created_at": token.created_at.isoformat(),
+                    "last_used_at": token.last_used_at.isoformat()
+                    if token.last_used_at
+                    else None,
+                    "last_used_ip": token.last_used_ip,
+                    "expire_at": dt_util.utc_from_timestamp(token.expire_at).isoformat()
+                    if token.expire_at
+                    else None,
+                }
+                for token in tokens[offset : offset + _MAX_REFRESH_TOKENS]
+            ),
+            "total": len(tokens),
+        }
+        if (next_offset := offset + _MAX_REFRESH_TOKENS) < len(tokens):
+            result["next_offset"] = next_offset
+        return ToolResult(data=result)
+
+
+class DeleteRefreshTokensTool(Tool):
+    """LLM Tool to sign out sessions and delete long-lived access tokens."""
+
+    name = "config__delete_refresh_tokens"
+    title = "Sign out sessions and delete tokens"
+    description = (
+        "Sign out one login session or delete one long-lived access token with "
+        "token_id, or sign out all login sessions of a user with user_id. Give "
+        "exactly one of the two. config__list_refresh_tokens gives the token "
+        "IDs. The browser, app or script that uses the session or token loses "
+        "access at once: a user must log in again, and a deleted long-lived "
+        "access token cannot be restored. Only a request that is already "
+        "open, such as an event stream, goes on until it closes. With "
+        "user_id, the long-lived access "
+        "tokens of the user stay. This does not work for the user who talks to "
+        "you, because it could end this conversation, and not for the owner: "
+        "they manage their sessions and tokens on their profile page. "
+        "'cleanup_failed' lists removed sessions for which the cleanup gave an "
+        "error: a connection that is open can stay until it connects again. "
+        "Only call this when the user asks for it."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "token_id",
+                description="The ID of the session or token to remove.",
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "user_id",
+                description=(
+                    "Sign out all login sessions of this user. "
+                    "config__list_users gives the user IDs."
+                ),
+            ): _NON_EMPTY_STRING,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Remove sessions and tokens."""
+        args = self.parameters(tool_input.tool_args)
+        token_id: str | None = args.get("token_id")
+        user_id: str | None = args.get("user_id")
+        if (token_id is None) == (user_id is None):
+            raise HomeAssistantError("Give either token_id or user_id.")
+
+        if user_id is None:
+            if (token := hass.auth.async_get_refresh_token(args["token_id"])) is None:
+                raise HomeAssistantError(f"Session or token '{token_id}' not found.")
+            user = token.user
+            tokens = [token]
+        elif (found := await hass.auth.async_get_user(user_id)) is None:
+            raise HomeAssistantError(f"User '{user_id}' not found.")
+        else:
+            user = found
+            tokens = [
+                token
+                for token in user.refresh_tokens.values()
+                if token.token_type == TOKEN_TYPE_NORMAL
+            ]
+        if user.system_generated:
+            raise HomeAssistantError(
+                "Home Assistant made this user for itself. Its tokens cannot be "
+                "removed."
+            )
+        if user.is_owner:
+            raise HomeAssistantError(
+                "The sessions and tokens of the owner cannot be removed here. "
+                "The owner removes them on their profile page."
+            )
+        if llm_context.context and llm_context.context.user_id == user.id:
+            raise HomeAssistantError(
+                "The sessions and tokens of the user who talks to you cannot be "
+                "removed here. The user removes them on their profile page."
+            )
+
+        cleanup_failed: list[JsonValueType] = []
+        for token in tokens:
+            # The token is gone before the callbacks of the removal run. One of
+            # them can fail, the other sessions must still go.
+            try:
+                hass.auth.async_remove_refresh_token(token)
+            except Exception:
+                _LOGGER.exception("Error cleaning up refresh token %s", token.id)
+                cleanup_failed.append(token.id)
+        result: JsonObjectType = {
+            "user_id": user.id,
+            "removed": list[JsonValueType](token.id for token in tokens),
+        }
+        if cleanup_failed:
+            result["cleanup_failed"] = cleanup_failed
+        return ToolResult(data=result)
+
+
 class GetEntitySettingsTool(Tool):
     """LLM Tool to get the settings of an entity."""
 
@@ -1481,6 +1863,258 @@ class RemoveEntityTool(Tool):
             )
         er.async_get(hass).async_remove(entity_id)
         return ToolResult(data={"result": {"entity_id": entity_id}})
+
+
+def _count_other_entities(
+    hass: HomeAssistant, device_id: str, entity_id: str
+) -> JsonObjectType:
+    """Count the other entities of a device that are available, unavailable or disabled."""
+    available = unavailable = disabled = 0
+    for entry in er.async_entries_for_device(
+        er.async_get(hass), device_id, include_disabled_entities=True
+    ):
+        if entry.entity_id == entity_id:
+            continue
+        if entry.disabled_by is not None:
+            disabled += 1
+            continue
+        if not (state := hass.states.get(entry.entity_id)):
+            continue
+        if state.state == STATE_UNAVAILABLE:
+            unavailable += 1
+        else:
+            available += 1
+    return {"available": available, "unavailable": unavailable, "disabled": disabled}
+
+
+def _format_device_details(
+    hass: HomeAssistant, device: dr.AnyDeviceEntry, entity_id: str
+) -> JsonObjectType:
+    """Format a device and its other entities for LLM consumption."""
+    result: JsonObjectType = {
+        "device_id": device.id,
+        "name": device.name_by_user or device.name,
+    }
+    if isinstance(device, dr.ChildDeviceEntry):
+        result["parent_device_id"] = device.parent_device_id
+        if parent := dr.async_get(hass).async_get(device.parent_device_id):
+            result["parent_device_name"] = parent.name_by_user or parent.name
+    else:
+        result["manufacturer"] = device.manufacturer
+        result["model"] = device.model
+    result["disabled_by"] = device.disabled_by
+    result["other_entities"] = _count_other_entities(hass, device.id, entity_id)
+    return result
+
+
+def _get_related_issues(
+    hass: HomeAssistant, subentry_ids: dict[str, set[str]]
+) -> list[ir.IssueEntry]:
+    """Return open repair issues of the config entries.
+
+    An issue of a subentry is only returned for the given subentries.
+    """
+    issue_registry = ir.async_get(hass)
+    issues = [
+        issue
+        for issue in issue_registry.issues.values()
+        if issue.active
+        and not issue_registry.async_is_hidden(issue)
+        and issue.config_entry_id in subentry_ids
+        and (
+            issue.config_subentry_id is None
+            or issue.config_subentry_id in subentry_ids[issue.config_entry_id]
+        )
+    ]
+    # Like repairs__get_issues: ignored issues last, then by severity
+    return sorted(
+        issues,
+        key=lambda issue: (
+            issue.dismissed_version is not None,
+            _ISSUE_SEVERITY_ORDER.get(issue.severity or "", len(_ISSUE_SEVERITY_ORDER)),
+            issue.domain,
+            issue.issue_id,
+        ),
+    )
+
+
+async def _async_format_issues(
+    hass: HomeAssistant, issues: list[ir.IssueEntry], language: str | None
+) -> list[JsonValueType]:
+    """Format repair issues in short for LLM consumption."""
+    if not issues:
+        return []
+    translations = await translation.async_get_translations(
+        hass,
+        _resolve_language(hass, language),
+        "issues",
+        {issue.domain for issue in issues},
+    )
+    result: list[JsonValueType] = []
+    for issue in issues:
+        formatted: JsonObjectType = {
+            "domain": issue.domain,
+            "issue_id": issue.issue_id,
+            "severity": str(issue.severity),
+            "is_fixable": issue.is_fixable,
+        }
+        if issue.issue_domain and issue.issue_domain != issue.domain:
+            formatted["issue_domain"] = issue.issue_domain
+        if title := substitute_translation_placeholders(
+            translations.get(
+                f"component.{issue.domain}.issues.{issue.translation_key}.title"
+            ),
+            issue.translation_placeholders or {},
+        ):
+            formatted["title"] = title
+        if issue.dismissed_version is not None:
+            formatted["ignored"] = True
+        result.append(formatted)
+    return result
+
+
+class GetEntityDetailsTool(Tool):
+    """LLM Tool to get an entity with its device, integration and repairs."""
+
+    name = "config__get_entity_details"
+    title = "Get entity details"
+    description = (
+        "Get the entity with the given entity_id together with its device, the "
+        "integration config entries that provide them with their state and error "
+        "reason, and the open repair issues of those config entries. Use this to "
+        "find out why an entity is unavailable or not working. Use search__search "
+        "to find the entity_id, and repairs__get_issues for the full text of an "
+        "issue."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema({probatio.Required("entity_id"): _NON_EMPTY_STRING})
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the entity with its device, integration and repairs."""
+        entity_id: str = self.parameters(tool_input.tool_args)["entity_id"].lower()
+        # The registry also finds an entity by its registry ID
+        if registry_entry := er.async_get(hass).async_get(entity_id):
+            entity_id = registry_entry.entity_id
+        state = hass.states.get(entity_id)
+        if registry_entry is None and state is None:
+            raise HomeAssistantError(f"Entity '{entity_id}' not found.")
+
+        notes: list[JsonValueType] = []
+        entity: JsonObjectType = {"entity_id": entity_id}
+        # The integration and config entry that provide the entity
+        domain: str | None = None
+        entity_config_entry_id: str | None = None
+        device: dr.AnyDeviceEntry | None = None
+        if registry_entry is not None:
+            entity["name"] = (
+                state.name
+                if state
+                else er.async_get_full_entity_name(hass, registry_entry) or None
+            )
+            entity["state"] = state.state if state else None
+            # The area of the entity, or else the one of its device
+            area_id = er.async_get_effective_area_id(hass, registry_entry)
+            area = ar.async_get(hass).async_get_area(area_id) if area_id else None
+            entity["area_id"] = area_id
+            entity["area"] = area.name if area else None
+            entity["disabled_by"] = registry_entry.disabled_by
+            entity["hidden_by"] = registry_entry.hidden_by
+            entity["integration"] = registry_entry.platform
+            domain = registry_entry.platform
+            entity_config_entry_id = registry_entry.config_entry_id
+            if registry_entry.device_id is not None:
+                device = dr.async_get(hass).async_get(
+                    registry_entry.device_id, include_composite_devices=False
+                )
+        else:
+            if TYPE_CHECKING:
+                assert state is not None
+            entity["name"] = state.name
+            entity["state"] = state.state
+            notes.append(
+                "The entity has no registry entry (no unique ID), so it has no "
+                "settings and no device."
+            )
+            if source := entity_sources(hass).get(entity_id):
+                entity["integration"] = domain = source["domain"]
+                entity_config_entry_id = source.get("config_entry")
+        if state is not None and state.attributes.get(ATTR_RESTORED):
+            entity["restored"] = True
+            notes.append(
+                "The entity's state is restored: its integration does not provide "
+                "the entity right now."
+            )
+        if state is None:
+            if registry_entry is not None and registry_entry.disabled_by is not None:
+                notes.append("The entity has no state because it is disabled.")
+            else:
+                notes.append(
+                    "The entity has no state: its integration has not added it."
+                )
+
+        result: JsonObjectType = {"entity": entity}
+        if device is not None:
+            result["device"] = _format_device_details(hass, device, entity_id)
+        elif registry_entry is not None:
+            notes.append("The entity has no device.")
+
+        provides: dict[str, list[str]] = {}
+        # Only the subentries of the entity and device, not all of the entry's
+        subentry_ids: dict[str, set[str]] = {}
+        if entity_config_entry_id is not None:
+            provides.setdefault(entity_config_entry_id, []).append("entity")
+            subentry_ids.setdefault(entity_config_entry_id, set())
+            if registry_entry and registry_entry.config_subentry_id:
+                subentry_ids[entity_config_entry_id].add(
+                    registry_entry.config_subentry_id
+                )
+        if device is not None:
+            provides.setdefault(device.config_entry_id, []).append("device")
+            subentry_ids.setdefault(device.config_entry_id, set())
+            if device.config_subentry_id:
+                subentry_ids[device.config_entry_id].add(device.config_subentry_id)
+        short_ids = format_short_config_entry_ids(
+            hass.config_entries.async_entries(
+                include_ignore=True, include_disabled=True
+            )
+        )
+        integrations: list[JsonValueType] = []
+        for config_entry_id, parts in provides.items():
+            if (
+                config_entry := hass.config_entries.async_get_entry(config_entry_id)
+            ) is None:
+                notes.append(
+                    f"The config entry of the {' and '.join(parts)} no longer exists."
+                )
+                continue
+            item = _format_config_entry(
+                config_entry, short_ids[config_entry_id], subentry_ids[config_entry_id]
+            )
+            item["provides"] = list[JsonValueType](parts)
+            integrations.append(item)
+        if entity_config_entry_id is None:
+            notes.append(
+                "The entity has no config entry."
+                if domain is not None
+                else "The integration of the entity is unknown."
+            )
+            if domain is not None:
+                integrations.insert(0, {"domain": domain, "provides": ["entity"]})
+        if integrations:
+            result["integrations"] = integrations
+
+        result["issues"] = await _async_format_issues(
+            hass, _get_related_issues(hass, subentry_ids), llm_context.language
+        )
+        if notes:
+            result["notes"] = notes
+        return ToolResult(data={"result": result})
 
 
 def _get_floor(hass: HomeAssistant, floor_id: str) -> fr.FloorEntry:
@@ -2151,15 +2785,20 @@ def async_get_tools(
         tools=[
             GetConfigEntriesTool(),
             ReloadConfigEntryTool(),
+            SetConfigEntryEnabledTool(),
             SearchIntegrationsTool(),
             GetFlowsInProgressTool(),
             StartFlowTool(),
             ConfigureFlowTool(),
             GetCoreConfigTool(),
             UpdateCoreConfigTool(),
+            ListUsersTool(),
+            ListRefreshTokensTool(),
+            DeleteRefreshTokensTool(),
             GetEntitySettingsTool(),
             UpdateEntitySettingsTool(),
             RemoveEntityTool(),
+            GetEntityDetailsTool(),
             GetFloorSettingsTool(),
             UpdateFloorSettingsTool(),
             CreateFloorTool(),

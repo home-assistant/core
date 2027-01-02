@@ -20,6 +20,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.schema_config_entry_flow import (
     SchemaCommonFlowHandler,
     SchemaConfigFlowHandler,
+    SchemaFlowError,
     SchemaFlowFormStep,
     SchemaFlowMenuStep,
 )
@@ -118,7 +119,10 @@ def validate_user_input(
     ) -> dict[str, Any]:
         """Add entity type to user input."""
         if entity_type == Platform.SENSOR:
-            _validate_unit(user_input)
+            try:
+                _validate_unit(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("unit_of_measurement_invalid") from err
         return {"entity_type": entity_type} | user_input
 
     return _validate_user_input

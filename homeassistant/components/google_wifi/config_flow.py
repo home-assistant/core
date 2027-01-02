@@ -16,7 +16,7 @@ import probatio
 
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
-from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_NAME
+from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -112,8 +112,4 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # YAML platforms are set up concurrently
         self._async_abort_entries_match({CONF_HOST: host})
 
-        data: dict[str, str] = {CONF_HOST: host}
-        if namespace := import_data.get(CONF_ENTITY_NAMESPACE):
-            data[CONF_ENTITY_NAMESPACE] = namespace
-
-        return self.async_create_entry(title=name, data=data)
+        return self.async_create_entry(title=name, data={CONF_HOST: host})

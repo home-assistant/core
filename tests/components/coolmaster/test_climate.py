@@ -8,6 +8,7 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
+    FAN_TOP,
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
@@ -15,7 +16,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.components.coolmaster.climate import FAN_MODES
+from homeassistant.components.coolmaster.climate import FAN_MODES, FAN_VERY_LOW
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
@@ -32,6 +33,7 @@ async def test_climate_state(
     assert hass.states.get("climate.l1_102").state == HVACMode.COOL
     assert hass.states.get("climate.l1_103").state == HVACMode.COOL
     assert hass.states.get("climate.l1_104").state == HVACMode.COOL
+    assert hass.states.get("climate.l1_105").state == HVACMode.COOL
 
 
 async def test_climate_friendly_name(
@@ -58,6 +60,10 @@ async def test_climate_friendly_name(
     assert (
         hass.states.get("climate.l1_104").attributes[EntityStateAttribute.FRIENDLY_NAME]
         == "L1.104"
+    )
+    assert (
+        hass.states.get("climate.l1_105").attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "L1.105"
     )
 
 
@@ -120,6 +126,12 @@ async def test_climate_temperature(
         ]
         == 25
     )
+    assert (
+        hass.states.get("climate.l1_105").attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        == 25
+    )
 
 
 async def test_climate_thermostat(
@@ -157,6 +169,12 @@ async def test_climate_thermostat(
         ]
         == 25
     )
+    assert (
+        hass.states.get("climate.l1_105").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 25
+    )
 
 
 async def test_climate_hvac_modes(
@@ -176,6 +194,7 @@ async def test_climate_hvac_modes(
         "climate.l1_102",
         "climate.l1_103",
         "climate.l1_104",
+        "climate.l1_105",
     ):
         assert (
             hass.states.get(unit).attributes[
@@ -208,7 +227,7 @@ async def test_climate_fan_mode(
         hass.states.get("climate.l1_102").attributes[
             ClimateEntityStateAttribute.FAN_MODE
         ]
-        == "vlow"
+        == FAN_VERY_LOW
     )
     assert (
         hass.states.get("climate.l1_103").attributes[
@@ -220,51 +239,14 @@ async def test_climate_fan_mode(
         hass.states.get("climate.l1_104").attributes[
             ClimateEntityStateAttribute.FAN_MODE
         ]
-        == "ultra"
+        is None
     )
-
-
-async def test_climate_unknown_fan_mode_warning(
-    hass: HomeAssistant,
-    load_int: ConfigEntry,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test the Coolmaster climate unknown fan mode warning."""
-    # TODO(2026.7.0): When support for unknown fan speeds is removed, delete this test.
-    setup_logs = caplog.get_records(when="setup")
-
-    # Assert that both unknown fan speeds logged a warning.
-    assert any(
-        "Detected unknown fan speed value from HVAC unit: ultra. "
-        "Support for unknown fan speeds will be removed in 2026.7.0"
-        in rec.getMessage()
-        and rec.levelname == "WARNING"
-        for rec in setup_logs
+    assert (
+        hass.states.get("climate.l1_105").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == FAN_TOP
     )
-    assert any(
-        "Detected unknown fan speed value from HVAC unit: vlow. "
-        "Support for unknown fan speeds will be removed in 2026.7.0"
-        in rec.getMessage()
-        and rec.levelname == "WARNING"
-        for rec in setup_logs
-    )
-
-    start_record_count = len(caplog.records)
-    # Get the entity from the climate component
-    climate_component = hass.data[CLIMATE_DOMAIN]
-    entity = climate_component.get_entity("climate.l1_104")
-
-    # Access the fan_mode property again to ensure no duplicate warnings are logged
-    assert entity.fan_mode == "ultra"
-    end_record_count = len(caplog.records)
-
-    for record in caplog.records[start_record_count:end_record_count]:
-        assert not (
-            "Detected unknown fan speed value from HVAC unit: ultra. "
-            "Support for unknown fan speeds will be removed in 2026.7.0"
-            in record.getMessage()
-            and record.levelname == "WARNING"
-        )
 
 
 async def test_climate_fan_modes(
@@ -283,6 +265,7 @@ async def test_climate_fan_modes(
         "climate.l1_102",
         "climate.l1_103",
         "climate.l1_104",
+        "climate.l1_105",
     ):
         assert (
             hass.states.get(unit).attributes[ClimateEntityCapabilityAttribute.FAN_MODES]

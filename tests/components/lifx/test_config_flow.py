@@ -662,6 +662,7 @@ async def test_reconfigure_updates_the_host(
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=2,
+        minor_version=2,
         unique_id=SERIAL,
         data={CONF_HOST: OLD_IP_ADDRESS, CONF_SERIAL: SERIAL},
     )
@@ -691,6 +692,7 @@ async def test_reconfigure_rejects_a_different_device(
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=2,
+        minor_version=2,
         unique_id="d073d5aabbcc",
         data={CONF_HOST: OLD_IP_ADDRESS, CONF_SERIAL: "d073d5aabbcc"},
     )
@@ -717,6 +719,7 @@ async def test_reconfigure_with_an_unreachable_host(
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=2,
+        minor_version=2,
         unique_id=SERIAL,
         data={CONF_HOST: OLD_IP_ADDRESS, CONF_SERIAL: SERIAL},
     )

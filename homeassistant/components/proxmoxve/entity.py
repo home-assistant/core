@@ -1,6 +1,6 @@
 """Proxmox parent entity class."""
 
-from typing import override
+from typing import Any, override
 
 from aioproxmox.model.pve import ContainerResource, NodeStorageResource, QemuResource
 
@@ -32,9 +32,10 @@ class ProxmoxNodeEntity(ProxmoxCoordinatorEntity):
         coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         node_data: ProxmoxNodeData,
+        context: Any = None,
     ) -> None:
         """Initialize the Proxmox node entity."""
-        super().__init__(coordinator)
+        super().__init__(coordinator, context)
         self._node_data = node_data
         self.device_id = node_data.node.id
         self.device_name = node_data.node.node
@@ -132,7 +133,6 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._vm_data = vm_data
-        self._node_name = node_data.node.node
         self.device_id = vm_data.vmid
         self.device_name = vm_data.name
 
@@ -167,10 +167,16 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
         """Return if the device is available."""
         return (
             super().available
+            and self.device_id in self.coordinator.guest_nodes
             and self._node_name in self.coordinator.data
             and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].vms
         )
+
+    @property
+    def _node_name(self) -> str:
+        """Return the node the VM runs on."""
+        return self.coordinator.guest_nodes[self.device_id]
 
     @property
     def vm_data(self) -> QemuResource:
@@ -192,7 +198,6 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._container_data = container_data
-        self._node_name = node_data.node.node
         self.device_id = container_data.vmid
         self.device_name = container_data.name
 
@@ -230,10 +235,16 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
         """Return if the device is available."""
         return (
             super().available
+            and self.device_id in self.coordinator.guest_nodes
             and self._node_name in self.coordinator.data
             and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].containers
         )
+
+    @property
+    def _node_name(self) -> str:
+        """Return the node the container runs on."""
+        return self.coordinator.guest_nodes[self.device_id]
 
     @property
     def container_data(self) -> ContainerResource:

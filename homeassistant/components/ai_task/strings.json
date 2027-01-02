@@ -56,8 +56,8 @@
           "name": "State"
         },
         "task_name": {
-          "description": "Name of the task.",
-          "name": "Task name"
+          "description": "[%key:component::ai_task::services::generate_data::fields::task_name::description%]",
+          "name": "[%key:component::ai_task::services::generate_data::fields::task_name::name%]"
         }
       },
       "name": "Evaluate"
@@ -104,8 +104,8 @@
           "name": "Instructions"
         },
         "task_name": {
-          "description": "Name of the task.",
-          "name": "Task name"
+          "description": "[%key:component::ai_task::services::generate_data::fields::task_name::description%]",
+          "name": "[%key:component::ai_task::services::generate_data::fields::task_name::name%]"
         }
       },
       "name": "Generate image"

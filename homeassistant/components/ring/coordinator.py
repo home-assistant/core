@@ -3,6 +3,7 @@
 from asyncio import TaskGroup
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 from typing import Any, override
 
@@ -19,6 +20,7 @@ from ring_doorbell.listen import RingEventListener
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import (
     BaseDataUpdateCoordinatorProtocol,
     DataUpdateCoordinator,
@@ -28,6 +30,16 @@ from homeassistant.helpers.update_coordinator import (
 from .const import DOMAIN, SCAN_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def get_last_ready_recording(
+    history_data: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return the first ready recording from Ring's newest-first history."""
+    for entry in history_data:
+        if (entry.get("recording") or {}).get("status") == "ready":
+            return entry
+    return None
 
 
 @dataclass
@@ -150,7 +162,15 @@ class RingListenCoordinator(BaseDataUpdateCoordinatorProtocol):
         self.config_entry = config_entry
         self.start_timeout = 10
         self.config_entry.async_on_unload(self.async_shutdown)
+        self.config_entry.async_on_unload(
+            async_track_time_interval(hass, self._check_connection, SCAN_INTERVAL)
+        )
         self.index_alerts()
+
+    @callback
+    def _check_connection(self, _now: datetime) -> None:
+        """Refresh availability even if a push changed it between checks."""
+        self._async_update_listeners()
 
     def index_alerts(self) -> None:
         "Index the active alerts."

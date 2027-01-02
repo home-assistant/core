@@ -20,7 +20,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -214,8 +214,10 @@ class VodafoneStationRouter(DataUpdateCoordinator[UpdateCoordinatorDataType]):
     def device_info(self) -> DeviceInfo:
         """Set device info."""
         sensors_data = self.data.sensors
+        mac: str | None = sensors_data.get("lan_mac_address")
         return DeviceInfo(
             configuration_url=self.api.base_url,
+            connections={(CONNECTION_NETWORK_MAC, mac)} if mac else set(),
             identifiers={(DOMAIN, self.serial_number)},
             name=f"Vodafone Station ({self.serial_number})",
             manufacturer="Vodafone",

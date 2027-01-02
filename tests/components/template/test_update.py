@@ -980,12 +980,21 @@ async def test_flow_preview(
         hass,
         hass_ws_client,
         update.DOMAIN,
-        {"name": "My template", **TEST_UPDATE_CONFIG},
+        {
+            "name": "My template",
+            **TEST_UPDATE_CONFIG,
+            "install_options": {"install": [], "backup": True},
+            "release_options": {"title": "{{ 'Firmware' }}"},
+        },
     )
 
     assert state["state"] == STATE_ON
     assert state["attributes"]["installed_version"] == "1.0"
     assert state["attributes"]["latest_version"] == "2.0"
+    assert state["attributes"]["title"] == "Firmware"
+    assert state["attributes"]["supported_features"] == (
+        update.UpdateEntityFeature.INSTALL | update.UpdateEntityFeature.BACKUP
+    )
 
 
 @pytest.mark.parametrize(

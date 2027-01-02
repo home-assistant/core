@@ -1,5 +1,6 @@
 """Test Automation config panel."""
 
+import asyncio
 from collections.abc import Iterator
 from http import HTTPStatus
 import json
@@ -15,12 +16,15 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import config
 from homeassistant.components.automation import (
     async_get_blueprints,
+    async_get_config_editor,
     config as automation_validation,
 )
 from homeassistant.components.config import DOMAIN, automation
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.config_editor import ACTION_DELETE
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.validation_errors import ValidationErrors
 from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
@@ -592,6 +596,17 @@ def input_paths_blueprint() -> Iterator[None]:
             },
             id="blueprint_singular_instance_key_error",
         ),
+        pytest.param(
+            {
+                "trigger": [],
+                "triggers": [],
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": _BLUEPRINT_INPUT,
+                },
+            },
+            id="blueprint_singular_and_plural_trigger_keys",
+        ),
     ],
 )
 @pytest.mark.usefixtures("setup_automation", "input_paths_blueprint")
@@ -1067,6 +1082,55 @@ async def test_delete_automation(
     assert hass_config_store["automations.yaml"] == [{"id": "moon"}]
 
     assert len(entity_registry.entities) == 1
+
+
+@pytest.mark.parametrize(
+    "automation_config",
+    [
+        [
+            {
+                "id": "sun",
+                "trigger": {"trigger": "event", "event_type": "test_event"},
+                "action": {"service": "test.automation"},
+            },
+            {
+                "id": "moon",
+                "trigger": {"trigger": "event", "event_type": "test_event"},
+                "action": {"service": "test.automation"},
+            },
+        ],
+    ],
+)
+@pytest.mark.usefixtures("setup_automation")
+async def test_delete_waits_for_entity_removal(hass: HomeAssistant) -> None:
+    """Test the delete hook waits until the entity is removed."""
+    release = asyncio.Event()
+
+    async def _will_remove(self: Entity) -> None:
+        await release.wait()
+
+    with patch.object(Entity, "async_internal_will_remove_from_hass", _will_remove):
+        task = hass.async_create_task(
+            async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "sun")
+        )
+        await asyncio.sleep(0)
+        assert not task.done()
+
+        release.set()
+        await task
+
+    assert hass.states.get("automation.automation_0") is None
+
+
+async def test_delete_without_integration(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the delete hook removes the entity when the integration is not set up."""
+    entry = entity_registry.async_get_or_create("automation", "automation", "sun")
+
+    await async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "sun")
+
+    assert entity_registry.async_get(entry.entity_id) is None
 
 
 @pytest.mark.parametrize("automation_config", [{}])

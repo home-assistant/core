@@ -20,6 +20,7 @@ from homeassistant.components import esphome
 from homeassistant.components.esphome import DOMAIN
 from homeassistant.components.esphome.ffmpeg_proxy import (
     _MAX_STDERR_LINES,
+    DATA_FFMPEG_PROXY,
     async_create_proxy_url,
 )
 from homeassistant.core import HomeAssistant
@@ -89,6 +90,7 @@ async def test_proxy_view(
     # Should fail because we haven't allowed the URL yet
     req = await client.get(url)
     assert req.status == HTTPStatus.NOT_FOUND
+    assert device_id not in hass.data[DATA_FFMPEG_PROXY].conversions
 
     # Allow the URL
     with patch(
@@ -107,6 +109,11 @@ async def test_proxy_view(
     req = await client.get(wrong_url)
     assert req.status == HTTPStatus.BAD_REQUEST
 
+    # A filename that is not {id}.{format} should fail
+    for filename in (convert_id, f"{convert_id}.extra.mp3"):
+        req = await client.get(f"/api/esphome/ffmpeg_proxy/{device_id}/{filename}")
+        assert req.status == HTTPStatus.BAD_REQUEST
+
     # Correct URL
     req = await client.get(url)
     assert req.status == HTTPStatus.OK
@@ -121,6 +128,61 @@ async def test_proxy_view(
 
         # About a second, but not exact
         assert round(mp3_file.info.length, 0) == 1
+
+
+@pytest.mark.parametrize(
+    ("gain_db", "rate", "expected_filters"),
+    [
+        pytest.param(None, 48000, None, id="no_gain"),
+        pytest.param(
+            6,
+            48000,
+            "aresample=48000,volume=6dB,alimiter=level=false:latency=true",
+            id="gain",
+        ),
+        pytest.param(
+            6, None, "volume=6dB,alimiter=level=false:latency=true", id="source_rate"
+        ),
+    ],
+)
+async def test_proxy_gain(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    gain_db: float | None,
+    rate: int | None,
+    expected_filters: str | None,
+) -> None:
+    """Test that a gain adds the gain and limiter filters to the conversion."""
+    device_id = "1234"
+
+    await async_setup_component(hass, esphome.DOMAIN, {esphome.DOMAIN: {}})
+    client = await hass_client()
+
+    mock_proc = AsyncMock()
+    mock_proc.stdout.read = AsyncMock(return_value=b"")
+    mock_proc.stderr.readline = AsyncMock(return_value=b"")
+    mock_proc.returncode = 0
+
+    with patch(
+        "asyncio.create_subprocess_exec", return_value=mock_proc
+    ) as mock_create_subprocess_exec:
+        url = async_create_proxy_url(
+            hass,
+            device_id,
+            "dummy-input",
+            media_format="flac",
+            rate=rate,
+            gain_db=gain_db,
+        )
+        req = await client.get(url)
+        assert req.status == HTTPStatus.OK
+        await req.content.read()
+
+    command = list(mock_create_subprocess_exec.call_args.args)
+    if expected_filters is None:
+        assert "-af" not in command
+    else:
+        assert command[command.index("-af") + 1] == expected_filters
 
 
 async def test_ffmpeg_file_doesnt_exist(
@@ -661,3 +723,47 @@ async def test_abort_on_shutdown(
 
         with pytest.raises(client_exceptions.ClientPayloadError):
             await req.content.read()
+
+
+@pytest.mark.parametrize(
+    ("bitrate", "expected_args"), [(None, []), (48, ["-b:a", "48k"])]
+)
+async def test_proxy_view_bitrate(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    bitrate: int | None,
+    expected_args: list[str],
+) -> None:
+    """Test that a declared bitrate is passed to ffmpeg, and nothing is without one."""
+    device_id = "1234"
+
+    await async_setup_component(hass, esphome.DOMAIN, {esphome.DOMAIN: {}})
+    client = await hass_client()
+
+    async def _stdout_read(_size: int = -1) -> bytes:
+        await asyncio.sleep(0)
+        return b""
+
+    mock_proc = AsyncMock()
+    mock_proc.stdout.read = _stdout_read
+    mock_proc.stderr.readline = AsyncMock(return_value=b"")
+    mock_proc.returncode = 0
+
+    with patch("asyncio.create_subprocess_exec", return_value=mock_proc) as mock_exec:
+        url = async_create_proxy_url(
+            hass,
+            device_id,
+            "dummy-input",
+            media_format="mp3",
+            rate=22050,
+            channels=1,
+            bitrate=bitrate,
+        )
+        req = await client.get(url)
+        assert req.status == HTTPStatus.OK
+        await req.content.read()
+
+    command_args = list(mock_exec.call_args.args)
+    # the sentinel indexes past the end when the flag is absent, so the slice is empty
+    index = [*command_args, "-b:a"].index("-b:a")
+    assert command_args[index : index + 2] == expected_args

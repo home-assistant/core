@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import override
 
-from nyt_games import Connections, SpellingBee, Wordle
+from nyt_games import Connections, SpellingBee, Strands, Wordle
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -19,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .coordinator import NYTGamesConfigEntry, NYTGamesCoordinator
-from .entity import ConnectionsEntity, SpellingBeeEntity, WordleEntity
+from .entity import ConnectionsEntity, SpellingBeeEntity, StrandsEntity, WordleEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -144,6 +144,77 @@ CONNECTIONS_SENSORS: tuple[NYTGamesConnectionsSensorEntityDescription, ...] = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class NYTGamesStrandsSensorEntityDescription(SensorEntityDescription):
+    """Describes a NYT Games Strands sensor entity."""
+
+    value_fn: Callable[[Strands], StateType | date]
+
+
+STRANDS_SENSORS: tuple[NYTGamesStrandsSensorEntityDescription, ...] = (
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_played",
+        translation_key="strands_played",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="games",
+        value_fn=lambda strands: strands.puzzles_started,
+    ),
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_completed",
+        translation_key="strands_completed",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="games",
+        value_fn=lambda strands: strands.puzzles_completed,
+    ),
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_last_played",
+        translation_key="last_played",
+        device_class=SensorDeviceClass.DATE,
+        value_fn=lambda strands: strands.last_played_print_date,
+    ),
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_streak",
+        translation_key="streak",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        device_class=SensorDeviceClass.DURATION,
+        value_fn=lambda strands: strands.current_streak,
+    ),
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_max_streak",
+        translation_key="max_streak",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        device_class=SensorDeviceClass.DURATION,
+        value_fn=lambda strands: strands.max_streak,
+    ),
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_spangram_first",
+        translation_key="strands_spangram_first",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="games",
+        entity_registry_enabled_default=False,
+        value_fn=lambda strands: strands.spangram_first,
+    ),
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_no_hints",
+        translation_key="strands_no_hints",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="games",
+        entity_registry_enabled_default=False,
+        value_fn=lambda strands: strands.no_hints,
+    ),
+    NYTGamesStrandsSensorEntityDescription(
+        key="strands_found_theme_words",
+        translation_key="strands_found_theme_words",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="words",
+        entity_registry_enabled_default=False,
+        value_fn=lambda strands: strands.found_theme_words,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: NYTGamesConfigEntry,
@@ -165,6 +236,11 @@ async def async_setup_entry(
         entities.extend(
             NYTGamesConnectionsSensor(coordinator, description)
             for description in CONNECTIONS_SENSORS
+        )
+    if coordinator.data.strands is not None:
+        entities.extend(
+            NYTGamesStrandsSensor(coordinator, description)
+            for description in STRANDS_SENSORS
         )
 
     async_add_entities(entities)
@@ -242,3 +318,28 @@ class NYTGamesConnectionsSensor(ConnectionsEntity, SensorEntity):
         """Return the state of the sensor."""
         assert self.coordinator.data.connections is not None
         return self.entity_description.value_fn(self.coordinator.data.connections)
+
+
+class NYTGamesStrandsSensor(StrandsEntity, SensorEntity):
+    """Defines a NYT Games Strands sensor."""
+
+    entity_description: NYTGamesStrandsSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: NYTGamesCoordinator,
+        description: NYTGamesStrandsSensorEntityDescription,
+    ) -> None:
+        """Initialize NYT Games Strands sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = (
+            f"{coordinator.config_entry.unique_id}-strands-{description.key}"
+        )
+
+    @property
+    @override
+    def native_value(self) -> StateType | date:
+        """Return the state of the sensor."""
+        assert self.coordinator.data.strands is not None
+        return self.entity_description.value_fn(self.coordinator.data.strands)

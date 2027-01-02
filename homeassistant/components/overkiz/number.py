@@ -3,9 +3,19 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import cast, override
+from datetime import datetime, timedelta
+import math
+from typing import Any, cast, override
 
-from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
+from pyoverkiz.enums import (
+    OverkizAttribute,
+    OverkizCommand,
+    OverkizCommandParam,
+    OverkizState,
+    UIClass,
+    UIWidget,
+)
+from pyoverkiz.models import Command, Device
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -16,12 +26,12 @@ from homeassistant.components.number import (
 from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import OverkizDataConfigEntry
 from .const import IGNORED_OVERKIZ_DEVICES
-from .coordinator import OverkizDataUpdateCoordinator
 from .cover import SUPPORTED_DEVICES as SUPPORTED_COVER_DEVICES
-from .entity import OverkizDescriptiveEntity
+from .entity import OverkizExecutableEntity
 
 BOOST_MODE_DURATION_DELAY = 1
 OPERATING_MODE_DELAY = 3
@@ -35,10 +45,19 @@ class OverkizNumberDescription(NumberEntityDescription):
 
     min_value_state_name: str | None = None
     max_value_state_name: str | None = None
+    # Device attributes holding the fallback bounds.
+    min_value_attribute_name: str | None = None
+    max_value_attribute_name: str | None = None
     inverted: bool = False
     set_native_value: (
         Callable[[float, Callable[..., Awaitable[None]]], Awaitable[None]] | None
     ) = None
+    # Commands sent as a single execution, for values that need several.
+    commands_fn: Callable[[Device, float], list[Command]] | None = None
+    value_fn: Callable[[Device], float | None] | None = None
+
+    # Restrict to these device types (UIWidget/UIClass).
+    device_types: list[UIWidget | UIClass] | None = None
 
 
 async def _async_set_native_value_boost_mode_duration(
@@ -71,6 +90,102 @@ async def _async_set_native_value_boost_mode_duration(
         OPERATING_MODE_DELAY
     )  # wait 3 seconds to have the new duration in
     await execute_command(OverkizCommand.REFRESH_BOOST_MODE_DURATION)
+
+
+def _overkiz_date(moment: datetime) -> dict[str, int]:
+    """Return a date in the format of the core:DateTimeState state."""
+    return {
+        "year": moment.year,
+        "month": moment.month,
+        "day": moment.day,
+        "hour": moment.hour,
+        "minute": moment.minute,
+        "second": moment.second,
+        "weekday": moment.weekday(),
+    }
+
+
+def _boost_window_commands(device: Device, value: float) -> list[Command]:
+    """Return the commands that set a boost window of value days from now.
+
+    setBoostMode on comes before the dates: it makes the device store its own
+    one-hour window, which would replace start and end dates sent before it.
+    """
+    if value <= 0:
+        return [
+            Command(
+                name=OverkizCommand.SET_BOOST_MODE,
+                parameters=[OverkizCommandParam.OFF],
+            )
+        ]
+    commands = []
+    # Boost does not run while away mode is on, as in the water heater entity.
+    if device.states.get_value(OverkizState.MODBUSLINK_DHW_ABSENCE_MODE) in (
+        OverkizCommandParam.ON,
+        OverkizCommandParam.PROG,
+    ):
+        commands.append(
+            Command(
+                name=OverkizCommand.SET_ABSENCE_MODE,
+                parameters=[OverkizCommandParam.OFF],
+            )
+        )
+    now = dt_util.now()
+    # The dates are read against the device clock, as for away mode.
+    return [
+        *commands,
+        Command(name=OverkizCommand.SET_DATE_TIME, parameters=[_overkiz_date(now)]),
+        Command(
+            name=OverkizCommand.SET_BOOST_MODE, parameters=[OverkizCommandParam.ON]
+        ),
+        Command(
+            name=OverkizCommand.SET_BOOST_START_DATE, parameters=[_overkiz_date(now)]
+        ),
+        Command(
+            name=OverkizCommand.SET_BOOST_END_DATE,
+            parameters=[_overkiz_date(now + timedelta(days=value))],
+        ),
+    ]
+
+
+def _boost_window_days_left(device: Device) -> float | None:
+    """Return the days left in the boost window, 0 when boost is off."""
+    boost_mode = device.states.get_value(OverkizState.MODBUSLINK_DHW_BOOST_MODE)
+    if boost_mode is None:
+        return None
+    if boost_mode not in (OverkizCommandParam.ON, OverkizCommandParam.PROG):
+        return 0
+    end: Any = device.states.get_value(OverkizState.CORE_BOOST_END_DATE)
+    now = dt_util.now()
+    try:
+        # A date refreshed from the device reports its month as "??": take the
+        # candidate month nearest to now, the window being 7 days at most.
+        months = (
+            [end["month"]]
+            if end["month"] != "??"
+            else [(now.month + shift - 1) % 12 + 1 for shift in (-1, 0, 1)]
+        )
+        candidates = []
+        for month in months:
+            try:
+                candidates.append(
+                    datetime(
+                        end["year"],
+                        month,
+                        end["day"],
+                        end["hour"],
+                        end["minute"],
+                        end["second"],
+                        tzinfo=dt_util.get_default_time_zone(),
+                    )
+                )
+            except ValueError:
+                continue
+        end_at = min(candidates, key=lambda candidate: abs(candidate - now))
+    except KeyError, TypeError, ValueError:
+        return None
+    # Rounded up, so the state only reaches 0 once the window has expired.
+    return max(0, math.ceil((end_at - now) / timedelta(days=0.01)) / 100)
 
 
 NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
@@ -177,6 +292,20 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         device_class=NumberDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.DAYS,
     ),
+    # AtlanticDomesticHotWaterProductionMBLComponent - boost window in days (0 - 7)
+    OverkizNumberDescription(
+        key=OverkizState.MODBUSLINK_DHW_BOOST_MODE,
+        name="Boost mode duration",
+        icon="mdi:water-boiler",
+        command=OverkizCommand.SET_BOOST_END_DATE,
+        native_min_value=0,
+        native_max_value=7,
+        commands_fn=_boost_window_commands,
+        value_fn=_boost_window_days_left,
+        entity_category=EntityCategory.CONFIG,
+        device_class=NumberDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+    ),
     # DomesticHotWaterProduction - away mode in days (0 - 6)
     OverkizNumberDescription(
         key=OverkizState.IO_AWAY_MODE_DURATION,
@@ -219,6 +348,39 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         device_class=NumberDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
     ),
+    # Oven/DynamicOven
+    OverkizNumberDescription(
+        key=OverkizState.CORE_TARGET_TEMPERATURE,
+        name="Target temperature",
+        command=OverkizCommand.SET_TARGET_TEMPERATURE,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=30,
+        native_max_value=275,
+        native_step=5,
+        min_value_state_name=OverkizState.CORE_TARGET_TEMPERATURE_CURRENT_LOWER_BOUND,
+        max_value_state_name=OverkizState.CORE_TARGET_TEMPERATURE_CURRENT_UPPER_BOUND,
+        min_value_attribute_name=OverkizAttribute.CORE_TARGET_TEMPERATURE_LOWER_BOUND,
+        max_value_attribute_name=OverkizAttribute.CORE_TARGET_TEMPERATURE_UPPER_BOUND,
+        mode=NumberMode.BOX,
+        device_types=[UIClass.OVEN],
+    ),
+    OverkizNumberDescription(
+        key=OverkizState.CORE_TARGET_TIME,
+        name="Cooking duration",
+        command=OverkizCommand.SET_TARGET_TIME,
+        device_class=NumberDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=60,
+        native_max_value=36000,
+        native_step=1,
+        min_value_state_name=OverkizState.CORE_TARGET_TIME_CURRENT_LOWER_BOUND,
+        max_value_state_name=OverkizState.CORE_TARGET_TIME_CURRENT_UPPER_BOUND,
+        min_value_attribute_name=OverkizAttribute.CORE_TARGET_TIME_LOWER_BOUND,
+        max_value_attribute_name=OverkizAttribute.CORE_TARGET_TIME_UPPER_BOUND,
+        mode=NumberMode.BOX,
+        device_types=[UIClass.OVEN],
+    ),
 ]
 
 SUPPORTED_STATES = {description.key: description for description in NUMBER_DESCRIPTIONS}
@@ -250,6 +412,12 @@ async def async_setup_entry(
             if not device.supports_command(description.command):
                 continue
 
+            if description.device_types is not None and not (
+                device.widget in description.device_types
+                or device.ui_class in description.device_types
+            ):
+                continue
+
             # Mirror the cover's position inversion.
             if description.key == OverkizState.CORE_MEMORIZED_1_POSITION and (
                 cover_description := (
@@ -272,38 +440,58 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class OverkizNumber(OverkizDescriptiveEntity, NumberEntity):
+class OverkizNumber(OverkizExecutableEntity, NumberEntity):
     """Representation of an Overkiz Number."""
 
     entity_description: OverkizNumberDescription
 
-    def __init__(
-        self,
-        device_url: str,
-        coordinator: OverkizDataUpdateCoordinator,
-        description: OverkizNumberDescription,
-    ) -> None:
-        """Initialize a device."""
-        super().__init__(device_url, coordinator, description)
+    @property
+    @override
+    def native_min_value(self) -> float:
+        """Return the minimum value."""
+        return self._bound(
+            self.entity_description.min_value_state_name,
+            self.entity_description.min_value_attribute_name,
+            super().native_min_value,
+        )
 
-        if self.entity_description.min_value_state_name and (
-            state := self.device.states.get(
-                self.entity_description.min_value_state_name
-            )
-        ):
-            self._attr_native_min_value = cast(float, state.value)
+    @property
+    @override
+    def native_max_value(self) -> float:
+        """Return the maximum value."""
+        return self._bound(
+            self.entity_description.max_value_state_name,
+            self.entity_description.max_value_attribute_name,
+            super().native_max_value,
+        )
 
-        if self.entity_description.max_value_state_name and (
-            state := self.device.states.get(
-                self.entity_description.max_value_state_name
-            )
+    def _bound(
+        self, state_name: str | None, attribute_name: str | None, default: float
+    ) -> float:
+        """Return a bound from the device state, then its attribute, then the default."""
+        if (
+            state_name
+            and (state := self.device.states.get(state_name))
+            and state.value is not None
         ):
-            self._attr_native_max_value = cast(float, state.value)
+            return cast(float, state.value)
+
+        if (
+            attribute_name
+            and (attribute := self.device.attributes.get(attribute_name))
+            and attribute.value is not None
+        ):
+            return cast(float, attribute.value)
+
+        return default
 
     @property
     @override
     def native_value(self) -> float | None:
         """Return the entity value to represent the entity state."""
+        if self.entity_description.value_fn:
+            return self.entity_description.value_fn(self.device)
+
         if state := self.device.states.get(self.entity_description.key):
             if self.entity_description.inverted:
                 return self.native_max_value - cast(float, state.value)
@@ -317,6 +505,12 @@ class OverkizNumber(OverkizDescriptiveEntity, NumberEntity):
         """Set new value."""
         if self.entity_description.inverted:
             value = self.native_max_value - value
+
+        if self.entity_description.commands_fn:
+            await self.executor.async_execute_commands(
+                self.entity_description.commands_fn(self.device, value)
+            )
+            return
 
         if self.entity_description.set_native_value:
             await self.entity_description.set_native_value(

@@ -112,23 +112,9 @@ class BeoButtons(StrEnum):
 
 
 # Dispatcher events
-class WebsocketNotification(StrEnum):
-    """Enum for WebSocket notification types."""
+class WebsocketSubNotification(StrEnum):
+    """Enum for WebSocket sub-notification types used in `WebsocketNotificationTag`."""
 
-    ACTIVE_LISTENING_MODE = "active_listening_mode"
-    BATTERY = "battery"
-    BEO_REMOTE_BUTTON = "beo_remote_button"
-    BUTTON = "button"
-    PLAYBACK_ERROR = "playback_error"
-    PLAYBACK_METADATA = "playback_metadata"
-    PLAYBACK_PROGRESS = "playback_progress"
-    PLAYBACK_SOURCE = "playback_source"
-    PLAYBACK_STATE = "playback_state"
-    SOFTWARE_UPDATE_STATE = "software_update_state"
-    SOURCE_CHANGE = "source_change"
-    VOLUME = "volume"
-
-    # Sub-notifications
     BEOLINK = "beolink"
     BEOLINK_PEERS = "beolinkPeers"
     BEOLINK_LISTENERS = "beolinkListeners"
@@ -137,8 +123,6 @@ class WebsocketNotification(StrEnum):
     NOTIFICATION = "notification"
     REMOTE_CONTROL_DEVICES = "remoteControlDevices"
     REMOTE_MENU_CHANGED = "remoteMenuChanged"
-
-    ALL = "all"
 
 
 DOMAIN: Final[str] = "bang_olufsen"
@@ -155,12 +139,6 @@ SELECTABLE_MODELS: list[str] = [
 ]
 
 MANUFACTURER: Final[str] = "Bang & Olufsen"
-
-# Attribute names for zeroconf discovery.
-ATTR_TYPE_NUMBER: Final[str] = "tn"
-ATTR_SERIAL_NUMBER: Final[str] = "sn"
-ATTR_ITEM_NUMBER: Final[str] = "in"
-ATTR_FRIENDLY_NAME: Final[str] = "fn"
 
 # Power states.
 BEO_ON: Final[str] = "on"

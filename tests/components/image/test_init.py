@@ -4,6 +4,7 @@ import asyncio
 import errno
 from http import HTTPStatus
 import ssl
+from types import ModuleType
 from unittest.mock import MagicMock, mock_open, patch
 
 from aiohttp import hdrs
@@ -13,6 +14,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockModule,
     async_fire_time_changed,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
 )
@@ -625,3 +627,23 @@ async def test_snapshot_service_os_error(
             },
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(ImageServiceArgument.FILENAME, "ATTR_", id="ATTR_FILENAME"),
+        pytest.param(ImageService.SNAPSHOT, "SERVICE_", id="SERVICE_SNAPSHOT"),
+    ],
+)
+@pytest.mark.parametrize("module", [image, image.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: ImageService | ImageServiceArgument,
+    constant_prefix: str,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

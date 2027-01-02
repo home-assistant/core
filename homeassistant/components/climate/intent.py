@@ -96,6 +96,7 @@ class SetTemperatureIntent(intent.IntentHandler):
             service_data={ClimateServiceArgument.TEMPERATURE: temperature},
             target={TargetKey.ENTITY_ID: climate_state.entity_id},
             blocking=True,
+            context=intent_obj.context,
         )
 
         response = intent_obj.create_response()

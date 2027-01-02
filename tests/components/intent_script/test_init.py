@@ -1,9 +1,15 @@
 """Test intent_script component."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from pytest_homeassistant.common import async_mock_service, get_fixture_path
+from pytest_homeassistant.common import (
+    MockModule,
+    async_mock_service,
+    get_fixture_path,
+    mock_integration,
+    mock_platform,
+)
 
 from homeassistant import config as hass_config
 from homeassistant.components.intent_script.const import DOMAIN
@@ -514,3 +520,90 @@ async def test_reload_unloads_scripts(hass: HomeAssistant) -> None:
 
     stop_mock.assert_called_once()
     unload_mock.assert_called_once()
+
+
+@pytest.fixture
+def broken_condition(hass: HomeAssistant) -> None:
+    """Mock a condition whose validator raises an unexpected exception."""
+    validate = AsyncMock(side_effect=KeyError("subtype"))
+    mock_integration(hass, MockModule("test"))
+    hass.config.components.add("test")
+    mock_platform(
+        hass,
+        "test.condition",
+        Mock(
+            async_get_conditions=AsyncMock(
+                return_value={"_": Mock(async_validate_complete_config=validate)}
+            )
+        ),
+    )
+
+
+_CONFIG_WITH_BROKEN_VALIDATOR = {
+    "intent_script": {
+        "BadIntent": {
+            "action": [{"condition": "test"}],
+            "speech": {"text": "Bad"},
+        },
+        "GoodIntent": {
+            "action": [{"action": "test.service"}],
+            "speech": {"text": "Good"},
+        },
+    }
+}
+
+
+async def _assert_only_bad_intent_is_skipped(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Assert the bad intent is skipped with a logged exception, the good one works."""
+    assert [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ] == [
+        (
+            "homeassistant.components.intent_script.helpers",
+            "Unexpected error validating actions for intent BadIntent",
+            KeyError,
+        )
+    ]
+
+    with pytest.raises(intent.UnknownIntent):
+        await intent.async_handle(hass, "test", "BadIntent")
+
+    calls = async_mock_service(hass, "test", "service")
+    response = await intent.async_handle(hass, "test", "GoodIntent")
+    assert len(calls) == 1
+    assert response.speech["plain"]["speech"] == "Good"
+
+
+@pytest.mark.usefixtures("broken_condition")
+async def test_intent_script_validator_unexpected_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a validator raising an unexpected exception only fails its intent."""
+    assert await async_setup_component(hass, DOMAIN, _CONFIG_WITH_BROKEN_VALIDATOR)
+
+    await _assert_only_bad_intent_is_skipped(hass, caplog)
+
+
+@pytest.mark.usefixtures("broken_condition")
+async def test_reload_validator_unexpected_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a validator raising an unexpected exception does not fail the reload."""
+    assert await async_setup_component(
+        hass, DOMAIN, {"intent_script": {"OldIntent": {"speech": {"text": "Old"}}}}
+    )
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=_CONFIG_WITH_BROKEN_VALIDATOR,
+    ):
+        await hass.services.async_call(
+            DOMAIN, IntentScriptService.RELOAD, blocking=True
+        )
+
+    await _assert_only_bad_intent_is_skipped(hass, caplog)

@@ -5,12 +5,12 @@ from homeassistant.components.automation import DOMAIN
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanify_automation_trigger_event(hass: HomeAssistant) -> None:
     """Test humanifying Shelly click event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, DOMAIN, {})
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()

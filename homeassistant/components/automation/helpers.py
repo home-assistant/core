@@ -1,11 +1,10 @@
 """Helpers for automation integration."""
 
 from homeassistant.components import blueprint
-from homeassistant.const import SERVICE_RELOAD
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.singleton import singleton
 
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOGGER, AutomationService
 
 DATA_BLUEPRINTS = "automation_blueprints"
 
@@ -21,7 +20,7 @@ async def _reload_blueprint_automations(
     hass: HomeAssistant, blueprint_path: str
 ) -> None:
     """Reload all automations that rely on a specific blueprint."""
-    await hass.services.async_call(DOMAIN, SERVICE_RELOAD)
+    await hass.services.async_call(DOMAIN, AutomationService.RELOAD)
 
 
 @singleton(DATA_BLUEPRINTS)

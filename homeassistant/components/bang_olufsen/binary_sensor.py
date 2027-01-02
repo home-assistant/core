@@ -2,6 +2,7 @@
 
 from typing import override
 
+from mozart_api.const import WebSocketEventTypes
 from mozart_api.models import BatteryState
 
 from homeassistant.components.binary_sensor import (
@@ -13,7 +14,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BeoConfigEntry
-from .const import CONNECTION_STATUS, DOMAIN, WebsocketNotification
+from .const import CONNECTION_STATUS, DOMAIN
 from .entity import BeoEntity
 from .util import supports_battery
 
@@ -53,7 +54,7 @@ class BeoBinarySensorBatteryCharging(BinarySensorEntity, BeoEntity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BATTERY}",
+                f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.BATTERY}",
                 self._update_battery_charging,
             )
         )

@@ -212,6 +212,12 @@ CURRENT_SENSORS: tuple[ForecaSensorEntityDescription[ForecaWeatherData], ...] = 
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.current.precip_prob,
     ),
+    ForecaSensorEntityDescription(
+        key="symbol",
+        translation_key="symbol",
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: data.current.symbol,
+    ),
 )
 
 OBSERVATION_SENSORS: tuple[ForecaSensorEntityDescription[Observation | None], ...] = (
@@ -220,6 +226,15 @@ OBSERVATION_SENSORS: tuple[ForecaSensorEntityDescription[Observation | None], ..
         translation_key="observation_station",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_observed(lambda obs: obs.station),
+    ),
+    ForecaSensorEntityDescription(
+        key="observation_station_distance",
+        translation_key="observation_station_distance",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=0,
+        value_fn=_observed(lambda obs: obs.distance_km),
     ),
     ForecaSensorEntityDescription(
         key="observation_time",

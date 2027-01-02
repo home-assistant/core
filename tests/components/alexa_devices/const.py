@@ -53,6 +53,7 @@ TEST_DEVICE_1 = AmazonDevice(
         "dropin": "All",
     },
     voice_control_supported=True,
+    network_info=None,
     features={
         "temperatureSensor": {
             "1": AmazonDeviceFeature(
@@ -150,6 +151,7 @@ TEST_DEVICE_2 = AmazonDevice(
     media_player_supported=False,
     communication_settings={},
     voice_control_supported=True,
+    network_info=None,
     features={
         "temperatureSensor": {
             "1": AmazonDeviceFeature(
@@ -194,6 +196,7 @@ TEST_DEVICE_AQM = AmazonDevice(
     media_player_supported=False,
     communication_settings={},
     voice_control_supported=False,
+    network_info=None,
     features={
         "toggle": {
             "11": AmazonDeviceFeature(
@@ -313,6 +316,7 @@ TEST_DEVICE_GLOW = AmazonDevice(
     media_player_supported=False,
     communication_settings={},
     voice_control_supported=False,
+    network_info=None,
     features={
         "power": {
             "": AmazonDeviceFeature(
@@ -415,6 +419,7 @@ TEST_DEVICE_THERMOSTAT = AmazonDevice(
     media_player_supported=False,
     communication_settings={},
     voice_control_supported=False,
+    network_info=None,
     features={
         "temperatureSensor": {
             "": AmazonDeviceFeature(
@@ -585,6 +590,7 @@ TEST_DEVICE_PLUG = AmazonDevice(
     media_player_supported=False,
     communication_settings={},
     voice_control_supported=False,
+    network_info=None,
     features={
         "power": {
             "": AmazonDeviceFeature(

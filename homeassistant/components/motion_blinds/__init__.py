@@ -84,8 +84,10 @@ async def async_setup_entry(
                     working_interface,
                 )
 
+            # Only join the multicast group on the interface; binding the
+            # socket to the interface address drops multicast on Linux
             multicast = motion_data.multicast = AsyncMotionMulticast(
-                interface=working_interface
+                interface=working_interface, bind_interface=False
             )
             # start listening for local pushes (only once)
             await multicast.Start_listen()

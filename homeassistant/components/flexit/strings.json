@@ -5,6 +5,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This connection is already in use with different Modbus link settings. All devices on one connection must use the same settings.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -28,7 +29,7 @@
         "data": {
           "baudrate": "[%key:component::modbus::common::baud_rate%]",
           "device": "[%key:component::modbus::common::serial_port%]",
-          "unit": "Unit ID"
+          "unit": "[%key:component::flexit::config::step::reconfigure::data::unit%]"
         },
         "data_description": {
           "baudrate": "[%key:component::modbus::common::baud_rate_description%]",
@@ -40,7 +41,7 @@
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
           "port": "[%key:common::config_flow::data::port%]",
-          "unit": "Unit ID"
+          "unit": "[%key:component::flexit::config::step::reconfigure::data::unit%]"
         },
         "data_description": {
           "host": "The hostname or IP address of your Flexit CI66 Modbus bridge.",

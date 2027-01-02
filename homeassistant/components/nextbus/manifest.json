@@ -2,7 +2,7 @@
   "domain": "nextbus",
   "name": "NextBus",
   "categories": ["vehicles_transport.public_transport"],
-  "codeowners": ["@vividboarder"],
+  "codeowners": ["@ViViDboarder"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/nextbus",

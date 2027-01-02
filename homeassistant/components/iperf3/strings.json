@@ -1,4 +1,58 @@
 {
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "server_busy": "The iperf3 server is busy. Please try again later.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "host": "Hostname or IP address of the iperf3 server to test against.",
+          "port": "Port number of the iperf3 server (default: 5201)."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "download": { "name": "Download" },
+      "upload": { "name": "Upload" }
+    }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "description": "Configuring {integration_title} using YAML is being removed.\n\nYour existing YAML configuration has been imported into the UI automatically.\n\nRemove the `{domain}` configuration from your configuration.yaml file and restart Home Assistant to fix this issue.\n\nThe `scan_interval` and `manual` parameters are no longer supported and were therefore not imported.\n\nThe integration now updates every 60 minutes by default. To use a custom update interval, go to the integration's system options and disable polling. You can then trigger updates manually by calling the `{action}` action from an automation.\n\nThe `monitored_conditions` parameter is also no longer supported. All entities are now created by default and can be individually disabled in their entity settings.",
+      "title": "The {integration_title} YAML configuration is being removed"
+    },
+    "deprecated_yaml_import_issue_error": {
+      "description": "Configuring {integration_title} using YAML is being removed, but an error occurred while importing your existing configuration.\n\nVerify that the YAML configuration is valid, then restart Home Assistant to try again. Alternatively, remove the `{domain}` YAML configuration from your `configuration.yaml` file and continue to [set up the integration]({url}) manually.\n\n**Configuration that could not be imported:**\n\n```\n{config}```",
+      "title": "Failed to import {integration_title} YAML configuration"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "duration": "Duration",
+          "parallel": "Parallel streams",
+          "protocol": "Protocol"
+        },
+        "data_description": {
+          "duration": "Test duration in seconds (default: 10).",
+          "parallel": "Number of parallel streams to use during the test.",
+          "protocol": "Network protocol to use for the test."
+        }
+      }
+    }
+  },
   "services": {
     "speedtest": {
       "description": "Immediately executes a speed test with iperf3.",

@@ -79,6 +79,7 @@ async def test_duplcate_entry(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    mock_knocki_client.link.assert_not_called()
 
 
 @pytest.mark.parametrize(("field"), ["login", "link"])

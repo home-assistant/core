@@ -5,6 +5,8 @@ from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 from dsmr_parser.exceptions import DecryptionError
+from dsmr_parser.obis_references import P1_MESSAGE_TIMESTAMP
+from dsmr_parser.objects import CosemObject
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from serialx.common import UnknownUriScheme
@@ -114,6 +116,129 @@ async def test_setup_network_rfxtrx(
     assert result["result"].unique_id == "12345678"
 
 
+@pytest.mark.parametrize("version", ["5S", "ISKRA_IE"])
+async def test_setup_silent_port_unencrypted(
+    hass: HomeAssistant,
+    dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    rfxtrx_dsmr_connection_send_validate_fixture: tuple[
+        MagicMock, MagicMock, MagicMock
+    ],
+    version: str,
+) -> None:
+    """Test an unencrypted meter without a received telegram is rejected."""
+    (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
+    (rfxtrx_connection_factory, _rfxtrx_transport, rfxtrx_protocol) = (
+        rfxtrx_dsmr_connection_send_validate_fixture
+    )
+    protocol.telegram = {}
+    rfxtrx_protocol.telegram = {}
+
+    async def return_empty_telegram(
+        *_args: Any, **_kwargs: Any
+    ) -> tuple[MagicMock, MagicMock]:
+        return transport, protocol
+
+    connection_factory.side_effect = return_empty_telegram
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"port": com_port().device, "dsmr_version": version},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_communicate"}
+    connection_factory.assert_called_once()
+    rfxtrx_connection_factory.assert_called_once()
+
+    # A subsequent valid telegram should allow the same flow to complete.
+    protocol.telegram = {
+        P1_MESSAGE_TIMESTAMP: CosemObject(
+            P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
+        ),
+    }
+    rfxtrx_protocol.telegram = protocol.telegram
+    connection_factory.reset_mock()
+    rfxtrx_connection_factory.reset_mock()
+    with patch("homeassistant.components.dsmr.async_setup_entry", return_value=None):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"port": com_port().device, "dsmr_version": version},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["serial_id"] is None
+    assert result["data"]["serial_id_gas"] is None
+
+
+async def test_setup_silent_port_sagemcom_t210_d_r(
+    hass: HomeAssistant,
+    dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    rfxtrx_dsmr_connection_send_validate_fixture: tuple[
+        MagicMock, MagicMock, MagicMock
+    ],
+) -> None:
+    """Test a silent encrypted Sagemcom meter is rejected and can recover."""
+    (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
+    (rfxtrx_connection_factory, _rfxtrx_transport, _rfxtrx_protocol) = (
+        rfxtrx_dsmr_connection_send_validate_fixture
+    )
+    protocol.telegram = {}
+
+    async def return_empty_telegram(
+        *_args: Any, **_kwargs: Any
+    ) -> tuple[MagicMock, MagicMock]:
+        return transport, protocol
+
+    connection_factory.side_effect = return_empty_telegram
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"port": com_port().device, "dsmr_version": "SAGEMCOM_T210_D_R"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "encryption_key"
+
+    encryption_key = "aabbccddeeff00112233445566778899"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"encryption_key": encryption_key}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "encryption_key"
+    assert result["errors"] == {"base": "cannot_communicate"}
+    connection_factory.assert_called_once()
+    # Encrypted profiles must not fall back to the RFXtrx reader.
+    rfxtrx_connection_factory.assert_not_called()
+
+    # A subsequent valid telegram should allow the same flow to complete.
+    connection_factory.side_effect = None
+    protocol.telegram = {
+        P1_MESSAGE_TIMESTAMP: CosemObject(
+            P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
+        ),
+    }
+    connection_factory.reset_mock()
+    with patch("homeassistant.components.dsmr.async_setup_entry", return_value=None):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"encryption_key": encryption_key}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["serial_id"] is None
+    assert result["data"]["serial_id_gas"] is None
+    rfxtrx_connection_factory.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("version", "entry_data", "expected_unique_id"),
     [
@@ -122,6 +247,28 @@ async def test_setup_network_rfxtrx(
             {
                 "port": "/dev/ttyUSB1234",
                 "dsmr_version": "2.2",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": "123456789",
+            },
+            "12345678",
+        ),
+        (
+            "4",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "4",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": "123456789",
+            },
+            "12345678",
+        ),
+        (
+            "5",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "5",
                 "protocol": "dsmr_protocol",
                 "serial_id": "12345678",
                 "serial_id_gas": "123456789",
@@ -162,6 +309,17 @@ async def test_setup_network_rfxtrx(
             "12345678",
         ),
         (
+            "5ESOLT",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "5ESOLT",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": "123456789",
+            },
+            "12345678",
+        ),
+        (
             "5S",
             {
                 "port": "/dev/ttyUSB1234",
@@ -183,6 +341,28 @@ async def test_setup_network_rfxtrx(
             },
             "12345678",
         ),
+        (
+            "5SWISS",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "5SWISS",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": None,
+            },
+            "12345678",
+        ),
+        (
+            "ISKRA_IE",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "ISKRA_IE",
+                "protocol": "dsmr_protocol",
+                "serial_id": None,
+                "serial_id_gas": None,
+            },
+            None,
+        ),
     ],
 )
 async def test_setup_serial(
@@ -193,6 +373,7 @@ async def test_setup_serial(
     expected_unique_id: str | None,
 ) -> None:
     """Test we can setup serial."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_send_validate_fixture
     port = com_port()
 
     result = await hass.config_entries.flow.async_init(
@@ -214,6 +395,7 @@ async def test_setup_serial(
     assert result["title"] == port.device
     assert result["data"] == entry_data
     assert result["result"].unique_id == expected_unique_id
+    assert connection_factory.call_args.args[1] == version
 
 
 @pytest.mark.parametrize(
@@ -620,44 +802,6 @@ async def test_setup_serial_wrong_telegram(
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_options_flow(hass: HomeAssistant) -> None:
-    """Test options flow."""
-
-    entry_data = {
-        "port": "/dev/ttyUSB0",
-        "dsmr_version": "2.2",
-    }
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=entry_data,
-        unique_id="/dev/ttyUSB0",
-    )
-    entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "time_between_update": 15,
-        },
-    )
-
-    with (
-        patch("homeassistant.components.dsmr.async_setup_entry", return_value=None),
-        patch("homeassistant.components.dsmr.async_unload_entry", return_value=None),
-    ):
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-        await hass.async_block_till_done()
-
-    assert entry.options == {"time_between_update": 15}
 
 
 @pytest.fixture

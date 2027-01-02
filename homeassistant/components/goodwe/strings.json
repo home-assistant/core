@@ -1,12 +1,20 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "unique_id_mismatch": "The inverter at this address is not the one that was originally configured."
     },
     "error": {
       "connection_error": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "step": {
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::ip%]"
+        },
+        "description": "[%key:component::goodwe::config::step::user::description%]",
+        "title": "[%key:component::goodwe::config::step::user::title%]"
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::ip%]"
@@ -29,6 +37,12 @@
       "battery_discharge_depth": {
         "name": "Depth of discharge (on-grid)"
       },
+      "fast_charging_power": {
+        "name": "Fast charging power"
+      },
+      "fast_charging_soc": {
+        "name": "Fast charging target SoC"
+      },
       "grid_export_limit": {
         "name": "Grid export limit"
       }
@@ -46,6 +60,25 @@
           "peak_shaving": "Peak shaving mode"
         }
       }
+    },
+    "switch": {
+      "fast_charging": {
+        "name": "Fast charging"
+      }
+    }
+  },
+  "exceptions": {
+    "setting_rejected": {
+      "message": "The inverter rejected the value {value}."
+    },
+    "turn_off_rejected": {
+      "message": "The inverter rejected turning off {entity}."
+    },
+    "turn_on_rejected": {
+      "message": "The inverter rejected turning on {entity}."
+    },
+    "write_failed": {
+      "message": "Failed to write the setting to the inverter."
     }
   }
 }

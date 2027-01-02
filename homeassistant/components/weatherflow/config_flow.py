@@ -9,7 +9,7 @@ from pyweatherflowudp.client import EVENT_DEVICE_DISCOVERED, WeatherFlowListener
 from pyweatherflowudp.errors import AddressInUseError, EndpointError, ListenerError
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, callback
+from homeassistant.core import callback
 
 from .const import (
     DOMAIN,
@@ -53,15 +53,6 @@ class WeatherFlowConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
-
-        # Only allow a single instance of integration since the listener
-        # will pick up all devices on the network and we don't want to
-        # create multiple entries.
-        if self._async_current_entries():
-            return self.async_abort(
-                reason="single_instance_allowed",
-                translation_domain=HOMEASSISTANT_DOMAIN,
-            )
         found = False
         errors = {}
         try:

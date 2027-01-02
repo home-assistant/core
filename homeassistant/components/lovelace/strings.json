@@ -19,6 +19,7 @@
   "system_health": {
     "info": {
       "dashboards": "Dashboards",
+      "error": "Error",
       "mode": "[%key:common::config_flow::data::mode%]",
       "resources": "Resources",
       "views": "Views"

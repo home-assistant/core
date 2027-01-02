@@ -15,7 +15,8 @@ from homeassistant.helpers import (
 )
 
 from .const import DOMAIN
-from .coordinator import PortainerConfigEntry
+from .coordinator import PortainerConfigEntry, PortainerContainerData
+from .util import is_portainer_container
 
 
 class PortainerService(StrEnum):
@@ -102,11 +103,11 @@ def _async_get_endpoint_id(
 
 
 @callback
-def _async_get_container_and_endpoint_ids(
+def _async_get_endpoint_id_and_container(
     device: dr.AnyDeviceEntry,
     config_entry: PortainerConfigEntry,
-) -> tuple[int, str]:
-    """Get the endpoint ID and container ID from a container device entry."""
+) -> tuple[int, PortainerContainerData]:
+    """Get the endpoint ID and container data from a container device entry."""
     coordinator = config_entry.runtime_data
 
     for data in coordinator.data.values():
@@ -115,7 +116,7 @@ def _async_get_container_and_endpoint_ids(
                 DOMAIN,
                 f"{config_entry.entry_id}_{data.endpoint.id}_{container_name}",
             ) in device.identifiers:
-                return data.endpoint.id, container_data.container.id
+                return data.endpoint.id, container_data
 
     raise ServiceValidationError(
         translation_domain=DOMAIN,
@@ -163,15 +164,18 @@ async def recreate_container(call: ServiceCall) -> None:
         call, call.data[PortainerServiceArgument.CONTAINER_DEVICE_ID]
     )
     coordinator = config_entry.runtime_data
-    endpoint_id, container_id = _async_get_container_and_endpoint_ids(
-        device, config_entry
-    )
+    endpoint_id, container = _async_get_endpoint_id_and_container(device, config_entry)
+    if is_portainer_container(container):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="recreate_portainer_container",
+        )
     timeout: timedelta | None = call.data.get(PortainerServiceArgument.TIMEOUT)
 
     await coordinator.async_call_portainer(
         coordinator.portainer.container_recreate(
             endpoint_id=endpoint_id,
-            container_id=container_id,
+            container_id=container.container.id,
             **({"timeout": timeout} if timeout is not None else {}),
             pull_image=call.data.get(PortainerServiceArgument.PULL_IMAGE, False),
         ),

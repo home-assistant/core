@@ -29,6 +29,8 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.typing import ConfigType
 
+from .const import DOMAIN
+
 SUPPORTED_DOMAINS = {
     climate.DOMAIN,
     cover.DOMAIN,
@@ -162,7 +164,7 @@ class Config:
     async def async_setup(self) -> None:
         """Set up tracking and migrate to storage."""
         hass = self.hass
-        self.store = storage.Store(hass, DATA_VERSION, DATA_KEY)  # type: ignore[arg-type]
+        self.store = storage.Store(hass, DATA_VERSION, DATA_KEY, owner=DOMAIN)  # type: ignore[arg-type]
         numbers_path = hass.config.path(NUMBERS_FILE)
         self.numbers = (
             await storage.async_migrator(hass, numbers_path, self.store) or {}

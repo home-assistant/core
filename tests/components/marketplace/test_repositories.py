@@ -8,12 +8,13 @@ import json
 from pathlib import Path
 import sys
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 import zipfile
 
 from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
 from aiogithubapi.models.release import GitHubReleaseModel
+from aiohttp import ClientError
 from awesomeversion import AwesomeVersion
 import pytest
 from pytest_homeassistant.common import (
@@ -51,6 +52,7 @@ from homeassistant.components.marketplace.exceptions import (
     MarketplaceError,
     NotModifiedError,
     RepositoryArchivedError,
+    RepositoryManifestUnreadableError,
 )
 from homeassistant.components.marketplace.repositories import REPOSITORY_CLASSES
 from homeassistant.components.marketplace.repositories.base import (
@@ -67,7 +69,7 @@ from homeassistant.components.marketplace.repositories.theme import ThemeReposit
 from homeassistant.components.marketplace.utils.url import github_raw_file
 from homeassistant.components.marketplace.utils.validate import Validate
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir, translation
+from homeassistant.helpers import system_state, translation
 from homeassistant.loader import IntegrationNotLoaded
 
 from . import (
@@ -82,6 +84,9 @@ from .const import REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN
 
 RATE_LIMITED = {"message": "API rate limit exceeded for 127.0.0.1."}
 BIG_FILE = github_raw_file(repository="owner/repository", ref="main", path="big")
+MANIFEST_URL = (
+    f"https://raw.githubusercontent.com/{REPOSITORY_INTEGRATION}/1.0.0/hacs.json"
+)
 
 
 @pytest.fixture
@@ -477,6 +482,19 @@ async def test_should_try_releases(
     assert repository.should_try_releases is expected
 
 
+async def test_should_try_releases_with_content_in_root(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a card with content_in_root never takes its files from a release."""
+    repository = PluginRepository(marketplace, "test/test")
+    repository.ref = "dummy"
+    repository.data.default_branch = "main"
+    repository.data.releases = True
+    repository.repository_manifest.content_in_root = True
+
+    assert repository.should_try_releases is False
+
+
 def test_gather_files_to_download(mock_repository: Repository) -> None:
     """Test gathering the files of a plain repository."""
     mock_repository.content.path.remote = ""
@@ -576,6 +594,32 @@ def test_gather_plugin_files_from_release(
     files = [file.name for file in mock_repository_plugin.gather_files_to_download()]
 
     assert files == ["test.js", "test.png"]
+
+
+def test_gather_plugin_files_from_root_with_content_in_root_and_release(
+    mock_repository_plugin: Repository,
+) -> None:
+    """Test a card with content_in_root takes the root files, not the release."""
+    mock_repository_plugin.repository_manifest.content_in_root = True
+    mock_repository_plugin.data.releases = True
+    mock_repository_plugin.tree = _tree(
+        ("test.js", False),
+        ("dep.js", False),
+        ("dist/test.js", False),
+    )
+    mock_repository_plugin.update_filenames()
+    mock_repository_plugin.releases.objects = [
+        GitHubReleaseModel(
+            {
+                "tag_name": "3",
+                "assets": [{"name": "test.js"}, {"name": "test.png"}],
+            }
+        )
+    ]
+
+    files = [file.path for file in mock_repository_plugin.gather_files_to_download()]
+
+    assert files == ["test.js", "dep.js"]
 
 
 def test_gather_zip_release(mock_repository_plugin: Repository) -> None:
@@ -791,25 +835,75 @@ async def test_get_repository_manifest(
     assert (manifest.name if manifest else None) == expected
 
 
-async def test_get_repository_manifest_swallows_exceptions(
+@pytest.mark.parametrize(
+    ("response", "translation_key", "placeholders"),
+    [
+        pytest.param(
+            mocked_response(MANIFEST_URL, status=HTTPStatus.SERVICE_UNAVAILABLE),
+            "version_repository_manifest_status",
+            {"url": MANIFEST_URL, "status": "503"},
+            id="status",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(MANIFEST_URL), exc=TimeoutError),
+            "version_repository_manifest_timeout",
+            {"url": MANIFEST_URL},
+            id="timeout",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(MANIFEST_URL), exc=ClientError),
+            "version_repository_manifest_unreachable",
+            {"url": MANIFEST_URL},
+            id="unreachable",
+        ),
+        pytest.param(
+            mocked_response(
+                MANIFEST_URL,
+                content=b"",
+                headers={"Content-Length": str(MAX_DOWNLOAD_SIZE + 1)},
+            ),
+            "version_repository_manifest_too_large",
+            {"url": MANIFEST_URL, "limit": str(MAX_DOWNLOAD_SIZE)},
+            id="too-large",
+        ),
+        pytest.param(
+            mocked_response(MANIFEST_URL, content=b"<html>"),
+            "version_repository_manifest_invalid",
+            {},
+            id="not-json",
+        ),
+        pytest.param(
+            mocked_response(MANIFEST_URL, content=b"[]"),
+            "version_repository_manifest_invalid",
+            {},
+            id="not-an-object",
+        ),
+    ],
+)
+async def test_get_repository_manifest_that_can_not_be_read(
     marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    response: AiohttpClientMockResponse,
+    translation_key: str,
+    placeholders: dict[str, str],
 ) -> None:
-    """Test that a broken hacs.json never propagates out."""
+    """Test a hacs.json that could not be read is not taken for a missing one."""
     repository = Repository(marketplace)
     repository.data.full_name = REPOSITORY_INTEGRATION
+    response_mocker.add(MANIFEST_URL, response, keep=True)
 
-    with patch.object(
-        repository,
-        "get_repository_manifest_raw",
-        side_effect=Exception("Test exception"),
+    with (
+        patch("homeassistant.components.marketplace.base.asyncio.sleep"),
+        pytest.raises(RepositoryManifestUnreadableError) as exc_info,
     ):
-        assert await repository.get_repository_manifest(version="1.0.0") is None
+        await repository.get_repository_manifest(version="1.0.0")
 
-    with patch(
-        "homeassistant.components.marketplace.repositories.base.RepositoryManifest.from_dict",
-        side_effect=ValueError("Invalid manifest"),
-    ):
-        assert await repository.get_repository_manifest(version="1.0.0") is None
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {
+        "repository": REPOSITORY_INTEGRATION,
+        "version": "1.0.0",
+        **placeholders,
+    }
 
 
 @pytest.mark.parametrize(
@@ -827,25 +921,6 @@ async def test_get_repository_manifest_raw(
     repository.data.full_name = REPOSITORY_INTEGRATION
 
     assert await repository.get_repository_manifest_raw(version=version) == expected
-
-
-async def test_get_repository_manifest_raw_swallows_exceptions(
-    marketplace: MarketplaceManager,
-) -> None:
-    """Test that an unreadable hacs.json never propagates out."""
-    repository = Repository(marketplace)
-    repository.data.full_name = REPOSITORY_INTEGRATION
-
-    with patch.object(
-        marketplace, "async_download_file", side_effect=Exception("boom")
-    ):
-        assert await repository.get_repository_manifest_raw(version="1.0.0") is None
-
-    with patch(
-        "homeassistant.components.marketplace.repositories.base.json_loads_object",
-        side_effect=ValueError("Invalid JSON"),
-    ):
-        assert await repository.get_repository_manifest_raw(version="1.0.0") is None
 
 
 @pytest.mark.parametrize(
@@ -926,6 +1001,7 @@ async def test_repository_page_ignores_info_file(
         pytest.param("de-CH", "README.de.md", id="region"),
         pytest.param("pt-BR", "README.pt-BR.md", id="region_file"),
         pytest.param("pt", "README.pt-BR.md", id="language_of_region_file"),
+        pytest.param("zh-TW", "README.zh_TW.md", id="underscore_file"),
     ],
 )
 async def test_translated_readme(
@@ -940,6 +1016,7 @@ async def test_translated_readme(
         "README.md",
         "README.de.md",
         "README.pt-BR.md",
+        "README.zh_TW.md",
         "docs/README.fr.md",
     ]
 
@@ -968,6 +1045,192 @@ async def test_translated_readme_from_the_version_of_the_tree(
     response_mocker.add(url, mocked_response(url, content=b"1.0.0"))
 
     assert await repository.async_get_translated_readme("de") == "1.0.0"
+
+
+async def test_translated_readme_fetched_once_per_version(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a translated README is downloaded once per version and filename."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md", "README.fr.md"]
+    repository.tree_ref = "1.0.0"
+
+    with patch.object(
+        repository, "get_documentation", return_value="Translated"
+    ) as get_documentation:
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        assert await repository.async_get_translated_readme("fr") == "Translated"
+        repository.tree_ref = "2.0.0"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        repository.tree_ref = "1.0.0"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+
+    # Only the READMEs of the version shown are kept
+    assert get_documentation.call_args_list == [
+        call(filename="README.de.md", version="1.0.0"),
+        call(filename="README.fr.md", version="1.0.0"),
+        call(filename="README.de.md", version="2.0.0"),
+        call(filename="README.de.md", version="1.0.0"),
+    ]
+
+
+async def test_translated_readme_of_a_branch_fetched_again_after_install(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a translated README is downloaded again after an install, as README.md."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    # A branch other than the default branch, which has no known commit
+    repository.data.installed = True
+    repository.data.installed_version = "dev"
+
+    with patch.object(
+        repository, "get_documentation", side_effect=["First", "Second"]
+    ) as get_documentation:
+        assert await repository.async_get_translated_readme("de") == "First"
+        assert await repository.async_get_translated_readme("de") == "First"
+        # The branch was installed again at its newest commit
+        repository._end_install()
+        assert await repository.async_get_translated_readme("de") == "Second"
+
+    assert get_documentation.call_args_list == [
+        call(filename="README.de.md", version="dev"),
+        call(filename="README.de.md", version="dev"),
+    ]
+
+
+async def test_translated_readme_fetched_once_at_a_time(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test pages asked for at once download a translated README once."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    repository.tree_ref = "1.0.0"
+    content: Future[str] = Future()
+
+    async def get_documentation_later(**_: str) -> str:
+        return await content
+
+    with patch.object(
+        repository, "get_documentation", side_effect=get_documentation_later
+    ) as get_documentation:
+        pages = gather(
+            repository.async_get_translated_readme("de"),
+            repository.async_get_translated_readme("de"),
+        )
+        await sleep(0)
+        content.set_result("Translated")
+        assert await pages == ["Translated", "Translated"]
+
+    get_documentation.assert_called_once_with(filename="README.de.md", version="1.0.0")
+
+
+async def test_translated_readme_of_the_default_branch_per_commit(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a translated README of the default branch is downloaded per commit."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    repository.tree_ref = "main"
+    repository.data.default_branch = "main"
+    repository.data.last_commit = "1234567"
+
+    with patch.object(
+        repository, "get_documentation", side_effect=["First", "Second"]
+    ) as get_documentation:
+        assert await repository.async_get_translated_readme("de") == "First"
+        assert await repository.async_get_translated_readme("de") == "First"
+        # A new commit, found by the refresh of the repository
+        repository.data.last_commit = "89abcde"
+        assert await repository.async_get_translated_readme("de") == "Second"
+
+    assert get_documentation.call_args_list == [
+        call(filename="README.de.md", version="1234567"),
+        call(filename="README.de.md", version="89abcde"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "installed_version",
+    [
+        pytest.param(None, id="commit"),
+        pytest.param("main", id="branch_name"),
+    ],
+)
+async def test_translated_readme_of_an_installed_default_branch(
+    marketplace: MarketplaceManager, installed_version: str | None
+) -> None:
+    """Test a translated README of an installed branch is the one of its commit."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    # A newer commit renamed the translation of the installed commit
+    repository.treefiles = ["README.md", "README.de-DE.md"]
+    repository.tree_ref = "main"
+    repository.data.default_branch = "main"
+    repository.data.last_commit = "89abcde"
+    repository.data.installed = True
+    repository.data.installed_version = installed_version
+    repository.data.installed_commit = "1234567"
+
+    with (
+        patch.object(
+            repository,
+            "get_tree",
+            return_value=_tree(("README.md", False), ("README.de.md", False)),
+        ) as get_tree,
+        patch.object(
+            repository, "get_documentation", return_value="Installed"
+        ) as get_documentation,
+    ):
+        assert await repository.async_get_translated_readme("de") == "Installed"
+        assert await repository.async_get_translated_readme("de") == "Installed"
+
+    get_tree.assert_called_once_with("1234567")
+    get_documentation.assert_called_once_with(
+        filename="README.de.md", version="1234567"
+    )
+
+
+@pytest.mark.parametrize(
+    ("downloaded", "expected", "downloads"),
+    [
+        pytest.param(
+            [None, "Translated"], ["", "Translated", "Translated"], 2, id="failed"
+        ),
+        pytest.param(
+            UnicodeDecodeError("utf-8", b"\xf6", 0, 1, "invalid start byte"),
+            ["", "", ""],
+            1,
+            id="not_utf8",
+        ),
+    ],
+)
+async def test_translated_readme_failed_download_not_kept(
+    marketplace: MarketplaceManager,
+    downloaded: list[str | None] | Exception,
+    expected: list[str],
+    downloads: int,
+) -> None:
+    """Test a failed download is tried again, a README that is not UTF-8 is not."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    repository.tree_ref = "1.0.0"
+
+    with patch.object(
+        repository, "get_documentation", side_effect=downloaded
+    ) as get_documentation:
+        assert [
+            await repository.async_get_translated_readme("de") for _ in expected
+        ] == expected
+
+    assert get_documentation.call_count == downloads
 
 
 async def test_translated_readme_not_utf8(
@@ -1853,6 +2116,133 @@ async def test_releases_with_an_unusable_tag_are_left_out(
     ]
 
 
+async def test_same_day_prereleases_are_sorted_newest_first(
+    marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
+) -> None:
+    """Test out-of-order same-day releases still pick and list the newest first."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.show_beta = True
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "created_at": created_at,
+            "published_at": published_at,
+            "prerelease": True,
+            "draft": False,
+        }
+        for tag, created_at, published_at in (
+            ("v0.1.0-alpha.9", "2026-12-10T13:52:40Z", "2026-12-10T13:55:05Z"),
+            ("v0.1.0-alpha.8", "2026-12-10T13:36:38Z", "2026-12-10T13:39:13Z"),
+            ("v0.1.0-alpha.12", "2026-12-10T14:39:20Z", "2026-12-10T14:41:39Z"),
+            ("v0.1.0-alpha.11", "2026-12-10T14:26:43Z", "2026-12-10T14:29:29Z"),
+            ("v0.1.0-alpha.10", "2026-12-10T14:10:01Z", "2026-12-10T14:12:21Z"),
+        )
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases), keep=True)
+
+    await repository._async_update_releases()
+
+    expected_order = [
+        "v0.1.0-alpha.12",
+        "v0.1.0-alpha.11",
+        "v0.1.0-alpha.10",
+        "v0.1.0-alpha.9",
+        "v0.1.0-alpha.8",
+    ]
+    assert repository.data.prerelease == "v0.1.0-alpha.12"
+    assert repository.data.published_tags == expected_order
+    assert [
+        release.tag_name
+        for release in await repository.get_releases(prerelease=True, returnlimit=2)
+    ] == ["v0.1.0-alpha.12", "v0.1.0-alpha.11"]
+
+
+@pytest.mark.parametrize(
+    ("releases_data", "expected_last_version", "expected_prerelease"),
+    [
+        pytest.param(
+            [
+                ("v1.0.0-rc.1", True, "2026-12-10T10:00:00Z"),
+                ("v1.0.0", False, "2026-12-10T12:00:00Z"),
+            ],
+            "v1.0.0",
+            None,
+            id="stable_newer_than_prerelease",
+        ),
+        pytest.param(
+            [
+                ("v1.1.0-beta.1", True, "2026-12-10T11:00:00Z"),
+                ("v1.0.0", False, "2026-12-10T10:00:00Z"),
+                ("v1.1.0-beta.2", True, "2026-12-10T12:00:00Z"),
+            ],
+            "v1.0.0",
+            "v1.1.0-beta.2",
+            id="prerelease_newer_than_stable",
+        ),
+    ],
+)
+async def test_out_of_order_mixed_stable_and_prereleases(
+    marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    releases_data: list[tuple[str, bool, str]],
+    expected_last_version: str,
+    expected_prerelease: str | None,
+) -> None:
+    """Test picking the newest stable and pre-release when GitHub lists them out of order."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "published_at": published_at,
+            "prerelease": is_prerelease,
+            "draft": False,
+        }
+        for tag, is_prerelease, published_at in releases_data
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases))
+
+    await repository._async_update_releases()
+
+    assert repository.data.last_version == expected_last_version
+    assert repository.data.prerelease == expected_prerelease
+
+
+async def test_releases_fall_back_to_created_at_when_published_at_is_missing(
+    marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
+) -> None:
+    """Test releases without published_at still sort newest first by created_at."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "created_at": created_at,
+            "published_at": None,
+            "prerelease": False,
+            "draft": False,
+        }
+        for tag, created_at in (
+            ("1.0.9", "2026-12-10T10:00:00Z"),
+            ("1.0.10", "2026-12-10T12:00:00Z"),
+        )
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases), keep=True)
+
+    assert [release.tag_name for release in await repository.get_releases()] == [
+        "1.0.10",
+        "1.0.9",
+    ]
+    assert [release.tag_name for release in await repository.async_get_releases()] == [
+        "1.0.10",
+        "1.0.9",
+    ]
+
+
 async def test_download_zip_release(
     marketplace: MarketplaceManager,
     response_mocker: MarketplaceResponses,
@@ -2286,10 +2676,9 @@ async def test_remove_refuses_plugin_name_outside_community(
         pytest.param(True, False, set(), True, id="not_found_by_the_loader"),
     ],
 )
-async def test_integration_restart_required_issue(
+async def test_integration_restart_required(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     hass_ws_client: WebSocketGenerator,
     config_flow: bool,
     loaded: bool,
@@ -2326,16 +2715,46 @@ async def test_integration_restart_required_issue(
         assert (await client.receive_json())["success"]
 
     assert repository.pending_restart is restart
-    issue = issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
-    assert (issue is not None) is restart
+    assert system_state.async_get(hass).home_assistant_restart_required is restart
+
+
+async def test_restart_requested_by_the_updated_integration(
+    hass: HomeAssistant, marketplace: MarketplaceManager
+) -> None:
+    """Test the restart is asked for in the name of the integration."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    with patch.object(repository, "reload_custom_components", return_value={"example"}):
+        await repository.async_install_repository(ref="1.0.0")
+        # The first install must not be what asks for the restart
+        assert not system_state.async_get(hass).home_assistant_restart_required
+
+        with patch(
+            "homeassistant.components.marketplace.repositories.integration"
+            ".async_get_loaded_integration"
+        ):
+            await repository.async_install_repository(ref="2.0.0")
+
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
+
+
+async def test_failed_scan_asks_for_a_restart(
+    hass: HomeAssistant, marketplace: MarketplaceManager
+) -> None:
+    """Test the restart status and notice agree when the new code is not found."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    with (
+        patch.object(repository, "reload_custom_components", side_effect=OSError),
+        pytest.raises(MarketplaceError),
+    ):
+        await repository.async_install_repository()
+
+    assert repository.pending_restart
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
 
 
 async def test_first_integration_is_found_without_a_restart(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     hass_ws_client: WebSocketGenerator,
     config_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2358,9 +2777,7 @@ async def test_first_integration_is_found_without_a_restart(
         assert (await client.receive_json())["success"]
 
     assert not repository.pending_restart
-    assert not issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
+    assert not system_state.async_get(hass).home_assistant_restart_required
 
 
 async def test_integration_manifest_missing_key(
@@ -2720,17 +3137,17 @@ async def test_dashboard_url_with_invalid_file_name(
 
 
 @pytest.mark.parametrize(
-    ("created_www_directory", "expect_issue"),
+    ("created_www_directory", "sources"),
     [
-        pytest.param(True, True, id="www-created-this-session"),
-        pytest.param(False, False, id="www-already-served"),
+        pytest.param(True, {DOMAIN}, id="www-created-this-session"),
+        pytest.param(False, set(), id="www-already-served"),
     ],
 )
-async def test_dashboard_resource_restart_issue(
+async def test_dashboard_resource_restart(
+    hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     created_www_directory: bool,
-    expect_issue: bool,
+    sources: set[str],
 ) -> None:
     """Test that a resource in a www directory we created asks for a restart."""
     marketplace.status.created_www_directory = created_www_directory
@@ -2738,10 +3155,7 @@ async def test_dashboard_resource_restart_issue(
 
     await repository._async_install_via_github_api()
 
-    issue = issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
-    assert (issue is not None) is expect_issue
+    assert system_state.async_get(hass).home_assistant_restart_sources == sources
 
 
 async def test_resource_handler(installed_plugin: PluginRepository) -> None:
@@ -3165,6 +3579,13 @@ def _archive_without_content(repository: str) -> bytes:
             {"status": HTTPStatus.NOT_FOUND},
             ["custom_components/example/manifest.json"],
             id="no-hacs-json",
+        ),
+        pytest.param(
+            REPOSITORY_INTEGRATION,
+            MANIFEST_URL,
+            {"status": HTTPStatus.SERVICE_UNAVAILABLE},
+            ["custom_components/example/manifest.json"],
+            id="unreadable-hacs-json",
         ),
         pytest.param(
             REPOSITORY_INTEGRATION,

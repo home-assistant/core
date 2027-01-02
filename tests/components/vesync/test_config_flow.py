@@ -4,10 +4,10 @@ from unittest.mock import PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pyvesync.utils.errors import VeSyncLoginError
+from pyvesync.utils.errors import VeSyncLoginError, VeSyncServerError
 
 from homeassistant.components.vesync import DOMAIN
-from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
+from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -95,6 +95,8 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="account_id",
+        version=1,
+        minor_version=3,
     )
     mock_entry.add_to_hass(hass)
 
@@ -130,6 +132,8 @@ async def test_reauth_flow_invalid_auth(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="account_id",
+        version=1,
+        minor_version=3,
     )
     mock_entry.add_to_hass(hass)
 
@@ -296,7 +300,6 @@ async def test_reconfigure_flow_wrong_account(
     assert config_entry.data == {CONF_USERNAME: "user", CONF_PASSWORD: "pass"}
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_flow_unmigrated_entry(hass: HomeAssistant) -> None:
     """Test reconfiguring an entry still waiting for its account ID."""
     entry = MockConfigEntry(
@@ -305,6 +308,12 @@ async def test_reconfigure_flow_unmigrated_entry(hass: HomeAssistant) -> None:
         minor_version=2,
     )
     entry.add_to_hass(hass)
+    # Setup fails to log in, so the entry keeps waiting for its account ID
+    with patch(
+        "pyvesync.vesync.VeSync.login", side_effect=VeSyncServerError("Mock error")
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     result = await entry.start_reconfigure_flow(hass)
 
     result = await hass.config_entries.flow.async_configure(
@@ -328,6 +337,12 @@ async def test_reconfigure_flow_unmigrated_entry_already_configured(
         minor_version=2,
     )
     entry.add_to_hass(hass)
+    # Setup fails to log in, so the entry keeps waiting for its account ID
+    with patch(
+        "pyvesync.vesync.VeSync.login", side_effect=VeSyncServerError("Mock error")
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     result = await entry.start_reconfigure_flow(hass)
 
     result = await hass.config_entries.flow.async_configure(
@@ -351,6 +366,12 @@ async def test_reconfigure_flow_unmigrated_entry_wrong_account(
         minor_version=2,
     )
     entry.add_to_hass(hass)
+    # Setup fails to log in, so the entry keeps waiting for its account ID
+    with patch(
+        "pyvesync.vesync.VeSync.login", side_effect=VeSyncServerError("Mock error")
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     result = await entry.start_reconfigure_flow(hass)
 
     with patch("pyvesync.vesync.VeSync.login") as mock_login:

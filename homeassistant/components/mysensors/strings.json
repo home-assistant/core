@@ -6,17 +6,13 @@
       "duplicate_persistence_file": "[%key:component::mysensors::config::error::duplicate_persistence_file%]",
       "duplicate_topic": "[%key:component::mysensors::config::error::duplicate_topic%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "invalid_device": "[%key:component::mysensors::config::error::invalid_device%]",
       "invalid_ip": "Invalid IP address",
       "invalid_persistence_file": "[%key:component::mysensors::config::error::invalid_persistence_file%]",
-      "invalid_port": "[%key:component::mysensors::config::error::invalid_port%]",
       "invalid_publish_topic": "[%key:component::mysensors::config::error::invalid_publish_topic%]",
       "invalid_serial": "[%key:component::mysensors::config::error::invalid_serial%]",
       "invalid_subscribe_topic": "[%key:component::mysensors::config::error::invalid_subscribe_topic%]",
       "invalid_version": "[%key:component::mysensors::config::error::invalid_version%]",
       "mqtt_required": "The MQTT integration is not set up",
-      "not_a_number": "[%key:component::mysensors::config::error::not_a_number%]",
-      "port_out_of_range": "[%key:component::mysensors::config::error::port_out_of_range%]",
       "same_topic": "[%key:component::mysensors::config::error::same_topic%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
@@ -26,18 +22,13 @@
       "duplicate_persistence_file": "Persistence file already in use",
       "duplicate_topic": "Topic already in use",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "invalid_device": "Invalid device",
-      "invalid_ip": "Invalid IP address",
+      "invalid_ip": "[%key:component::mysensors::config::abort::invalid_ip%]",
       "invalid_persistence_file": "Invalid persistence file",
-      "invalid_port": "Invalid port number",
       "invalid_publish_topic": "Invalid publish topic",
       "invalid_serial": "Invalid serial port",
       "invalid_subscribe_topic": "Invalid subscribe topic",
       "invalid_version": "Invalid MySensors version",
-      "not_a_number": "Please enter a number",
-      "port_out_of_range": "Port number must be at least 1 and at most 65535",
-      "same_topic": "Subscribe and publish topics are the same",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "same_topic": "Subscribe and publish topics are the same"
     },
     "step": {
       "gw_mqtt": {
@@ -85,6 +76,9 @@
     }
   },
   "exceptions": {
+    "gateway_not_loaded": {
+      "message": "The gateway is not loaded. Reload the integration and try again"
+    },
     "gateway_setup_failed": {
       "message": "Gateway setup failed"
     }

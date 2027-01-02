@@ -1,7 +1,7 @@
 """Support for Ecobee sensors."""
 
 from dataclasses import dataclass
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from pyecobee.const import ECOBEE_STATE_CALIBRATING, ECOBEE_STATE_UNKNOWN
 
@@ -11,7 +11,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfDensity, UnitOfRatio, UnitOfTemperature
+from homeassistant.const import UnitOfRatio, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -25,6 +25,7 @@ class EcobeeSensorEntityDescription(SensorEntityDescription):
     """Represent the ecobee sensor entity description."""
 
     runtime_key: str | None
+    unique_id_key: str | None = None
 
 
 SENSOR_TYPES: tuple[EcobeeSensorEntityDescription, ...] = (
@@ -51,10 +52,12 @@ SENSOR_TYPES: tuple[EcobeeSensorEntityDescription, ...] = (
     ),
     EcobeeSensorEntityDescription(
         key="vocPPM",
-        device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
-        native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+        translation_key="volatile_organic_compounds",
+        device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+        native_unit_of_measurement=UnitOfRatio.PARTS_PER_BILLION,
         state_class=SensorStateClass.MEASUREMENT,
         runtime_key="actualVOC",
+        unique_id_key="volatile_organic_compounds",
     ),
     EcobeeSensorEntityDescription(
         key="airQuality",
@@ -72,6 +75,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up ecobee sensors."""
     data = config_entry.runtime_data
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
     entities = [
         EcobeeSensor(data, sensor["name"], index, description)
         for index in range(len(data.ecobee.thermostats))
@@ -109,12 +114,13 @@ class EcobeeSensor(SensorEntity):
     @override
     def unique_id(self) -> str | None:
         """Return a unique identifier for this sensor."""
+        suffix = self.entity_description.unique_id_key or self.device_class
         for sensor in self.data.ecobee.get_remote_sensors(self.index):
             if sensor["name"] == self.sensor_name:
                 if "code" in sensor:
-                    return f"{sensor['code']}-{self.device_class}"
+                    return f"{sensor['code']}-{suffix}"
                 thermostat = self.data.ecobee.get_thermostat(self.index)
-                return f"{thermostat['identifier']}-{sensor['id']}-{self.device_class}"
+                return f"{thermostat['identifier']}-{sensor['id']}-{suffix}"
         return None
 
     @property

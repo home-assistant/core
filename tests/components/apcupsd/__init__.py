@@ -51,6 +51,7 @@ MOCK_STATUS: Final = {
     "FIRMWARE": "928.a8 .D USB FW:a8",
     "MASTERUPD": "1970-01-01 00:00:00 +0000",
     "END APC": "1970-01-01 00:00:00 +0000",
+    "DERIVED_POWER": "46.2 Watts",
 }
 
 # Minimal status adapted from http://www.apcupsd.org/manual/manual.html#apcaccess-test.

@@ -2,6 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "unique_id_mismatch": "The device at this address is not the device that was originally set up.",
       "yxc_control_url_missing": "The control URL is not given in the ssdp description."
     },
@@ -161,6 +162,29 @@
           "auto": "[%key:common::state::auto%]",
           "bypass": "Bypass",
           "manual": "[%key:common::state::manual%]"
+        }
+      }
+    },
+    "sensor": {
+      "signal_format": {
+        "name": "Audio format"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      }
+    }
+  },
+  "options": {
+    "abort": {
+      "entry_not_loaded": "The options can be changed once the device has been set up."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "displayed_sources": "Displayed sources"
+        },
+        "data_description": {
+          "displayed_sources": "Inputs selected here appear in the source list on this receiver's media players. Unselect an input to hide it."
         }
       }
     }

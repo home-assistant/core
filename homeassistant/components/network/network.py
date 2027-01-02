@@ -47,7 +47,7 @@ class Network:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the Network class."""
         self._store = Store[dict[str, list[str]]](
-            hass, STORAGE_VERSION, STORAGE_KEY, atomic_writes=True
+            hass, STORAGE_VERSION, STORAGE_KEY, atomic_writes=True, owner=DOMAIN
         )
         self._data: dict[str, list[str]] = {}
         self.adapters: list[Adapter] = []

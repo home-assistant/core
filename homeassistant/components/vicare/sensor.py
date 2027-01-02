@@ -26,7 +26,9 @@ from homeassistant.const import (
     EntityCategory,
     UnitOfDensity,
     UnitOfElectricCurrent,
+    UnitOfElectricPotential,
     UnitOfEnergy,
+    UnitOfFrequency,
     UnitOfMass,
     UnitOfPower,
     UnitOfPressure,
@@ -60,9 +62,11 @@ from .utils import (
     get_condensers,
     get_evaporators,
     get_inverters,
+    get_photovoltaic_strings,
     get_rooms,
     is_supported,
     normalize_state,
+    to_snake_case,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,6 +89,12 @@ VICARE_UNIT_TO_HA_UNIT = {
     VICARE_PERCENT: UnitOfRatio.PERCENTAGE,
     VICARE_W: UnitOfPower.WATT,
     VICARE_WH: UnitOfEnergy.WATT_HOUR,
+}
+
+NOISE_REDUCTION_LEVEL_API_TO_HA = {
+    "notReduced": "not_reduced",
+    "slightlyReduced": "slightly_reduced",
+    "maxReduced": "max_reduced",
 }
 
 
@@ -161,6 +171,23 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         value_getter=lambda api: api.getBoilerTemperature(),
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    ViCareSensorEntityDescription(
+        key="boiler_operating_phase",
+        translation_key="boiler_operating_phase",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "off",
+            "flush_combustion_chamber",
+            "fill_combustion_chamber",
+            "filltime_ignition",
+            "refill_ignition",
+            "load",
+            "trailing_load",
+            "cleaning_grate",
+            "cleaning",
+        ],
+        value_getter=lambda api: to_snake_case(api.getBoilerOperatingPhase()),
     ),
     ViCareSensorEntityDescription(
         key="boiler_supply_temperature",
@@ -693,6 +720,14 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
     ViCareSensorEntityDescription(
+        key="power_production_total",
+        translation_key="power_production_total",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_getter=lambda api: api.getFuelCellPowerProductionCumulative(),
+        unit_getter=lambda api: api.getFuelCellPowerProductionCumulativeUnit(),
+    ),
+    ViCareSensorEntityDescription(
         key="solar storage temperature",
         translation_key="solar_storage_temperature",
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
@@ -768,7 +803,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ),
     ViCareSensorEntityDescription(
         key="power consumption this month",
-        translation_key="power consumption this month",
+        translation_key="power_consumption_this_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: api.getPowerConsumptionThisMonth(),
         unit_getter=lambda api: api.getPowerConsumptionUnit(),
@@ -992,6 +1027,38 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         unit_getter=lambda api: api.getPointOfCommonCouplingTransferFeedInTotalUnit(),
     ),
     ViCareSensorEntityDescription(
+        key="grid_power_import",
+        translation_key="grid_power_import",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_getter=lambda api: api.getFuelCellPowerPurchaseCurrent(),
+        unit_getter=lambda api: api.getFuelCellPowerPurchaseCurrentUnit(),
+    ),
+    ViCareSensorEntityDescription(
+        key="grid_power_export",
+        translation_key="grid_power_export",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_getter=lambda api: api.getFuelCellPowerSoldCurrent(),
+        unit_getter=lambda api: api.getFuelCellPowerSoldCurrentUnit(),
+    ),
+    ViCareSensorEntityDescription(
+        key="grid_energy_import",
+        translation_key="pcc_energy_consumption",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_getter=lambda api: api.getFuelCellPowerPurchaseCumulative(),
+        unit_getter=lambda api: api.getFuelCellPowerPurchaseCumulativeUnit(),
+    ),
+    ViCareSensorEntityDescription(
+        key="grid_energy_export",
+        translation_key="pcc_energy_feed_in",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_getter=lambda api: api.getFuelCellPowerSoldCumulative(),
+        unit_getter=lambda api: api.getFuelCellPowerSoldCumulativeUnit(),
+    ),
+    ViCareSensorEntityDescription(
         key="photovoltaic_power_production_current",
         translation_key="photovoltaic_power_production_current",
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
@@ -1156,6 +1223,15 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
     ViCareSensorEntityDescription(
+        key="noise_reduction_level",
+        translation_key="noise_reduction_level",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(NOISE_REDUCTION_LEVEL_API_TO_HA.values()),
+        value_getter=lambda api: NOISE_REDUCTION_LEVEL_API_TO_HA[
+            api.getNoiseReductionLevel()
+        ],
+    ),
+    ViCareSensorEntityDescription(
         key="spf_total",
         translation_key="spf_total",
         state_class=SensorStateClass.MEASUREMENT,
@@ -1247,6 +1323,32 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
         value_getter=lambda api: api.getFuelNeed(),
         unit_getter=lambda api: api.getFuelUnit(),
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_level",
+        translation_key="fuel_level",
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelCurrent(),
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_capacity",
+        translation_key="fuel_capacity",
+        device_class=SensorDeviceClass.WEIGHT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelCapacity(),
+        entity_registry_enabled_default=False,
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_minimum",
+        translation_key="fuel_minimum",
+        device_class=SensorDeviceClass.WEIGHT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelMinimal(),
+        entity_registry_enabled_default=False,
     ),
     ViCareSensorEntityDescription(
         key="ash_level",
@@ -1608,6 +1710,14 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 
 CIRCUIT_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     SUPPLY_TEMPERATURE_SENSOR,
+    ViCareSensorEntityDescription(
+        key="target_supply_temperature",
+        translation_key="target_supply_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value_getter=lambda api: api.getTargetTemperature(),
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
 )
 
 FLOOR_HEATING_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
@@ -1648,7 +1758,6 @@ BURNER_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 COMPRESSOR_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="compressor_power",
-        translation_key="compressor_power",
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         value_getter=lambda api: api.getPower(),
         unit_getter=lambda api: api.getPowerUnit(),
@@ -1661,6 +1770,15 @@ COMPRESSOR_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         value_getter=lambda api: api.getModulation(),
         unit_getter=lambda api: api.getModulationUnit(),
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    ViCareSensorEntityDescription(
+        key="compressor_speed",
+        translation_key="compressor_speed",
+        # ViCare reports revolutions per second, i.e. the rotational frequency
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        device_class=SensorDeviceClass.FREQUENCY,
+        value_getter=lambda api: api.getSpeed(),
         state_class=SensorStateClass.MEASUREMENT,
     ),
     ViCareSensorEntityDescription(
@@ -1839,7 +1957,62 @@ INVERTER_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 ROOM_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ROOM_TEMPERATURE_SENSOR,
     ROOM_HUMIDITY_SENSOR,
+    ViCareSensorEntityDescription(
+        key="room_comfort_heating_temperature",
+        translation_key="comfort_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointComfortHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_normal_heating_temperature",
+        translation_key="normal_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointNormalHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_reduced_heating_temperature",
+        translation_key="reduced_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointReducedHeating(api.id),
+    ),
 )
+
+
+def _photovoltaic_string_sensors(
+    api: PyViCareDevice, string: int
+) -> tuple[ViCareSensorEntityDescription, ...]:
+    """Return the sensors of one photovoltaic string."""
+    name = str(string)
+    with suppress(PyViCareNotSupportedFeatureError):
+        name = api.getPhotovoltaicStringName(string)
+    return (
+        ViCareSensorEntityDescription(
+            key=f"photovoltaic_string_{string}_power",
+            translation_key="photovoltaic_string_power",
+            translation_placeholders={"string": name},
+            native_unit_of_measurement=UnitOfPower.KILO_WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+            value_getter=lambda api: api.getPhotovoltaicStringPower(string),
+            unit_getter=lambda api: api.getPhotovoltaicStringPowerUnit(string),
+        ),
+        ViCareSensorEntityDescription(
+            key=f"photovoltaic_string_{string}_voltage",
+            translation_key="photovoltaic_string_voltage",
+            translation_placeholders={"string": name},
+            device_class=SensorDeviceClass.VOLTAGE,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+            value_getter=lambda api: api.getPhotovoltaicStringVoltage(string),
+        ),
+    )
 
 
 def _build_entities(
@@ -1858,6 +2031,16 @@ def _build_entities(
                 device,
             )
             for description in GLOBAL_SENSORS
+            if is_supported(description.key, description.value_getter, device.api)
+        )
+        entities.extend(
+            ViCareSensor(
+                device.coordinator,
+                description,
+                device,
+            )
+            for string in get_photovoltaic_strings(device.api)
+            for description in _photovoltaic_string_sensors(device.api, string)
             if is_supported(description.key, description.value_getter, device.api)
         )
         # add device-class-specific entities

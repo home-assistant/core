@@ -29,10 +29,16 @@ VICARE_NAME = "ViCare"
 VICARE_TOKEN_FILENAME = "vicare_token.save"
 
 VIESSMANN_DEVELOPER_PORTAL = "https://app.developer.viessmann-climatesolutions.com"
+TROUBLESHOOTING_URL = (
+    "https://www.home-assistant.io/integrations/vicare#troubleshooting"
+)
 
 CONF_CIRCUIT = "circuit"
 
 DEFAULT_CACHE_DURATION = 60
+
+HOLIDAY_PROGRAM_HOLIDAY = "holiday"
+HOLIDAY_PROGRAM_AT_HOME = "holiday_at_home"
 
 VICARE_BAR = "bar"
 VICARE_CELSIUS = "celsius"

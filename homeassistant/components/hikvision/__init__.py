@@ -22,8 +22,10 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import Undefined
 
 from .const import DOMAIN
+from .coordinator import HikvisionReachabilityCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ class HikvisionData:
     """Data class for Hikvision runtime data."""
 
     camera: HikCamera
+    reachability: HikvisionReachabilityCoordinator
     device_id: str
     device_name: str
     device_type: str
@@ -85,6 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     entry.runtime_data = HikvisionData(
         camera=camera,
+        reachability=HikvisionReachabilityCoordinator(hass, entry, camera),
         device_id=device_id,
         device_name=device_name,
         device_type=device_type,
@@ -147,6 +151,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     await hass.async_add_executor_job(camera.start_stream)
 
     async def _async_stop_stream(event: Event) -> None:
+        # A dropped stream may have queued a check of the device
+        await entry.runtime_data.reachability.async_shutdown()
         await hass.async_add_executor_job(camera.disconnect)
 
     # pyHik's stream thread is non-daemonic and publishes straight into hass, so
@@ -166,9 +172,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, device_id)},
+        connections=(
+            {(dr.CONNECTION_NETWORK_MAC, camera.mac_address)}
+            if camera.mac_address
+            else set()
+        ),
         name=device_name,
         manufacturer="Hikvision",
-        model=device_type,
+        model=camera.device_model or device_type,
+        serial_number=camera.serial_number or Undefined,
+        sw_version=camera.firmware_version or Undefined,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

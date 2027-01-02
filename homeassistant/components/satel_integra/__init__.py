@@ -1,5 +1,6 @@
 """Support for Satel Integra devices."""
 
+from functools import partial
 import logging
 
 from satel_integra import SatelIntegraError
@@ -7,7 +8,9 @@ from satel_integra import SatelIntegraError
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.entity_registry import RegistryEntry, async_migrate_entries
+from homeassistant.helpers.typing import ConfigType
 
 from .client import SatelClient
 from .const import (
@@ -32,6 +35,7 @@ from .coordinator import (
     SatelIntegraTemperaturesCoordinator,
     SatelIntegraZonesCoordinator,
 )
+from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +47,12 @@ PLATFORMS = [
 ]
 
 CONFIG_SCHEMA = cv.removed(DOMAIN, raise_if_present=False)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Satel Integra services."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SatelConfigEntry) -> None:
@@ -88,7 +98,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SatelConfigEntry) -> Non
         """Close Satel Integra connection on HA Stop."""
         await client.async_close()
 
-    entry.async_on_unload(entry.add_update_listener(update_listener))
+    reload_debouncer = Debouncer(
+        hass,
+        _LOGGER,
+        cooldown=0,
+        immediate=False,
+        function=partial(update_listener, hass, entry),
+    )
+    entry.async_on_unload(reload_debouncer.async_shutdown)
+    entry.async_on_unload(
+        entry.add_update_listener(lambda _hass, _entry: reload_debouncer.async_call())
+    )
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_close_connection)
     )
@@ -114,7 +134,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: SatelConfigEntry) -> No
 
 
 async def update_listener(hass: HomeAssistant, entry: SatelConfigEntry) -> None:
-    """Handle options update."""
+    """Reload after coalescing config entry updates."""
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
 

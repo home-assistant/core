@@ -445,6 +445,9 @@ def test_blueprint_inputs_instance_path(
 
     assert hidden == {"hidden_given", "hidden_not_given"}
     assert inputs._instance_path(path, hidden) == expected
+    assert inputs.async_instance_path(path) == (
+        None if expected == ("use_blueprint",) else expected
+    )
 
 
 def test_blueprint_inputs_instance_errors() -> None:

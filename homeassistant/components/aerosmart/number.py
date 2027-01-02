@@ -9,7 +9,7 @@ from homeassistant.components.number import (
     NumberEntityDescription,
     NumberMode,
 )
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -27,6 +27,42 @@ class AerosmartNumberEntityDescription(
 
 
 NUMBER_DESCRIPTIONS: tuple[AerosmartNumberEntityDescription, ...] = (
+    AerosmartNumberEntityDescription(
+        key="party_duration",
+        translation_key="party_duration",
+        component="boost_functions_ventilation",
+        attribute="zeitspanne_function_party",
+        device_class=NumberDeviceClass.DURATION,
+        native_min_value=60,
+        native_max_value=240,
+        native_step=1,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        mode=NumberMode.BOX,
+    ),
+    AerosmartNumberEntityDescription(
+        key="heating_boost_temperature_increase",
+        translation_key="heating_boost_temperature_increase",
+        component="boost_functions_ventilation",
+        attribute="sollwert_erhoehung_function_heizung_plus",
+        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
+        native_min_value=0.3,
+        native_max_value=2.0,
+        native_step=0.1,
+        native_unit_of_measurement=UnitOfTemperature.KELVIN,
+        mode=NumberMode.BOX,
+    ),
+    AerosmartNumberEntityDescription(
+        key="heating_boost_duration",
+        translation_key="heating_boost_duration",
+        component="boost_functions_ventilation",
+        attribute="zeitspanne_function_heizung_plus",
+        device_class=NumberDeviceClass.DURATION,
+        native_min_value=30,
+        native_max_value=240,
+        native_step=1,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        mode=NumberMode.BOX,
+    ),
     AerosmartNumberEntityDescription(
         key="room_temperature_setpoint",
         translation_key="room_temperature_setpoint",
@@ -70,7 +106,7 @@ async def async_setup_entry(
 
 
 class AerosmartNumberEntity(AerosmartEntity, NumberEntity):
-    """Represent a writable aerosmart temperature setpoint."""
+    """Represent a writable aerosmart setting."""
 
     entity_description: AerosmartNumberEntityDescription
 

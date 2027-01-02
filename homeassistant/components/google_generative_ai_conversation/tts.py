@@ -26,9 +26,11 @@ from .const import (
     LOGGER,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_TTS_MODEL,
+    VOICES,
 )
 from .entity import (
     GoogleGenerativeAILLMBaseEntity,
+    TokenUsage,
     supports_custom_sampling,
     supports_speech_metadata,
     supports_voice_library,
@@ -220,48 +222,15 @@ class GoogleGenerativeAITextToSpeechEntity(
     # Unused, but required by base class.
     # The Gemini TTS models detect the input language automatically.
     _attr_default_language = "en-US"
-    # See https://ai.google.dev/gemini-api/docs/speech-generation#voices
     _supported_voices = [
-        Voice(voice.split(" ", 1)[0].lower(), voice)
-        for voice in (
-            "Zephyr (Bright)",
-            "Puck (Upbeat)",
-            "Charon (Informative)",
-            "Kore (Firm)",
-            "Fenrir (Excitable)",
-            "Leda (Youthful)",
-            "Orus (Firm)",
-            "Aoede (Breezy)",
-            "Callirrhoe (Easy-going)",
-            "Autonoe (Bright)",
-            "Enceladus (Breathy)",
-            "Iapetus (Clear)",
-            "Umbriel (Easy-going)",
-            "Algieba (Smooth)",
-            "Despina (Smooth)",
-            "Erinome (Clear)",
-            "Algenib (Gravelly)",
-            "Rasalgethi (Informative)",
-            "Laomedeia (Upbeat)",
-            "Achernar (Soft)",
-            "Alnilam (Firm)",
-            "Schedar (Even)",
-            "Gacrux (Mature)",
-            "Pulcherrima (Forward)",
-            "Achird (Friendly)",
-            "Zubenelgenubi (Casual)",
-            "Vindemiatrix (Gentle)",
-            "Sadachbia (Lively)",
-            "Sadaltager (Knowledgeable)",
-            "Sulafat (Warm)",
-        )
+        Voice(voice.split(" ", 1)[0].lower(), voice) for voice in VOICES
     ]
 
     def __init__(
         self, config_entry: GoogleGenerativeAIConfigEntry, subentry: ConfigSubentry
     ) -> None:
         """Initialize the TTS entity."""
-        super().__init__(config_entry, subentry, RECOMMENDED_TTS_MODEL)
+        super().__init__(config_entry, subentry)
         self._library_voices: dict[str, list[Voice]] = {}
 
     @override
@@ -400,6 +369,10 @@ class GoogleGenerativeAITextToSpeechEntity(
                 contents=contents,
                 config=config,
             )
+            if response.usage_metadata is not None:
+                self._async_report_usage(
+                    TokenUsage.from_generate_content_usage(response.usage_metadata)
+                )
 
             data, mime_type = _extract_audio_parts(response)
         except (APIError, ClientError, ValueError, TypeError) as exc:

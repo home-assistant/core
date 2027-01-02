@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 import logging
 import time
-from typing import override
+from typing import Any, override
 
 from bosch_shc_camera_client.actions import soft_reset
 from bosch_shc_camera_client.cameras import (
@@ -18,6 +18,13 @@ from bosch_shc_camera_client.cameras import (
 )
 from bosch_shc_camera_client.client import BoschCameraClient
 from bosch_shc_camera_client.cloud import cloud_set_camera_light
+from bosch_shc_camera_client.settings import (
+    DEFAULT_WHITE_BALANCE,
+    AudioSettings,
+    LightGroup,
+    LightingSwitch,
+    LightSwitchGroup,
+)
 from bosch_shc_camera_client.states import (
     CameraAccountStates,
     FirmwareStatus,
@@ -29,7 +36,7 @@ from bosch_shc_camera_client.states import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -79,10 +86,15 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         )
         self.account_states: dict[str, CameraAccountStates] = {}
         self.light_states: dict[str, LightState] = {}
+        self.lighting_switches: dict[str, LightingSwitch] = {}
         self._light_writes: defaultdict[str, int] = defaultdict(int)
+        self._light_groups_written: defaultdict[str, set[str]] = defaultdict(set)
         self._light_unreachable: set[str] = set()
         self._write_seq = 0
         self._written_at: dict[tuple[str, str], int] = {}
+        self.audio_settings: dict[str, AudioSettings] = {}
+        self._audio_writes: defaultdict[str, int] = defaultdict(int)
+        self._audio_unreachable: set[str] = set()
         self.motion_states: dict[str, bool] = {}
         self._motion_writes: defaultdict[str, int] = defaultdict(int)
         self._motion_unreachable: set[str] = set()
@@ -144,6 +156,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             if written > started
         }
         data = {camera.id: camera for camera in cameras}
+        await self._async_update_audio_settings(cameras)
         await self._async_update_light_states(cameras)
         await self._async_update_motion_states(cameras)
         for camera_id in self._snapshots.keys() - data.keys():
@@ -215,24 +228,36 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             self._snapshots[camera_id] = (time.monotonic(), image)
             return image
 
+    async def _async_read_light(self, camera: Camera) -> LightState | LightingSwitch:
+        """Read the lights of an outdoor camera."""
+        if camera.model is CameraModel.EYES_OUTDOOR_II:
+            return await self._client.get_lighting_switch(camera.id)
+        return await get_light_state(
+            async_get_clientsession(self.hass),
+            await self._async_get_token(),
+            camera.id,
+        )
+
     async def _async_update_light_states(self, cameras: list[Camera]) -> None:
-        """Poll the light of each Gen1 outdoor camera, isolating failures."""
+        """Poll the lights of each outdoor camera, isolating failures."""
         # Forget removed cameras so a camera that comes back is logged again.
         listed = {camera.id for camera in cameras}
         self._light_unreachable &= listed
         for camera_id in self._light_writes.keys() - listed:
             del self._light_writes[camera_id]
-        polled: dict[str, tuple[int, LightState | None]] = {}
+            self._light_groups_written.pop(camera_id, None)
+        polled: dict[str, tuple[int, LightState | LightingSwitch | None]] = {}
         for camera in cameras:
-            if camera.model is not CameraModel.EYES_OUTDOOR:
+            if camera.model not in (
+                CameraModel.EYES_OUTDOOR,
+                CameraModel.EYES_OUTDOOR_II,
+            ):
                 continue
             writes = self._light_writes[camera.id]
+            self._light_groups_written.pop(camera.id, None)
+            state: LightState | LightingSwitch | None
             try:
-                state = await get_light_state(
-                    async_get_clientsession(self.hass),
-                    await self._async_get_token(),
-                    camera.id,
-                )
+                state = await self._async_read_light(camera)
             except BoschCameraAuthError as err:
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN, translation_key="auth_failed"
@@ -251,12 +276,31 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         # A write that finished while polling makes the polled state outdated,
         # also for cameras polled before the write.
         states: dict[str, LightState] = {}
+        switches: dict[str, LightingSwitch] = {}
         for camera_id, (writes, state) in polled.items():
             if writes != self._light_writes[camera_id]:
-                state = self.light_states.get(camera_id)
-            if state is not None:
+                cached = self.light_states.get(camera_id) or self.lighting_switches.get(
+                    camera_id
+                )
+                if isinstance(state, LightingSwitch) and isinstance(
+                    cached, LightingSwitch
+                ):
+                    # Keep the polled value of every group that was not written.
+                    state = replace(
+                        state,
+                        **{
+                            group: getattr(cached, group)
+                            for group in self._light_groups_written[camera_id]
+                        },
+                    )
+                else:
+                    state = cached
+            if isinstance(state, LightingSwitch):
+                switches[camera_id] = state
+            elif state is not None:
                 states[camera_id] = state
         self.light_states = states
+        self.lighting_switches = switches
 
     async def async_set_light(self, camera_id: str, on: bool) -> None:
         """Switch the light of a camera and remember the new state."""
@@ -306,6 +350,119 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             return CameraAccountStates(None, None)
         return None
 
+    async def _async_update_audio_settings(self, cameras: list[Camera]) -> None:
+        """Poll the audio settings of each camera, isolating failures."""
+        # Forget removed cameras so a camera that comes back is logged again.
+        listed = {camera.id for camera in cameras}
+        self._audio_unreachable &= listed
+        for camera_id in self._audio_writes.keys() - listed:
+            del self._audio_writes[camera_id]
+        polled: dict[str, tuple[int, AudioSettings | None]] = {}
+        for camera in cameras:
+            writes = self._audio_writes[camera.id]
+            try:
+                settings = await self._client.get_audio_settings(camera.id)
+            except BoschCameraAuthError as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="auth_failed"
+                ) from err
+            except BoschCameraConnectionError, BoschCameraInvalidResponseError:
+                if camera.id not in self._audio_unreachable:
+                    self._audio_unreachable.add(camera.id)
+                    _LOGGER.info(
+                        "The audio settings of %s are unreachable", camera.title
+                    )
+                _LOGGER.debug("Unable to read the audio settings", exc_info=True)
+                settings = None
+            else:
+                if camera.id in self._audio_unreachable:
+                    self._audio_unreachable.discard(camera.id)
+                    _LOGGER.info(
+                        "The audio settings of %s are reachable again", camera.title
+                    )
+            polled[camera.id] = (writes, settings)
+        # A write that finished while polling makes the polled state outdated,
+        # also for cameras polled before the write.
+        current: dict[str, AudioSettings] = {}
+        for camera_id, (writes, settings) in polled.items():
+            if writes != self._audio_writes[camera_id]:
+                settings = self.audio_settings.get(camera_id)
+            if settings is not None:
+                current[camera_id] = settings
+        self.audio_settings = current
+
+    async def async_set_speaker_level(self, camera_id: str, level: int) -> None:
+        """Set the speaker level of a camera and update the cached settings."""
+        try:
+            await self._client.set_audio_settings(camera_id, speaker_level=level)
+        except BoschCameraAuthError as err:
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="speaker_level_failed"
+            ) from err
+        # The camera may have been removed while the write was running.
+        if camera_id not in self.data:
+            return
+        self._audio_writes[camera_id] += 1
+        known = self.audio_settings.get(camera_id) or AudioSettings(
+            None, None, None, {}
+        )
+        self.audio_settings[camera_id] = replace(known, speaker_level=level)
+        self.async_update_listeners()
+
+    async def async_set_light_brightness(
+        self, camera_id: str, group: str, brightness: int
+    ) -> None:
+        """Set the brightness of one light group of a Gen2 camera, 0 is off."""
+        switch = self.lighting_switches[camera_id]
+        change: dict[str, Any] = {
+            group: _with_brightness(getattr(switch, group), brightness)
+        }
+        try:
+            # Switching a group on only toggles it, so the brightness goes first.
+            await self._client.set_lighting_switch(camera_id, **change)
+            self._record_light_write(camera_id, switch, group, change)
+            # Re-read after the await: a poll may have changed the peer group.
+            latest = self.lighting_switches[camera_id]
+            if group == "front":
+                toggle, enabled = LightSwitchGroup.FRONT, brightness > 0
+            else:
+                other = latest.bottom_led if group == "top_led" else latest.top_led
+                toggle, enabled = (
+                    LightSwitchGroup.TOPDOWN,
+                    bool(brightness or other.brightness),
+                )
+            await self._client.set_light_switch_enabled(camera_id, toggle, enabled)
+            # A poll failing during the toggle may have cleared the cached state.
+            self._record_light_write(camera_id, latest, group, change)
+        except BoschCameraAuthError as err:
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="light_failed"
+            ) from err
+
+    def _record_light_write(
+        self,
+        camera_id: str,
+        switch: LightingSwitch,
+        group: str,
+        change: dict[str, Any],
+    ) -> None:
+        """Cache a brightness write that the camera accepted."""
+        self._light_writes[camera_id] += 1
+        self._light_groups_written[camera_id].add(group)
+        latest = self.lighting_switches.get(camera_id, switch)
+        self.lighting_switches[camera_id] = replace(latest, **change)
+        self.async_update_listeners()
+
     async def async_set_privacy_mode(self, camera_id: str, enabled: bool) -> None:
         """Switch the privacy mode of a camera and update the cached state."""
         result = await self._client.set_privacy_mode(camera_id, enabled)
@@ -328,12 +485,10 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
 
     async def async_restart_camera(self, camera_id: str) -> None:
         """Restart a camera through the Bosch cloud."""
-        await self._oauth_session.async_ensure_token_valid()
+        token = await self.async_get_access_token()
         try:
             result = await soft_reset(
-                async_get_clientsession(self.hass),
-                str(self._oauth_session.token[CONF_ACCESS_TOKEN]),
-                camera_id,
+                async_get_clientsession(self.hass), token, camera_id
             )
         except BoschCameraAuthError as err:
             self.config_entry.async_start_reauth_if_available(self.hass)
@@ -443,6 +598,15 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
             update_interval=WIFI_SCAN_INTERVAL,
         )
         self._cameras = cameras
+        self._unreachable: set[str] = set()
+        config_entry.async_on_unload(
+            cameras.async_add_listener(self._forget_removed_cameras)
+        )
+
+    @callback
+    def _forget_removed_cameras(self) -> None:
+        """Forget the failures of cameras that left the list."""
+        self._unreachable &= set(self._cameras.data)
 
     @override
     async def _async_update_data(self) -> dict[str, int | None]:
@@ -453,9 +617,10 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
         # The first poll runs before any entity exists; later ones only fetch
         # cameras that have an enabled sensor.
         subscribed = set(self.async_contexts())
+        cameras = self._cameras.data
         camera_ids = [
             camera_id
-            for camera_id in self._cameras.data
+            for camera_id in cameras
             if self.data is None or camera_id in subscribed
         ]
         for camera_id in camera_ids:
@@ -467,8 +632,23 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
                 ) from err
             except BoschCameraConnectionError, BoschCameraInvalidResponseError:
                 # One failing camera must not hide the others; it stays unavailable.
-                _LOGGER.debug("Wi-Fi info of camera %s unavailable", camera_id)
+                # The camera can leave the list while the request is pending.
+                if camera_id not in self._cameras.data:
+                    continue
+                if camera_id not in self._unreachable:
+                    self._unreachable.add(camera_id)
+                    _LOGGER.info(
+                        "The Wi-Fi signal of %s is unreachable",
+                        cameras[camera_id].title,
+                    )
+                _LOGGER.debug("Unable to read the Wi-Fi info", exc_info=True)
                 continue
+            if camera_id in self._unreachable:
+                self._unreachable.discard(camera_id)
+                _LOGGER.info(
+                    "The Wi-Fi signal of %s is reachable again",
+                    cameras[camera_id].title,
+                )
             data[camera_id] = info.signal_strength
         return data
 
@@ -522,3 +702,14 @@ class BoschFirmwareCoordinator(DataUpdateCoordinator[dict[str, FirmwareStatus]])
                     self._unavailable.add(camera_id)
                     _LOGGER.info("Firmware status of %s is unavailable", camera_id)
         return statuses
+
+
+def _with_brightness(group: LightGroup, brightness: int) -> LightGroup:
+    """Return the group with a new brightness, keeping its color or white."""
+    if group.color is not None:
+        return LightGroup(brightness, group.color)
+    # The camera ignores a white balance sent with brightness 0, so it may be unset.
+    white = (
+        DEFAULT_WHITE_BALANCE if group.white_balance is None else group.white_balance
+    )
+    return LightGroup(brightness, white_balance=min(1.0, max(-1.0, white)))

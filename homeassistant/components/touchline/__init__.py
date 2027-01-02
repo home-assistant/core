@@ -11,7 +11,7 @@ from homeassistant.helpers import device_registry as dr
 from .const import DOMAIN
 from .coordinator import TouchlineConfigEntry, TouchlineCoordinator
 
-PLATFORMS = [Platform.CLIMATE]
+PLATFORMS = [Platform.CLIMATE, Platform.SENSOR]
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -26,7 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TouchlineConfigEntry) ->
 
     if TYPE_CHECKING:
         assert entry.unique_id is not None
-    controller = coordinator.controller_status
+    controller = coordinator.data.controller
     dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.unique_id)},
@@ -60,7 +60,8 @@ async def async_remove_config_entry_device(
     return not any(
         identifier[0] == DOMAIN
         and (
-            identifier[1] == entry.unique_id or identifier[1] in entry.runtime_data.data
+            identifier[1] == entry.unique_id
+            or identifier[1] in entry.runtime_data.data.rooms
         )
         for identifier in device_entry.identifiers
     )

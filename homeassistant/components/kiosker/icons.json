@@ -80,9 +80,6 @@
       "blackout_sound": {
         "default": "mdi:music-note"
       },
-      "blackout_state": {
-        "default": "mdi:monitor-off"
-      },
       "blackout_text": {
         "default": "mdi:text"
       },

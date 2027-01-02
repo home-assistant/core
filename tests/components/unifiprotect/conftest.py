@@ -34,7 +34,7 @@ from uiprotect.data import (
     WSSubscriptionMessage,
 )
 from uiprotect.data.public_devices import PublicDoorbellSettings, PublicNVR
-from uiprotect.exceptions import BadRequest, PublicOnlyModeError
+from uiprotect.exceptions import BadRequest, NvrError, PublicOnlyModeError
 from uiprotect.websocket import WebsocketState
 
 from homeassistant.components.unifiprotect.const import (
@@ -83,37 +83,6 @@ DEFAULT_API_KEY = "test-api-key"
 def mock_discovery():
     """Prevent real network scanning in all unifiprotect tests."""
     with _patch_discovery(no_device=True):
-        yield
-
-
-@pytest.fixture
-def mock_private_only_entities_registered():
-    """Create the deprecated private-only entities as if they were registered.
-
-    New installs skip them; the platform tests cover existing installs.
-    """
-    with (
-        patch(
-            "homeassistant.components.unifiprotect.entity.async_is_new_private_only_entity",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.switch.async_is_new_private_only_entity",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.sensor.async_is_new_private_only_entity",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.sensor.async_is_new_ring_or_motion_sensor",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.binary_sensor.async_is_new_ring_or_motion_sensor",
-            return_value=False,
-        ),
-    ):
         yield
 
 
@@ -594,6 +563,7 @@ def mock_ufp_reauth_entry():
             CONF_PORT: DEFAULT_PORT,
             CONF_VERIFY_SSL: DEFAULT_VERIFY_SSL,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 
@@ -612,6 +582,7 @@ def mock_ufp_reauth_entry_alt():
             CONF_PORT: 8443,
             CONF_VERIFY_SSL: True,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 
@@ -632,6 +603,15 @@ def mock_ufp_public_only_entry():
         version=2,
         unique_id=UNIFI_MAC,
     )
+
+
+@pytest.fixture(name="offline_client")
+def mock_offline_client() -> Mock:
+    """Mock a full-access ProtectApiClient whose console cannot be reached."""
+    client = Mock(is_public_only=False, update=AsyncMock(side_effect=NvrError))
+    # The library raises until the first update succeeds.
+    type(client).bootstrap = PropertyMock(side_effect=BadRequest)
+    return client
 
 
 @pytest.fixture(name="ufp_public_only_client")

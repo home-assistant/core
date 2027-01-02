@@ -57,7 +57,7 @@ class PalazzettiClimateEntity(PalazzettiEntity, ClimateEntity):
         self._attr_min_temp = client.target_temperature_min
         self._attr_max_temp = client.target_temperature_max
         self._attr_fan_modes = list(
-            map(str, range(client.fan_speed_min, client.fan_speed_max + 1))
+            map(str, range(client.min_fan_speed(), client.max_fan_speed() + 1))
         )
         if client.has_fan_high:
             self._attr_fan_modes.append(FAN_HIGH)
@@ -99,7 +99,7 @@ class PalazzettiClimateEntity(PalazzettiEntity, ClimateEntity):
     @override
     def native_current_temperature(self) -> float | None:
         """Return current temperature."""
-        return self.coordinator.client.room_temperature
+        return self.coordinator.client.current_temperature
 
     @property
     @override

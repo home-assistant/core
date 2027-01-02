@@ -1,19 +1,25 @@
 """Test the Z-Wave JS number platform."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
 from zwave_js_server.event import Event
+from zwave_js_server.model.node import Node
 
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.zwave_js import DOMAIN
-from homeassistant.const import STATE_UNKNOWN, EntityCategory
+from homeassistant.const import STATE_UNKNOWN, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 NUMBER_ENTITY = "number.thermostat_hvac_valve_control"
 VOLUME_NUMBER_ENTITY = "number.indoor_siren_6_default_volume_2"
+ZSE43_WAKE_UP_INTERVAL_ENTITY = "number.tilt_shock_xs_sensor_wake_up_interval"
+MULTISENSOR_6_WAKE_UP_INTERVAL_ENTITY = "number.multisensor_6_wake_up_interval"
 
 
 async def test_number(
@@ -123,7 +129,8 @@ async def test_number_writeable(
         blocking=True,
     )
 
-    assert len(client.async_send_command.call_args_list) == 5
+    # Setup sends get_provisioning_entries and has_device_config_changed first
+    assert len(client.async_send_command.call_args_list) == 3
     args = client.async_send_command.call_args[0][0]
     assert args["command"] == "node.set_value"
     assert args["nodeId"] == 4
@@ -138,10 +145,19 @@ async def test_number_writeable(
 
 
 async def test_volume_number(
-    hass: HomeAssistant, client, aeotec_zw164_siren, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client,
+    aeotec_zw164_siren,
+    integration,
 ) -> None:
     """Test the volume number entity."""
     node = aeotec_zw164_siren
+    entity_entry = entity_registry.async_get(VOLUME_NUMBER_ENTITY)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
     state = hass.states.get(VOLUME_NUMBER_ENTITY)
 
     assert state
@@ -218,6 +234,63 @@ async def test_volume_number(
     assert state.state == STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    ("value_id_suffix", "entity_id"),
+    [
+        pytest.param("0-1", "number.keypad_v2_0_default_multilevel", id="key_1"),
+        pytest.param("0-3", None, id="key_3"),
+        pytest.param("0-4", None, id="key_4"),
+        pytest.param("0-5", None, id="key_5"),
+        pytest.param("0-9", "number.keypad_v2_0_default_sound_level", id="key_9"),
+    ],
+)
+async def test_indicator_number_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test Indicator CC numbers are created for all property keys except 3 to 5."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{ring_keypad.node_id}"
+        f"-{CommandClass.INDICATOR}-0-{value_id_suffix}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(NUMBER_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "entity_id"),
+    [
+        pytest.param(1, "number.indoor_siren_6_default_volume", id="endpoint_1"),
+        pytest.param(2, None, id="endpoint_2_no_tone_id"),
+        pytest.param(8, "number.indoor_siren_6_default_volume_8", id="endpoint_8"),
+    ],
+)
+async def test_volume_number_requires_tone_id(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    aeotec_zw164_siren_no_tone_id_endpoint_2: Node,
+    integration: MockConfigEntry,
+    endpoint: int,
+    entity_id: str | None,
+) -> None:
+    """Test a default volume number is only created on endpoints with a tone ID value."""
+    unique_id = (
+        f"{client.driver.controller.home_id}"
+        f".{aeotec_zw164_siren_no_tone_id_endpoint_2.node_id}"
+        f"-{CommandClass.SOUND_SWITCH}-{endpoint}-{DEFAULT_VOLUME_PROPERTY}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(NUMBER_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
 async def test_config_parameter_number(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -252,3 +325,182 @@ async def test_config_parameter_number(
     assert state.state == "0.0"
     assert "reserved_values" in state.attributes
     assert state.attributes["reserved_values"] == {-1: "Disabled"}
+
+
+@pytest.mark.usefixtures("zooz_zse43", "integration")
+async def test_wake_up_interval_number_disabled_by_default(
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the wake-up interval number is a config entity disabled by default."""
+    entity_entry = entity_registry.async_get(ZSE43_WAKE_UP_INTERVAL_ENTITY)
+    assert entity_entry
+    assert entity_entry.entity_category is EntityCategory.CONFIG
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert entity_entry.translation_key == "wake_up_interval"
+
+
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default", "zooz_zse43", "integration"
+)
+async def test_wake_up_interval_number(hass: HomeAssistant) -> None:
+    """Test the wake-up interval number takes its range from the allowed values."""
+    state = hass.states.get(ZSE43_WAKE_UP_INTERVAL_ENTITY)
+    assert state
+    assert state.state == "21600.0"
+    assert state.attributes == {
+        "device_class": "duration",
+        "friendly_name": "Tilt Shock XS Sensor Wake-up interval",
+        "min": 0.0,
+        "max": 86400.0,
+        "mode": "box",
+        "step": 60.0,
+        "unit_of_measurement": "s",
+    }
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(0, id="disabled"),
+        pytest.param(3600, id="range_start"),
+        pytest.param(3660, id="range_step"),
+        pytest.param(86400, id="range_end"),
+    ],
+)
+async def test_set_wake_up_interval(
+    hass: HomeAssistant,
+    client: MagicMock,
+    zooz_zse43: Node,
+    integration: MockConfigEntry,
+    value: int,
+) -> None:
+    """Test setting a wake-up interval the device allows."""
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {"entity_id": ZSE43_WAKE_UP_INTERVAL_ENTITY, "value": value},
+        blocking=True,
+    )
+
+    # The node is asleep, so the command is queued without waiting for a result
+    assert len(client.async_send_command_no_wait.call_args_list) == 1
+    assert client.async_send_command_no_wait.call_args[0][0] == {
+        "command": "node.set_value",
+        "nodeId": zooz_zse43.node_id,
+        "valueId": {
+            "commandClass": CommandClass.WAKE_UP,
+            "endpoint": 0,
+            "property": "wakeUpInterval",
+        },
+        "value": value,
+    }
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_set_wake_up_interval_in_hours(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    zooz_zse43: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a wake-up interval set in hours is sent as whole seconds."""
+    entity_registry.async_update_entity_options(
+        ZSE43_WAKE_UP_INTERVAL_ENTITY,
+        NUMBER_DOMAIN,
+        {"unit_of_measurement": UnitOfTime.HOURS},
+    )
+    await hass.async_block_till_done()
+
+    # 1.1 h converts to 3960.0000000000005 s
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {"entity_id": ZSE43_WAKE_UP_INTERVAL_ENTITY, "value": 1.1},
+        blocking=True,
+    )
+
+    # The node is asleep, so the command is queued without waiting for a result
+    assert len(client.async_send_command_no_wait.call_args_list) == 1
+    assert client.async_send_command_no_wait.call_args[0][0] == {
+        "command": "node.set_value",
+        "nodeId": zooz_zse43.node_id,
+        "valueId": {
+            "commandClass": CommandClass.WAKE_UP,
+            "endpoint": 0,
+            "property": "wakeUpInterval",
+        },
+        "value": 3960,
+    }
+
+
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default", "zooz_zse43", "integration"
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Below the allowed range, and not the single allowed value 0
+        pytest.param(60, id="below_range"),
+        # Inside the range, but between two 60 second steps
+        pytest.param(3601, id="between_steps"),
+        pytest.param(3600.5, id="not_integer"),
+        # Too far from a whole second to be unit conversion noise
+        pytest.param(21600.00001, id="near_integer"),
+    ],
+)
+async def test_set_wake_up_interval_not_allowed(
+    hass: HomeAssistant, client: MagicMock, value: float
+) -> None:
+    """Test a wake-up interval the device doesn't allow is rejected."""
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            "set_value",
+            {"entity_id": ZSE43_WAKE_UP_INTERVAL_ENTITY, "value": value},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "invalid_wake_up_interval"
+    assert client.async_send_command.call_count == 0
+    assert client.async_send_command_no_wait.call_count == 0
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_wake_up_interval_number_without_allowed_values(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the wake-up interval number when the metadata has no allowed values."""
+    # This older metadata has no allowed values, only min and max (and a legacy
+    # `steps` that the library doesn't expose), so any whole number between min
+    # and max is accepted
+    assert multisensor_6.values["52-132-0-wakeUpInterval"].metadata.allowed is None
+    state = hass.states.get(MULTISENSOR_6_WAKE_UP_INTERVAL_ENTITY)
+    assert state
+    assert state.attributes["min"] == 240.0
+    assert state.attributes["max"] == 3600.0
+    assert state.attributes["step"] == 1.0
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {"entity_id": MULTISENSOR_6_WAKE_UP_INTERVAL_ENTITY, "value": 241},
+        blocking=True,
+    )
+
+    # The node is asleep, so the command is queued without waiting for a result
+    assert len(client.async_send_command_no_wait.call_args_list) == 1
+    assert client.async_send_command_no_wait.call_args[0][0] == {
+        "command": "node.set_value",
+        "nodeId": multisensor_6.node_id,
+        "valueId": {
+            "commandClass": CommandClass.WAKE_UP,
+            "endpoint": 0,
+            "property": "wakeUpInterval",
+        },
+        "value": 241,
+    }

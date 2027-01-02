@@ -418,7 +418,6 @@ OPTIONS_FLOW: dict[str, SchemaFlowMenuStep | SchemaFlowFormStep] = {
         OPTIONS_SCHEMA,
         suggested_values=_get_base_suggested_values,
         validate_user_input=_validate_user,
-        description_placeholders=_get_description_placeholders,
     ),
 }
 

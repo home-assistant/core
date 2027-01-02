@@ -49,9 +49,12 @@ from .const import (
     VEHICLE_ISSUE_LEARN_MORE,
 )
 from .helpers import (
+    GatewayMismatchError,
     PowerwallKeyRejectedError,
+    async_get_local_networks,
     async_verify_local_gateway,
     cloud_energy_site,
+    is_unbridged_internal_gateway,
 )
 from .models import TeslemetryConfigEntry
 
@@ -252,10 +255,13 @@ class EnergySiteNotPairedRepairFlow(RepairsFlow):
 class GatewayNotFoundRepairFlow(RepairsFlow):
     """Handle a repair that finds a local Powerwall gateway's current address."""
 
-    def __init__(self, entry_id: str, subentry_id: str) -> None:
+    def __init__(
+        self, entry_id: str, subentry_id: str, gateway_din: str | None
+    ) -> None:
         """Create flow."""
         self.entry_id = entry_id
         self.subentry_id = subentry_id
+        self._gateway_din = gateway_din
         self._entry: TeslemetryConfigEntry | None = None
         self._subentry: ConfigSubentry | None = None
         self._key_pem = b""
@@ -289,24 +295,56 @@ class GatewayNotFoundRepairFlow(RepairsFlow):
             LOGGER.debug("RSA key load failed: %s", err)
             return self.async_abort(reason="cannot_connect")
 
+        networks = await async_get_local_networks(self.hass)
         try:
-            host = await cloud_energy_site(energy_data.api).find_gateway_address()
-        except (ClientError, TeslaFleetError) as err:
+            host = await cloud_energy_site(energy_data.api).find_gateway_address(
+                networks
+            )
+        except (ClientError, TeslaFleetError, TimeoutError) as err:
             LOGGER.debug("Gateway address lookup failed: %s", err)
+            lookup_failed = True
             host = None
+        else:
+            lookup_failed = False
         errors: dict[str, str] = {}
         if host:
             if (error := await self._async_verify(host)) is None:
                 return self._async_save_host(host)
             errors["base"] = error
 
-        self._default_host = host or self._subentry.data[CONF_HOST]
-        return self._async_show_host_form(errors)
+        if lookup_failed:
+            self._default_host = self._subentry.data[CONF_HOST]
+            return self._async_show_host_form("host", errors)
+        if host is None:
+            self._default_host = ""
+            return self._async_show_host_form("host_off_network", errors)
+        self._default_host = host
+        if is_unbridged_internal_gateway(host, networks):
+            return self._async_show_host_form("host_internal", errors)
+        return self._async_show_host_form("host", errors)
 
     async def async_step_host(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Ask for the gateway's address and verify it with the saved password."""
+        return await self._async_handle_host_step("host", user_input)
+
+    async def async_step_host_internal(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Ask for the gateway's address when only an internal address was reported."""
+        return await self._async_handle_host_step("host_internal", user_input)
+
+    async def async_step_host_off_network(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Ask for the gateway's address when no network address was reported."""
+        return await self._async_handle_host_step("host_off_network", user_input)
+
+    async def _async_handle_host_step(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> RepairsFlowResult:
+        """Verify a submitted gateway address or re-show the host form."""
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
@@ -314,17 +352,23 @@ class GatewayNotFoundRepairFlow(RepairsFlow):
                 return self._async_save_host(host)
             errors["base"] = error
             self._default_host = host
-        return self._async_show_host_form(errors)
+        return self._async_show_host_form(step_id, errors)
 
     @callback
-    def _async_show_host_form(self, errors: dict[str, str]) -> RepairsFlowResult:
+    def _async_show_host_form(
+        self, step_id: str, errors: dict[str, str]
+    ) -> RepairsFlowResult:
         """Show the gateway address form."""
         if TYPE_CHECKING:
             assert self._subentry is not None
         return self.async_show_form(
-            step_id="host",
+            step_id=step_id,
             data_schema=probatio.Schema(
-                {probatio.Required(CONF_HOST, default=self._default_host): str}
+                {
+                    probatio.Required(
+                        CONF_HOST, default=self._default_host or probatio.UNDEFINED
+                    ): str
+                }
             ),
             description_placeholders={"site": self._subentry.title},
             errors=errors,
@@ -341,13 +385,18 @@ class GatewayNotFoundRepairFlow(RepairsFlow):
                 self._subentry.data[CONF_PASSWORD],
                 self._key_pem,
                 legacy_gateway=self._subentry.data.get(CONF_LEGACY_GATEWAY, False),
+                gateway_din=self._gateway_din,
             )
-        except PowerwallKeyRejectedError:
+        except GatewayMismatchError:
+            return "wrong_gateway"
+        except PowerwallKeyRejectedError as err:
+            LOGGER.warning("Powerwall rejected the signed read: %s", err.__cause__)
             return "key_not_approved"
-        except PowerwallAuthenticationError:
+        except PowerwallAuthenticationError as err:
+            LOGGER.warning("Powerwall at %s rejected the password: %s", host, err)
             return "invalid_auth"
         except PowerwallError as err:
-            LOGGER.debug("Local Powerwall verify failed at %s: %s", host, err)
+            LOGGER.warning("Local Powerwall verify failed at %s: %s", host, err)
             return "cannot_connect"
         return None
 
@@ -406,6 +455,9 @@ async def async_create_fix_flow(
         and isinstance(entry_id := data.get("entry_id"), str)
         and isinstance(subentry_id := data.get("subentry_id"), str)
     ):
-        return GatewayNotFoundRepairFlow(entry_id, subentry_id)
+        gateway_din = data.get("gateway_din")
+        return GatewayNotFoundRepairFlow(
+            entry_id, subentry_id, gateway_din if isinstance(gateway_din, str) else None
+        )
 
     return ConfirmRepairFlow()

@@ -101,6 +101,7 @@ async def build_root_response(
         title="Jellyfin",
         can_play=False,
         can_expand=True,
+        can_search=True,
         children=children,
     )
 

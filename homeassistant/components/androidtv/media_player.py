@@ -294,7 +294,9 @@ class ADBDevice(AndroidTVEntity, MediaPlayerEntity):
     @adb_decorator()
     async def service_download(self, device_path: str, local_path: str) -> None:
         """Download a file from your Android / Fire TV device."""
-        if not self.hass.config.is_allowed_path(local_path):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, local_path
+        ):
             _LOGGER.warning("'%s' is not secure to load data from!", local_path)
             return
 
@@ -303,7 +305,9 @@ class ADBDevice(AndroidTVEntity, MediaPlayerEntity):
     @adb_decorator()
     async def service_upload(self, device_path: str, local_path: str) -> None:
         """Upload a file to an Android / Fire TV device."""
-        if not self.hass.config.is_allowed_path(local_path):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, local_path
+        ):
             _LOGGER.warning("'%s' is not secure to load data from!", local_path)
             return
 

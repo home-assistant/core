@@ -53,20 +53,6 @@
       "rain_sensor_rain_start": {
         "default": "mdi:weather-pouring"
       }
-    },
-    "switch": {
-      "flow_sensor_clicks_cubic_meter": {
-        "default": "mdi:water-pump"
-      },
-      "flow_sensor_consumed_liters": {
-        "default": "mdi:water-pump"
-      },
-      "flow_sensor_leak_clicks": {
-        "default": "mdi:pipe-leak"
-      },
-      "flow_sensor_leak_volume": {
-        "default": "mdi:pipe-leak"
-      }
     }
   },
   "services": {

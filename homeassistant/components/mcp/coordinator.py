@@ -258,12 +258,13 @@ class ModelContextProtocolTool(llm.Tool):
             raise HomeAssistantError(
                 f"Error communicating with MCP server when calling tool: {error}"
             ) from error
-        return llm.ToolResult(
-            data=result.model_dump(
-                by_alias=True, exclude_unset=True, exclude_none=True
-            ),
-            error=bool(result.is_error),
-        )
+        data = result.model_dump(by_alias=True, exclude_unset=True, exclude_none=True)
+        if result.content:
+            # Avoid passing duplicated structured data, or passing UI-oriented data
+            # that we do not yet fully support. We can propagate back in the future
+            # if Home Assistant supports additional side channel data.
+            data.pop("structuredContent", None)
+        return llm.ToolResult(data=data, error=bool(result.is_error))
 
 
 class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):

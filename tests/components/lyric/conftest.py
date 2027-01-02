@@ -43,16 +43,23 @@ async def setup_credentials(hass: HomeAssistant) -> None:
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
-    """Return a Lyric config entry with a valid OAuth2 token."""
+def token_expires_in() -> int:
+    """Return the number of seconds until the OAuth2 token expires."""
+    return 3600
+
+
+@pytest.fixture
+def mock_config_entry(token_expires_in: int) -> MockConfigEntry:
+    """Return a Lyric config entry with an OAuth2 token."""
     return MockConfigEntry(
         domain=DOMAIN,
+        unique_id="1001",
         data={
             "auth_implementation": DOMAIN,
             "token": {
                 "access_token": "mock-access-token",
                 "refresh_token": "mock-refresh-token",
-                "expires_at": time.time() + 3600,
+                "expires_at": time.time() + token_expires_in,
                 "token_type": "Bearer",
             },
         },
@@ -71,9 +78,27 @@ def thermostat_json(
     }
 
 
-def location_json(location_id: int, devices: list[dict[str, Any]]) -> dict[str, Any]:
-    """Return a raw aiolyric location payload containing the given devices."""
-    return {"locationID": location_id, "name": "Home", "devices": devices}
+def location_json(
+    location_id: int,
+    devices: list[dict[str, Any]],
+    users: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return a raw aiolyric location payload containing the given devices and users."""
+    return {
+        "locationID": location_id,
+        "name": "Home",
+        "devices": devices,
+        "users": users or [],
+    }
+
+
+def user_json(user_id: int, current: bool) -> dict[str, Any]:
+    """Return a raw aiolyric user payload."""
+    return {
+        "userID": user_id,
+        "username": f"user{user_id}@example.com",
+        "isCurrentUser": current,
+    }
 
 
 def build_mock_lyric(

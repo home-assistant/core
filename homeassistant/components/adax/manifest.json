@@ -2,7 +2,7 @@
   "domain": "adax",
   "name": "Adax",
   "categories": ["climate.thermostats_heating"],
-  "codeowners": ["@danielhiversen", "@lazytarget"],
+  "codeowners": ["@Danielhiversen", "@lazytarget"],
   "config_flow": true,
   "connectivity": ["cloud", "network"],
   "documentation": "https://www.home-assistant.io/integrations/adax",

@@ -1,4 +1,4 @@
-"""Support for Collection Image image."""
+"""Support for Image Collection images."""
 
 import logging
 from pathlib import Path
@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.os_error import os_read_error
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
@@ -41,12 +42,12 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Collection Image image entities."""
+    """Set up the Image Collection image entities."""
     async_add_entities([CollectionImageImageEntity(hass, entry)])
 
 
-class CollectionImageImageEntity(ImageEntity):
-    """Implement the image entity for Collection Image."""
+class CollectionImageImageEntity(ImageEntity, RestoreEntity):
+    """Implement the image entity for Image Collection."""
 
     path: Path | None
     _current_image_id: str | None = None
@@ -247,19 +248,40 @@ class CollectionImageImageEntity(ImageEntity):
         """Return the state attributes."""
         return {"current_media_id": self._current_image_id}
 
+    @property
+    @override
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Keep the source index to distinguish duplicate images."""
+        return RestoredExtraData({"source": self._current_source})
+
+    async def _restore_image(self) -> bool:
+        """Restore the last selected image."""
+        if (state := await self.async_get_last_state()) is None or not (
+            image_id := state.attributes.get("current_media_id")
+        ):
+            return False
+
+        extra = await self.async_get_last_extra_data()
+        source = extra.as_dict()["source"] if extra else None
+        try:
+            await self.update_image(image_id, source)
+        except HomeAssistantError:
+            return False
+        return True
+
     @override
     async def async_added_to_hass(self) -> None:
-        """Initialize the first image after entity has been created."""
+        """Load the initial image once media sources are ready."""
+        await super().async_added_to_hass()
 
-        async def get_random_image_on_start(_hass: HomeAssistant) -> None:
+        async def load_initial_image(_hass: HomeAssistant) -> None:
             try:
-                await self.get_random_image()
+                if not await self._restore_image():
+                    await self.get_random_image()
             except HomeAssistantError:
-                _LOGGER.exception(
-                    "Unable to get an initial image",
-                )
+                _LOGGER.exception("Unable to get an initial image")
 
-        self.async_on_remove(async_at_started(self.hass, get_random_image_on_start))
+        self.async_on_remove(async_at_started(self.hass, load_initial_image))
 
     @override
     def image(self) -> bytes | None:

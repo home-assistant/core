@@ -378,11 +378,20 @@
       "move_up_warning": {
         "name": "Move up warning"
       },
+      "multi_map": {
+        "name": "Multi-map"
+      },
       "safe_protect": {
         "name": "Safe protect"
       },
+      "sweep_mode": {
+        "name": "Mop only"
+      },
       "true_detect": {
         "name": "True detect"
+      },
+      "voice_assistant": {
+        "name": "Voice assistant"
       }
     },
     "vacuum": {

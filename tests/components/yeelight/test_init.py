@@ -18,6 +18,7 @@ from homeassistant.components.yeelight.const import (
     DOMAIN,
     NIGHTLIGHT_SWITCH_TYPE_LIGHT,
     STATE_CHANGE_TIME,
+    UPDATE_REQUEST_PROPERTIES,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -723,46 +724,16 @@ async def _async_setup_announcing_bulb(
     return config_entry
 
 
-@pytest.mark.parametrize(
-    ("music_mode", "start_music_error", "expected_calls"),
-    [
-        pytest.param(False, None, ["stop", "read"], id="normal_mode"),
-        pytest.param(True, None, ["stop", "read", "music"], id="music_mode"),
-        pytest.param(
-            True,
-            AssertionError,
-            ["stop", "read", "music"],
-            id="music_mode_turned_on_meanwhile",
-        ),
-    ],
-)
-async def test_reconnect_on_announcement(
-    hass: HomeAssistant,
-    music_mode: bool,
-    start_music_error: type[Exception] | None,
-    expected_calls: list[str],
-) -> None:
-    """Test a reconnect reads the state before music mode starts again."""
+async def test_reconnect_on_announcement(hass: HomeAssistant) -> None:
+    """Test an announcement reconnects the bulb and reads its state."""
     mocked_bulb = _mocked_bulb()
-    mocked_bulb.music_mode = music_mode
     config_entry = await _async_setup_announcing_bulb(hass, mocked_bulb)
-    calls: list[str] = []
-    mocked_bulb.async_stop_music.side_effect = lambda **_: calls.append("stop")
-    mocked_bulb.async_get_properties.side_effect = lambda *_: calls.append("read")
-
-    def _start_music() -> None:
-        calls.append("music")
-        if start_music_error:
-            raise start_music_error
-
-    mocked_bulb.async_start_music.side_effect = _start_music
 
     with patch(f"{MODULE}.device.ALIVE_RECONNECT_GRACE", 0):
         _async_announce(CAPABILITIES)
         await hass.async_block_till_done()
 
-    mocked_bulb.async_stop_music.assert_awaited_once_with(force=True)
-    assert calls == expected_calls
+    mocked_bulb.async_reconnect.assert_awaited_once_with(UPDATE_REQUEST_PROPERTIES)
     assert config_entry.state is ConfigEntryState.LOADED
 
 
@@ -779,7 +750,7 @@ async def test_reconnect_on_announcement_refreshes_state(
     def _read_power_off(*_) -> None:
         mocked_bulb.last_properties["power"] = "off"
 
-    mocked_bulb.async_get_properties.side_effect = _read_power_off
+    mocked_bulb.async_reconnect.side_effect = _read_power_off
 
     with patch(f"{MODULE}.device.ALIVE_RECONNECT_GRACE", 0):
         _async_announce(CAPABILITIES)
@@ -808,7 +779,7 @@ async def test_reconnect_on_announcement_entry_without_id(
         _async_announce(CAPABILITIES)
         await hass.async_block_till_done()
 
-    assert mocked_bulb.async_stop_music.await_count == reconnects
+    assert mocked_bulb.async_reconnect.await_count == reconnects
 
 
 @pytest.mark.parametrize(
@@ -835,7 +806,7 @@ async def test_announcement_without_reconnect(
         _async_announce(headers)
         await hass.async_block_till_done()
 
-    mocked_bulb.async_stop_music.assert_not_awaited()
+    mocked_bulb.async_reconnect.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -862,7 +833,7 @@ async def test_announcement_after_library_reconnect(
         _async_announce(CAPABILITIES)
         await hass.async_block_till_done()
 
-    assert mocked_bulb.async_stop_music.await_count == reconnects
+    assert mocked_bulb.async_reconnect.await_count == reconnects
 
 
 async def test_announcement_after_unload(hass: HomeAssistant) -> None:
@@ -875,7 +846,7 @@ async def test_announcement_after_unload(hass: HomeAssistant) -> None:
         _async_announce(CAPABILITIES)
         await hass.async_block_till_done()
 
-    mocked_bulb.async_stop_music.assert_not_awaited()
+    mocked_bulb.async_reconnect.assert_not_awaited()
 
 
 async def test_announcement_while_stopping(hass: HomeAssistant) -> None:
@@ -889,7 +860,7 @@ async def test_announcement_while_stopping(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     hass.set_state(CoreState.running)
-    mocked_bulb.async_stop_music.assert_not_awaited()
+    mocked_bulb.async_reconnect.assert_not_awaited()
 
 
 async def test_announcement_while_reconnecting(hass: HomeAssistant) -> None:
@@ -899,11 +870,11 @@ async def test_announcement_while_reconnecting(hass: HomeAssistant) -> None:
     reconnecting = asyncio.Event()
     finish = asyncio.Event()
 
-    async def _async_stop_music(force: bool) -> None:
+    async def _async_reconnect(*_) -> None:
         reconnecting.set()
         await finish.wait()
 
-    mocked_bulb.async_stop_music.side_effect = _async_stop_music
+    mocked_bulb.async_reconnect.side_effect = _async_reconnect
 
     with patch(f"{MODULE}.device.ALIVE_RECONNECT_GRACE", 0):
         _async_announce(CAPABILITIES)
@@ -912,24 +883,24 @@ async def test_announcement_while_reconnecting(hass: HomeAssistant) -> None:
         finish.set()
         await hass.async_block_till_done()
 
-    mocked_bulb.async_stop_music.assert_awaited_once()
+    mocked_bulb.async_reconnect.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
-    ("method", "error"),
+    "error",
     [
-        pytest.param("async_stop_music", BulbException, id="drop_fails"),
-        pytest.param("async_get_properties", TimeoutError, id="read_fails"),
-        pytest.param("async_stop_music", RuntimeError, id="unexpected_error"),
+        pytest.param(BulbException, id="connect_fails"),
+        pytest.param(TimeoutError, id="read_fails"),
+        pytest.param(RuntimeError, id="unexpected_error"),
     ],
 )
 async def test_reconnect_on_announcement_fails(
-    hass: HomeAssistant, method: str, error: type[Exception]
+    hass: HomeAssistant, error: type[Exception]
 ) -> None:
     """Test a failed reconnect reloads the entry and does not start the grace time."""
     mocked_bulb = _mocked_bulb()
     config_entry = await _async_setup_announcing_bulb(hass, mocked_bulb)
-    getattr(mocked_bulb, method).side_effect = error
+    mocked_bulb.async_reconnect.side_effect = error
 
     with (
         patch(
@@ -942,5 +913,5 @@ async def test_reconnect_on_announcement_fails(
             _async_announce(CAPABILITIES)
             await hass.async_block_till_done()
 
-    assert mocked_bulb.async_stop_music.await_count == 2
+    assert mocked_bulb.async_reconnect.await_count == 2
     assert mock_reload.call_args_list == [call(config_entry.entry_id)] * 2

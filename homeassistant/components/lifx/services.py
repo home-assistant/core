@@ -1,6 +1,6 @@
 """Support for LIFX services."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lifx import ThemeLibrary
 import probatio
@@ -25,6 +25,7 @@ from homeassistant.helpers.typing import VolDictType
 from .const import DATA_LIFX_MANAGER, DOMAIN, LIFXService, LIFXServiceArgument
 
 if TYPE_CHECKING:
+    from .light import LIFXComponentLight, LIFXLight
     from .manager import LIFXManager
 
 BRIGHTNESS_GROUP = "brightness"
@@ -339,6 +340,13 @@ async def _async_start_effect(service: ServiceCall) -> None:
     )
 
 
+async def _async_set_state(
+    entity: LIFXLight | LIFXComponentLight[Any, Any], call: ServiceCall
+) -> None:
+    """Carry out lifx.set_state on one light, which may need the whole call."""
+    await entity.async_handle_set_state(call)
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the LIFX actions."""
@@ -348,7 +356,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         LIFXService.SET_STATE,
         entity_domain=LIGHT_DOMAIN,
         schema=LIFX_SET_STATE_SCHEMA,
-        func="set_state",
+        func=_async_set_state,
     )
     async_register_platform_entity_service(
         hass,

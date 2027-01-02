@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import override
 
 from electrickiwi_api.model import AccountSummary, Hop
@@ -40,7 +40,7 @@ ATTR_HOP_PERCENTAGE = "hop_percentage"
 class ElectricKiwiAccountSensorEntityDescription(SensorEntityDescription):
     """Describes Electric Kiwi sensor entity."""
 
-    value_func: Callable[[AccountSummary], float | datetime]
+    value_func: Callable[[AccountSummary], float | date]
 
 
 def _get_hop_percentage(account_balance: AccountSummary) -> float:
@@ -74,7 +74,7 @@ ACCOUNT_SENSOR_TYPES: tuple[ElectricKiwiAccountSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.DATE,
         value_func=lambda account_balance: datetime.strptime(
             account_balance.next_billing_date, "%Y-%m-%d"
-        ),
+        ).date(),
     ),
     ElectricKiwiAccountSensorEntityDescription(
         key=ATTR_HOP_PERCENTAGE,
@@ -179,7 +179,7 @@ class ElectricKiwiAccountEntity(
 
     @property
     @override
-    def native_value(self) -> float | datetime:
+    def native_value(self) -> float | date:
         """Return the state of the sensor."""
         return self.entity_description.value_func(self.coordinator.data)
 

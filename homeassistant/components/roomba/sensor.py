@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from roombapy import RoombaClient
 
@@ -19,7 +19,7 @@ from homeassistant.const import (
     UnitOfArea,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -38,6 +38,8 @@ class RoombaSensorEntityDescription(SensorEntityDescription):
     # "signal", so that a Wi-Fi update does not wake every entity. Sensors that
     # actually read "signal" have to opt back in or they never refresh.
     refresh_on_signal: bool = False
+
+    exists_fn: Callable[[dict[str, Any]], bool] = lambda _: True
 
 
 PHASE_TO_STATUS = {
@@ -81,16 +83,6 @@ def _total_cleaning_minutes(entity: IRobotEntity) -> int | None:
     return (hours or 0) * 60 + (minutes or 0)
 
 
-DOCK_SENSORS: list[RoombaSensorEntityDescription] = [
-    RoombaSensorEntityDescription(
-        key="dock_tank_level",
-        translation_key="dock_tank_level",
-        native_unit_of_measurement=PERCENTAGE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda self: self.dock_tank_level,
-    ),
-]
-
 SENSORS: list[RoombaSensorEntityDescription] = [
     RoombaSensorEntityDescription(
         key="battery",
@@ -105,6 +97,15 @@ SENSORS: list[RoombaSensorEntityDescription] = [
         native_unit_of_measurement=PERCENTAGE,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda self: self.tank_level,
+        exists_fn=lambda state: "tankLvl" in state,
+    ),
+    RoombaSensorEntityDescription(
+        key="dock_tank_level",
+        translation_key="dock_tank_level",
+        native_unit_of_measurement=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda self: self.dock_tank_level,
+        exists_fn=lambda state: "tankLvl" in state.get("dock", {}),
     ),
     RoombaSensorEntityDescription(
         key="battery_cycles",
@@ -227,17 +228,31 @@ async def async_setup_entry(
     roomba = domain_data.roomba
     blid = domain_data.blid
 
-    sensor_list: list[RoombaSensorEntityDescription] = list(SENSORS)
-
-    has_dock: bool = len(roomba_reported_state(roomba).get("dock", {})) > 0
-
-    if has_dock:
-        sensor_list.extend(DOCK_SENSORS)
-
+    reported = roomba_reported_state(roomba)
     async_add_entities(
-        RoombaSensor(roomba, blid, entity_description)
-        for entity_description in sensor_list
+        RoombaSensor(roomba, blid, description)
+        for description in SENSORS
+        if description.exists_fn(reported)
     )
+
+    # The first report can be partial, so add the rest once the robot reports them
+    pending = [
+        description for description in SENSORS if not description.exists_fn(reported)
+    ]
+
+    @callback
+    def _async_add_reported_sensors(_json_data: dict[str, Any]) -> None:
+        reported = roomba_reported_state(roomba)
+        if not (new := [d for d in pending if d.exists_fn(reported)]):
+            return
+        for description in new:
+            pending.remove(description)
+        async_add_entities(RoombaSensor(roomba, blid, d) for d in new)
+
+    if pending:
+        config_entry.async_on_unload(
+            roomba.register_on_message_callback(_async_add_reported_sensors)
+        )
 
 
 class RoombaSensor(IRobotEntity, SensorEntity):

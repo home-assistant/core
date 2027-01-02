@@ -30,18 +30,6 @@ def mock_setup_entry() -> Generator[AsyncMock]:
         yield mock_setup_entry
 
 
-@pytest.fixture(name="album", scope="package")
-def album_fixture():
-    """Load album payload and return it."""
-    return load_fixture("plex/album.xml")
-
-
-@pytest.fixture(name="artist_albums", scope="package")
-def artist_albums_fixture():
-    """Load artist's albums payload and return it."""
-    return load_fixture("plex/artist_albums.xml")
-
-
 @pytest.fixture(name="children_20", scope="package")
 def children_20_fixture():
     """Load children payload for item 20 and return it."""
@@ -154,12 +142,6 @@ def library_tvshows_sort_fixture():
 def library_music_sort_fixture():
     """Load sorting payload for music library and return it."""
     return load_fixture("plex/library_music_sort.xml")
-
-
-@pytest.fixture(name="library_movies_filtertypes", scope="package")
-def library_movies_filtertypes_fixture():
-    """Load filtertypes payload for movie library and return it."""
-    return load_fixture("plex/library_movies_filtertypes.xml")
 
 
 @pytest.fixture(name="library", scope="package")
@@ -380,22 +362,16 @@ def security_token_fixture():
     return load_fixture("plex/security_token.xml")
 
 
-@pytest.fixture(name="show_seasons", scope="package")
-def show_seasons_fixture():
-    """Load a show's seasons payload and return it."""
-    return load_fixture("plex/show_seasons.xml")
-
-
-@pytest.fixture(name="sonos_resources", scope="package")
-def sonos_resources_fixture():
-    """Load Sonos resources payload and return it."""
-    return load_fixture("plex/sonos_resources.xml")
-
-
 @pytest.fixture(name="hubs", scope="package")
 def hubs_fixture():
     """Load hubs resource payload and return it."""
     return load_fixture("plex/hubs.xml")
+
+
+@pytest.fixture(name="hubs_search", scope="package")
+def hubs_search_fixture():
+    """Load hub search resource payload and return it."""
+    return load_fixture("plex/hubs_search.xml")
 
 
 @pytest.fixture(name="hubs_music_library", scope="package")

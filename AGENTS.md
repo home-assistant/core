@@ -15,8 +15,12 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 
 - Start review comments with a short, one-sentence summary of the suggested fix.
 - Do not comment on code style, formatting or linting issues.
+- Review what the PR changes, not the existing code it calls. When new code uses an existing API, helper or flow and gets a limitation that other callers of that code already have, tag the finding `[PRE-EXISTING]` and do not ask for the change in this PR. Report it as a new finding only when the new code makes the problem worse, or reaches it in a way that the existing callers do not.
+- Do not ask for hardening, extra edge cases or features outside the goal of the PR as a blocking change. Make it a suggestion, or leave it out.
+- A reply saying that the problem is in existing code the PR does not change, or outside the goal of the PR, is a valid reason not to make the change in this PR. Check that the claim is true, and that the new code does not make the problem worse or reach it in a new way. Reply again only when the claim is wrong.
 - When reviewing changes under `homeassistant/components/` or `tests/components/`, use the `ha-integration-knowledge` skill as the primary reference.
 - Flag comments that over-explain straightforward code, narrate the obvious, or read like AI commentary (multi-sentence justifications for a single line).
+- Flag `# pragma: no cover` added to integrations. Ask for unreachable code to be removed and for reachable code, including unexpected-error handlers, to be tested.
 - A Pull Request with a dependency version bump should only contain changes required for the version bump. If the PR includes other changes, request that they are removed from the PR.
 - Use [When it is backward-incompatible](https://contributors.home-assistant.io/releases/guides/backward-incompatible-changes/#when-it-is-backward-incompatible) to decide if a Pull Request must be marked as a breaking change, with the `## Breaking change` section and the Breaking change type. Ask for it when the PR breaks something for users without a deprecation first, or removes something from an integration after its deprecation period, including a YAML import. Do not ask for it when the PR removes a deprecated core API, like a helper or a constant, that nothing in Home Assistant Core uses anymore.
 - Check that the PR description is complete and filled in according to the PR template in `.github/PULL_REQUEST_TEMPLATE.md`. Every section and checklist item from the template must be present, except the `## Breaking change` section which is optional. No content from the template should be missing, except for HTML comments and Markdown link reference definitions (lines of the form `[name]: url`), which do not render and cannot be verified from the description. Even unchecked checkboxes or empty sections must be present. This is a hard requirement.
@@ -29,6 +33,7 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 - When entering a new environment or worktree, run `script/setup` to set up the virtual environment with all development dependencies (pylint, pre-commit hooks, etc.). This is required before committing. `script/setup` installs into the active virtual environment when `VIRTUAL_ENV` is set. In a git worktree, run it as `env -u VIRTUAL_ENV script/setup` so it creates the worktree's own `.venv`; otherwise it installs into the main checkout's environment and points that environment's editable installs at the worktree. If uv reports that no download was found for the required Python version, the environment is running an outdated version of uv; upgrade it with `curl -LsSf https://astral.sh/uv/install.sh | sh` and run `script/setup` again.
 - .vscode/tasks.json contains useful commands used for development.
 - After finishing a code session, run `base=$(git merge-base HEAD dev) && uv run --no-sync prek run --files $(git diff --name-only --diff-filter=d "$base"; git ls-files --others --exclude-standard)` to check the files changed on the branch (committed, uncommitted and untracked) for linting and formatting issues.
+- Before opening a pull request or pushing changes to one, review them with the `ha-review` skill, in a subagent without the context of the session if possible. Show the user the verified findings with a recommendation for each, and let them decide which to address.
 
 ## Python Syntax Notes
 
@@ -39,6 +44,7 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 ## Testing
 
 - Use `uv run --no-sync pytest` to run tests
+- Check that tests cover the lines you changed with `--cov=homeassistant.components.<integration_name> --cov-report=term-missing`. CI requires 100% for changes to `config_flow.py` and the other files listed in `codecov.yml`.
 - After modifying `strings.json` for an integration, regenerate the English translation file before running tests: `python3 -m script.translations develop --integration <integration_name>`. Tests load translations from the generated `translations/en.json`, not directly from `strings.json`.
 - When writing or modifying tests, ensure all test function parameters have type annotations.
 - Prefer concrete types (for example, `HomeAssistant`, `MockConfigEntry`, etc.) over `Any`.
@@ -57,12 +63,15 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 ## Good practices
 
 - Integrations with Platinum or Gold level in the Integration Quality Scale reflect a high standard of code quality and maintainability. When looking for examples of something, these are good places to start. The level is indicated in the manifest.json of the integration.
+- Keep quality scale changes in separate PRs. Marking one rule `done` comes only with that rule's code and tests. Marking several rules `done`, adding `quality_scale.yaml` to an existing integration, or changing the tier in manifest.json comes with no code or test changes besides the hassfest lists. A new `quality_scale.yaml` does not set the tier, and a tier change, which re-reviews every rule of the tier, preferably changes no rule status. Do not ask for the tier change when the last rule is done.
 - When reviewing entity actions, do not suggest extra defensive checks for input fields that are already validated by Home Assistant's service/action schemas and entity selection filters. Suggest additional guards only when data bypasses those validators or is transformed into a less-safe form.
 - When validation guarantees a dict key exists, prefer direct key access (`data["key"]`) instead of `.get("key")` so contract violations are surfaced instead of silently masked.
+- Do not use `# pragma: no cover` in integrations. Remove code that cannot be reached, such as guards for input that a service schema or the base entity already validates, and test code that can be reached.
 - Keep comments concise. Prefer one short line stating the non-obvious constraint, or no comment at all.
 - Do not add comments that just restate the code on the following line(s) (e.g. `# Check if initialized` above `if self.initialized:`). Comments should only explain why (non-obvious constraints, surprising behavior, or workarounds), never what. Never add comments that justify a change by referencing what the code looked like before. Comments in tests that explain why a function call or assertion is made are ok.
 - Do not add section or divider comments (e.g. `# --- XYZ Triggers ---`) inside or outside of functions, since those can easily become stale and be misleading.
-- When catching exceptions, try-clauses should be as small as possible, i.e. avoid wrapping large blocks of code in a try-clause, and avoid catching exceptions from functions that are not expected to raise them.
+- When catching exceptions, try-clauses should be as small as possible, i.e. avoid wrapping large blocks of code in a try-clause, and avoid catching exceptions from functions that are not expected to raise them. Only the call that can raise belongs in the try-clause; handle its result in the `else` clause.
+- Use a conditional expression (`a if condition else b`) instead of an if/else block when both branches only assign the same variable.
 - Avoid passing the stringified original exception (e.g. `str(err)`) as a translation placeholder of a translated exception such as `HomeAssistantError`, `ServiceValidationError`, `ConfigEntryNotReady` or `UpdateFailed`. It mixes untranslated text into a translated message, and Home Assistant already logs most of these exceptions (service calls, coordinator updates, config entry setup). Instead use more specific errors that can be translated and a central handler (decorator or helper method).
 - Asserts that exist only to narrow types for the type checker must be placed behind an `if TYPE_CHECKING:` guard, so they are not executed at runtime.
 - Sensitive service actions, i.e. those that can change configuration or have security implications, should require an admin user. Register them with the `async_register_admin_service` service helper, which checks this for you.

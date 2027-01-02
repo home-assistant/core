@@ -168,6 +168,7 @@ def _mocked_device(
     device.turn_off = AsyncMock()
     device.turn_on = AsyncMock()
 
+    device.is_available = True
     device.mac = mac
     device.alias = alias
     device.model = model

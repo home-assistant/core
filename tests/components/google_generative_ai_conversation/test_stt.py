@@ -26,7 +26,7 @@ from homeassistant.core import HomeAssistant
 
 from . import API_ERROR_500, CLIENT_ERROR_BAD_REQUEST
 
-TEST_CHAT_MODEL = "models/gemini-3.1-flash-lite"
+TEST_CHAT_MODEL = "models/gemini-3.5-flash-lite"
 TEST_INTERACTIONS_MODEL = "models/gemini-3.5-transcribe"
 TEST_PROMPT = "Please transcribe the audio."
 
@@ -672,6 +672,7 @@ async def test_stt_interactions_wire_parameters(
     assert result.result is stt.SpeechResultState.SUCCESS
     assert result.text == "Done"
     [request] = mock_genai_interactions_transport.call_args.args
+    assert request.url.path == "/v1beta/interactions"
     body = json.loads(request.content)
     assert body["model"] == "gemini-3.5-transcribe"
     assert body["generation_config"] == {

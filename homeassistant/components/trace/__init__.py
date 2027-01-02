@@ -22,7 +22,7 @@ from .const import (
     DEFAULT_STORED_TRACES,
 )
 from .models import ActionTrace
-from .util import async_store_trace
+from .util import async_move_trace_to_final_bucket, async_store_trace
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +45,7 @@ __all__ = [
     "CONF_STORED_TRACES",
     "TRACE_CONFIG_SCHEMA",
     "ActionTrace",
+    "async_move_trace_to_final_bucket",
     "async_store_trace",
 ]
 
@@ -54,7 +55,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DATA_TRACE] = {}
     websocket_api.async_setup(hass)
     store = Store[dict[str, list]](
-        hass, STORAGE_VERSION, STORAGE_KEY, encoder=ExtendedJSONEncoder
+        hass, STORAGE_VERSION, STORAGE_KEY, encoder=ExtendedJSONEncoder, owner=DOMAIN
     )
     hass.data[DATA_TRACE_STORE] = store
 

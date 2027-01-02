@@ -188,7 +188,6 @@ async def test_adam_water_heater_setpoint_error_uses_configured_unit(
         )
 
     assert exc_info.value.translation_placeholders == {
-        "temperature": "62.77777777777778",
         "max_temp": "140.0",
         "min_temp": "104.0",
         "temperature_unit": "°F",

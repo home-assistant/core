@@ -8,7 +8,7 @@ from homeassistant.components.device_tracker import (
     TrackerEntity,
     TrackerEntityStateAttribute,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, EntityStateAttribute
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -169,7 +169,7 @@ class TraccarEntity(TrackerEntity, RestoreEntity):
             ATTR_BEARING: attr.get(ATTR_BEARING),
             ATTR_SPEED: attr.get(ATTR_SPEED),
         }
-        self._battery = attr.get(ATTR_BATTERY_LEVEL)
+        self._battery = attr.get("battery_level")
 
     @override
     async def async_will_remove_from_hass(self) -> None:

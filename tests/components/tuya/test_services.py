@@ -143,6 +143,7 @@ async def test_set_feeder_meal_plan_unsupported_device(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test SET_FEEDER_MEAL_PLAN error when device is unsupported."""
+    mock_device.product_id = "unsupported_product"
     await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
     device_entry = device_registry.async_get_device_by_identifier(
         (DOMAIN, mock_device.id), mock_config_entry.entry_id
@@ -150,7 +151,6 @@ async def test_set_feeder_meal_plan_unsupported_device(
     assert device_entry is not None
     device_id = device_entry.id
 
-    mock_device.product_id = "unsupported_product"
     with pytest.raises(
         ServiceValidationError,
         match=(

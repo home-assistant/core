@@ -7,6 +7,7 @@
   "documentation": "https://www.home-assistant.io/integrations/systemmonitor",
   "iot_class": "local_push",
   "loggers": ["psutil"],
+  "quality_scale": "silver",
   "requirements": ["psutil-home-assistant==0.0.1", "psutil==7.2.2"],
   "single_config_entry": true
 }

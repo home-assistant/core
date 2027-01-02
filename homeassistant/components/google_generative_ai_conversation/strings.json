@@ -103,6 +103,31 @@
         }
       }
     },
+    "live": {
+      "abort": {
+        "entry_not_loaded": "[%key:component::google_generative_ai_conversation::config_subentries::conversation::abort::entry_not_loaded%]"
+      },
+      "entry_type": "Live voice agent",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure live voice agent",
+        "user": "Add live voice agent"
+      },
+      "step": {
+        "set_options": {
+          "data": {
+            "llm_hass_api": "[%key:common::config_flow::data::llm_hass_api%]",
+            "name": "[%key:common::config_flow::data::name%]",
+            "prompt": "[%key:common::config_flow::data::prompt%]",
+            "voice": "Voice"
+          },
+          "data_description": {
+            "llm_hass_api": "[%key:common::config_flow::data_description::llm_hass_api%]",
+            "prompt": "[%key:component::google_generative_ai_conversation::config_subentries::conversation::step::set_options::data_description::prompt%]"
+          },
+          "description": "The agent hears and speaks itself, so an assistant that uses it needs no speech-to-text or text-to-speech."
+        }
+      }
+    },
     "stt": {
       "abort": {
         "entry_not_loaded": "[%key:component::google_generative_ai_conversation::config_subentries::conversation::abort::entry_not_loaded%]"
@@ -169,6 +194,26 @@
             "temperature": "Only sent for older Gemini text-to-speech models. Newer models use the model default; your saved setting is kept."
           }
         }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "cached_input_tokens": {
+        "name": "Cached input tokens",
+        "unit_of_measurement": "[%key:component::google_generative_ai_conversation::entity::sensor::input_tokens::unit_of_measurement%]"
+      },
+      "input_tokens": {
+        "name": "Input tokens",
+        "unit_of_measurement": "tokens"
+      },
+      "output_tokens": {
+        "name": "Output tokens",
+        "unit_of_measurement": "[%key:component::google_generative_ai_conversation::entity::sensor::input_tokens::unit_of_measurement%]"
+      },
+      "thought_tokens": {
+        "name": "Thought tokens",
+        "unit_of_measurement": "[%key:component::google_generative_ai_conversation::entity::sensor::input_tokens::unit_of_measurement%]"
       }
     }
   },

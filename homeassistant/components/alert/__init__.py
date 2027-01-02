@@ -30,6 +30,7 @@ from .const import (
     DEFAULT_SKIP_FIRST,
     DOMAIN,
     LOGGER,
+    AlertService,
 )
 from .entity import AlertEntity
 from .services import async_setup_services
@@ -63,6 +64,7 @@ CONFIG_SCHEMA = probatio.Schema(
 
 __all__ = [
     "DOMAIN",
+    "AlertService",
 ]
 
 

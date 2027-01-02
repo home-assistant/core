@@ -14,6 +14,7 @@ from homeassistant.const import (
     REVOLUTIONS_PER_MINUTE,
     EntityCategory,
     UnitOfDataRate,
+    UnitOfInformation,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -79,6 +80,24 @@ CONNECTION_SENSORS: tuple[SensorEntityDescription, ...] = (
         suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
         suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SensorEntityDescription(
+        key="bytes_down",
+        translation_key="bytes_down",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        suggested_display_precision=2,
+    ),
+    SensorEntityDescription(
+        key="bytes_up",
+        translation_key="bytes_up",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        suggested_display_precision=2,
     ),
 )
 
@@ -340,9 +359,11 @@ class FreeboxDiskSensor(FreeboxSensor):
     def async_update_state(self) -> None:
         """Update the Freebox disk sensor."""
         value = None
-        disk: dict[str, Any] = self._router.disks[self._disk_id]
-        partition: dict[str, Any] = disk["partitions"][self._partition_id]
-        if partition.get("total_bytes"):
+        disk = self._router.disks.get(self._disk_id)
+        partition = disk["partitions"].get(self._partition_id) if disk else None
+        # The Freebox can renumber its partitions, e.g. after a firmware update
+        self._attr_available = partition is not None
+        if partition and partition.get("total_bytes"):
             value = round(partition["free_bytes"] * 100 / partition["total_bytes"], 2)
         self._attr_native_value = value
 

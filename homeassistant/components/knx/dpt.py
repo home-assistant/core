@@ -59,7 +59,7 @@ def get_supported_dpts() -> Mapping[str, DPTInfo]:
             sub=dpt_class.dpt_sub_number,
             name=dpt_class.value_type,
             unit=_sensor_unit_overrides.get(dpt_number_str, dpt_class.unit),
-            sensor_device_class=_sensor_device_classes.get(dpt_number_str),
+            sensor_device_class=_get_sensor_device_class(dpt_class, dpt_number_str),
             sensor_state_class=_get_sensor_state_class(ha_dpt_class, dpt_number_str),
             payload_length=dpt_class.payload_length,
         )
@@ -132,6 +132,7 @@ _sensor_device_classes: Mapping[str, SensorDeviceClass] = {
     "9.027": SensorDeviceClass.TEMPERATURE,
     "9.028": SensorDeviceClass.WIND_SPEED,
     "9.029": SensorDeviceClass.ABSOLUTE_HUMIDITY,
+    "11.001": SensorDeviceClass.DATE,  # DPTDate
     "12.1200": SensorDeviceClass.VOLUME,
     "12.1201": SensorDeviceClass.VOLUME,
     "13.002": SensorDeviceClass.VOLUME_FLOW_RATE,
@@ -164,6 +165,7 @@ _sensor_device_classes: Mapping[str, SensorDeviceClass] = {
     "14.080": SensorDeviceClass.APPARENT_POWER,
     "14.1200": SensorDeviceClass.VOLUME_FLOW_RATE,
     "14.1201": SensorDeviceClass.VOLUME_FLOW_RATE,
+    "19.001": SensorDeviceClass.TIMESTAMP,  # DPTDateTime
     "29.010": SensorDeviceClass.ENERGY,
     "29.012": SensorDeviceClass.REACTIVE_ENERGY,
 }
@@ -218,6 +220,25 @@ def get_binary_sensor_device_class(
 ) -> BinarySensorDeviceClass | None:
     """Return the default binary sensor device class for a DPT."""
     return _binary_sensor_device_classes.get(transcoder.dpt_number_str())
+
+
+def get_sensor_enum_dpts() -> list[str]:
+    """Return the enum DPTs supported by sensor entities."""
+    return [
+        dpt
+        for dpt, info in get_supported_dpts().items()
+        if info["sensor_device_class"] is SensorDeviceClass.ENUM
+    ]
+
+
+def _get_sensor_device_class(
+    dpt_cls: type[DPTBase], dpt_number_str: str
+) -> SensorDeviceClass | None:
+    """Return the default SensorDeviceClass for a given DPT."""
+    # 1-bit enums (DPT 1) are binary_sensor values
+    if issubclass(dpt_cls, DPTEnum) and dpt_cls.dpt_main_number != 1:
+        return SensorDeviceClass.ENUM
+    return _sensor_device_classes.get(dpt_number_str)
 
 
 def _get_sensor_state_class(

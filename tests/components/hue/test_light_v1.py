@@ -3,14 +3,16 @@
 from unittest.mock import Mock
 
 import aiohue
+import pytest
 
 from homeassistant.components import hue
-from homeassistant.components.hue.const import CONF_ALLOW_HUE_GROUPS
+from homeassistant.components.hue.const import CONF_ALLOW_HUE_GROUPS, HueService
 from homeassistant.components.hue.v1 import light as hue_light
 from homeassistant.components.light import ColorMode
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -18,7 +20,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import color as color_util
 
-from .conftest import create_config_entry
+from .conftest import create_config_entry, setup_platform
 
 HUE_LIGHT_NS = "homeassistant.components.light.hue."
 GROUP_RESPONSE = {
@@ -582,13 +584,40 @@ async def test_update_timeout(hass: HomeAssistant, mock_bridge_v1: Mock) -> None
     assert len(hass.states.async_all()) == 0
 
 
-async def test_update_unauthorized(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
-    """Test bridge marked as not authorized if unauthorized during update."""
-    mock_bridge_v1.api.lights.update = Mock(side_effect=aiohue.Unauthorized)
+@pytest.mark.parametrize(
+    ("error", "unauthorized_calls", "expected_log"),
+    [
+        pytest.param(
+            aiohue.Unauthorized(),
+            1,
+            "Error fetching light data: Unauthorized",
+            id="unauthorized",
+        ),
+        pytest.param(
+            aiohue.AiohueException("Bridge error"),
+            0,
+            "Error fetching light data: Hue error: Bridge error",
+            id="hue_error",
+        ),
+    ],
+)
+async def test_update_error(
+    hass: HomeAssistant,
+    mock_bridge_v1: Mock,
+    caplog: pytest.LogCaptureFixture,
+    error: aiohue.AiohueException,
+    unauthorized_calls: int,
+    expected_log: str,
+) -> None:
+    """Test a rejected app key and other bridge errors during update."""
+    mock_bridge_v1.api.lights.update = Mock(side_effect=error)
     await setup_bridge(hass, mock_bridge_v1)
     assert len(mock_bridge_v1.mock_requests) == 0
     assert len(hass.states.async_all()) == 0
-    assert len(mock_bridge_v1.handle_unauthorized_error.mock_calls) == 1
+    assert (
+        len(mock_bridge_v1.handle_unauthorized_error.mock_calls) == unauthorized_calls
+    )
+    assert expected_log in caplog.text
 
 
 async def test_light_turn_on_service(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
@@ -996,3 +1025,21 @@ async def test_group_features(
     assert (
         device_entry.area_id == area_registry.async_get_area_by_name("Dining Room").id
     )
+
+
+async def test_flash_not_supported(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
+    """Test flashing is not supported by lights of a V1 bridge."""
+    mock_bridge_v1.mock_light_responses.append(LIGHT_RESPONSE)
+    await setup_platform(hass, mock_bridge_v1, Platform.LIGHT)
+    requests = len(mock_bridge_v1.mock_requests)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            hue.DOMAIN,
+            HueService.FLASH,
+            {TargetKey.ENTITY_ID: "light.hue_lamp_1", "duration": 5},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "flash_not_supported"
+    assert len(mock_bridge_v1.mock_requests) == requests

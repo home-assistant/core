@@ -3,10 +3,12 @@
 import asyncio
 from asyncio import Task
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
+from systembridgeconnector.const import EventType
 from systembridgeconnector.exceptions import (
     AuthenticationException,
     BadRequestException,
@@ -20,6 +22,7 @@ from systembridgeconnector.models.modules import (
     RegisterDataListener,
 )
 from systembridgeconnector.models.notification import NotificationEvent
+from systembridgeconnector.models.response import Response
 from systembridgeconnector.models.settings import Settings
 from systembridgeconnector.models.system_control import PowerState, PowerStateEvent
 from systembridgeconnector.websocket_client import WebSocketClient
@@ -38,7 +41,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, GET_DATA_WAIT_TIMEOUT, MODULES, SIGNAL_NOTIFICATION_EVENT
+from .const import (
+    DOMAIN,
+    GET_DATA_WAIT_TIMEOUT,
+    MODULES,
+    SIGNAL_NOTIFICATION_EVENT,
+    SIGNAL_POWER_EVENT,
+)
 from .data import SystemBridgeData
 
 type SystemBridgeConfigEntry = ConfigEntry[SystemBridgeDataUpdateCoordinator]
@@ -61,10 +70,10 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
     ) -> None:
         """Initialize global System Bridge data updater."""
         self.title = entry.title
-        self.unsub: Callable | None = None
+        self.unsub: Callable[[], None] | None = None
 
-        self.listen_task: Task | None = None
-        self._register_task: Task | None = None
+        self.listen_task: Task[None] | None = None
+        self._register_task: Task[Response] | None = None
         self.websocket_client = WebSocketClient(
             api_host=entry.data[CONF_HOST],
             api_port=entry.data[CONF_PORT],
@@ -81,6 +90,9 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         # platforms remove the entities of displays that have gone
         self.display_connections = 0
         self._awaiting_displays = False
+        # When the host went to sleep, until it's known if it woke or booted
+        self._slept_at: datetime | None = None
+        self._awaiting_boot_time = False
 
         super().__init__(
             hass,
@@ -150,6 +162,13 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         if self._register_task is not None:
             self._register_task.cancel()
 
+    def _set_module_data(self, module_name: str, module: Any) -> None:
+        """Store a module's data."""
+        # Nothing reads the connections, and a host can have thousands
+        if module_name == Module.NETWORKS and module is not None:
+            module.connections = None
+        setattr(self.data, module_name, module)
+
     async def async_get_data(
         self,
         modules: list[Module],
@@ -165,7 +184,7 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         # Merge new data with existing data
         for module in modules:
             self.logger.debug("[async_get_data] Set new data for: %s", module)
-            setattr(self.data, module, getattr(modules_data, module))
+            self._set_module_data(module, getattr(modules_data, module))
 
         return modules_data
 
@@ -176,11 +195,23 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
     ) -> None:
         """Handle data from the WebSocket client."""
         self.logger.debug("[async_handle_module] Set new data for: %s", module_name)
-        setattr(self.data, module_name, module)
+        self._set_module_data(module_name, module)
         if module_name == Module.DISPLAYS and self._awaiting_displays:
             self._awaiting_displays = False
             self.display_connections += 1
+        # Triggers ignore a change from unavailable, so this writes the recovery
+        # before the resumed event below
         self.async_set_updated_data(self.data)
+        if (
+            module_name == Module.SYSTEM
+            and self._awaiting_boot_time
+            and self._slept_at is not None
+        ):
+            # A later boot means the host lost power or was restarted instead
+            if module.boot_time < self._slept_at.timestamp():
+                self._async_send_power_event(PowerState.RESUMED)
+            self._slept_at = None
+            self._awaiting_boot_time = False
 
     async def async_handle_settings(self, settings: Settings) -> None:
         """Follow the saved commands when any client changes the settings."""
@@ -207,10 +238,41 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         if self.data.commands is previous:
             self.data.commands = {command.id: command for command in commands.allowlist}
 
+    async def _async_request_boot_time(self) -> None:
+        """Ask for the system data, which the listener passes on when it arrives."""
+        # The connector's get_data can't be used while the listener is running
+        try:
+            await self.websocket_client.send_message(
+                EventType.GET_DATA,
+                None,
+                asdict(GetData(modules=[Module.SYSTEM])),
+                wait_for_response=False,
+            )
+        except (ConnectionClosedException, ConnectionResetError) as exception:
+            self.logger.debug(
+                "Could not ask for the boot time of %s: %s", self.title, exception
+            )
+
+    @callback
+    def _async_send_power_event(self, state: PowerState) -> None:
+        """Pass a power state to the event entity."""
+        async_dispatcher_send(
+            self.hass, SIGNAL_POWER_EVENT.format(self.config_entry.entry_id), state
+        )
+
     async def async_handle_power_state(self, event: PowerStateEvent) -> None:
         """Go unavailable as soon as the host says it's sleeping or shutting down."""
+        # Fire while the entity is available, as triggers ignore it otherwise
+        if self.last_update_success:
+            self._async_send_power_event(event.state)
+            self._slept_at = None
+            self._awaiting_boot_time = False
         if event.state is PowerState.RESUMED:
             return
+        self._slept_at = (
+            dt_util.utcnow() if event.state is PowerState.SLEEPING else None
+        )
+        self._awaiting_boot_time = False
         if (
             not self._unavailable_logged
             and self.config_entry.state is ConfigEntryState.LOADED
@@ -285,7 +347,7 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         self._register_task = self.config_entry.async_create_task(
             self.hass,
             self.websocket_client.register_data_listener(
-                RegisterDataListener(modules=[*MODULES, Module.AUDIO])
+                RegisterDataListener(modules=[*MODULES, Module.AUDIO, Module.SERVICES])
             ),
             "System Bridge register data listener",
         )
@@ -322,6 +384,10 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
             self.logger.debug("Listening for data from %s", self.title)
             # Setup has already fetched the display list for the first connection
             self._awaiting_displays = self.config_entry.state is ConfigEntryState.LOADED
+            self._awaiting_boot_time = self._slept_at is not None
+            # Services from before a disconnect may be out of date, so wait for new
+            # ones from the listener
+            self.data.services = None
 
             try:
                 await self._register_data_listener()
@@ -352,6 +418,9 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
 
             # Changes made while disconnected send no event, so fetch them now
             await self._async_update_commands()
+
+            if self._awaiting_boot_time:
+                await self._async_request_boot_time()
 
             # A power event can stop the listener while registering or fetching
             if self.listen_task.done() or self.listen_task.cancelling():

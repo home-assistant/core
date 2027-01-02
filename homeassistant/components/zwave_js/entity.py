@@ -1,7 +1,8 @@
 """Generic Z-Wave Entity Class."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import Any, override
 
 from zwave_js_server.exceptions import BaseZwaveJSServerError
@@ -14,6 +15,7 @@ from zwave_js_server.model.value import (
     get_value_id_str,
 )
 
+from homeassistant.const import Platform
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -39,17 +41,33 @@ from .helpers import (
 from .models import (
     BaseDiscoverySchemaDataTemplate,
     PlatformZwaveDiscoveryInfo,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
 )
 
 
-@dataclass(kw_only=True)
-class NewZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
-    """Info discovered from (primary) ZWave Value to create entity.
+class ZWaveNameSource(Enum):
+    """Where the entity name comes from when the description has no name."""
 
-    This is the new discovery info that will replace ZwaveDiscoveryInfo.
-    """
+    # No value part, the entity is named by the device.
+    DESCRIPTION = auto()
+    # The value label, property key name or property name.
+    VALUE_LABEL = auto()
+    # The property name followed by the property key name.
+    PROPERTY = auto()
+    # The property key name, value label or property name.
+    PROPERTY_KEY = auto()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveEntityDescription(EntityDescription):
+    """Base description of a Z-Wave entity."""
+
+    name_source: ZWaveNameSource = ZWaveNameSource.DESCRIPTION
+
+
+@dataclass(kw_only=True)
+class ZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
+    """Info discovered from (primary) ZWave Value to create entity."""
 
     entity_class: type[ZWaveBaseEntity]
     # the entity description to use
@@ -60,18 +78,33 @@ class NewZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
     platform_data_template: BaseDiscoverySchemaDataTemplate | None = None
 
 
+@dataclass(kw_only=True)
+class ZWaveNodeDiscoveryInfo:
+    """Info discovered from a Z-Wave node to create a node entity."""
+
+    # node for which the entity is created
+    node: ZwaveNode
+    # the home assistant platform for which an entity should be created
+    platform: Platform
+    entity_class: type[ZWaveNodeBaseEntity]
+    # the unique ID of the entity
+    unique_id: str
+    # the entity description to use
+    entity_description: EntityDescription | None = None
+
+
 class ZWaveBaseEntity(Entity):
     """Generic Entity Class for a Z-Wave Device."""
 
     _attr_should_poll = False
     _attr_has_entity_name = True
-    info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo
+    info: ZwaveDiscoveryInfo
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a generic Z-Wave device entity."""
         self.config_entry = config_entry
@@ -88,18 +121,13 @@ class ZWaveBaseEntity(Entity):
             )
 
         # Entity class attributes
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            self.entity_description = info.entity_description
-        else:
-            if (enabled_default := info.entity_registry_enabled_default) is False:
-                self._attr_entity_registry_enabled_default = enabled_default
-            if (entity_category := info.entity_category) is not None:
-                self._attr_entity_category = entity_category
+        self.entity_description = info.entity_description
         # The node device is precreated in the main handler. Endpoint child devices
         # are created on demand via the device_info property for values that the
         # device config assigns to a labeled endpoint or a non-main endpoint group.
         self._endpoint_device: Endpoint | EndpointGroup | None = info.endpoint_device
-        self._attr_name = self.generate_name()
+        if self.entity_description.translation_key is None:
+            self._attr_name = self._generate_name()
         self._attr_unique_id = get_unique_id(driver, primary_value.value_id)
         self._attr_assumed_state = self.info.assumed_state
 
@@ -164,6 +192,10 @@ class ZWaveBaseEntity(Entity):
     @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
+        )
+        self.async_on_remove(node_events.async_register_disc_info(self.info))
         # Add value_changed callbacks.
         self.async_on_remove(
             self.info.node.on(EVENT_VALUE_UPDATED, self._value_changed)
@@ -206,42 +238,52 @@ class ZWaveBaseEntity(Entity):
             )
         )
 
-    def generate_name(
-        self,
-        include_value_name: bool = False,
-        alternate_value_name: str | None = None,
-        additional_info: Sequence[str | None] | None = None,
-        name_prefix: str | None = None,
-    ) -> str:
-        """Generate entity name."""
+    def _generate_name(self, value_name: str | None = None) -> str:
+        """Generate the entity name from the description and its name source.
+
+        A name in the description wins over the name source. Pass value_name
+        to use a value part that only the entity knows.
+        """
+        description = self.entity_description
+        if description.name is not Undefined:
+            name = description.name or ""
+        elif value_name is not None:
+            name = value_name
+        else:
+            name = self._name_source_value_name()
+        return self._add_endpoint_suffix(name.strip())
+
+    def _name_source_value_name(self) -> str:
+        """Return the value part of the name from the description name source."""
+        description = self.entity_description
+        if not isinstance(description, ZWaveEntityDescription):
+            return ""
         primary_value = self.info.primary_value
-        name = ""
-        if (
-            hasattr(self, "entity_description")
-            and self.entity_description.name
-            and self.entity_description.name is not Undefined
-        ):
-            name = self.entity_description.name
+        match description.name_source:
+            case ZWaveNameSource.VALUE_LABEL:
+                return (
+                    primary_value.metadata.label
+                    or primary_value.property_key_name
+                    or primary_value.property_name
+                    or ""
+                )
+            case ZWaveNameSource.PROPERTY:
+                name = (primary_value.property_name or "").strip()
+                if property_key_name := primary_value.property_key_name:
+                    name = f"{name} {property_key_name}"
+                return name
+            case ZWaveNameSource.PROPERTY_KEY:
+                return (
+                    primary_value.property_key_name
+                    or primary_value.metadata.label
+                    or primary_value.property_name
+                    or ""
+                )
+        return ""
 
-        if name_prefix:
-            name = f"{name_prefix} {name}".strip()
-
-        value_name = ""
-        if alternate_value_name:
-            value_name = alternate_value_name
-        elif include_value_name:
-            value_name = (
-                primary_value.metadata.label
-                or primary_value.property_key_name
-                or primary_value.property_name
-                or ""
-            )
-
-        name = f"{name} {value_name}".strip()
-        # Only include non empty additional info
-        if additional_info := [item for item in (additional_info or []) if item]:
-            name = f"{name} {' '.join(additional_info)}"
-
+    def _add_endpoint_suffix(self, name: str) -> str:
+        """Add an endpoint suffix to the name if a sibling endpoint has the value."""
+        primary_value = self.info.primary_value
         # Disambiguate entities that would otherwise share a name because an equivalent
         # value exists on another endpoint of the same device. On the node device a lower
         # endpoint carrying the value appends a numeric suffix (the lowest endpoint stays
@@ -403,26 +445,14 @@ class ZWaveBaseEntity(Entity):
 
     async def _async_remove_and_rediscover(self, value: ZwaveValue) -> None:
         """Remove entity and trigger re-discovery with updated metadata."""
-        assert self.device_entry is not None
-        controller_events = (
-            self.config_entry.runtime_data.driver_events.controller_events
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
         )
 
         # Remove entity first so the unique_id is freed up
         await self.async_remove()
 
-        # discovered_value_ids is keyed by the node device id, not the child device id.
-        node_device_id = dr.async_get_device_id_by_identifier(
-            self.hass,
-            get_device_id(self.driver, self.info.node),
-            config_entry_id=self.config_entry.entry_id,
-        )
-        controller_events.discovered_value_ids[node_device_id].discard(value.value_id)
-        node_events = controller_events.node_events
-        value_updates_disc_info = node_events.value_updates_disc_info[
-            value.node.node_id
-        ]
-        node_events.async_on_value_added(value_updates_disc_info, value)
+        node_events.async_rediscover_value(value)
 
     @callback
     def get_zwave_value(
@@ -500,6 +530,7 @@ class ZWaveNodeBaseEntity(Entity):
 
     Used for entities that exist for the whole node rather than a specific
     Z-Wave Value (e.g. firmware update, ping button, node status sensor).
+    The entities are created from node discovery.
     """
 
     _attr_has_entity_name = True
@@ -510,12 +541,22 @@ class ZWaveNodeBaseEntity(Entity):
     # may disappear during reinterview.
     _remove_on_reinterview = False
 
-    def __init__(self, driver: Driver, node: ZwaveNode) -> None:
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZWaveNodeDiscoveryInfo,
+    ) -> None:
         """Initialize a Z-Wave node-level entity."""
+        self.config_entry = config_entry
         self.driver = driver
-        self.node = node
+        self.info = info
+        self.node = node = info.node
 
         self._base_unique_id = get_valueless_base_unique_id(driver, node)
+        self._attr_unique_id = info.unique_id
+        if info.entity_description is not None:
+            self.entity_description = info.entity_description
         # device may not be precreated in main handler yet
         self._attr_device_info = get_device_info(driver, node)
 

@@ -21,7 +21,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .coordinator import RingConfigEntry, RingDataCoordinator
+from .coordinator import RingConfigEntry, RingDataCoordinator, get_last_ready_recording
 from .entity import RingDeviceT, RingEntity
 
 # Coordinator is used to centralize the data updates
@@ -113,13 +113,6 @@ def _get_last_event_attrs(
     return None
 
 
-def _get_last_recording(history_data: list[dict[str, Any]]) -> dict[str, Any] | None:
-    for entry in history_data:
-        if entry.get("recording", {}).get("status") == "ready":
-            return entry
-    return None
-
-
 @dataclass(frozen=True, kw_only=True)
 class RingSensorEntityDescription(
     SensorEntityDescription,
@@ -172,7 +165,7 @@ SENSOR_TYPES: tuple[RingSensorEntityDescription[Any], ...] = (
         entity_registry_enabled_default=False,
         value_fn=lambda device: (
             last_event["created_at"]
-            if (last_event := _get_last_recording(device.last_history))
+            if (last_event := get_last_ready_recording(device.last_history))
             else None
         ),
         exists_fn=lambda device: (

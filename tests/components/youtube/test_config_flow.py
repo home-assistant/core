@@ -322,7 +322,7 @@ async def test_flow_http_error(
         (
             "get_channel_2",
             "wrong_account",
-            {"title": "Linus Tech Tips"},
+            None,
             0,
             "mock-access-token",
         ),

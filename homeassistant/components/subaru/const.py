@@ -52,8 +52,10 @@ PLATFORMS = [
     Platform.SENSOR,
 ]
 
+SERVICE_LOCK = "lock"
 SERVICE_REMOTE_START = "remote_start"
 SERVICE_REMOTE_STOP = "remote_stop"
+SERVICE_UNLOCK = "unlock"
 
 UNLOCK_DOOR_ALL = "all"
 UNLOCK_DOOR_DRIVERS = "driver"

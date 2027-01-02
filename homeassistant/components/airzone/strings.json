@@ -29,6 +29,18 @@
       "air_demand": {
         "name": "Air demand"
       },
+      "api_feature_dhw": {
+        "name": "DHW API feature"
+      },
+      "api_feature_iaq": {
+        "name": "IAQ API feature"
+      },
+      "api_feature_systems": {
+        "name": "Systems API feature"
+      },
+      "api_feature_webserver": {
+        "name": "WebServer API feature"
+      },
       "cloud_connected": {
         "name": "Cloud"
       },
@@ -40,6 +52,22 @@
       },
       "heat_demand": {
         "name": "Heat demand"
+      },
+      "mqtt_online": {
+        "name": "MQTT online"
+      }
+    },
+    "climate": {
+      "heat_stages": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "air": "[%key:component::airzone::entity::select::heat_stages::state::air%]",
+              "combined": "[%key:component::airzone::entity::select::heat_stages::state::combined%]",
+              "radiant": "[%key:component::airzone::entity::select::heat_stages::state::radiant%]"
+            }
+          }
+        }
       }
     },
     "select": {
@@ -117,6 +145,9 @@
           "ethernet": "Ethernet",
           "wifi": "Wi-Fi"
         }
+      },
+      "local_api_version": {
+        "name": "Local API version"
       },
       "outdoor_temperature": {
         "name": "Outdoor temperature"

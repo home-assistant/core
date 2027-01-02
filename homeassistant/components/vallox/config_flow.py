@@ -8,9 +8,8 @@ from vallox_websocket_api import Vallox, ValloxApiException
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_NAME
-from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.util.network import is_ip_address
+from homeassistant.util.network import is_host_valid
 
 from .const import DEFAULT_NAME, DOMAIN
 
@@ -23,14 +22,15 @@ CONFIG_SCHEMA = probatio.Schema(
 )
 
 
-async def validate_host(hass: HomeAssistant, host: str) -> None:
-    """Validate that the user input allows us to connect."""
-
-    if not is_ip_address(host):
-        raise InvalidHost(f"Invalid IP address: {host}")
+async def validate_host(host: str) -> str:
+    """Validate that the user input allows us to connect, and return the unit's UUID."""
+    if not is_host_valid(host):
+        raise InvalidHost(f"Invalid hostname or IP address: {host}")
 
     client = Vallox(host)
-    await client.fetch_metric_data()
+    data = await client.fetch_metric_data()
+
+    return str(data.uuid)
 
 
 class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -56,7 +56,7 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
         self._async_abort_entries_match({CONF_HOST: host})
 
         try:
-            await validate_host(self.hass, host)
+            uuid = await validate_host(host)
         except InvalidHost:
             errors[CONF_HOST] = "invalid_host"
         except ValloxApiException:
@@ -65,6 +65,8 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors[CONF_HOST] = "unknown"
         else:
+            await self.async_set_unique_id(uuid)
+            self._abort_if_unique_id_configured()
             return self.async_create_entry(
                 title=DEFAULT_NAME,
                 data={
@@ -90,19 +92,16 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="reconfigure",
                 data_schema=self.add_suggested_values_to_schema(
-                    CONFIG_SCHEMA, {CONF_HOST: reconfigure_entry.data.get(CONF_HOST)}
+                    CONFIG_SCHEMA, {CONF_HOST: reconfigure_entry.data[CONF_HOST]}
                 ),
             )
 
         updated_host = user_input[CONF_HOST]
 
-        if reconfigure_entry.data.get(CONF_HOST) != updated_host:
-            self._async_abort_entries_match({CONF_HOST: updated_host})
-
         errors: dict[str, str] = {}
 
         try:
-            await validate_host(self.hass, updated_host)
+            uuid = await validate_host(updated_host)
         except InvalidHost:
             errors[CONF_HOST] = "invalid_host"
         except ValloxApiException:
@@ -111,6 +110,8 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors[CONF_HOST] = "unknown"
         else:
+            await self.async_set_unique_id(uuid)
+            self._abort_if_unique_id_mismatch()
             return self.async_update_reload_and_abort(
                 reconfigure_entry, data_updates={CONF_HOST: updated_host}
             )

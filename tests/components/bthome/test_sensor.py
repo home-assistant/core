@@ -1122,6 +1122,40 @@ async def test_v1_sensors(
                 },
             ],
         ),
+        (
+            "A4:C1:38:8D:18:B2",
+            make_bthome_v2_adv(
+                "A4:C1:38:8D:18:B2",
+                b"\x40\x66\x8a\x13",
+            ),
+            None,
+            [
+                {
+                    "sensor_entity": "sensor.test_device_18b2_frequency",
+                    "friendly_name": "Test Device 18B2 Frequency",
+                    "unit_of_measurement": "Hz",
+                    "state_class": "measurement",
+                    "expected_state": "50.02",
+                },
+            ],
+        ),
+        (
+            "A4:C1:38:8D:18:B2",
+            make_bthome_v2_adv(
+                "A4:C1:38:8D:18:B2",
+                b"\x40\x67\x41",
+            ),
+            None,
+            [
+                {
+                    "sensor_entity": "sensor.test_device_18b2_progress",
+                    "friendly_name": "Test Device 18B2 Progress",
+                    "unit_of_measurement": "%",
+                    "state_class": "measurement",
+                    "expected_state": "65",
+                },
+            ],
+        ),
     ],
 )
 async def test_v2_sensors(
@@ -1337,3 +1371,41 @@ async def test_sleepy_device_restore_state(hass: HomeAssistant) -> None:
     assert pressure_sensor.state == "1008.83"
 
     assert entry.data[CONF_SLEEPY_DEVICE] is True
+
+
+@pytest.mark.parametrize(
+    "mock_processor_storage",
+    [
+        {
+            "test_entry_id": {
+                "sensor": {
+                    "devices": {},
+                    "entity_descriptions": {
+                        "timestamp___": {
+                            "key": "timestamp",
+                            "device_class": "timestamp",
+                        }
+                    },
+                    "entity_names": {},
+                    "entity_data": {"timestamp___": "2026-12-08T23:06:39+00:00"},
+                }
+            }
+        }
+    ],
+    indirect=True,
+)
+async def test_restore_timestamp(hass: HomeAssistant) -> None:
+    """Test restoring a timestamp from its stored ISO string."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="A4:C1:38:8D:18:B2",
+        entry_id="test_entry_id",
+        data={CONF_SLEEPY_DEVICE: True},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    state = hass.states.get("sensor.a4_c1_38_8d_18_b2_timestamp")
+    assert state is not None
+    assert state.state == "2026-12-08T23:06:39+00:00"

@@ -1,5 +1,6 @@
 """DataUpdateCoordinator for the ENGIE Belgium integration."""
 
+from abc import ABC, abstractmethod
 import asyncio
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -15,17 +16,26 @@ from aioengiebelgium import (
     EngieBeError,
     EpexGranularity,
     EpexSlot,
+    FeatureFlagKey,
+    HappyHourEvent,
+    HappyHourWindow,
     MonthlyPeaks,
     Peak,
     PriceSlot,
     ServicePoint,
+    TouGridMeterSchedule,
     bare_ean,
 )
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
-from homeassistant.helpers.event import async_track_utc_time_change
+from homeassistant.helpers.event import (
+    async_track_point_in_time,
+    async_track_utc_time_change,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -33,10 +43,13 @@ from .const import (
     BRUSSELS_TIME_ZONE,
     DOMAIN,
     EPEX_SCAN_INTERVAL,
+    HAPPY_HOURS_SCAN_INTERVAL,
     LOGGER,
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
+    TOU_SCAN_INTERVAL,
+    EngieBeTouDirection,
 )
 
 if TYPE_CHECKING:
@@ -106,7 +119,7 @@ def _gas_conversion_coefficient(service_point: ServicePoint) -> float | None:
 class EngieBePricesData:
     """Pre-processed price lookup for one business agreement."""
 
-    slots: dict[tuple[str, str, str], PriceSlot]
+    slots: dict[tuple[str, EngieBeTouDirection, str], PriceSlot]
     eans: tuple[str, ...]
     gas_conversion_coefficients: dict[str, float]
 
@@ -247,7 +260,7 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
                 self._service_points_refreshed_at[bare] = now
 
         today = dt_util.now(BRUSSELS_TIME_ZONE).date()
-        slots: dict[tuple[str, str, str], PriceSlot] = {}
+        slots: dict[tuple[str, EngieBeTouDirection, str], PriceSlot] = {}
         for ean_prices in prices.items:
             period = next(
                 (period for period in ean_prices.periods if period.contains(today)),
@@ -256,8 +269,8 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
             if period is None:
                 continue
             for direction, direction_slots in (
-                ("offtake", period.offtake),
-                ("injection", period.injection),
+                (EngieBeTouDirection.OFFTAKE, period.offtake),
+                (EngieBeTouDirection.INJECTION, period.injection),
             ):
                 for slot in direction_slots:
                     normalized = normalize_slot_code(slot.time_of_use_slot_code)
@@ -304,7 +317,7 @@ def epex_slots_cover_day(
 ) -> bool:
     """Return True when the slots tile the Brussels calendar day without gaps."""
     start, end = epex_window(day)
-    duration = timedelta(minutes=granularity.value)
+    duration = timedelta(minutes=granularity.minutes)
     day_slots = sorted(epex_slots_for_day(slots, day), key=lambda slot: slot.start)
     if not day_slots or day_slots[0].start != start or day_slots[-1].end != end:
         return False
@@ -355,7 +368,7 @@ class EngieBePeaksData:
     @property
     def peak_month(self) -> str | None:
         """Return the YYYY-MM month the displayed peak belongs to."""
-        if (source := self._source) is None:
+        if (source := self._source) is None or None in (source.year, source.month):
             return None
         return f"{source.year}-{source.month:02d}"
 
@@ -398,6 +411,213 @@ class EngieBePeaksCoordinator(DataUpdateCoordinator[EngieBePeaksData]):
                     self.ban, last_month.year, last_month.month
                 )
         return EngieBePeaksData(monthly=monthly, previous_month=previous_month)
+
+
+class _EngieBeBoundaryCoordinator[_DataT](DataUpdateCoordinator[_DataT], ABC):
+    """Coordinator that updates its entities at each transition in its data."""
+
+    config_entry: EngieBeConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+        *,
+        name: str,
+        update_interval: timedelta,
+    ) -> None:
+        """Initialize the coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_{name}_{mask_identifier(ban)}",
+            update_interval=update_interval,
+        )
+        self.client = client
+        self.ban = ban
+        self._cancel_boundary: Callable[[], None] | None = None
+        self._stopped = False
+
+    @abstractmethod
+    def _next_transition(self, data: _DataT) -> datetime | None:
+        """Return the next moment after now that the entity states change."""
+
+    @callback
+    def _async_arm_next_boundary(self, data: _DataT) -> None:
+        """Point a listener at the next transition of the given data."""
+        self._async_cancel_boundary()
+        if self._stopped or (transition := self._next_transition(data)) is None:
+            return
+        self._cancel_boundary = async_track_point_in_time(
+            self.hass, self._async_boundary, transition
+        )
+
+    @callback
+    def _async_cancel_boundary(self) -> None:
+        """Cancel the pending boundary listener."""
+        if self._cancel_boundary is not None:
+            self._cancel_boundary()
+            self._cancel_boundary = None
+
+    @callback
+    def _async_boundary(self, _now: datetime) -> None:
+        """Update the entities at a transition and schedule the next one."""
+        self._cancel_boundary = None
+        self._async_arm_next_boundary(self.data)
+        self.async_update_listeners()
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Cancel the boundary listener and shut down."""
+        self._stopped = True
+        self._async_cancel_boundary()
+        await super().async_shutdown()
+
+
+@dataclass(frozen=True)
+class EngieBeTouData:
+    """Time-of-use schedules of each meter's primary grid meter, keyed by EAN."""
+
+    meters: dict[str, TouGridMeterSchedule]
+
+
+class EngieBeTouCoordinator(_EngieBeBoundaryCoordinator[EngieBeTouData]):
+    """Coordinator that fetches the time-of-use schedules of one business agreement."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+    ) -> None:
+        """Initialize the ToU coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            config_entry,
+            client,
+            ban,
+            name="tou",
+            update_interval=TOU_SCAN_INTERVAL,
+        )
+
+    @override
+    async def _async_update_data(self) -> EngieBeTouData:
+        """Fetch the schedules of each meter's primary grid meter, keyed by EAN."""
+        with _raise_update_errors():
+            schedules = await self.client.async_get_tou_schedules(self.ban)
+        data = EngieBeTouData(
+            meters={
+                item.ean_with_suffix: meter
+                for item in schedules.items
+                if (meter := item.primary_meter()) is not None
+            }
+        )
+        self._async_arm_next_boundary(data)
+        return data
+
+    @override
+    def _next_transition(self, data: EngieBeTouData) -> datetime | None:
+        """Return the earliest slot transition across the given schedules, from now."""
+        now = dt_util.now(BRUSSELS_TIME_ZONE)
+        transitions: list[datetime] = []
+        for meter in data.meters.values():
+            for schedule in (meter.supplier, meter.dgo_tgo):
+                if schedule is None:
+                    continue
+                for direction in (schedule.offtake, schedule.injection):
+                    if direction is None:
+                        continue
+                    _, transition = direction.current_slot(now, BRUSSELS_TIME_ZONE)
+                    if transition is not None:
+                        transitions.append(transition)
+        return min(transitions, default=None)
+
+
+@dataclass(frozen=True)
+class EngieBeHappyHoursData:
+    """Happy Hours enrollment and windows of one business agreement."""
+
+    enrolled: bool
+    event: HappyHourEvent
+
+    def current_or_next_window(self, now: datetime) -> HappyHourWindow | None:
+        """Return the window running at the given moment or the next window."""
+        return next((window for window in self.event.windows if window.end > now), None)
+
+
+class EngieBeHappyHoursCoordinator(_EngieBeBoundaryCoordinator[EngieBeHappyHoursData]):
+    """Coordinator that fetches the Happy Hours of one business agreement."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+    ) -> None:
+        """Initialize the Happy Hours coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            config_entry,
+            client,
+            ban,
+            name="happy_hours",
+            update_interval=HAPPY_HOURS_SCAN_INTERVAL,
+        )
+
+    def unique_id(self, key: str) -> str:
+        """Return the unique ID of the Happy Hours entity with the given key."""
+        return f"{self.ban}_{key}"
+
+    @callback
+    def async_remove_entities(self, platform: Platform, keys: tuple[str, ...]) -> None:
+        """Remove the Happy Hours entities of this household that this entry owns."""
+        entity_registry = er.async_get(self.hass)
+        for key in keys:
+            entity_id = entity_registry.async_get_entity_id(
+                platform, DOMAIN, self.unique_id(key)
+            )
+            if entity_id is None:
+                continue
+            entity_entry = entity_registry.async_get(entity_id)
+            if TYPE_CHECKING:
+                assert entity_entry is not None
+            if entity_entry.config_entry_id == self.config_entry.entry_id:
+                entity_registry.async_remove(entity_id)
+
+    @override
+    async def _async_update_data(self) -> EngieBeHappyHoursData:
+        """Fetch the enrollment flag and, when enrolled, the Happy Hours windows."""
+        with _raise_update_errors():
+            flag = await self.client.async_get_feature_flag(
+                self.ban, FeatureFlagKey.HAPPY_HOURS_SERVICE_ENABLED
+            )
+            event = (
+                await self.client.async_get_happy_hour_event(self.ban)
+                if flag.value
+                else HappyHourEvent()
+            )
+        data = EngieBeHappyHoursData(enrolled=flag.value, event=event)
+        self._async_arm_next_boundary(data)
+        return data
+
+    @override
+    def _next_transition(self, data: EngieBeHappyHoursData) -> datetime | None:
+        """Return the earliest window start or end after now."""
+        now = dt_util.utcnow()
+        return min(
+            (
+                boundary
+                for window in data.event.windows
+                for boundary in (window.start, window.end)
+                if boundary > now
+            ),
+            default=None,
+        )
 
 
 class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):

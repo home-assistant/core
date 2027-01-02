@@ -540,7 +540,6 @@ class ShellyRestAttributeEntity(CoordinatorEntity[ShellyBlockCoordinator]):
     ) -> None:
         """Initialize sensor."""
         super().__init__(coordinator)
-        self.block_coordinator = coordinator
         self.attribute = attribute
         self.entity_description = description
 
@@ -552,14 +551,14 @@ class ShellyRestAttributeEntity(CoordinatorEntity[ShellyBlockCoordinator]):
     @override
     def available(self) -> bool:
         """Available."""
-        return self.block_coordinator.last_update_success
+        return self.coordinator.last_update_success
 
     @property
     def attribute_value(self) -> StateType:
         """Value of sensor."""
         if self.entity_description.value is not None:
             self._last_value = self.entity_description.value(
-                self.block_coordinator.device.status, self._last_value
+                self.coordinator.device.status, self._last_value
             )
         return self._last_value
 
@@ -623,7 +622,7 @@ class ShellyRpcAttributeEntity(ShellyRpcEntity, Entity):
         else:
             self._last_value = self.sub_status
 
-        return self._last_value
+        return self._last_value  # type: ignore[no-any-return]
 
     @property
     @override

@@ -179,6 +179,8 @@ def mock_data(mock_device: HpPrinterDevice) -> HpPrinterData:
                 connectivity_port_type="wifiEmbedded",
                 is_connected=True,
                 mac_address="7C4D8F000002",
+                signal_strength=4,
+                signal_dbm=-65,
             ),
             HpAdapter(
                 name="Wifi1",

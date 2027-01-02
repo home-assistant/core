@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from itertools import chain
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -9,7 +10,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.components.synology_dsm.const import DOMAIN
+from homeassistant.components.synology_dsm.const import (
+    CONF_MONITOR_EXTERNAL_USB,
+    DOMAIN,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_MAC,
@@ -99,9 +103,16 @@ def mock_dsm_without_usb():
 
 
 @pytest.fixture
+def entry_options() -> dict[str, Any]:
+    """Return the options of the config entry."""
+    return {}
+
+
+@pytest.fixture
 async def setup_dsm_with_usb(
     hass: HomeAssistant,
     mock_dsm_with_usb: MagicMock,
+    entry_options: dict[str, Any],
 ):
     """Mock setup of synology dsm config entry with USB."""
     with patch(
@@ -118,6 +129,7 @@ async def setup_dsm_with_usb(
                 CONF_PASSWORD: PASSWORD,
                 CONF_MAC: MACS[0],
             },
+            options=entry_options,
             unique_id=SERIAL,
         )
         entry.add_to_hass(hass)
@@ -409,6 +421,29 @@ async def test_external_usb_availability(
         assert sensor.state == expected_state
         for attr_key, attr_value in expected_attrs.items():
             assert sensor.attributes[attr_key] == attr_value
+
+
+@pytest.mark.parametrize(
+    "entry_options",
+    [{CONF_MONITOR_EXTERNAL_USB: False}],
+)
+async def test_external_usb_monitoring_disabled(
+    hass: HomeAssistant,
+    setup_dsm_with_usb: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test Synology DSM never queries external USB drives when disabled."""
+    entry = setup_dsm_with_usb.mock_entry
+
+    assert entry.runtime_data.api.external_usb is None
+    assert hass.states.get("sensor.nas_meontheinternet_com_usb_disk_1_status") is None
+
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data.api.external_usb is None
+    assert hass.states.get("sensor.nas_meontheinternet_com_usb_disk_1_status") is None
 
 
 async def test_no_external_usb(

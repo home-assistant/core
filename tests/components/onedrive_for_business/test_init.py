@@ -4,14 +4,10 @@ from copy import copy
 from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
+from aioonedrive.const import DriveState
+from aioonedrive.exceptions import AuthenticationError, NotFoundError, OneDriveException
+from aioonedrive.models.items import Drive, Folder
 from freezegun.api import FrozenDateTimeFactory
-from onedrive_personal_sdk.const import DriveState
-from onedrive_personal_sdk.exceptions import (
-    AuthenticationError,
-    NotFoundError,
-    OneDriveException,
-)
-from onedrive_personal_sdk.models.items import Drive, Folder
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker

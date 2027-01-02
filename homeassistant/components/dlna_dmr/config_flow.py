@@ -88,13 +88,13 @@ class DlnaDmrFlowHandler(ConfigFlow, domain=DOMAIN):
         """Handle a flow initialized by the user.
 
         Let user choose from a list of found and unconfigured devices or to
-        enter an URL manually.
+        enter a URL manually.
         """
         LOGGER.debug("async_step_user: user_input: %s", user_input)
 
         if user_input is not None:
             if not (host := user_input.get(CONF_HOST)):
-                # No device chosen, user might want to directly enter an URL
+                # No device chosen, user might want to directly enter a URL
                 return await self.async_step_manual()
             # User has chosen a device, ask for confirmation
             discovery = self._discoveries[host]
@@ -102,7 +102,7 @@ class DlnaDmrFlowHandler(ConfigFlow, domain=DOMAIN):
             return self._create_entry()
 
         if not (discoveries := await self._async_get_discoveries()):
-            # Nothing found, maybe the user knows an URL to try
+            # Nothing found, maybe the user knows a URL to try
             return await self.async_step_manual()
 
         self._discoveries = {

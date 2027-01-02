@@ -29,6 +29,13 @@
     "sensor": {
       "advance_warning_level": {
         "name": "Advance warning level",
+        "state": {
+          "0": "No warning",
+          "1": "Weather warning",
+          "2": "Significant weather warning",
+          "3": "Severe weather warning",
+          "4": "Extreme weather warning"
+        },
         "state_attributes": {
           "last_update": {
             "name": "[%key:component::dwd_weather_warnings::entity::sensor::current_warning_level::state_attributes::last_update::name%]"
@@ -46,6 +53,13 @@
       },
       "current_warning_level": {
         "name": "Current warning level",
+        "state": {
+          "0": "No warning",
+          "1": "Weather warning",
+          "2": "Significant weather warning",
+          "3": "Severe weather warning",
+          "4": "Extreme weather warning"
+        },
         "state_attributes": {
           "last_update": {
             "name": "Last update"
@@ -67,11 +81,26 @@
     "cannot_connect": {
       "message": "An error occurred while fetching data from DWD servers. Check whether the DWD servers are up and whether your region identifier or device tracker is valid."
     },
+    "coordinates_not_found": {
+      "message": "No coordinates could be found for {entity_id}."
+    },
+    "entity_not_found": {
+      "message": "The device tracker entity {entity_id} could not be found."
+    },
     "invalid_config": {
       "message": "The configuration is invalid. Either a region identifier or a device tracker is required."
     },
+    "migration_connection_error": {
+      "message": "An error occurred while fetching data from DWD servers during migration."
+    },
+    "migration_duplicate": {
+      "message": "During migration of {entry_title}, a duplicate entry was found. Please remove the duplicate entry and restart Home Assistant."
+    },
     "position_error": {
       "message": "An error occurred while fetching the position of {entity_id}"
+    },
+    "registry_entry_not_found": {
+      "message": "The device tracker registry entry {registry_id} could not be found."
     }
   }
 }

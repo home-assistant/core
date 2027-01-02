@@ -7,7 +7,6 @@
       "bad_station_id": "Station code is invalid, missing, or not found in the station code database",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "error_response": "Response from Environment Canada in error",
-      "too_many_attempts": "Connections to Environment Canada are rate limited; Try again in 60 seconds",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -179,7 +178,7 @@
             "name": "Time"
           }
         },
-        "title": "Radar camera options"
+        "title": "[%key:component::environment_canada::options::step::init::title%]"
       }
     }
   },

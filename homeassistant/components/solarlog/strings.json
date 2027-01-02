@@ -17,7 +17,7 @@
         "data_description": {
           "password": "The password for the general user of your Solar-Log device."
         },
-        "title": "Define your Solar-Log connection"
+        "title": "[%key:component::solarlog::config::step::user::title%]"
       },
       "reauth_confirm": {
         "data": {

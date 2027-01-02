@@ -156,7 +156,14 @@ class RTorrentSensor(SensorEntity):
         try:
             self.data = cast(RTorrentData, multicall())
             self._attr_available = True
-        except (xmlrpc.client.ProtocolError, OSError) as ex:
+        except xmlrpc.client.ProtocolError as ex:
+            # The exception's repr carries the URL, including any credentials
+            _LOGGER.error(
+                "Connection to rtorrent failed (HTTP %s %s)", ex.errcode, ex.errmsg
+            )
+            self._attr_available = False
+            return
+        except OSError as ex:
             _LOGGER.error("Connection to rtorrent failed (%s)", ex)
             self._attr_available = False
             return

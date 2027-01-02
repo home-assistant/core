@@ -1,7 +1,7 @@
 """Notify platform for PlayStation Network."""
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 from psnawp_api.core.psnawp_exceptions import (
     PSNAWPClientError,
@@ -117,7 +117,9 @@ class PlaystationNetworkNotifyBaseEntity(PlaystationNetworkServiceEntity, Notify
         self.psn_group.send_message(message)
 
     @override
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
 
         try:

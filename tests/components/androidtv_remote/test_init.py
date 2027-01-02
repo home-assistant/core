@@ -4,11 +4,14 @@ from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock
 
 from androidtvremote2 import CannotConnect, InvalidAuth
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.androidtv_remote.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
 
 async def test_load_unload_config_entry(
@@ -28,6 +31,140 @@ async def test_load_unload_config_entry(
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     assert mock_api.disconnect.call_count == 1
+
+
+@pytest.mark.usefixtures("mock_api")
+@pytest.mark.parametrize(
+    "mac",
+    [
+        pytest.param("1A:2B:3C:4D:5E:6F", id="uppercase"),
+        pytest.param("1a:2b:3c:4d:5e:6f", id="lowercase"),
+        pytest.param("1a-2b-3c-4d-5e-6f", id="hyphenated"),
+    ],
+)
+async def test_device_bluetooth_connection(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mac: str,
+) -> None:
+    """Test device is registered with a normalized uppercase Bluetooth connection."""
+    config_entry = MockConfigEntry(
+        title="My Android TV",
+        domain=DOMAIN,
+        data={"host": "1.2.3.4", "name": "My Android TV", "mac": mac},
+        unique_id="1a:2b:3c:4d:5e:6f",
+        minor_version=2,
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    device = device_registry.async_get_device_by_identifier(
+        identifier=(DOMAIN, "1a:2b:3c:4d:5e:6f"),
+        config_entry_id=config_entry.entry_id,
+    )
+    assert device is not None
+    assert device.connections == {(dr.CONNECTION_BLUETOOTH, "1A:2B:3C:4D:5E:6F")}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("existing_connections", "expected_connections"),
+    [
+        pytest.param(
+            {(dr.CONNECTION_NETWORK_MAC, "1a:2b:3c:4d:5e:6f")},
+            {(dr.CONNECTION_BLUETOOTH, "1A:2B:3C:4D:5E:6F")},
+            id="replaces_network_mac",
+        ),
+        pytest.param(
+            {
+                (dr.CONNECTION_NETWORK_MAC, "1a:2b:3c:4d:5e:6f"),
+                (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff"),
+            },
+            {
+                (dr.CONNECTION_BLUETOOTH, "1A:2B:3C:4D:5E:6F"),
+                (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff"),
+            },
+            id="preserves_other_connections",
+        ),
+        pytest.param(
+            set(),
+            set(),
+            id="no_existing_network_mac",
+        ),
+    ],
+)
+async def test_migrate_bluetooth_connection(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    existing_connections: set[tuple[str, str]],
+    expected_connections: set[tuple[str, str]],
+) -> None:
+    """Test migrating a Bluetooth MAC stored as a network MAC connection."""
+    config_entry = MockConfigEntry(
+        title="My Android TV",
+        domain=DOMAIN,
+        data={"host": "1.2.3.4", "name": "My Android TV", "mac": "1A:2B:3C:4D:5E:6F"},
+        unique_id="1a:2b:3c:4d:5e:6f",
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+
+    existing_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, "1a:2b:3c:4d:5e:6f")},
+        connections=existing_connections,
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert config_entry.minor_version == 2
+    devices = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
+    assert len(devices) == 1
+    assert devices[0].id == existing_device.id
+    assert devices[0].connections == expected_connections
+
+
+async def test_migrate_bluetooth_connection_when_device_offline(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_api: MagicMock,
+) -> None:
+    """Test device connection migration runs even if setup cannot connect."""
+    mock_api.async_connect = AsyncMock(side_effect=CannotConnect())
+
+    config_entry = MockConfigEntry(
+        title="My Android TV",
+        domain=DOMAIN,
+        data={"host": "1.2.3.4", "name": "My Android TV", "mac": "1A:2B:3C:4D:5E:6F"},
+        unique_id="1a:2b:3c:4d:5e:6f",
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+
+    existing_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, "1a:2b:3c:4d:5e:6f")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "1a:2b:3c:4d:5e:6f")},
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.minor_version == 2
+    migrated_device = device_registry.async_get_device_by_identifier(
+        identifier=(DOMAIN, "1a:2b:3c:4d:5e:6f"),
+        config_entry_id=config_entry.entry_id,
+    )
+    assert migrated_device is not None
+    assert migrated_device.id == existing_device.id
+    assert migrated_device.connections == {
+        (dr.CONNECTION_BLUETOOTH, "1A:2B:3C:4D:5E:6F")
+    }
 
 
 async def test_config_entry_not_ready(

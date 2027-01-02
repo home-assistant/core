@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Generator, Iterator
 from typing import Any
 from unittest.mock import patch
 
+from pyicloud.services.account import AccountStorage
 from pyicloud.services.photos import AlbumContainer, PhotoAlbumFolder, PhotoAsset
 import pytest
 from pytest_homeassistant.common import AsyncMock, MockConfigEntry
@@ -18,7 +19,8 @@ from homeassistant.components.icloud.const import (
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 
-from .const import DEVICE, USER_INFO
+from . import MockCachedDevices
+from .const import DEVICE, STORAGE, USER_INFO
 
 
 class MockAppleDevice:
@@ -72,8 +74,9 @@ class MockDevicesContainer:
     ) -> None:
         """Initialize with the user info and the devices Apple reports."""
         self.user_info = USER_INFO if userinfo is None else userinfo
-        self.devices: list[Any] = devices if devices is not None else []
+        self.devices = MockCachedDevices(devices if devices is not None else [])
         self.refresh_calls: list[bool] = []
+        self.is_alive = True
 
     def add(self, status: dict[str, Any]) -> MockAppleDevice:
         """Add a device reporting the given status payload."""
@@ -86,19 +89,23 @@ class MockDevicesContainer:
         self.refresh_calls.append(locate)
 
     def __iter__(self) -> Iterator[MockAppleDevice]:
-        """Iterate returns device objects (each must have .status(...))."""
+        """Iterate returns device objects, refreshing when the cache is stale."""
+        if not self.is_alive:
+            self.refresh(locate=True)
         return iter(
             device if hasattr(device, "status") else MockAppleDevice(device)
-            for device in self.devices
+            for device in self.devices.values()
         )
 
     def __len__(self) -> int:
-        """Return number of devices."""
-        return len(self.devices)
+        """Return number of devices, refreshing when the cache is stale."""
+        if not self.is_alive:
+            self.refresh(locate=True)
+        return len(self.devices.values())
 
     def __getitem__(self, idx: int) -> Any:
         """Indexing returns the status of the indexed device."""
-        device = self.devices[idx]
+        device = self.devices.values()[idx]
         if hasattr(device, "status"):
             return device.status(None)
         return device
@@ -127,6 +134,7 @@ def mock_icloud_client() -> Generator[AsyncMock]:
     ):
         client = mock_client.return_value
         client.api = MagicMock()
+        client.api.account.refresh_storage.return_value = AccountStorage(STORAGE)
         client.photo_cache = None
 
         albums = [
@@ -250,6 +258,7 @@ def mock_icloud_service(
         service_instance = MagicMock()
         service_instance.requires_2fa = False
         service_instance.devices = MockDevicesContainer(USER_INFO, icloud_devices)
+        service_instance.account.refresh_storage.return_value = AccountStorage(STORAGE)
 
         service_mock.return_value = service_instance
         yield service_mock
@@ -279,6 +288,7 @@ def icloud_service_fixture() -> Generator[MagicMock]:
         "homeassistant.components.icloud.account.PyiCloudService"
     ) as service_mock:
         service = service_mock.return_value
+        service.account.refresh_storage.return_value = AccountStorage(STORAGE)
         service.requires_2fa = False
         service.devices = MockDevicesContainer()
         yield service

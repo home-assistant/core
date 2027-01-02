@@ -4,9 +4,11 @@ from types import MappingProxyType
 
 import openai
 
-# The client imports its responses and audio resources lazily on first use,
+# The client imports its resources and WebSocket transport lazily on first use,
 # which would happen inside the event loop. Import them with the integration.
+from openai.lib import _websocket  # noqa: F401
 from openai.resources.audio import AsyncAudio  # noqa: F401
+from openai.resources.realtime import AsyncRealtime  # noqa: F401
 from openai.resources.responses import AsyncResponses  # noqa: F401
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
@@ -23,7 +25,9 @@ from homeassistant.helpers.typing import ConfigType, Undefined
 
 from .const import (
     CONF_CHAT_MODEL,
+    CONF_IMAGE_MODEL,
     CONF_REASONING_SUMMARY,
+    CONF_TTS_SPEED,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_EVALUATION_NAME,
     DEFAULT_NAME,
@@ -33,6 +37,7 @@ from .const import (
     LOGGER,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_EVALUATION_OPTIONS,
+    RECOMMENDED_IMAGE_MODEL,
     RECOMMENDED_REASONING_SUMMARY,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
@@ -273,6 +278,22 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> 
             )
         hass.config_entries.async_update_entry(entry, minor_version=8)
 
+    if entry.version == 2 and entry.minor_version == 8:
+        for subentry in entry.subentries.values():
+            if subentry.subentry_type == "ai_task_data" and subentry.data.get(
+                CONF_IMAGE_MODEL
+            ) in ("gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"):
+                hass.config_entries.async_update_subentry(
+                    entry,
+                    subentry,
+                    data={**subentry.data, CONF_IMAGE_MODEL: RECOMMENDED_IMAGE_MODEL},
+                )
+        hass.config_entries.async_update_entry(entry, minor_version=9)
+
+    if entry.version == 2 and entry.minor_version == 9:
+        _migrate_tts_subentries(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=10)
+
     LOGGER.debug(
         "Migration to version %s:%s successful", entry.version, entry.minor_version
     )
@@ -315,3 +336,15 @@ def _add_tts_subentry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> None:
             unique_id=None,
         ),
     )
+
+
+def _migrate_tts_subentries(hass: HomeAssistant, entry: OpenAIConfigEntry) -> None:
+    """Migrate TTS subentries to the Realtime API."""
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type != "tts":
+            continue
+        data = dict(subentry.data)
+        data.pop(CONF_CHAT_MODEL, None)
+        if CONF_TTS_SPEED in data:
+            data[CONF_TTS_SPEED] = min(data[CONF_TTS_SPEED], 1.5)
+        hass.config_entries.async_update_subentry(entry, subentry, data=data)

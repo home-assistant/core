@@ -21,7 +21,7 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     CONTENT_TYPE_JSON,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
@@ -343,7 +343,7 @@ async def test_hassio_connection_error(
 
 async def test_reauth(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
     """Test authenticating again stores the new credentials."""
-    entry = MockConfigEntry(domain=DOMAIN, data=FIXTURE_USER_INPUT)
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=FIXTURE_USER_INPUT)
     entry.add_to_hass(hass)
     aioclient_mock.get(
         URL_STATUS, json=FIXTURE_STATUS, headers={"Content-Type": CONTENT_TYPE_JSON}
@@ -385,7 +385,7 @@ async def test_reauth_errors(
     error: str,
 ) -> None:
     """Test authenticating again shows errors, and recovers from them."""
-    entry = MockConfigEntry(domain=DOMAIN, data=FIXTURE_USER_INPUT)
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=FIXTURE_USER_INPUT)
     entry.add_to_hass(hass)
     aioclient_mock.get(URL_STATUS, **mock_kwargs)
 
@@ -457,13 +457,12 @@ async def test_reconfigure(
     }
 
 
-async def test_reconfigure_migrates_disabled_entry(
+async def test_reconfigure_disabled_entry_aborts(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a disabled legacy entry is migrated before its host changes."""
+    """Test reconfiguring a disabled legacy entry aborts without migrating it."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data=mock_config_entry.data,
@@ -477,30 +476,17 @@ async def test_reconfigure_migrates_disabled_entry(
         "adguard_127.0.0.1_3000_sensor_dns_queries",
         config_entry=entry,
     )
-    aioclient_mock.get(
-        "http://192.168.1.2:3001/control/status",
-        json=FIXTURE_STATUS,
-        headers={"Content-Type": CONTENT_TYPE_JSON},
-    )
 
     result = await entry.start_reconfigure_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={
-            CONF_HOST: "192.168.1.2",
-            CONF_PORT: 3001,
-            CONF_SSL: False,
-            CONF_VERIFY_SSL: False,
-        },
-    )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert entry.minor_version == 2
-    assert entry.data[CONF_HOST] == "192.168.1.2"
-    migrated = entity_registry.async_get(entity.entity_id)
-    assert migrated
-    assert migrated.unique_id == f"{entry.entry_id}_dns_queries"
+    assert result["reason"] == "entry_disabled"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert entry.minor_version == 1
+    assert entry.data == mock_config_entry.data
+    not_migrated = entity_registry.async_get(entity.entity_id)
+    assert not_migrated
+    assert not_migrated.unique_id == "adguard_127.0.0.1_3000_sensor_dns_queries"
 
 
 async def test_reconfigure_without_credentials(

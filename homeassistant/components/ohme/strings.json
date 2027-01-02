@@ -13,7 +13,7 @@
           "password": "[%key:common::config_flow::data::password%]"
         },
         "data_description": {
-          "password": "Enter the password for your Ohme account"
+          "password": "[%key:component::ohme::config::step::user::data_description::password%]"
         },
         "description": "Please update your password for {email}",
         "title": "[%key:common::config_flow::title::reauth%]"
@@ -23,7 +23,7 @@
           "password": "[%key:common::config_flow::data::password%]"
         },
         "data_description": {
-          "password": "Enter the password for your Ohme account"
+          "password": "[%key:component::ohme::config::step::user::data_description::password%]"
         },
         "description": "Update your password for {email}",
         "title": "Reconfigure Ohme Account"

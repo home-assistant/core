@@ -28,7 +28,7 @@
         "description": "Toggled the hood light on and off using code {code}. Did you see it react? Press Finish to save, or Retry to pick a different code.",
         "menu_options": {
           "finish": "Finish",
-          "retry": "Retry"
+          "retry": "[%key:component::novy_cooker_hood::config::step::test_failed::menu_options::retry%]"
         },
         "title": "Verify the code"
       },

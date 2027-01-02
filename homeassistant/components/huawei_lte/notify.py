@@ -9,13 +9,13 @@ from homeassistant.components.notify import (
     BaseNotificationService,
     NotifyServiceArgument,
 )
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID, CONF_RECIPIENT
+from homeassistant.const import CONF_RECIPIENT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from . import HuaweiLteConfigEntry, Router
-from .const import DOMAIN
+from .const import CONF_CONFIG_ENTRY_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ async def async_get_service(
         return None
 
     entry: HuaweiLteConfigEntry | None = hass.config_entries.async_get_entry(
-        discovery_info[ATTR_CONFIG_ENTRY_ID]
+        discovery_info[CONF_CONFIG_ENTRY_ID]
     )
     assert entry is not None
     router = entry.runtime_data

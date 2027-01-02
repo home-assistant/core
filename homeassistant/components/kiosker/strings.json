@@ -18,7 +18,7 @@
           "api_token": "[%key:common::config_flow::data::api_token%]"
         },
         "data_description": {
-          "api_token": "The API token for the Kiosker App. This can be generated in the app API settings."
+          "api_token": "[%key:component::kiosker::config::step::user::data_description::api_token%]"
         },
         "description": "Re-authenticate {name} with Home Assistant. Generate a new API token in the Kiosker app settings.",
         "title": "Re-authenticate Kiosker"
@@ -48,8 +48,8 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "api_token": "The API token for the Kiosker App. This can be generated in the app API settings.",
-          "verify_ssl": "Verify SSL certificate. Enable for valid certificates only."
+          "api_token": "[%key:component::kiosker::config::step::user::data_description::api_token%]",
+          "verify_ssl": "[%key:component::kiosker::config::step::user::data_description::verify_ssl%]"
         },
         "description": "You are about to pair `{name}` at `{host}` with Home Assistant.\n\nPlease provide the API token to complete setup.",
         "submit": "Pair",
@@ -180,8 +180,8 @@
           "name": "Button text"
         },
         "device_id": {
-          "description": "The Kiosker device to control",
-          "name": "Device"
+          "description": "[%key:component::kiosker::services::navigate_url::fields::device_id::description%]",
+          "name": "[%key:component::kiosker::services::navigate_url::fields::device_id::name%]"
         },
         "dismissible": {
           "description": "Whether the blackout can be dismissed by user interaction",

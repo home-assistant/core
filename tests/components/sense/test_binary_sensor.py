@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -21,6 +22,11 @@ from homeassistant.util.dt import utcnow
 
 from . import setup_platform
 from .const import DEVICE_1_ID, DEVICE_1_NAME, DEVICE_2_NAME, MONITOR_ID
+
+# Start away from the provisional statistics import at minute 1 of each hour.
+# The import runs as a background task and can still be running when the test
+# ends if the clock moves past minute 1 during the test.
+pytestmark = pytest.mark.freeze_time("2026-01-15 10:05:00+00:00")
 
 
 async def test_binary_sensors(

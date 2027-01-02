@@ -1,6 +1,7 @@
 """Config flow for PrusaLink integration."""
 
 import asyncio
+from collections.abc import Mapping
 import logging
 from typing import Any, override
 
@@ -27,6 +28,13 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
         # "maker" is currently hardcoded in the firmware
         # https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/bfb0ffc745ee6546e7efdba618d0e7c0f4c909cd/lib/WUI/wui_api.h#L19
         probatio.Required(CONF_USERNAME, default="maker"): str,
+        probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+    }
+)
+
+STEP_REAUTH_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_USERNAME): str,
         probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
     }
 )
@@ -85,6 +93,25 @@ class PrusaLinkConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 2
 
+    async def _async_validate(
+        self, data: dict[str, str]
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Return the printer info and the errors to show in the form."""
+        info: dict[str, str] = {}
+        errors: dict[str, str] = {}
+        try:
+            info = await validate_input(self.hass, data)
+        except CannotConnect:
+            errors["base"] = "cannot_connect"
+        except NotSupported:
+            errors["base"] = "not_supported"
+        except InvalidAuth:
+            errors["base"] = "invalid_auth"
+        except Exception:
+            _LOGGER.exception("Unexpected exception")
+            errors["base"] = "unknown"
+        return info, errors
+
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -104,24 +131,41 @@ class PrusaLinkConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_USERNAME: user_input[CONF_USERNAME],
             CONF_PASSWORD: user_input[CONF_PASSWORD],
         }
-        errors = {}
-
-        try:
-            info = await validate_input(self.hass, data)
-        except CannotConnect:
-            errors["base"] = "cannot_connect"
-        except NotSupported:
-            errors["base"] = "not_supported"
-        except InvalidAuth:
-            errors["base"] = "invalid_auth"
-        except Exception:
-            _LOGGER.exception("Unexpected exception")
-            errors["base"] = "unknown"
-        else:
+        info, errors = await self._async_validate(data)
+        if not errors:
             return self.async_create_entry(title=info["title"], data=data)
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle the printer rejecting the stored credentials."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for new credentials."""
+        errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+
+        if user_input is not None:
+            _, errors = await self._async_validate({**reauth_entry.data, **user_input})
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    reauth_entry, data_updates=user_input
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_REAUTH_DATA_SCHEMA,
+                {CONF_USERNAME: reauth_entry.data[CONF_USERNAME]},
+            ),
+            errors=errors,
         )
 
 

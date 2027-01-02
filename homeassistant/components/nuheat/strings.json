@@ -1,29 +1,75 @@
 {
+  "application_credentials": {
+    "description": "OAuth application registration information is available in the [NuHeat OpenAPI documentation]({docs_url})."
+  },
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
-    },
-    "error": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_account_identity": "NuHeat authorization did not provide a valid account identity. No settings were changed.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "invalid_thermostat": "The thermostat serial number is invalid.",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "migration_account_mismatch": "The linked NuHeat account does not contain this thermostat.",
+      "migration_device_conflict": "More than one device record matches a thermostat in this account. Reconnection stopped before moving any devices or entities. Check the existing NuHeat entries and remove the duplicate entry for the thermostat before reconnecting.",
+      "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]",
+      "permission_denied": "NuHeat denied application permission. Verify the application has access.",
+      "rate_limited": "NuHeat is temporarily rate-limited. Wait for the cooldown and try again.",
+      "reauth_account_mismatch": "The linked NuHeat account does not match the existing account.",
+      "reconnect_disabled": "Enable the NuHeat entry, then reconnect.",
+      "reconnect_legacy": "This account contains a thermostat already configured in Home Assistant. Reconnect the existing NuHeat entry in Settings > Devices & services to keep its device and entity settings."
     },
     "step": {
-      "user": {
+      "migration_confirm": {
+        "description": "{thermostat} used the obsolete username/password API. Reconnect it by signing in to the NuHeat account that contains this thermostat.",
+        "title": "Reconnect NuHeat"
+      },
+      "oauth_discovery": {
+        "description": "Home Assistant discovered a NuHeat thermostat. Continue to link the NuHeat account that contains it."
+      },
+      "pick_implementation": {
         "data": {
-          "password": "[%key:common::config_flow::data::password%]",
-          "serial_number": "Serial number of the thermostat.",
-          "username": "[%key:common::config_flow::data::username%]"
+          "implementation": "[%key:common::config_flow::data::implementation%]"
         },
-        "description": "You will need to obtain your thermostat’s numeric serial number or ID by logging into {nuheat_url} and selecting your thermostat(s).",
-        "title": "Connect to the NuHeat"
+        "data_description": {
+          "implementation": "[%key:common::config_flow::description::implementation%]"
+        },
+        "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
+      },
+      "reauth_confirm": {
+        "description": "The authorization for {account} has expired. Link the account again.",
+        "title": "Relink NuHeat"
       }
     }
   },
   "exceptions": {
-    "login_failed": {
-      "message": "Failed to log in to NuHeat"
+    "authorization_expired": {
+      "message": "NuHeat rejected the authorization. Relink your NuHeat account before sending another command."
+    },
+    "legacy_migration_required": {
+      "message": "This NuHeat entry must be reconnected through OAuth."
+    },
+    "permission_denied": {
+      "message": "NuHeat denied application permission. Verify application access; relinking the same application may not resolve it."
+    },
+    "rate_limited": {
+      "message": "NuHeat is rate-limited. Retry after {seconds} seconds; this command was not queued."
+    },
+    "request_failed": {
+      "message": "NuHeat could not confirm the command. Check the thermostat in the app before repeating it."
+    },
+    "target_temperature_required": {
+      "message": "Set a target temperature within the control range before selecting this hold mode. To exit Standby into the schedule, turn the thermostat on."
+    },
+    "thermostat_removed": {
+      "message": "The NuHeat thermostat was removed before the command could be sent."
+    },
+    "unsupported_state": {
+      "message": "Select a thermostat mode before changing the target temperature."
+    },
+    "update_failed": {
+      "message": "Unable to update NuHeat thermostats."
+    },
+    "write_unconfirmed": {
+      "message": "NuHeat accepted the command, but readback failed. Home Assistant will read the thermostat again; check the app before repeating the command."
     }
   }
 }

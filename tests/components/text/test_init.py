@@ -1,14 +1,18 @@
 """The tests for the text component."""
 
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 
 import pytest
 from pytest_homeassistant.common import (
     async_mock_restore_state_shutdown_restart,
+    import_and_test_deprecated_constant_enum,
     mock_restore_cache_with_extra_data,
     setup_test_component_platform,
 )
 
+from homeassistant.components import text as text_module
 from homeassistant.components.text import (
     DOMAIN,
     TextEntityCapabilityAttribute,
@@ -205,3 +209,41 @@ async def test_restore_number_restore_state(
     assert entity0.pattern is None
     assert entity0.native_value == native_value
     assert isinstance(entity0.native_value, native_value_type)
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(text_module, id="text"),
+        pytest.param(text_module.const, id="text.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(TextEntityCapabilityAttribute.MAX, "ATTR_", id="ATTR_MAX"),
+        pytest.param(TextEntityCapabilityAttribute.MIN, "ATTR_", id="ATTR_MIN"),
+        pytest.param(TextEntityCapabilityAttribute.PATTERN, "ATTR_", id="ATTR_PATTERN"),
+        pytest.param(TextServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(TextService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, text_module, TextEntityCapabilityAttribute.MODE, "ATTR_", "2028.2.0"
+    )

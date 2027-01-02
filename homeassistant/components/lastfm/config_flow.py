@@ -706,7 +706,9 @@ class LastFmOptionsFlowHandler(OptionsFlowWithReload):
         return self.async_show_form(
             step_id="init",
             errors=errors,
-            description_placeholders=PLACEHOLDERS,
+            description_placeholders={
+                "privacy_settings_url": PLACEHOLDERS["privacy_settings_url"]
+            },
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(
                     {

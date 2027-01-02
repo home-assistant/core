@@ -1,5 +1,6 @@
 """Support for Proxmox VE."""
 
+import asyncio
 import logging
 
 from homeassistant.const import CONF_TOKEN, CONF_USERNAME, Platform
@@ -13,9 +14,12 @@ from .const import (
     CONF_AUTH_METHOD,
     CONF_REALM,
     DEFAULT_REALM,
+    DOMAIN,
 )
 from .coordinator import (
+    ProxmoxAgentCoordinator,
     ProxmoxConfigEntry,
+    ProxmoxGuestMacCoordinator,
     ProxmoxRuntimeData,
     ProxmoxSoftwareCoordinator,
     ProxmoxStatusCoordinator,
@@ -38,10 +42,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxmoxConfigEntry) -> N
     status_coordinator = ProxmoxStatusCoordinator(hass, entry)
     await status_coordinator.async_config_entry_first_refresh()
     software_coordinator = ProxmoxSoftwareCoordinator(hass, entry, status_coordinator)
-    await software_coordinator.async_config_entry_first_refresh()
+    agent_coordinator = ProxmoxAgentCoordinator(hass, entry, status_coordinator)
+    guest_mac_coordinator = ProxmoxGuestMacCoordinator(hass, entry, status_coordinator)
+    await asyncio.gather(
+        software_coordinator.async_config_entry_first_refresh(),
+        # Guest agents are optional, so failing to ping them does not fail the setup
+        agent_coordinator.async_refresh(),
+    )
 
     entry.runtime_data = ProxmoxRuntimeData(
-        status=status_coordinator, software=software_coordinator
+        status=status_coordinator,
+        software=software_coordinator,
+        agent=agent_coordinator,
+        guest_macs=guest_mac_coordinator,
     )
 
     # Register node devices before forwarding platforms so that child devices
@@ -54,6 +67,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxmoxConfigEntry) -> N
         )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Read the MACs once the guest devices exist, without holding up the setup
+    entry.async_create_background_task(
+        hass, guest_mac_coordinator.async_refresh(), f"{DOMAIN}_guest_macs"
+    )
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ProxmoxConfigEntry) -> None:

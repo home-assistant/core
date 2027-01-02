@@ -160,9 +160,6 @@
     "cannot_set_feature_with_error": {
       "message": "Error setting device feature: {error}"
     },
-    "device_serial_number_missing": {
-      "message": "Device serial number missing: {device_id}"
-    },
     "invalid_auth": {
       "message": "Invalid authentication credentials: {error}"
     },
@@ -180,9 +177,6 @@
     },
     "select_option_not_found": {
       "message": "Selected option not found: {option}"
-    },
-    "unknown_exception": {
-      "message": "Unknown error occurred: {error}"
     }
   },
   "selector": {

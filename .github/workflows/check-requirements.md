@@ -18,13 +18,22 @@ permissions:
 network:
   allowed:
     - python
+    - github.com
+    - raw.githubusercontent.com
     - gitlab.com
     - codeberg.org
 tools:
+  # An allowlist cannot restrict arguments, and `sort --compress-program`
+  # runs arbitrary commands.
+  bash: []
+  cli-proxy: false
   web-fetch: {}
   github:
     toolsets: [repos, pull_requests]
-    min-integrity: unapproved
+    allowed-repos: public
+    # Upstream file contents at a tag or SHA, commits by non-owner authors and
+    # PR diffs always have `none` integrity, whatever the repo's visibility.
+    min-integrity: none
 if: needs.prepare.outputs.skip != 'true'
 safe-outputs:
   add-comment:
@@ -196,8 +205,10 @@ rubric:
 
 1. Locate the publish workflow / job (name or filename contains
    `release`, `publish`, `pypi`, or `deploy`).
-   - GitHub: list `.github/workflows/` via the `repos` MCP, pick the
-     promising file by name, fetch its contents.
+   - GitHub: list `.github/workflows` via the `repos` MCP, then `web-fetch`
+     the promising file from
+     `https://raw.githubusercontent.com/{owner}/{repo}/HEAD/.github/workflows/{file}`
+     (the MCP refuses workflow files).
    - GitLab: fetch `.gitlab-ci.yml` from the default ref via
      `https://gitlab.com/api/v4/projects/{id}/repository/files/.gitlab-ci.yml/raw?ref=HEAD`.
    - Codeberg (Forgejo): list `.forgejo/workflows/` (Forgejo Actions) — also
@@ -250,8 +261,8 @@ wrap calls in an executor.` (Same verdict for both modes.)
 
 - New package: grep public modules for `async def`, inspect each
   async body and transitive helpers.
-- Bump: fetch the compare diff
-  (`/repos/{owner}/{repo}/compare/{old}...{new}` on GitHub,
+- Bump: fetch the compare diff between `{old}` and `{new}`
+  (the compare page's `.diff` on GitHub,
   `/api/v4/projects/{id}/repository/compare?from={old}&to={new}` on
   GitLab, `/api/v1/repos/{owner}/{repo}/compare/{old}...{new}` on
   Codeberg, equivalent on other hosts). Only flag patterns on **added**
@@ -404,6 +415,10 @@ workflow on its own; a human reviewer decides whether to merge.
 
 ## Notes
 
+- There is no shell. Read `/tmp/gh-aw/deterministic/results.json`, and
+  any tool result that is too large and is saved to a file under `/tmp`,
+  with the built-in file view and search tools.
+- Inspect upstream source only through the `repos` MCP and `web-fetch`.
 - Be constructive; reference the inspected file by URL when useful.
 - Comment dedup is handled by gh-aw's `add_comment` safe-output via
   the `<!-- requirements-check -->` marker.

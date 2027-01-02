@@ -23,6 +23,16 @@
             "r": ["KIMCHI", "MEAT_FISH", "VEGETABLE_FRUIT"]
           }
         }
+      },
+      {
+        "locationName": "BOTTOM",
+        "targetTemperature": {
+          "mode": ["r"],
+          "type": "enum",
+          "value": {
+            "r": ["TEMPERATURE_NUMBER", "KIMCHI"]
+          }
+        }
       }
     ]
   }

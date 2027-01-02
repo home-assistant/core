@@ -12,8 +12,11 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, STATE_UNAVAILABLE, Platform
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectServiceArgument,
+)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -50,14 +53,39 @@ async def test_select_mode(
         SELECT_DOMAIN,
         "select_option",
         {
-            ATTR_ENTITY_ID: "select.tree_1_mode",
-            ATTR_OPTION: "movie",
+            TargetKey.ENTITY_ID: "select.tree_1_mode",
+            SelectServiceArgument.OPTION: "movie",
         },
         blocking=True,
     )
 
     mock_twinkly_client.set_mode.assert_called_once_with("movie")
+    assert mock_twinkly_client.default_mode == "movie"
     mock_twinkly_client.interview.assert_not_called()
+
+
+async def test_select_mode_off_preserves_previous_default_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_twinkly_client: AsyncMock,
+) -> None:
+    """Test selecting off saves the active mode instead of setting default_mode to off."""
+    mock_twinkly_client.get_mode.return_value = {"mode": "effect"}
+
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        "select_option",
+        {
+            TargetKey.ENTITY_ID: "select.tree_1_mode",
+            SelectServiceArgument.OPTION: "off",
+        },
+        blocking=True,
+    )
+
+    mock_twinkly_client.set_mode.assert_called_once_with("off")
+    assert mock_twinkly_client.default_mode == "effect"
 
 
 async def test_mode_unavailable(

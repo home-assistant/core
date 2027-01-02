@@ -20,10 +20,10 @@ from homeassistant.components.sensor import (
     SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
+from homeassistant.components.template import TemplateService
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     EVENT_STATE_CHANGED,
-    SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -467,7 +467,7 @@ async def test_source_state_none(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             "template",
-            SERVICE_RELOAD,
+            TemplateService.RELOAD,
             {},
             blocking=True,
         )

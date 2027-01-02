@@ -6,7 +6,6 @@ from datetime import timedelta
 import math
 from statistics import fmean
 import sys
-from typing import Any
 from unittest.mock import ANY, patch
 
 from freezegun import freeze_time
@@ -2422,7 +2421,6 @@ async def test_list_statistic_ids(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": display_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -2445,7 +2443,6 @@ async def test_list_statistic_ids(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": display_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -2472,7 +2469,6 @@ async def test_list_statistic_ids(
             {
                 "statistic_id": "sensor.test",
                 "display_unit_of_measurement": display_unit,
-                "has_mean": has_mean,
                 "mean_type": mean_type,
                 "has_sum": has_sum,
                 "name": None,
@@ -2495,7 +2491,6 @@ async def test_list_statistic_ids(
             {
                 "statistic_id": "sensor.test",
                 "display_unit_of_measurement": display_unit,
-                "has_mean": has_mean,
                 "mean_type": mean_type,
                 "has_sum": has_sum,
                 "name": None,
@@ -2604,7 +2599,6 @@ async def test_list_statistic_ids_unit_change(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": statistics_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -2626,7 +2620,6 @@ async def test_list_statistic_ids_unit_change(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": display_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -3028,11 +3021,8 @@ async def test_clear_statistics_requires_admin(
         "new_display_unit",
     ),
     [
-        ("dogs", {}, "dogs", None, "dogs"),
         ("dogs", {"unit_class": None}, "dogs", None, "dogs"),
-        (None, {}, None, "unitless", None),
         (None, {"unit_class": "unitless"}, None, "unitless", None),
-        ("W", {}, "W", "power", "kW"),
         ("W", {"unit_class": "power"}, "W", "power", "kW"),
         # Note: Display unit is guessed even if unit_class is None
         ("W", {"unit_class": None}, "W", None, "kW"),
@@ -3075,7 +3065,6 @@ async def test_update_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3104,7 +3093,6 @@ async def test_update_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": new_display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3189,7 +3177,6 @@ async def test_update_statistics_metadata_error(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3222,7 +3209,6 @@ async def test_update_statistics_metadata_error(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3255,6 +3241,27 @@ async def test_update_statistics_metadata_error(
             }
         ],
     }
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_update_statistics_metadata_requires_unit_class(
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test update statistics metadata fails without unit_class."""
+    client = await hass_ws_client()
+
+    with patch.object(recorder.tasks.UpdateStatisticsMetadataTask, "run") as run_mock:
+        await client.send_json_auto_id(
+            {
+                "type": "recorder/update_statistics_metadata",
+                "statistic_id": "sensor.test",
+                "unit_of_measurement": "dogs",
+            }
+        )
+        response = await client.receive_json()
+    assert not response["success"]
+    assert response["error"]["code"] == "invalid_format"
+    run_mock.assert_not_called()
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -3315,7 +3322,6 @@ async def test_change_statistics_unit(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3367,7 +3373,6 @@ async def test_change_statistics_unit(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3421,7 +3426,6 @@ async def test_change_statistics_unit(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3449,7 +3453,6 @@ async def test_change_statistics_unit_errors(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3865,7 +3868,6 @@ async def test_get_statistics_metadata(
         {
             "statistic_id": "test:total_gas",
             "display_unit_of_measurement": unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": "Total imported energy",
@@ -3897,7 +3899,6 @@ async def test_get_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": attributes["unit_of_measurement"],
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -3925,7 +3926,6 @@ async def test_get_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": attributes["unit_of_measurement"],
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -3937,27 +3937,13 @@ async def test_get_statistics_metadata(
 
 
 @pytest.mark.parametrize(
-    ("external_metadata_extra_2"),
-    [
-        # Neither has_mean nor mean_type interpreted as False/None
-        {},
-        {"has_mean": False},
-        # The WS API accepts integer, not enum
-        {"mean_type": int(StatisticMeanType.NONE)},
-    ],
-)
-@pytest.mark.parametrize(
     ("external_metadata_extra", "unit_1", "unit_2", "unit_3", "expected_unit_class"),
     [
-        ({}, "kWh", "kWh", "kWh", "energy"),
         ({"unit_class": "energy"}, "kWh", "kWh", "kWh", "energy"),
-        ({}, "cats", "cats", "cats", None),
         ({"unit_class": None}, "cats", "cats", "cats", None),
         # Note: The import API does not unit convert and does not block changing unit,
         # we may want to address that
-        ({}, "kWh", "Wh", "MWh", "energy"),
         ({"unit_class": "energy"}, "kWh", "Wh", "MWh", "energy"),
-        ({}, "cats", "dogs", "horses", None),
         ({"unit_class": None}, "cats", "dogs", "horses", None),
     ],
 )
@@ -3974,7 +3960,6 @@ async def test_import_statistics(
     hass_ws_client: WebSocketGenerator,
     caplog: pytest.LogCaptureFixture,
     external_metadata_extra: dict[str, str],
-    external_metadata_extra_2: dict[str, Any],
     unit_1: str,
     unit_2: str,
     unit_3: str,
@@ -4005,17 +3990,15 @@ async def test_import_statistics(
         "sum": 3,
     }
 
-    imported_metadata = (
-        {
-            "has_sum": True,
-            "name": "Total imported energy",
-            "source": source,
-            "statistic_id": statistic_id,
-            "unit_of_measurement": unit_1,
-        }
-        | external_metadata_extra
-        | external_metadata_extra_2
-    )
+    imported_metadata = {
+        "has_sum": True,
+        # The WS API accepts integer, not enum
+        "mean_type": int(StatisticMeanType.NONE),
+        "name": "Total imported energy",
+        "source": source,
+        "statistic_id": statistic_id,
+        "unit_of_measurement": unit_1,
+    } | external_metadata_extra
 
     await client.send_json_auto_id(
         {
@@ -4054,7 +4037,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": unit_1,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4069,7 +4051,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4144,7 +4125,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": unit_2,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4159,7 +4139,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4219,7 +4198,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": unit_3,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4234,7 +4212,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4342,22 +4319,79 @@ async def test_import_statistics_with_error(
     assert last_stats == {}
 
 
+@pytest.mark.parametrize("missing_key", ["mean_type", "unit_class"])
 @pytest.mark.parametrize(
-    ("external_metadata_extra"),
+    ("source", "statistic_id"),
     [
-        {},
-        {"unit_class": "energy"},
+        ("test", "test:total_energy_import"),
+        ("recorder", "sensor.total_energy_import"),
     ],
 )
-@pytest.mark.parametrize(
-    ("external_metadata_extra_2"),
-    [
-        {"has_mean": False},
-        {
-            "mean_type": int(StatisticMeanType.NONE)
-        },  # The WS API accepts integer, not enum
-    ],
-)
+@pytest.mark.usefixtures("recorder_mock")
+async def test_import_statistics_requires_metadata_key(
+    hass_ws_client: WebSocketGenerator,
+    missing_key: str,
+    source: str,
+    statistic_id: str,
+) -> None:
+    """Test importing statistics fails without mean_type or unit_class."""
+    client = await hass_ws_client()
+
+    imported_metadata = {
+        "has_sum": True,
+        "mean_type": int(StatisticMeanType.NONE),
+        "name": "Total imported energy",
+        "source": source,
+        "statistic_id": statistic_id,
+        "unit_class": "energy",
+        "unit_of_measurement": "kWh",
+    }
+    del imported_metadata[missing_key]
+
+    with patch.object(Recorder, "async_import_statistics") as import_mock:
+        await client.send_json_auto_id(
+            {
+                "type": "recorder/import_statistics",
+                "metadata": imported_metadata,
+                "stats": [{"start": dt_util.utcnow().isoformat(), "sum": 2}],
+            }
+        )
+        response = await client.receive_json()
+    assert not response["success"]
+    assert response["error"]["code"] == "invalid_format"
+    import_mock.assert_not_called()
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_import_statistics_rejects_has_mean(
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test importing statistics fails with the removed has_mean key."""
+    client = await hass_ws_client()
+
+    with patch.object(Recorder, "async_import_statistics") as import_mock:
+        await client.send_json_auto_id(
+            {
+                "type": "recorder/import_statistics",
+                "metadata": {
+                    "has_mean": False,
+                    "has_sum": True,
+                    "mean_type": int(StatisticMeanType.NONE),
+                    "name": "Total imported energy",
+                    "source": "test",
+                    "statistic_id": "test:total_energy_import",
+                    "unit_class": "energy",
+                    "unit_of_measurement": "kWh",
+                },
+                "stats": [{"start": dt_util.utcnow().isoformat(), "sum": 2}],
+            }
+        )
+        response = await client.receive_json()
+    assert not response["success"]
+    assert response["error"]["code"] == "invalid_format"
+    import_mock.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("source", "statistic_id"),
     [
@@ -4370,8 +4404,6 @@ async def test_adjust_sum_statistics_energy(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     caplog: pytest.LogCaptureFixture,
-    external_metadata_extra: dict[str, str],
-    external_metadata_extra_2: dict[str, Any],
     source,
     statistic_id,
 ) -> None:
@@ -4398,17 +4430,15 @@ async def test_adjust_sum_statistics_energy(
         "sum": 3,
     }
 
-    imported_metadata = (
-        {
-            "has_sum": True,
-            "name": "Total imported energy",
-            "source": source,
-            "statistic_id": statistic_id,
-            "unit_of_measurement": "kWh",
-        }
-        | external_metadata_extra
-        | external_metadata_extra_2
-    )
+    imported_metadata = {
+        "has_sum": True,
+        "mean_type": int(StatisticMeanType.NONE),
+        "name": "Total imported energy",
+        "source": source,
+        "statistic_id": statistic_id,
+        "unit_class": "energy",
+        "unit_of_measurement": "kWh",
+    }
 
     await client.send_json_auto_id(
         {
@@ -4451,7 +4481,6 @@ async def test_adjust_sum_statistics_energy(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4466,7 +4495,6 @@ async def test_adjust_sum_statistics_energy(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4560,22 +4588,6 @@ async def test_adjust_sum_statistics_energy(
 
 
 @pytest.mark.parametrize(
-    ("external_metadata_extra"),
-    [
-        {},
-        {"unit_class": "volume"},
-    ],
-)
-@pytest.mark.parametrize(
-    ("external_metadata_extra_2"),
-    [
-        {"has_mean": False},
-        {
-            "mean_type": int(StatisticMeanType.NONE)
-        },  # The WS API accepts integer, not enum
-    ],
-)
-@pytest.mark.parametrize(
     ("source", "statistic_id"),
     [
         ("test", "test:total_gas"),
@@ -4587,8 +4599,6 @@ async def test_adjust_sum_statistics_gas(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     caplog: pytest.LogCaptureFixture,
-    external_metadata_extra: dict[str, str],
-    external_metadata_extra_2: dict[str, Any],
     source,
     statistic_id,
 ) -> None:
@@ -4615,17 +4625,15 @@ async def test_adjust_sum_statistics_gas(
         "sum": 3,
     }
 
-    imported_metadata = (
-        {
-            "has_sum": True,
-            "name": "Total imported energy",
-            "source": source,
-            "statistic_id": statistic_id,
-            "unit_of_measurement": "m³",
-        }
-        | external_metadata_extra
-        | external_metadata_extra_2
-    )
+    imported_metadata = {
+        "has_sum": True,
+        "mean_type": int(StatisticMeanType.NONE),
+        "name": "Total imported energy",
+        "source": source,
+        "statistic_id": statistic_id,
+        "unit_class": "volume",
+        "unit_of_measurement": "m³",
+    }
 
     await client.send_json_auto_id(
         {
@@ -4668,7 +4676,6 @@ async def test_adjust_sum_statistics_gas(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": "m³",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4683,7 +4690,6 @@ async def test_adjust_sum_statistics_gas(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4883,7 +4889,6 @@ async def test_adjust_sum_statistics_errors(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": state_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4898,7 +4903,6 @@ async def test_adjust_sum_statistics_errors(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",

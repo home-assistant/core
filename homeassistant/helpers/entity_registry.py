@@ -62,6 +62,7 @@ from .device_registry import (
     EVENT_DEVICE_REGISTRY_UPDATED,
     EventDeviceRegistryUpdatedData,
 )
+from .entity_values import DATA_CUSTOMIZE
 from .frame import ReportBehavior, report_usage
 from .json import (
     JSON_DUMP,
@@ -90,7 +91,7 @@ EVENT_ENTITY_REGISTRY_UPDATED: EventType[EventEntityRegistryUpdatedData] = Event
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION_MAJOR = 1
-STORAGE_VERSION_MINOR = 24
+STORAGE_VERSION_MINOR = 25
 STORAGE_KEY = "core.entity_registry"
 
 CLEANUP_INTERVAL = 3600 * 24
@@ -295,6 +296,7 @@ class RegistryEntry:
     original_device_class: str | None = attr.ib()
     original_icon: str | None = attr.ib()
     original_name: str | None = attr.ib()
+    original_unit_of_measurement: str | None = attr.ib()
     suggested_object_id: str | None = attr.ib()
     supported_features: int = attr.ib()
     translation_key: str | None = attr.ib()
@@ -486,6 +488,7 @@ class RegistryEntry:
                 "original_device_class": self.original_device_class,
                 "original_icon": self.original_icon,
                 "original_name": self.original_name,
+                "original_unit_of_measurement": self.original_unit_of_measurement,
                 "platform": self.platform,
                 "suggested_object_id": self.suggested_object_id,
                 "supported_features": self.supported_features,
@@ -520,6 +523,9 @@ class RegistryEntry:
 
         if self.unit_of_measurement is not None:
             attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] = self.unit_of_measurement
+
+        if (customize := hass.data.get(DATA_CUSTOMIZE)) is not None:
+            attrs |= customize.get(self.entity_id)
 
         hass.states.async_set(self.entity_id, STATE_UNAVAILABLE, attrs)
 
@@ -1108,6 +1114,14 @@ class EntityRegistryStore(storage.Store[dict[str, Any]]):
                     # do is to clear the overwritten name to not mislead users.
                     entity["name"] = None
 
+            if old_minor_version < 25:
+                # Version 1.25 adds original_unit_of_measurement, seeded with the
+                # converted unit until the entity is added again
+                for entity in data["entities"]:
+                    entity["original_unit_of_measurement"] = entity[
+                        "unit_of_measurement"
+                    ]
+
         if old_major_version > 1:
             raise NotImplementedError
         return data
@@ -1405,6 +1419,7 @@ class EntityRegistry(BaseRegistry):
             atomic_writes=True,
             minor_version=STORAGE_VERSION_MINOR,
             serialize_in_event_loop=False,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         self.hass.bus.async_listen(
             EVENT_DEVICE_REGISTRY_UPDATED,
@@ -1638,6 +1653,7 @@ class EntityRegistry(BaseRegistry):
         original_device_class: str | Undefined | None = Undefined,
         original_icon: str | Undefined | None = Undefined,
         original_name: str | Undefined | None = Undefined,
+        original_unit_of_measurement: str | Undefined | None = Undefined,
         supported_features: int | Undefined | None = Undefined,
         translation_key: str | Undefined | None = Undefined,
         unit_of_measurement: str | Undefined | None = Undefined,
@@ -1675,6 +1691,7 @@ class EntityRegistry(BaseRegistry):
                 original_device_class=original_device_class,
                 original_icon=original_icon,
                 original_name=original_name,
+                original_unit_of_measurement=original_unit_of_measurement,
                 suggested_object_id=suggested_object_id,
                 supported_features=supported_features,
                 translation_key=translation_key,
@@ -1812,6 +1829,9 @@ class EntityRegistry(BaseRegistry):
             original_icon=none_if_undefined(original_icon),
             original_name=original_name,
             original_name_unprefixed=original_name_unprefixed,
+            original_unit_of_measurement=none_if_undefined(
+                original_unit_of_measurement
+            ),
             platform=platform,
             suggested_object_id=suggested_object_id,
             supported_features=none_if_undefined(supported_features) or 0,
@@ -2074,6 +2094,7 @@ class EntityRegistry(BaseRegistry):
         original_icon: str | Undefined | None = Undefined,
         original_name: str | Undefined | None = Undefined,
         original_name_unprefixed: str | Undefined | None = Undefined,
+        original_unit_of_measurement: str | Undefined | None = Undefined,
         platform: str | Undefined | None = Undefined,
         suggested_object_id: str | Undefined | None = Undefined,
         supported_features: int | Undefined = Undefined,
@@ -2132,6 +2153,7 @@ class EntityRegistry(BaseRegistry):
             ("original_icon", original_icon),
             ("original_name", original_name),
             ("original_name_unprefixed", original_name_unprefixed),
+            ("original_unit_of_measurement", original_unit_of_measurement),
             ("platform", platform),
             ("suggested_object_id", suggested_object_id),
             ("supported_features", supported_features),
@@ -2301,6 +2323,7 @@ class EntityRegistry(BaseRegistry):
         original_device_class: str | Undefined | None = Undefined,
         original_icon: str | Undefined | None = Undefined,
         original_name: str | Undefined | None = Undefined,
+        original_unit_of_measurement: str | Undefined | None = Undefined,
         supported_features: int | Undefined = Undefined,
         translation_key: str | Undefined | None = Undefined,
         unit_of_measurement: str | Undefined | None = Undefined,
@@ -2334,6 +2357,7 @@ class EntityRegistry(BaseRegistry):
             original_device_class=original_device_class,
             original_icon=original_icon,
             original_name=original_name,
+            original_unit_of_measurement=original_unit_of_measurement,
             supported_features=supported_features,
             translation_key=translation_key,
             unit_of_measurement=unit_of_measurement,
@@ -2554,6 +2578,7 @@ class EntityRegistry(BaseRegistry):
                     original_icon=entity["original_icon"],
                     original_name=entity["original_name"],
                     original_name_unprefixed=original_name_unprefixed,
+                    original_unit_of_measurement=entity["original_unit_of_measurement"],
                     platform=entity["platform"],
                     suggested_object_id=entity["suggested_object_id"],
                     supported_features=entity["supported_features"],
@@ -2908,6 +2933,8 @@ def _validate_area_and_labels(
     Only new values are checked, so removing a label or an area still works
     when the entry refers to one that no longer exists.
     """
+    if "area_id" not in new_values and "labels" not in new_values:
+        return
     from . import label_registry as lr  # noqa: PLC0415
 
     if (area_id := new_values.get("area_id")) is not None and ar.async_get(

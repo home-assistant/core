@@ -5,8 +5,7 @@ from typing import Any, override
 
 from verisure import Error as VerisureError
 
-from homeassistant.components.lock import LockEntity, LockState
-from homeassistant.const import ATTR_CODE
+from homeassistant.components.lock import LockEntity, LockServiceArgument, LockState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -94,14 +93,14 @@ class VerisureDoorlock(CoordinatorEntity[VerisureDataUpdateCoordinator], LockEnt
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Send unlock command."""
-        code = kwargs.get(ATTR_CODE)
+        code = kwargs.get(LockServiceArgument.CODE)
         if code:
             await self.async_set_lock_state(code, LockState.UNLOCKED)
 
     @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Send lock command."""
-        code = kwargs.get(ATTR_CODE)
+        code = kwargs.get(LockServiceArgument.CODE)
         if code:
             await self.async_set_lock_state(code, LockState.LOCKED)
 

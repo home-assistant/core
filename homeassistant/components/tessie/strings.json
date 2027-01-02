@@ -570,7 +570,7 @@
         "name": "Tire pressure rear right"
       },
       "vin": {
-        "name": "Vehicle"
+        "name": "Vehicle VIN"
       },
       "vpp_backup_reserve_percent": {
         "name": "VPP backup reserve"
@@ -655,9 +655,6 @@
     },
     "incorrect_pin": {
       "message": "Incorrect PIN for {name}."
-    },
-    "invalid_energy_history_data": {
-      "message": "Invalid energy history data."
     },
     "no_cable": {
       "message": "Insert cable to lock"

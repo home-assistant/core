@@ -58,8 +58,8 @@ NUMBER_TYPES: dict[str, WallboxNumberEntityDescription] = {
     CHARGER_ENERGY_PRICE_KEY: WallboxNumberEntityDescription(
         key=CHARGER_ENERGY_PRICE_KEY,
         translation_key="energy_price",
-        max_value_fn=lambda _: 5,
-        min_value_fn=lambda _: -5,
+        max_value_fn=lambda _: 50,
+        min_value_fn=lambda _: -50,
         set_value_fn=lambda coordinator: coordinator.async_set_energy_cost,
         native_step=0.01,
     ),
@@ -106,7 +106,6 @@ class WallboxNumber(WallboxEntity, NumberEntity):
         """Initialize a Wallbox number entity."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._coordinator = coordinator
         self._attr_unique_id = (
             f"{description.key}"
             f"-{coordinator.data[CHARGER_DATA_KEY][CHARGER_SERIAL_NUMBER_KEY]}"
@@ -128,7 +127,7 @@ class WallboxNumber(WallboxEntity, NumberEntity):
     @override
     def native_value(self) -> float | None:
         """Return the value of the entity."""
-        return cast(float | None, self._coordinator.data[self.entity_description.key])
+        return cast(float | None, self.coordinator.data[self.entity_description.key])
 
     @override
     async def async_set_native_value(self, value: float) -> None:

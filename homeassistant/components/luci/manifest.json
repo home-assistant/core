@@ -5,7 +5,7 @@
     "presence_location.network_presence",
     "computers_network.routers_network"
   ],
-  "codeowners": ["@mzdrale"],
+  "codeowners": ["@mzdrale", "@kristbaum"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/luci",

@@ -68,4 +68,4 @@ rules:
   strict-typing:
     status: todo
     comment: |
-      Requirement 'pysqueezebox==0.14.0' does not conform to PEP 561 (no py.typed file).
+      Requirement 'pysqueezebox' does not conform to PEP 561 (no py.typed file).

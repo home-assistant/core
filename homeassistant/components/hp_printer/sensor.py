@@ -6,6 +6,7 @@ from datetime import date, datetime
 from typing import override
 
 from aiohpprinter import HpConsumable, HpDeviceStatus, HpPrinterData
+from aiohpprinter.const import CDM_INK_TANK_SUFFIX
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -13,7 +14,11 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import (
+    PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -37,6 +42,12 @@ class HpPrinterConsumableSensorEntityDescription(SensorEntityDescription):
     """Describes an HP Printer consumable sensor entity."""
 
     value_fn: Callable[[HpConsumable], StateType | date]
+    ink_tank: bool = False
+
+
+def _is_ink_tank(consumable: HpConsumable) -> bool:
+    """Return True for the ink tank of an HP Smart Tank printer."""
+    return consumable.consumable_id.endswith(CDM_INK_TANK_SUFFIX)
 
 
 def _date(value: datetime | None) -> date | None:
@@ -272,6 +283,22 @@ SENSORS: tuple[HpPrinterSensorEntityDescription, ...] = (
         ),
     ),
     HpPrinterSensorEntityDescription(
+        key="wifi_signal",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: next(
+            (
+                adapter.signal_dbm
+                for adapter in data.adapters
+                if adapter.signal_dbm is not None
+            ),
+            None,
+        ),
+    ),
+    HpPrinterSensorEntityDescription(
         key="manufacturing_date",
         translation_key="manufacturing_date",
         device_class=SensorDeviceClass.DATE,
@@ -289,6 +316,7 @@ CONSUMABLE_SENSORS: tuple[HpPrinterConsumableSensorEntityDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda consumable: consumable.percentage_level_remaining,
+        ink_tank=True,
     ),
     HpPrinterConsumableSensorEntityDescription(
         key="pages_remaining",
@@ -362,6 +390,7 @@ async def async_setup_entry(
             for consumable in data.consumables.values()
             if consumable.color is not None
             for description in CONSUMABLE_SENSORS
+            if description.ink_tank or not _is_ink_tank(consumable)
             if description.value_fn(consumable) is not None
         }
         new_sensors = current_sensors - known_sensors
@@ -421,7 +450,11 @@ class HpPrinterConsumableSensor(HpPrinterEntity, SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._consumable_id = consumable.consumable_id
-        self._attr_translation_key = f"{consumable.color}_{description.key}"
+        self._attr_translation_key = (
+            f"{consumable.color}_tank_{description.key}"
+            if _is_ink_tank(consumable)
+            else f"{consumable.color}_{description.key}"
+        )
         self._attr_unique_id = (
             f"{coordinator.config_entry.unique_id}_{consumable.consumable_id}"
             f"_{description.key}"

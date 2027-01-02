@@ -1372,10 +1372,17 @@ async def test_flow_preview(
             "state": "{{ 'on' }}",
             "turn_on": [],
             "turn_off": [],
+            "speed_options": {
+                "percentage": "{{ 50 }}",
+                "set_percentage": [],
+                "speed_count": 4,
+            },
         },
     )
 
     assert state["state"] == STATE_ON
+    assert state["attributes"]["percentage"] == 50
+    assert state["attributes"]["percentage_step"] == 25
 
 
 @pytest.mark.parametrize(
@@ -1598,6 +1605,9 @@ async def test_restore_state(
         initial_state,
         initial_attributes,
     )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     await async_trigger(
         hass,

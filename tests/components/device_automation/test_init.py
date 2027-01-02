@@ -418,6 +418,81 @@ async def test_websocket_get_action_capabilities_no_capabilities(
     assert capabilities == expected_capabilities
 
 
+@pytest.mark.parametrize(
+    ("ws_type", "func_name"),
+    [
+        pytest.param(
+            "device_automation/action/list", "async_get_actions", id="actions"
+        ),
+        pytest.param(
+            "device_automation/condition/list", "async_get_conditions", id="conditions"
+        ),
+        pytest.param(
+            "device_automation/trigger/list", "async_get_triggers", id="triggers"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        pytest.param(
+            InvalidDeviceAutomationConfig("Device not found"),
+            {"code": "home_assistant_error", "message": "Device not found"},
+            id="message",
+        ),
+        pytest.param(
+            InvalidDeviceAutomationConfig(
+                translation_domain="fake_integration",
+                translation_key="device_not_found",
+                translation_placeholders={"device": "abcd"},
+            ),
+            {
+                "code": "home_assistant_error",
+                "message": "device_not_found",
+                "translation_domain": "fake_integration",
+                "translation_key": "device_not_found",
+                "translation_placeholders": {"device": "abcd"},
+            },
+            id="translated",
+        ),
+        pytest.param(
+            InvalidDeviceAutomationConfig(),
+            {"code": "home_assistant_error", "message": "Unknown error"},
+            id="no_message",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("fake_integration")
+async def test_websocket_list_invalid_device_automation_config(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    ws_type: str,
+    func_name: str,
+    error: InvalidDeviceAutomationConfig,
+    expected_error: dict[str, Any],
+) -> None:
+    """Test listing which raises InvalidDeviceAutomationConfig is not a config error."""
+    await async_setup_component(hass, DOMAIN, {})
+    config_entry = MockConfigEntry(domain="fake_integration", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    module = hass.data[loader.DATA_COMPONENTS][
+        f"fake_integration.device_{ws_type.split('/')[1]}"
+    ]
+    setattr(module, func_name, AsyncMock(side_effect=error))
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": ws_type, "device_id": device_entry.id})
+    msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"] == expected_error
+
+
 async def test_websocket_get_action_capabilities_bad_action(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

@@ -167,7 +167,9 @@ class BlinkCamera(CoordinatorEntity[BlinkUpdateCoordinator], Camera):
 
     async def save_recent_clips(self, file_path) -> None:
         """Save multiple recent clips to output directory."""
-        if not self.hass.config.is_allowed_path(file_path):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, file_path
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="no_path",
@@ -184,7 +186,9 @@ class BlinkCamera(CoordinatorEntity[BlinkUpdateCoordinator], Camera):
 
     async def save_video(self, filename) -> None:
         """Handle save video service calls."""
-        if not self.hass.config.is_allowed_path(filename):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, filename
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="no_path",

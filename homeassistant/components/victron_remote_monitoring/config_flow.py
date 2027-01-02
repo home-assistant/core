@@ -180,7 +180,7 @@ class VictronRemoteMonitoringFlowHandler(ConfigFlow, domain=DOMAIN):
             errors["base"] = "invalid_auth"
         except SiteNotFound:
             errors["base"] = "site_not_found"
-        except Exception:  # pragma: no cover - unexpected
+        except Exception:
             _LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
@@ -240,7 +240,7 @@ class VictronRemoteMonitoringFlowHandler(ConfigFlow, domain=DOMAIN):
                 # Site removed or no longer visible to the
                 # account; treat as cannot connect
                 errors["base"] = "site_not_found"
-            except Exception:  # pragma: no cover - unexpected
+            except Exception:
                 _LOGGER.exception("Unexpected exception during reauth")
                 errors["base"] = "unknown"
             else:

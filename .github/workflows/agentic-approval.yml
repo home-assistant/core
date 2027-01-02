@@ -1,0 +1,70 @@
+name: Agentic approval
+
+# Keeps the `agentic-approval` label on a pull request while both agentic
+# reviewers approve its head: the PR reviewer and the quality scale reviewer.
+#
+# A push runs the PR reviewer's trigger, whose completion runs this workflow
+# within seconds, so the label goes until both reviewers approve the new head.
+# Their own completions run it again to add it.
+#
+# Every run reads the label's state from the pull request as it is now, so the
+# pull request number in a run name, which a fork's copy of the trigger can set,
+# needs no trust.
+
+# yamllint disable-line rule:truthy
+on:
+  workflow_run:
+    # zizmor: ignore[dangerous-triggers] - runs only default-branch code and checks out no pull request code
+    workflows:
+      - "PR reviewer (trigger)"
+      - "PR reviewer"
+      - "quality-scale-reviewer"
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: Resolve the pull request
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      pr_number: ${{ steps.pr.outputs.pr_number }}
+    steps:
+      - name: Read the pull request number from the run name
+        id: pr
+        env:
+          RUN_TITLE: ${{ github.event.workflow_run.display_title }}
+        # The run name can come from a fork's copy of the trigger: never print it.
+        run: |
+          pattern='#([1-9][0-9]{0,9})'
+          if [[ "${RUN_TITLE}" =~ ${pattern} ]]; then
+            echo "pr_number=${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
+          fi
+
+  update:
+    name: Update the label
+    needs: resolve
+    if: needs.resolve.outputs.pr_number
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One run per pull request at a time, so the last one reads the latest state.
+    concurrency:
+      group: ${{ github.workflow }}-${{ needs.resolve.outputs.pr_number }}
+    permissions:
+      contents: read
+      pull-requests: write # To add and remove the label
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Update the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+        run: python3 -m script.agentic_approval "${PR_NUMBER}"

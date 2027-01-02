@@ -34,19 +34,33 @@ from homeassistant.components.light import (
     LightEntityFeature,
     LightServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.const import ENTITY_MATCH_ALL, Platform, TargetKey
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.group import IntegrationSpecificGroup
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.service import remove_entity_service_fields
+from homeassistant.helpers.target import (
+    TargetSelection,
+    async_extract_excluded_entity_ids,
+    async_extract_referenced_entity_ids,
+)
 
 from .const import (
     DATA_LIFX_MANAGER,
     DOMAIN,
     INFRARED_BRIGHTNESS,
     LOGGER,
+    LIFXComponent,
     LIFXService,
     LIFXServiceArgument,
 )
@@ -55,6 +69,7 @@ from .entity import LIFXEntity
 from .manager import LIFXManager
 from .util import (
     HSBKChanges,
+    changes_only_brightness,
     device_error,
     find_hsbk,
     overwrites_existing_color,
@@ -196,13 +211,16 @@ async def async_setup_entry(
         entity = LIFXColor(coordinator, manager)
     else:
         entity = LIFXLight(coordinator, manager)
+    component_unique_ids = [cast(str, component.unique_id) for component in components]
+    if component_unique_ids:
+        entity.group = IntegrationSpecificGroup(entity, component_unique_ids)
     async_add_entities([entity, *components])
-    if components:
+    if component_unique_ids:
         _async_setup_component_sync(
             hass,
             entry,
             cast(str, entity.unique_id),
-            {cast(str, component.unique_id) for component in components},
+            set(component_unique_ids),
         )
 
 
@@ -311,6 +329,10 @@ class LIFXLight(LIFXEntity, LightEntity):
         """Turn the light off."""
         await self.set_state(**{**kwargs, LIFXServiceArgument.POWER: False})
 
+    async def async_handle_set_state(self, call: ServiceCall) -> None:
+        """Carry out a lifx.set_state call."""
+        await self.set_state(**remove_entity_service_fields(call))
+
     async def set_state(self, **kwargs: Any) -> None:
         """Set a color on the light and turn it on/off."""
         self._cancel_postponed_update()
@@ -335,19 +357,22 @@ class LIFXLight(LIFXEntity, LightEntity):
         power_on = kwargs.get(LIFXServiceArgument.POWER, False)
         power_off = not kwargs.get(LIFXServiceArgument.POWER, True)
 
-        new_hsbk = find_hsbk(self.coordinator.data.color, **kwargs)
+        changes = parse_hsbk_changes(**kwargs)
+        new_hsbk = find_hsbk(self.coordinator.data.color, changes)
 
         fading_on = power_on and not self.is_on
 
         if new_hsbk:
-            # A firmware effect would draw over the new color
-            await self.manager.async_stop_firmware_effect(
-                self.device, self.coordinator.data
-            )
+            if not changes_only_brightness(changes):
+                # A firmware effect would draw over the new color
+                await self.manager.async_stop_firmware_effect(
+                    self.device, self.coordinator.data
+                )
             await self.set_color(
                 new_hsbk,
-                kwargs,
+                changes,
                 duration=0.0 if fading_on else max(duration, LIFX_MIN_COLOR_RAMP),
+                zones=kwargs.get(LIFXServiceArgument.ZONES),
             )
         if power_on:
             await self.set_power(True, duration=duration if fading_on else 0.0)
@@ -401,11 +426,11 @@ class LIFXLight(LIFXEntity, LightEntity):
     async def set_color(
         self,
         hsbk: HSBK,
-        kwargs: dict[str, Any],
+        changes: HSBKChanges,
         duration: float = 0.0,
+        zones: list[int] | None = None,
     ) -> None:
         """Send a color change to the bulb."""
-        changes = parse_hsbk_changes(**kwargs)
         try:
             await self.device.set_waveform_optional(
                 hsbk,
@@ -528,17 +553,14 @@ class LIFXMultiZone(LIFXColor):
     async def set_color(
         self,
         hsbk: HSBK,
-        kwargs: dict[str, Any],
+        changes: HSBKChanges,
         duration: float = 0.0,
+        zones: list[int] | None = None,
     ) -> None:
         """Set the requested zones, leaving every other zone as it is."""
         device = self.device
-        changes = parse_hsbk_changes(**kwargs)
-        requested_zones = kwargs.get(LIFXServiceArgument.ZONES)
 
-        overwrites_every_zone = requested_zones is None and overwrites_existing_color(
-            changes
-        )
+        overwrites_every_zone = zones is None and overwrites_existing_color(changes)
         if not overwrites_every_zone:
             # Every zone is written back, so a zone changed outside Home
             # Assistant has to be read before it is merged over
@@ -554,8 +576,8 @@ class LIFXMultiZone(LIFXColor):
             zone_count = min(state.zone_count, len(colors))
             zones = (
                 list(range(zone_count))
-                if requested_zones is None
-                else sorted({zone for zone in requested_zones if zone < zone_count})
+                if zones is None
+                else sorted({zone for zone in zones if zone < zone_count})
             )
             for zone in zones:
                 colors[zone] = replace_hsbk(colors[zone], changes)
@@ -607,15 +629,19 @@ class LIFXMatrix(LIFXColor):
     async def set_color(
         self,
         hsbk: HSBK,
-        kwargs: dict[str, Any],
+        changes: HSBKChanges,
         duration: float = 0.0,
+        zones: list[int] | None = None,
     ) -> None:
         """Set the tile colors, leaving each tile at its own brightness."""
         device = self.device
-        if not cast(MatrixLightState, self.coordinator.data).tile_colors:
-            await super().set_color(hsbk, kwargs, duration)
+        if (
+            changes_only_brightness(changes)
+            or not cast(MatrixLightState, self.coordinator.data).tile_colors
+        ):
+            # The device keeps the color of each tile by itself
+            await super().set_color(hsbk, changes, duration)
             return
-        changes = parse_hsbk_changes(**kwargs)
         if not overwrites_existing_color(changes):
             # Every tile is written back, so a tile changed outside Home
             # Assistant has to be read before it is merged over
@@ -676,8 +702,8 @@ CEILING_COMPONENTS: tuple[
     LIFXComponentDescription[CeilingLight, CeilingLightState], ...
 ] = (
     LIFXComponentDescription[CeilingLight, CeilingLightState](
-        key="uplight",
-        translation_key="uplight",
+        key=LIFXComponent.UPLIGHT,
+        translation_key=LIFXComponent.UPLIGHT,
         is_on_fn=lambda state: state.uplight_is_on,
         colors_fn=lambda state: [state.uplight_color],
         partner_colors_fn=lambda state: state.downlight_colors,
@@ -688,8 +714,8 @@ CEILING_COMPONENTS: tuple[
         turn_off_fn=attrgetter("turn_uplight_off"),
     ),
     LIFXComponentDescription[CeilingLight, CeilingLightState](
-        key="downlight",
-        translation_key="downlight",
+        key=LIFXComponent.DOWNLIGHT,
+        translation_key=LIFXComponent.DOWNLIGHT,
         is_on_fn=lambda state: state.downlight_is_on,
         colors_fn=lambda state: state.downlight_colors,
         partner_colors_fn=lambda state: [state.uplight_color],
@@ -703,8 +729,8 @@ MIRROR_COMPONENTS: tuple[
     LIFXComponentDescription[MirrorLight, MirrorLightState], ...
 ] = (
     LIFXComponentDescription[MirrorLight, MirrorLightState](
-        key="front",
-        translation_key="front",
+        key=LIFXComponent.FRONT,
+        translation_key=LIFXComponent.FRONT,
         is_on_fn=lambda state: state.front_is_on,
         colors_fn=lambda state: state.front_colors,
         partner_colors_fn=lambda state: state.back_colors,
@@ -713,8 +739,8 @@ MIRROR_COMPONENTS: tuple[
         turn_off_fn=attrgetter("turn_front_off"),
     ),
     LIFXComponentDescription[MirrorLight, MirrorLightState](
-        key="back",
-        translation_key="back",
+        key=LIFXComponent.BACK,
+        translation_key=LIFXComponent.BACK,
         is_on_fn=lambda state: state.back_is_on,
         colors_fn=lambda state: state.back_colors,
         partner_colors_fn=lambda state: state.front_colors,
@@ -762,7 +788,7 @@ class LIFXComponentLight[
 
     entity_description: LIFXComponentDescription[DeviceT, StateT]
 
-    _attr_entity_registry_enabled_default = False
+    _attr_entity_registry_visible_default = False
     _attr_supported_features = LightEntityFeature.TRANSITION
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.HS}
 
@@ -927,6 +953,38 @@ class LIFXComponentLight[
         """Turn the component off."""
         await self._async_apply(kwargs, power=False)
 
+    async def async_handle_set_state(self, call: ServiceCall) -> None:
+        """Carry out a lifx.set_state call, unless its main light carries it out.
+
+        The main light applies the call to the whole device, which a component
+        would only repeat, or step a second time.
+        """
+        if self._main_light_targeted(call):
+            return
+        await self.set_state(**remove_entity_service_fields(call))
+
+    def _main_light_targeted(self, call: ServiceCall) -> bool:
+        """Return whether a call also targets the main light of this component."""
+        selection = TargetSelection(call.data)
+        if call.data.get(TargetKey.ENTITY_ID) == ENTITY_MATCH_ALL:
+            return self._main_entity_id not in async_extract_excluded_entity_ids(
+                self.hass, selection
+            )
+        referenced = async_extract_referenced_entity_ids(self.hass, selection)
+        return self._main_entity_id in (
+            referenced.referenced | referenced.indirectly_referenced
+        )
+
+    @property
+    def _main_entity_id(self) -> str:
+        """Return the entity ID of the main light of this component."""
+        return cast(
+            str,
+            er.async_get(self.hass).async_get_entity_id(
+                Platform.LIGHT, DOMAIN, self.coordinator.serial_number
+            ),
+        )
+
     async def set_state(self, **kwargs: Any) -> None:
         """Carry out lifx.set_state on the component as far as it can."""
         if LIFXServiceArgument.INFRARED in kwargs:
@@ -957,14 +1015,10 @@ class LIFXComponentLight[
                     "effect": effect,
                 },
             )
-        entity_id = er.async_get(self.hass).async_get_entity_id(
-            Platform.LIGHT, DOMAIN, self.coordinator.serial_number
-        )
-        assert entity_id is not None
         await self.hass.services.async_call(
             DOMAIN,
             effect,
-            {TargetKey.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: self._main_entity_id},
             blocking=True,
             context=self._context,
         )

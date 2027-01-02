@@ -117,7 +117,7 @@ async def async_validate_trigger_config(
     config[NumericStateTriggerArgument.ENTITY_ID] = er.async_validate_entity_ids(
         registry, cv.entity_ids_or_uuids(config[NumericStateTriggerArgument.ENTITY_ID])
     )
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 async def async_attach_trigger(

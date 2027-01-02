@@ -129,7 +129,7 @@ class AppleTVManager(DeviceListener):
 
     atv: AppleTVInterface | None = None
     _connection_attempts = 0
-    _connection_was_lost = False
+    _unavailable_logged = False
     _task: asyncio.Task[None] | None = None
 
     def __init__(self, hass: HomeAssistant, config_entry: AppleTvConfigEntry) -> None:
@@ -149,10 +149,7 @@ class AppleTVManager(DeviceListener):
 
         This is a callback function from pyatv.interface.DeviceListener.
         """
-        _LOGGER.warning(
-            'Connection lost to Apple TV "%s"', self.config_entry.data[CONF_NAME]
-        )
-        self._connection_was_lost = True
+        self._log_unavailable(str(exception) or type(exception).__name__)
         self._handle_disconnect()
 
     @override
@@ -234,8 +231,20 @@ class AppleTVManager(DeviceListener):
             return
         except asyncio.CancelledError:
             pass
+        except (*CONNECTION_TIMEOUT_EXCEPTIONS, *DEVICE_EXCEPTIONS) as ex:
+            _LOGGER.debug("Failed to connect", exc_info=True)
+            self._log_unavailable(str(ex) or type(ex).__name__)
         except Exception:
             _LOGGER.exception("Failed to connect")
+
+    def _log_unavailable(self, reason: str) -> None:
+        """Log that the device is unavailable, once per outage."""
+        name = self.config_entry.data[CONF_NAME]
+        if self._unavailable_logged:
+            _LOGGER.debug('Apple TV "%s" is still unavailable: %s', name, reason)
+            return
+        _LOGGER.info('Apple TV "%s" is unavailable: %s', name, reason)
+        self._unavailable_logged = True
 
     async def _connect_loop(self) -> None:
         """Connect loop background task function."""
@@ -289,11 +298,7 @@ class AppleTVManager(DeviceListener):
         if atvs:
             return cast(AppleTV, atvs[0])
 
-        _LOGGER.debug(
-            "Failed to find device %s with address %s",
-            config_entry.title,
-            address,
-        )
+        self._log_unavailable(f"not found at {address}")
         # We no longer multicast scan for the device since as
         # soon as async_step_zeroconf runs, it will update the
         # address and reload the config entry when the device
@@ -320,11 +325,7 @@ class AppleTVManager(DeviceListener):
                     f"Protocol(s) {missing_protocols_str} not yet found for {name},"
                     " waiting for discovery."
                 )
-            _LOGGER.debug(
-                "Protocol(s) %s not yet found for %s, trying later",
-                missing_protocols_str,
-                name,
-            )
+            self._log_unavailable(f"{missing_protocols_str} not found yet")
             return
 
         _LOGGER.debug("Connecting to device %s", self.config_entry.data[CONF_NAME])
@@ -338,12 +339,12 @@ class AppleTVManager(DeviceListener):
         self._async_setup_device_registry()
 
         self._connection_attempts = 0
-        if self._connection_was_lost:
-            _LOGGER.warning(
+        if self._unavailable_logged:
+            _LOGGER.info(
                 'Connection was re-established to device "%s"',
                 self.config_entry.data[CONF_NAME],
             )
-            self._connection_was_lost = False
+            self._unavailable_logged = False
 
     @callback
     def _async_setup_device_registry(self) -> None:

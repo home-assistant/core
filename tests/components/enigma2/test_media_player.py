@@ -13,7 +13,7 @@ from pytest_homeassistant.common import (
     async_load_json_object_fixture,
 )
 
-from homeassistant.components.enigma2.const import DOMAIN
+from homeassistant.components.enigma2.const import CONF_DEEP_STANDBY, DOMAIN
 from homeassistant.components.enigma2.media_player import ATTR_MEDIA_CURRENTLY_RECORDING
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -38,8 +38,10 @@ async def test_turn_off(
     powerstate: PowerState,
 ) -> None:
     """Test turning off the media player."""
-    openwebif_device_mock.turn_off_to_deep = deep_standby
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_DEEP_STANDBY: deep_standby}
+    )
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()

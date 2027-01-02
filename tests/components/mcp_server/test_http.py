@@ -566,6 +566,68 @@ async def test_server_icons(
             assert (await response.read()).startswith(b"\x89PNG\r\n\x1a\n")
 
 
+@pytest.mark.parametrize(
+    ("body", "expected_error"),
+    [
+        pytest.param(
+            "not json",
+            {"id": None, "error": {"code": -32700, "message": "Parse error"}},
+            id="not_json",
+        ),
+        pytest.param(
+            '{"jsonrpc": "2.0", "id": 5, "method": 1}',
+            {
+                "id": 5,
+                "error": {
+                    "code": -32600,
+                    "message": "Request must be a JSON-RPC message",
+                },
+            },
+            id="invalid_request_with_id",
+        ),
+        pytest.param(
+            '{"invalid": "message"}',
+            {
+                "id": None,
+                "error": {
+                    "code": -32600,
+                    "message": "Request must be a JSON-RPC message",
+                },
+            },
+            id="not_a_message",
+        ),
+        pytest.param(
+            '{"jsonrpc": "2.0", "id": true, "method": 1}',
+            {
+                "id": None,
+                "error": {
+                    "code": -32600,
+                    "message": "Request must be a JSON-RPC message",
+                },
+            },
+            id="invalid_request_with_invalid_id",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_streamable_invalid_body(
+    hass_client: ClientSessionGenerator,
+    body: str,
+    expected_error: JsonObjectType,
+) -> None:
+    """Test a JSON-RPC error answers a body that is not a JSON-RPC message."""
+    client = await hass_client()
+
+    response = await client.post(
+        STREAMABLE_API,
+        data=body,
+        headers={"Accept": CONTENT_TYPE_JSON, "Content-Type": CONTENT_TYPE_JSON},
+    )
+
+    assert response.status == HTTPStatus.BAD_REQUEST
+    assert await response.json() == {"jsonrpc": "2.0", **expected_error}
+
+
 @pytest.fixture
 async def mcp_request_sender(
     mcp_protocol: str,
@@ -957,6 +1019,33 @@ async def test_mcp_tools_list_required_parameters(
     assert tool.input_schema.get("required") == expected_required
 
 
+@pytest.mark.parametrize("llm_hass_api", [TEST_LLM_API_ID])
+async def test_mcp_tools_list_schema_without_properties(
+    hass: HomeAssistant,
+    setup_integration: None,
+    mcp_url: str,
+    mcp_client: MCPClientFactory,
+    hass_supervisor_access_token: str,
+) -> None:
+    """Test a tool whose schema has no properties does not break tools/list."""
+
+    llm.async_register_api(
+        hass,
+        MockLLMAPI(
+            hass=hass,
+            id=TEST_LLM_API_ID,
+            name="Test API",
+            tools=[_StubTool(probatio.from_openapi({"type": "object"}))],
+        ),
+    )
+
+    async with mcp_client(hass, mcp_url, hass_supervisor_access_token) as session:
+        result = await session.list_tools()
+
+    tool = next(iter(tool for tool in result.tools if tool.name == "test_tool"))
+    assert tool.input_schema == {"type": "object", "properties": {}}
+
+
 @pytest.mark.parametrize(("all_llm_apis", "llm_hass_api"), [(True, [])])
 async def test_mcp_tools_list_all_llm_apis(
     hass: HomeAssistant,
@@ -1280,6 +1369,22 @@ async def test_mcp_resources_list(
 
 
 @pytest.mark.parametrize("llm_hass_api", [llm.LLM_API_ASSIST, STATELESS_LLM_API])
+async def test_mcp_resource_templates_list(
+    hass: HomeAssistant,
+    setup_integration: None,
+    mcp_url: str,
+    mcp_client: Any,
+    hass_supervisor_access_token: str,
+) -> None:
+    """Test the resource templates list endpoint returns an empty list."""
+
+    async with mcp_client(hass, mcp_url, hass_supervisor_access_token) as session:
+        result = await session.list_resource_templates()
+
+    assert result.resource_templates == []
+
+
+@pytest.mark.parametrize("llm_hass_api", [llm.LLM_API_ASSIST, STATELESS_LLM_API])
 async def test_mcp_resource_read(
     hass: HomeAssistant,
     setup_integration: None,
@@ -1304,6 +1409,33 @@ async def test_mcp_resource_read(
         "  domain: light\n"
         "  state: 'off'\n"
         "  areas: Kitchen\n"
+    )
+
+
+@pytest.mark.parametrize("llm_hass_api", [llm.LLM_API_ASSIST])
+async def test_mcp_resource_read_tool_error(
+    hass: HomeAssistant,
+    setup_integration: None,
+    mcp_url: str,
+    mcp_client: Any,
+    hass_supervisor_access_token: str,
+) -> None:
+    """Test the client gets the error message when the snapshot cannot be read."""
+
+    async with mcp_client(hass, mcp_url, hass_supervisor_access_token) as session:
+        with (
+            patch(
+                "homeassistant.helpers.llm.APIInstance.async_call_tool",
+                return_value=llm.ToolResult(data={}, error=True),
+            ),
+            pytest.raises(MCPError) as err,
+        ):
+            await session.read_resource(SNAPSHOT_RESOURCE_URI)
+
+    assert err.value.error.code == mcp.types.INTERNAL_ERROR
+    assert (
+        err.value.error.message
+        == "An error occurred while reading the Assist context snapshot"
     )
 
 

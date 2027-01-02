@@ -1,5 +1,6 @@
 """Coordinator file that handles data updates for Solyx Energy device entities."""
 
+import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -10,11 +11,12 @@ from solyx_energy_api.exceptions import (
     SolyxEnergyAuthError,
     SolyxEnergyDataError,
     SolyxEnergyTokenError,
+    SolyxEnergyWriteError,
 )
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -24,13 +26,15 @@ from .const import (
     ATTRIBUTE_DAYS_SINCE_MAX_TEMPERATURE,
     ATTRIBUTE_GRID_POWER,
     ATTRIBUTE_LEGIONELLA_DAYS,
+    ATTRIBUTE_OPERATING_MODE,
     ATTRIBUTE_SAVED_THIS_MONTH,
     ATTRIBUTE_SAVED_THIS_WEEK,
     ATTRIBUTE_SAVED_TODAY,
     DATA_INTERVAL_SECONDS,
+    DATA_SETTLE_SECONDS,
     DOMAIN,
 )
-from .util import parse_float
+from .util import parse_float, parse_str
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +51,7 @@ class SolyxEnergyData:
     days_since_maximum_temperature: float | None
     grid_power: float | None
     legionella_days: float | None
+    operating_mode: str | None
     saved_this_month: float | None
     saved_this_week: float | None
     saved_today: float | None
@@ -54,6 +59,8 @@ class SolyxEnergyData:
 
 class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
     """Coordinator that fetches data over HTTPS using the SolyxEnergyApiClient class."""
+
+    config_entry: SolyxEnergyConfigEntry
 
     def __init__(
         self,
@@ -74,13 +81,17 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
     @override
     async def _async_update_data(self) -> dict[str, SolyxEnergyData]:
         """Fetch data with the SolyxEnergyApiClient class and update the device entities accordingly."""
+        _LOGGER.debug("Retrieving data from Solyx Energy API")
         try:
-            _LOGGER.debug("Retrieving data from Solyx Energy API")
             assets = await self.api_client.async_get_assets()
         except SolyxEnergyAuthError as err:
-            raise ConfigEntryAuthFailed(f"Auth error: {err}") from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from err
         except (SolyxEnergyTokenError, SolyxEnergyDataError) as err:
-            raise UpdateFailed(f"API error: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="retrieve_failed"
+            ) from err
 
         return {
             asset["id"]: SolyxEnergyData(
@@ -92,9 +103,45 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
                 ),
                 grid_power=parse_float(asset, ATTRIBUTE_GRID_POWER),
                 legionella_days=parse_float(asset, ATTRIBUTE_LEGIONELLA_DAYS),
+                operating_mode=parse_str(asset, ATTRIBUTE_OPERATING_MODE),
                 saved_this_month=parse_float(asset, ATTRIBUTE_SAVED_THIS_MONTH),
                 saved_this_week=parse_float(asset, ATTRIBUTE_SAVED_THIS_WEEK),
                 saved_today=parse_float(asset, ATTRIBUTE_SAVED_TODAY),
             )
             for asset in assets
         }
+
+    async def async_set_operating_mode(self, device_id: str, mode: str) -> None:
+        """Push a new operating mode for a Nymo device to the Solyx Energy cloud."""
+        await self._async_set_attribute(device_id, ATTRIBUTE_OPERATING_MODE, mode)
+
+    async def _async_set_attribute(
+        self,
+        device_id: str,
+        attribute_name: str,
+        value: object,
+    ) -> None:
+        """Push data from a device entity to the Solyx cloud platform, then refresh once the change has settled."""
+        _LOGGER.debug(
+            "Updating attribute %s of device %s to %s",
+            attribute_name,
+            device_id,
+            value,
+        )
+        try:
+            await self.api_client.async_set_asset_attribute(
+                device_id, attribute_name, value
+            )
+        except SolyxEnergyAuthError as err:
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from err
+        except (SolyxEnergyTokenError, SolyxEnergyWriteError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="write_failed"
+            ) from err
+
+        # Wait for Solyx Energy cloud to settle the change. The refresh then shows the value the cloud actually reports.
+        await asyncio.sleep(DATA_SETTLE_SECONDS)
+        await self.async_request_refresh()

@@ -176,10 +176,7 @@ class NeoPoolTime(NeoPoolDebouncedWriteEntity[int], TimeEntity):
         seconds = self.coordinator.data.get(self._key)
         if seconds is None:
             return None
-        try:
-            seconds = int(seconds) % 86400
-        except TypeError, ValueError:  # pragma: no cover
-            return None
+        seconds = int(seconds) % 86400
         return dt_time(
             hour=seconds // 3600,
             minute=(seconds % 3600) // 60,

@@ -56,6 +56,7 @@ from .const import (
     CONF_TLS_INSECURE,
     CONF_TOPIC,
     CONF_TRANSPORT,
+    CONF_USE_UNIX_SOCKET,
     CONF_WILL_MESSAGE,
     CONF_WS_HEADERS,
     CONF_WS_PATH,
@@ -75,6 +76,7 @@ from .const import (
     MqttServiceArgument,
 )
 from .explorer import websocket_explorer_details, websocket_explorer_structure
+from .llm_api import async_register_llm_api
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
@@ -86,7 +88,10 @@ from .models import (
     ReceiveMessage,
     convert_outgoing_mqtt_payload,
 )
-from .repairs import async_setup_client_certificate_check
+from .repairs import (
+    async_check_unix_socket_available,
+    async_setup_client_certificate_check,
+)
 from .services import async_setup_services
 from .subscription import (
     EntitySubscription,
@@ -230,6 +235,9 @@ async def _async_config_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -
 
     Causes for this is config entry options changing.
     """
+    mqtt_data = hass.data[DATA_MQTT]
+    if mqtt_data.socket_fallback != dict(entry.data):
+        mqtt_data.socket_fallback = None
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
@@ -249,7 +257,7 @@ def _platforms_in_use(hass: HomeAssistant, entry: ConfigEntry) -> set[str | Plat
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the actions and websocket API for the MQTT component."""
+    """Set up the actions, websocket API and LLM API for the MQTT component."""
 
     if config.get(DOMAIN) and not mqtt_config_entry_enabled(hass):
         issue_registry = ir.async_get(hass)
@@ -270,6 +278,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, websocket_explorer_structure)
 
     async_setup_services(hass)
+    async_register_llm_api(hass)
 
     return True
 
@@ -313,6 +322,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Set up the MQTT client."""
         # Fetch configuration
         conf = dict(entry.data | entry.options)
+        if (
+            existing_data := hass.data.get(DATA_MQTT)
+        ) and existing_data.socket_fallback:
+            conf[CONF_USE_UNIX_SOCKET] = False
         hass_config = await conf_util.async_hass_config_yaml(hass)
         mqtt_yaml = CONFIG_SCHEMA(hass_config).get(DOMAIN, [])
         await async_create_certificate_temp_files(hass, conf)
@@ -355,7 +368,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # Preload platforms we know we are going to use so
     # discovery can setup each platform synchronously
     # and avoid creating a flood of tasks at startup
-    # while waiting for the the imports to complete
+    # while waiting for the imports to complete
     if not integration.platforms_are_loaded(platforms_used):
         with async_pause_setup(hass, SetupPhases.WAIT_IMPORT_PLATFORMS):
             await integration.async_get_platforms(platforms_used)
@@ -379,6 +392,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     await async_setup_client_certificate_check(
         hass, entry, conf, mqtt_data.client_certificate
+    )
+    entry.async_create_background_task(
+        hass, async_check_unix_socket_available(hass, entry), "mqtt unix socket check"
     )
 
 
@@ -471,8 +487,17 @@ async def async_remove_config_entry_device(
     """Remove MQTT config entry from a device."""
     from . import device_automation  # noqa: PLC0415
 
+    await discovery.async_clear_removed_device_discovery_topics(
+        hass, config_entry.entry_id, device_entry
+    )
     await device_automation.async_removed_from_device(hass, device_entry.id)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear the unix socket fallback when the config entry is removed."""
+    if (mqtt_data := hass.data.get(DATA_MQTT)) is not None:
+        mqtt_data.socket_fallback = None
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

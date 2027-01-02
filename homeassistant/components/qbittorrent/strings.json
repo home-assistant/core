@@ -8,12 +8,28 @@
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
     },
     "step": {
-      "user": {
+      "api_key_auth": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "url": "[%key:common::config_flow::data::url%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "api_key": "Requires qBittorrent 5.2.0 or later. You can find the API key in the WebUI options of qBittorrent."
+        }
+      },
+      "password_auth": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]",
           "url": "[%key:common::config_flow::data::url%]",
           "username": "[%key:common::config_flow::data::username%]",
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        }
+      },
+      "user": {
+        "menu_options": {
+          "api_key_auth": "Log in with an API key",
+          "password_auth": "Log in with a username and password"
         }
       }
     }
@@ -100,7 +116,7 @@
       "message": "No entry with ID {device_id} was found"
     },
     "login_error": {
-      "message": "A login error occurred. Please check your username and password."
+      "message": "A login error occurred. Please check your credentials."
     }
   },
   "services": {
@@ -108,8 +124,8 @@
       "description": "Gets a list of current torrents from all instances of qBittorrent",
       "fields": {
         "torrent_filter": {
-          "description": "What kind of torrents you want to return, such as All or Active.",
-          "name": "Torrent filter"
+          "description": "[%key:component::qbittorrent::services::get_torrents::fields::torrent_filter::description%]",
+          "name": "[%key:component::qbittorrent::services::get_torrents::fields::torrent_filter::name%]"
         }
       },
       "name": "Get all torrents"

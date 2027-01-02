@@ -364,13 +364,16 @@
           "cleaning_head_blocked": "Cleaning head blocked",
           "dirty_charging_contacts": "Clean charging contacts",
           "dirty_tank_full": "Dirty tank full",
+          "dirty_tank_or_filter_not_installed": "Dirty tank or filter not installed",
           "fan_protection_e4": "[%key:component::roborock::entity::sensor::a01_error::state::fan_protection_e5%]",
           "fan_protection_e5": "Fan protection",
           "fan_protection_e9": "[%key:component::roborock::entity::sensor::a01_error::state::fan_protection_e5%]",
           "low_battery": "[%key:component::roborock::entity::sensor::vacuum_error::state::low_battery%]",
           "none": "[%key:component::roborock::entity::sensor::vacuum_error::state::none%]",
           "power_adapter_error": "Power adapter error",
+          "squeegee_out_of_position": "Squeegee out of position",
           "temperature_protection": "Temperature protection",
+          "unknown": "[%key:component::roborock::entity::sensor::status::state::unknown%]",
           "water_level_sensor_stuck": "Water level sensor stuck."
         }
       },
@@ -378,6 +381,7 @@
         "name": "Status",
         "state": {
           "charging": "[%key:common::state::charging%]",
+          "combination": "Combination",
           "drying": "Drying",
           "dusting_mode": "Dusting mode",
           "fetch_failed": "Fetch failed",
@@ -493,6 +497,7 @@
           "charging_complete": "Charging complete",
           "charging_problem": "Charging problem",
           "cleaning": "Cleaning",
+          "dancing_mode": "Dancing mode",
           "detaching_the_mop": "Detaching the mop",
           "device_offline": "Device offline",
           "docking": "Docking",
@@ -509,11 +514,14 @@
           "paused": "[%key:common::state::paused%]",
           "relocating": "Relocating",
           "remote_control_active": "Remote control active",
+          "remote_control_to_pick_up": "Remote control pick-up",
+          "retracting_the_arm": "Retracting the arm",
           "returning_home": "Returning home",
           "saving_map": "Saving map",
           "segment_cleaning": "Segment cleaning",
           "shutting_down": "Shutting down",
           "sleeping": "Sleeping",
+          "sorting_items": "Sorting items",
           "spot_cleaning": "Spot cleaning",
           "starting": "Starting",
           "sweep_and_mop": "Sweep and mop",
@@ -758,9 +766,6 @@
     },
     "mqtt_unauthorized": {
       "message": "Roborock MQTT servers rejected the connection due to rate limiting or invalid credentials. You may either attempt to reauthenticate or wait and reload the integration."
-    },
-    "no_coordinators": {
-      "message": "No devices were able to successfully setup"
     },
     "no_dock_error_to_resolve": {
       "message": "There is no dock error to resolve"

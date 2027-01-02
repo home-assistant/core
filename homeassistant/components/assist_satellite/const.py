@@ -21,6 +21,10 @@ CONNECTION_TEST_DATA: HassKey[dict[str, asyncio.Event]] = HassKey(
 PREANNOUNCE_FILENAME = "preannounce.mp3"
 PREANNOUNCE_URL = f"/api/assist_satellite/static/{PREANNOUNCE_FILENAME}"
 
+# Text-to-speech replies are about 10 LU quieter than music. Home Assistant
+# makes speech for a voice satellite louder by this gain, with a limiter.
+SPEECH_GAIN_DB: Final = 6
+
 
 class AssistSatelliteEntityFeature(IntFlag):
     """Supported features of Assist satellite entity."""

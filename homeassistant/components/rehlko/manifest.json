@@ -2,7 +2,7 @@
   "domain": "rehlko",
   "name": "Rehlko",
   "categories": ["energy.backup_power"],
-  "codeowners": ["@bdraco", "@peterager"],
+  "codeowners": ["@bdraco", "@PeteRager"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dhcp": [
@@ -16,5 +16,5 @@
   "iot_class": "cloud_polling",
   "loggers": ["aiokem"],
   "quality_scale": "silver",
-  "requirements": ["aiokem==1.1.4"]
+  "requirements": ["aiokem==1.1.5"]
 }

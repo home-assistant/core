@@ -19,6 +19,19 @@ def configured_servers(hass: HomeAssistant) -> set[str]:
     }
 
 
+@callback
+def default_server_name(hass: HomeAssistant) -> str:
+    """Return the first unused default server name."""
+    servers = configured_servers(hass)
+    if DEFAULT_NAME not in servers:
+        return DEFAULT_NAME
+
+    suffix = 2
+    while f"{DEFAULT_NAME} {suffix}" in servers:
+        suffix += 1
+    return f"{DEFAULT_NAME} {suffix}"
+
+
 class EmulatedRokuFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle an emulated_roku config flow."""
 
@@ -32,25 +45,25 @@ class EmulatedRokuFlowHandler(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            self._async_abort_entries_match({CONF_NAME: user_input[CONF_NAME]})
-            return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
+            name = (
+                user_input[CONF_NAME]
+                if CONF_NAME in user_input
+                else default_server_name(self.hass)
+            )
+            data = {**user_input, CONF_NAME: name}
+            return self.async_create_entry(title=name, data=data)
 
         servers_num = len(configured_servers(self.hass))
 
         if servers_num:
-            default_name = f"{DEFAULT_NAME} {servers_num + 1}"
             default_port = DEFAULT_PORT + servers_num
         else:
-            default_name = DEFAULT_NAME
             default_port = DEFAULT_PORT
 
         return self.async_show_form(
             step_id="user",
             data_schema=probatio.Schema(
                 {
-                    # Name field is no longer allowed in config flow schemas
-                    # pylint: disable-next=home-assistant-config-flow-name-field
-                    probatio.Required(CONF_NAME, default=default_name): str,
                     probatio.Required(
                         CONF_LISTEN_PORT, default=default_port
                     ): probatio.Coerce(int),
@@ -61,4 +74,7 @@ class EmulatedRokuFlowHandler(ConfigFlow, domain=DOMAIN):
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Handle a flow import."""
+        name = import_data.get(CONF_NAME, DEFAULT_NAME)
+        if name in configured_servers(self.hass):
+            return self.async_abort(reason="already_configured")
         return await self.async_step_user(import_data)

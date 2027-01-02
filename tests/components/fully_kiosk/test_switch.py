@@ -14,7 +14,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import switch
 from homeassistant.components.fully_kiosk.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -158,5 +158,5 @@ async def call_service(
 ) -> ServiceResponse:
     """Call any service on entity."""
     return await hass.services.async_call(
-        switch.DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        switch.DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )

@@ -11,13 +11,19 @@ from openai.types.responses import (
     ResponseError,
     ResponseErrorEvent,
     ResponseStreamEvent,
+    ResponseUsage,
 )
 from openai.types.responses.response import IncompleteDetails
+from openai.types.responses.response_usage import (
+    InputTokensDetails,
+    OutputTokensDetails,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation
+from homeassistant.components.conversation import trace
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import async_register_timer_handler
 from homeassistant.components.openai_conversation.const import (
@@ -250,6 +256,55 @@ async def test_failed_response(
     assert result.response.speech["plain"]["speech"] == message, result.response.speech
 
 
+@pytest.mark.parametrize(
+    "end",
+    [
+        pytest.param((), id="completed"),
+        pytest.param((IncompleteDetails(reason="max_output_tokens"),), id="incomplete"),
+        pytest.param(
+            (ResponseError(code="server_error", message="Server error"),), id="failed"
+        ),
+    ],
+)
+async def test_token_usage_trace(
+    hass: HomeAssistant,
+    mock_init_component: None,
+    mock_create_stream: AsyncMock,
+    end: tuple[IncompleteDetails | ResponseError, ...],
+) -> None:
+    """Test the conversation trace has the token usage."""
+    trace.async_clear_traces()
+    mock_create_stream.return_value = [
+        (
+            *create_message_item(id="msg_A", text="Hello", output_index=0),
+            ResponseUsage(
+                input_tokens=2000,
+                input_tokens_details=InputTokensDetails(
+                    cache_write_tokens=0, cached_tokens=1536
+                ),
+                output_tokens=30,
+                output_tokens_details=OutputTokensDetails(reasoning_tokens=0),
+                total_tokens=2030,
+            ),
+            *end,
+        )
+    ]
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        None,
+        Context(),
+        agent_id="conversation.openai_conversation",
+    )
+
+    assert [
+        event["data"]["stats"]
+        for event in trace.async_get_traces()[0].as_dict()["events"]
+        if "stats" in (event["data"] or {})
+    ] == [{"input_tokens": 2000, "cached_input_tokens": 1536, "output_tokens": 30}]
+
+
 async def test_conversation_agent(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -263,10 +318,9 @@ async def test_conversation_agent(
 
 
 @freeze_time("2025-10-31 12:00:00")
+@pytest.mark.usefixtures("mock_config_entry_with_assist", "mock_init_component")
 async def test_function_call(
     hass: HomeAssistant,
-    mock_config_entry_with_reasoning_model: MockConfigEntry,
-    mock_init_component,
     mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
     snapshot: SnapshotAssertion,
@@ -482,10 +536,10 @@ async def test_missing_or_incomplete_empty_response(
 
 
 @freeze_time("2025-10-31 18:00:00")
+@pytest.mark.usefixtures("mock_init_component")
 async def test_reasoning_summary_off_omits_summary_key(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component: None,
     mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
 ) -> None:
@@ -499,7 +553,7 @@ async def test_reasoning_summary_off_omits_summary_key(
         mock_config_entry,
         conversation_subentry,
         data={
-            CONF_CHAT_MODEL: "o4-mini",
+            CONF_CHAT_MODEL: "gpt-6-luna",
             CONF_REASONING_SUMMARY: "off",
         },
     )
@@ -754,11 +808,11 @@ async def test_web_search(
     assert mock_create_stream.mock_calls[1][2]["input"][1:] == snapshot
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_web_search_remove_citations_gpt5(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component,
-    mock_create_stream,
+    mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
 ) -> None:
     """Test that citations are stripped for GPT-5 models with inline_citations disabled."""
@@ -768,7 +822,7 @@ async def test_web_search_remove_citations_gpt5(
         subentry,
         data={
             **subentry.data,
-            CONF_CHAT_MODEL: "gpt-5-mini",
+            CONF_CHAT_MODEL: "gpt-5.4-mini",
             CONF_WEB_SEARCH: True,
             CONF_WEB_SEARCH_INLINE_CITATIONS: False,
         },
@@ -995,6 +1049,14 @@ async def test_service_tier_retry(
                 CONF_TOP_P: 0.9,
             },
             id="terra_none",
+        ),
+        pytest.param(
+            {
+                CONF_CHAT_MODEL: "gpt-6.3-astra",
+                CONF_REASONING_EFFORT: "max",
+                CONF_SERVICE_TIER: "priority",
+            },
+            id="astra_6_3_fast",
         ),
     ],
 )

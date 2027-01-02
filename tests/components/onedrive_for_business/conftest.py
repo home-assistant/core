@@ -5,8 +5,8 @@ from json import dumps
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from onedrive_personal_sdk.const import DriveState, DriveType
-from onedrive_personal_sdk.models.items import (
+from aioonedrive.const import DriveState, DriveType
+from aioonedrive.models.items import (
     Drive,
     DriveQuota,
     File,
@@ -160,7 +160,7 @@ def mock_backup_file() -> File:
 def mock_metadata_file() -> File:
     """Return a mocked metadata file."""
     return File(
-        id="id",
+        id="metadata_id",
         name="23e64aec.metadata.json",
         size=34519040,
         parent_reference=ItemParentReference(
@@ -189,14 +189,20 @@ def mock_onedrive_client(
     client.get_drive_item.return_value = mock_folder
     client.upload_file.return_value = mock_metadata_file
 
-    class MockStreamReader:
-        async def iter_chunked(self, chunk_size: int) -> AsyncIterator[bytes]:
-            yield b"backup data"
+    class MockDownload(AsyncIterator[bytes]):
+        def __init__(self) -> None:
+            self._chunks = iter([b"backup ", b"data"])
+
+        async def __anext__(self) -> bytes:
+            try:
+                return next(self._chunks)
+            except StopIteration:
+                raise StopAsyncIteration from None
 
         async def read(self) -> bytes:
             return dumps(BACKUP_METADATA).encode()
 
-    client.download_drive_item.return_value = MockStreamReader()
+    client.download_drive_item.return_value = MockDownload()
     client.get_drive.return_value = mock_drive
     return client
 

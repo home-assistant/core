@@ -127,14 +127,14 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
             warning_accepted = self.marketplace.warning_accepted(user_id)
 
         if not warning_accepted:
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="warning_not_accepted",
             )
 
         to_install = version or self.latest_version
         if to_install == self.installed_version:
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="version_already_installed",
                 translation_placeholders={

@@ -38,6 +38,7 @@ class KeeneticRouter:
         """Initialize the Client."""
         self.hass = hass
         self.config_entry = config_entry
+        self.tracked_macs: set[str] = set()
         self._last_devices: dict[str, Device] = {}
         self._router_info: RouterInfo | None = None
         self._connection: TelnetConnection | None = None

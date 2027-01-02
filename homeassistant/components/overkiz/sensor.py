@@ -1,11 +1,12 @@
 """Support for Overkiz sensors."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import cast, override
 
 from pyoverkiz.enums import OverkizAttribute, OverkizState, UIWidget
+from pyoverkiz.models import Device
 from pyoverkiz.types import StateType as OverkizStateType
 
 from homeassistant.components.sensor import (
@@ -461,13 +462,13 @@ SENSOR_DESCRIPTIONS: list[OverkizSensorDescription] = [
         name="Heat pump operating time",
         device_class=SensorDeviceClass.DURATION,
         entity_category=EntityCategory.DIAGNOSTIC,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_unit_of_measurement=UnitOfTime.HOURS,
     ),
     OverkizSensorDescription(
         key=OverkizState.IO_ELECTRIC_BOOSTER_OPERATING_TIME,
         name="Electric booster operating time",
         device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_unit_of_measurement=UnitOfTime.HOURS,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     OverkizSensorDescription(
@@ -544,6 +545,17 @@ SENSOR_DESCRIPTIONS: list[OverkizSensorDescription] = [
 
 SUPPORTED_STATES = {description.key: description for description in SENSOR_DESCRIPTIONS}
 
+# Not in OverkizAttribute yet.
+CORE_SUB_TYPE = "core:SubType"
+
+# Electricity sensors of a single appliance, like the Daikin heating, cooling
+# and domestic hot water consumption, tell what they measure in core:SubType.
+ENERGY_CONSUMPTION_SUB_TYPE_NAMES: dict[str, str] = {
+    "cooling": "Cooling energy consumption",
+    "domesticHotWater": "Domestic hot water energy consumption",
+    "heating": "Heating energy consumption",
+}
+
 END_TIME_DESCRIPTION = OverkizSensorDescription(
     key=OverkizState.CORE_REMAINING_TIME,
     name="End time",
@@ -582,7 +594,7 @@ async def async_setup_entry(
             OverkizStateSensor(
                 device.device_url,
                 data.coordinator,
-                description,
+                _device_sensor_description(device, description),
             )
             for state in device.definition.states
             if (description := SUPPORTED_STATES.get(state))
@@ -599,6 +611,19 @@ async def async_setup_entry(
             )
 
     async_add_entities(entities)
+
+
+def _device_sensor_description(
+    device: Device, description: OverkizSensorDescription
+) -> OverkizSensorDescription:
+    """Return the description, named after what the device measures."""
+    if description.key == OverkizState.CORE_ELECTRIC_ENERGY_CONSUMPTION and (
+        name := ENERGY_CONSUMPTION_SUB_TYPE_NAMES.get(
+            cast(str, device.attributes.get_value(CORE_SUB_TYPE))
+        )
+    ):
+        return replace(description, name=name)
+    return description
 
 
 class OverkizStateSensor(OverkizDescriptiveEntity, SensorEntity):

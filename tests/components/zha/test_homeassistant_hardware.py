@@ -4,7 +4,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from zigpy.application import ControllerApplication
 
 from homeassistant.components.homeassistant_hardware import (
     DOMAIN as HOMEASSISTANT_HARDWARE_DOMAIN,
@@ -23,8 +22,19 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
+RADIO_TYPES = pytest.mark.parametrize(
+    ("radio_type", "firmware_type"),
+    [
+        ("ezsp", ApplicationType.EZSP),
+        ("ziggurat", ApplicationType.SPINEL_ZIGGURAT),
+    ],
+)
 
-async def test_get_firmware_info_normal(hass: HomeAssistant) -> None:
+
+@RADIO_TYPES
+async def test_get_firmware_info_normal(
+    hass: HomeAssistant, radio_type: str, firmware_type: ApplicationType
+) -> None:
     """Test `get_firmware_info`."""
 
     zha = MockConfigEntry(
@@ -36,7 +46,7 @@ async def test_get_firmware_info_normal(hass: HomeAssistant) -> None:
                 "baudrate": 115200,
                 "flow_control": None,
             },
-            "radio_type": "ezsp",
+            "radio_type": radio_type,
         },
         version=5,
     )
@@ -52,7 +62,7 @@ async def test_get_firmware_info_normal(hass: HomeAssistant) -> None:
 
     assert fw_info_running == FirmwareInfo(
         device="/dev/ttyUSB1",
-        firmware_type=ApplicationType.EZSP,
+        firmware_type=firmware_type,
         firmware_version="1.2.3.4",
         source="zha",
         owners=[OwningIntegration(config_entry_id=zha.entry_id)],
@@ -65,7 +75,7 @@ async def test_get_firmware_info_normal(hass: HomeAssistant) -> None:
 
     assert fw_info_not_running == FirmwareInfo(
         device="/dev/ttyUSB1",
-        firmware_type=ApplicationType.EZSP,
+        firmware_type=firmware_type,
         firmware_version=None,
         source="zha",
         owners=[OwningIntegration(config_entry_id=zha.entry_id)],
@@ -97,13 +107,19 @@ async def test_get_firmware_info_errors(
     assert (get_firmware_info(hass, zha)) is None
 
 
+@RADIO_TYPES
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_hardware_firmware_info_provider_notification(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
+    radio_type: str,
+    firmware_type: ApplicationType,
 ) -> None:
     """Test that the ZHA gateway provides hardware and firmware information."""
     config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, "radio_type": radio_type}
+    )
 
     await async_setup_component(hass, HOMEASSISTANT_HARDWARE_DOMAIN, {})
 
@@ -115,7 +131,7 @@ async def test_hardware_firmware_info_provider_notification(
     callback.assert_called_once_with(
         FirmwareInfo(
             device="/dev/ttyUSB0",
-            firmware_type=ApplicationType.EZSP,
+            firmware_type=firmware_type,
             firmware_version="7.1.4.0 build 389",
             source="zha",
             owners=[OwningIntegration(config_entry_id=config_entry.entry_id)],

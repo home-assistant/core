@@ -96,9 +96,25 @@ async def test_migrations(
 
 
 @pytest.mark.parametrize(
-    ("container_id", "expected_result"),
-    [("1", False), ("5", True)],
-    ids=("Present container", "Stale container"),
+    ("identifier_suffix", "expected_result"),
+    [
+        ("", False),
+        ("_1", False),
+        ("_1_focused_einstein", False),
+        ("_focused_einstein", False),
+        ("_1_stack_1", False),
+        ("_1_volume_myvolume", False),
+        ("_1_unknown", True),
+    ],
+    ids=(
+        "Server",
+        "Endpoint",
+        "Container",
+        "Legacy container",
+        "Stack",
+        "Volume",
+        "Stale device",
+    ),
 )
 async def test_remove_config_entry_device(
     hass: HomeAssistant,
@@ -106,7 +122,7 @@ async def test_remove_config_entry_device(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
-    container_id: str,
+    identifier_suffix: str,
     expected_result: bool,
 ) -> None:
     """Test manually removing a stale device."""
@@ -117,7 +133,7 @@ async def test_remove_config_entry_device(
 
     device_entry = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
-        identifiers={(DOMAIN, f"{mock_config_entry.entry_id}_{container_id}")},
+        identifiers={(DOMAIN, f"{mock_config_entry.entry_id}{identifier_suffix}")},
     )
 
     ws_client = await hass_ws_client(hass)
@@ -557,10 +573,12 @@ async def test_new_endpoint_callback(
     entities = er.async_entries_for_config_entry(
         entity_registry, mock_config_entry.entry_id
     )
-    # Only the Portainer update exists without endpoints
-    assert [entity.unique_id for entity in entities] == [
-        f"{mock_config_entry.entry_id}_server_update"
-    ]
+    # Only the Portainer server entities exist without endpoints. The platforms
+    # set up in parallel, so the order of the entities is not fixed.
+    assert {entity.unique_id for entity in entities} == {
+        f"{mock_config_entry.entry_id}_check_image_updates",
+        f"{mock_config_entry.entry_id}_server_update",
+    }
 
     mock_portainer_client.get_endpoints.return_value = [
         Endpoint.from_dict(endpoint)
@@ -571,8 +589,6 @@ async def test_new_endpoint_callback(
         if endpoint["Status"] == EndpointStatus.UP
     ]
 
-    # Without entities nothing listens to the coordinator, so it wouldn't poll.
-    mock_config_entry.runtime_data.async_add_listener(lambda: None)
     freezer.tick(DEFAULT_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)

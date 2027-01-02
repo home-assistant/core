@@ -355,6 +355,35 @@ async def test_reset_unloads_entry_if_setup(
 
     assert len(mock_forward.mock_calls) == 3
     assert len(hass.services.async_services()) == 0
+    mock_api_v1.close.assert_awaited_once()
+
+
+async def test_unload_closes_api_v2(
+    hass: HomeAssistant, mock_api_v2: Mock, v2_resources_test_data: JsonArrayType
+) -> None:
+    """Test unloading a V2 entry closes the api after its platforms are unloaded."""
+    await mock_api_v2.load_test_data(v2_resources_test_data)
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "1.2.3.4", "api_key": "mock-api-key", "api_version": 2},
+        minor_version=2,
+        unique_id=mock_api_v2.config.bridge_id,
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch.object(bridge, "HueBridgeV2", return_value=mock_api_v2):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    # A failed platform unload keeps entities loaded that still use the api
+    with patch.object(
+        hass.config_entries, "async_unload_platforms", return_value=False
+    ):
+        assert not await config_entry.runtime_data.async_reset()
+    mock_api_v2.close.assert_not_awaited()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    mock_api_v2.close.assert_awaited_once()
 
 
 async def test_handle_unauthorized(hass: HomeAssistant, mock_api_v1: Mock) -> None:

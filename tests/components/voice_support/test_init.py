@@ -56,6 +56,7 @@ async def test_setup_entry(
     ("owned", "state", "expected_starts"),
     [
         pytest.param(True, SupervisorAddonState.STOPPED, 1, id="stopped"),
+        pytest.param(True, SupervisorAddonState.STARTUP, 1, id="startup"),
         pytest.param(True, SupervisorAddonState.STARTED, 0, id="running"),
         pytest.param(False, SupervisorAddonState.STOPPED, 0, id="external"),
     ],

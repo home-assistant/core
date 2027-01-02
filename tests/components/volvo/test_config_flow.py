@@ -10,7 +10,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from volvocarsapi.api import VolvoCarsApi
 from volvocarsapi.auth import LEGACY_VOLVOID_SERVER, VOLVOID_SERVER
 from volvocarsapi.models import VolvoApiException, VolvoCarsVehicle
-from volvocarsapi.scopes import ALL_SCOPES
+from volvocarsapi.scopes import ALL_SCOPES, VEHICLE_APIS, get_scopes
 from yarl import URL
 
 from homeassistant import config_entries
@@ -41,6 +41,8 @@ from .const import (
     REDIRECT_URI,
     SERVER_TOKEN_RESPONSE,
 )
+
+VEHICLE_SCOPES = get_scopes(VEHICLE_APIS, restricted=True)
 
 
 @pytest.mark.usefixtures("current_request_with_host")
@@ -129,7 +131,7 @@ async def test_legacy_credential_flow(
     [
         pytest.param(
             f"{VOLVOID_SERVER.authorize_url}?client_id=vid-dc-cloud",
-            VOLVOID_SERVER.all_scopes,
+            VEHICLE_SCOPES,
             id="new_client",
         ),
         pytest.param(
@@ -384,7 +386,7 @@ async def config_flow(
     assert result_url.query["state"] == state
     assert result_url.query["code_challenge"]
     assert result_url.query["code_challenge_method"] == "S256"
-    assert result_url.query["scope"] == " ".join(VOLVOID_SERVER.all_scopes)
+    assert result_url.query["scope"] == " ".join(VEHICLE_SCOPES)
 
     client = await hass_client_no_auth()
     resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")

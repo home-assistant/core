@@ -202,18 +202,6 @@ def _remove_channel(ufp: MockUFPFixture, relay: Mock, channel: _Channel) -> None
     _send_relay_update(ufp, merged)
 
 
-async def test_relay_entities_not_created_without_public_bootstrap(
-    hass: HomeAssistant, ufp: MockUFPFixture
-) -> None:
-    """Relay inputs and outputs require the public bootstrap."""
-    ufp.api.has_public_bootstrap = False
-
-    await init_entry(hass, ufp, [])
-
-    assert hass.states.get(BINARY_SENSOR_ENTITY_ID) is None
-    assert hass.states.get(SWITCH_ENTITY_ID) is None
-
-
 @pytest.mark.parametrize(
     ("relay_kwargs", "entity_ids", "unique_ids"),
     [
@@ -784,10 +772,6 @@ async def test_relay_switch_command_error_raises(
             id="relay_gone",
         ),
         pytest.param(
-            lambda ufp, _relay: setattr(ufp.api, "has_public_bootstrap", False),
-            id="bootstrap_unavailable",
-        ),
-        pytest.param(
             lambda _ufp, relay: setattr(relay, "outputs", []), id="output_gone"
         ),
     ],
@@ -851,17 +835,16 @@ async def test_relay_ws_update_without_subscription_is_ignored(
     assert hass.states.get(SWITCH_ENTITY_ID) is None
 
 
-async def test_public_ws_state_change_without_public_bootstrap(
+async def test_public_ws_state_change(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
 ) -> None:
-    """Public WS state changes flip the flag but no-op without a bootstrap."""
+    """Public WS state changes flip the flag once."""
     await init_entry(hass, ufp, [])
     data = ufp.entry.runtime_data
     assert data.last_public_update_success is True
     assert ufp.devices_ws_state_subscription is not None
 
-    # No public bootstrap -> re-signal step returns early.
     ufp.devices_ws_state_subscription(WebsocketState.DISCONNECTED)
     await hass.async_block_till_done()
     assert data.last_public_update_success is False
@@ -872,17 +855,16 @@ async def test_public_ws_state_change_without_public_bootstrap(
     assert data.last_public_update_success is False
 
 
-async def test_events_ws_state_change_without_public_bootstrap(
+async def test_events_ws_state_change(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
 ) -> None:
-    """Events WS state changes flip the flag but no-op without a bootstrap."""
+    """Events WS state changes flip the flag once."""
     await init_entry(hass, ufp, [])
     data = ufp.entry.runtime_data
     assert data.last_events_update_success is True
     assert ufp.events_ws_state_subscription is not None
 
-    # No public bootstrap -> re-signal step returns early.
     ufp.events_ws_state_subscription(WebsocketState.DISCONNECTED)
     await hass.async_block_till_done()
     assert data.last_events_update_success is False

@@ -33,6 +33,18 @@
         "name": "Alarm"
       }
     },
+    "select": {
+      "smart_home_mode": {
+        "name": "Smart home mode",
+        "state": {
+          "away": "[%key:common::state::not_home%]",
+          "default": "Default",
+          "home": "[%key:common::state::home%]",
+          "normal": "[%key:common::state::normal%]",
+          "vacation": "Vacation"
+        }
+      }
+    },
     "sensor": {
       "status": {
         "name": "Status"
@@ -63,6 +75,9 @@
     },
     "set_select_error": {
       "message": "Failed to set new option {option} for {point}/{entity}."
+    },
+    "set_smart_home_mode_error": {
+      "message": "Failed to set smart home mode {mode} for {entity}."
     },
     "set_switch_error": {
       "message": "Failed to set state for {entity}."
@@ -101,8 +116,8 @@
           "name": "Datapoint ID"
         },
         "device_id": {
-          "description": "The target device for this action.",
-          "name": "Device"
+          "description": "[%key:component::myuplink::services::get_datapoints::fields::device_id::description%]",
+          "name": "[%key:component::myuplink::services::get_datapoints::fields::device_id::name%]"
         },
         "value": {
           "description": "The value to set for the datapoint.",

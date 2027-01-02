@@ -18,6 +18,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bluetti_modbus.const import CONF_UNIT_ID, DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_USER,
@@ -213,7 +214,7 @@ class _ConflictingUnit:
     """An async context manager standing in for a claimed, incompatible link."""
 
     async def __aenter__(self) -> None:
-        raise HomeAssistantError("already in use with different link settings")
+        raise ModbusDeviceInUseError("already in use with different link settings")
 
     async def __aexit__(self, *exc_info: object) -> None:
         return None
@@ -235,6 +236,29 @@ async def test_user_flow_link_settings_in_use(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "link_settings_in_use"}
+
+    result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_flow_unrelated_error_is_not_link_settings_in_use(
+    hass: HomeAssistant, mock_modbus_unit: MockModbusUnit
+) -> None:
+    """Only the dedicated error is reported as link settings in use."""
+    with patch(
+        "homeassistant.components.bluetti_modbus.config_flow.async_get_temporary_unit",
+        side_effect=HomeAssistantError("other"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        flow_id = result["flow_id"]
+        result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unknown"}
 
     result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
     await hass.async_block_till_done()
@@ -270,9 +294,9 @@ async def test_user_flow_probes_only_the_fields_setup_reads(
     hass: HomeAssistant, mock_modbus_unit: MockModbusUnit
 ) -> None:
     """A register setup leaves out of its read plan is not read by the probe either."""
-    fault = get_device("balco260").get_field("d_inverter_fault")
-    assert fault is not None
-    mock_modbus_unit.fail_read(fault.address, IllegalDataAddressError())
+    excluded = get_device("balco260").get_field("b_protect")
+    assert excluded is not None
+    mock_modbus_unit.fail_read(excluded.address, IllegalDataAddressError())
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -327,12 +351,40 @@ def _zeroconf_info(host: str = HOST) -> ZeroconfServiceInfo:
     )
 
 
+def _bluetti_info(host: str = HOST) -> ZeroconfServiceInfo:
+    """What a Balco 260 on newer firmware announces with its serial number."""
+    return ZeroconfServiceInfo(
+        ip_address=ip_address(host),
+        ip_addresses=[ip_address(host)],
+        hostname="blhems-1a2b3c4d5e6f.local.",
+        name=f"Balco260{SERIAL}._bluetti._tcp.local.",
+        port=80,
+        type="_bluetti._tcp.local.",
+        properties={
+            "vendor": "BLUETTI",
+            "model": "Balco260",
+            "sn": SERIAL,
+            "mac": "1a2b3c4d5e6f",
+            "path": "/",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "discovery_info",
+    [
+        pytest.param(_zeroconf_info(), id="http"),
+        pytest.param(_bluetti_info(), id="bluetti"),
+    ],
+)
 async def test_zeroconf_flow(
-    hass: HomeAssistant, mock_modbus_unit: MockModbusUnit
+    hass: HomeAssistant,
+    mock_modbus_unit: MockModbusUnit,
+    discovery_info: ZeroconfServiceInfo,
 ) -> None:
     """A discovered power station is probed, confirmed and added."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=discovery_info
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "zeroconf_confirm"
@@ -384,6 +436,75 @@ async def test_zeroconf_discovery_in_progress(
     assert result["reason"] == "already_in_progress"
 
 
+async def test_zeroconf_both_services_probe_once(
+    hass: HomeAssistant, mock_modbus_unit: MockModbusUnit
+) -> None:
+    """The second service a power station announces aborts without a read."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_bluetti_info()
+    )
+    assert result["type"] is FlowResultType.FORM
+    reads = len(mock_modbus_unit.read_events)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
+    assert len(mock_modbus_unit.read_events) == reads
+
+
+async def test_zeroconf_moved_device_must_answer(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """An announced serial alone does not move an entry to a silent address."""
+    mock_config_entry.add_to_hass(hass)
+    mock_modbus_unit.fail_requests(ModbusTimeoutError("timed out"))
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_bluetti_info(NEW_HOST)
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+    assert mock_config_entry.data == bluetti_data()
+
+
+@pytest.mark.parametrize(
+    ("source", "entry_data"),
+    [
+        pytest.param(SOURCE_IGNORE, {}, id="ignored"),
+        pytest.param(SOURCE_USER, {**bluetti_data(), CONF_PORT: 1502}, id="other_port"),
+        pytest.param(
+            SOURCE_USER, {**bluetti_data(), CONF_UNIT_ID: 2}, id="other_device_id"
+        ),
+    ],
+)
+async def test_zeroconf_announced_serial_skips_the_probe(
+    hass: HomeAssistant,
+    mock_modbus_unit: MockModbusUnit,
+    source: str,
+    entry_data: dict[str, Any],
+) -> None:
+    """An announced serial whose entry cannot follow the address is not probed."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, source=source, unique_id=SERIAL, data=entry_data
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_bluetti_info(NEW_HOST)
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert not mock_modbus_unit.read_events
+    assert entry.data == entry_data
+
+
 async def test_user_flow_replaces_a_pending_discovery(
     hass: HomeAssistant, mock_modbus_unit: MockModbusUnit
 ) -> None:
@@ -406,16 +527,24 @@ async def test_user_flow_replaces_a_pending_discovery(
     assert not hass.config_entries.flow.async_progress()
 
 
+@pytest.mark.parametrize(
+    "discovery_info",
+    [
+        pytest.param(_zeroconf_info(NEW_HOST), id="http"),
+        pytest.param(_bluetti_info(NEW_HOST), id="bluetti"),
+    ],
+)
 async def test_zeroconf_updates_a_moved_device(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_modbus_unit: MockModbusUnit,
+    discovery_info: ZeroconfServiceInfo,
 ) -> None:
     """The same power station announced at a new address updates its entry."""
     await setup_integration(hass, mock_config_entry)
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info(NEW_HOST)
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=discovery_info
     )
     await hass.async_block_till_done()
 
@@ -425,6 +554,13 @@ async def test_zeroconf_updates_a_moved_device(
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize(
+    "discovery_info",
+    [
+        pytest.param(_zeroconf_info(), id="http"),
+        pytest.param(_bluetti_info(), id="bluetti"),
+    ],
+)
 @pytest.mark.parametrize(
     "entry_data",
     [
@@ -436,6 +572,7 @@ async def test_zeroconf_leaves_an_entry_on_other_settings(
     hass: HomeAssistant,
     mock_modbus_unit: MockModbusUnit,
     entry_data: dict[str, Any],
+    discovery_info: ZeroconfServiceInfo,
 ) -> None:
     """An entry on another port or device ID keeps its host."""
     entry = MockConfigEntry(
@@ -446,7 +583,7 @@ async def test_zeroconf_leaves_an_entry_on_other_settings(
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=discovery_info
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -525,6 +662,29 @@ async def test_reconfigure_flow(
     assert result["reason"] == "reconfigure_successful"
     assert mock_config_entry.data == {**bluetti_data(), CONF_HOST: NEW_HOST}
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_reconfigure_flow_with_a_pending_discovery(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """A pending discovery of the same device does not block a reconfigure."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_bluetti_info(NEW_HOST)
+    )
+    assert result["step_id"] == "zeroconf_confirm"
+    await setup_integration(hass, mock_config_entry)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input(host=NEW_HOST)
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == {**bluetti_data(), CONF_HOST: NEW_HOST}
 
 
 @contextmanager

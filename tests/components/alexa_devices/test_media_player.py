@@ -49,12 +49,14 @@ def _make_media_state(
     pause_enabled: bool = True,
     next_enabled: bool = True,
     previous_enabled: bool = True,
+    shuffle_enabled: bool = False,
+    shuffle_on: bool = False,
     now_playing_title: str = "Test Title",
     now_playing_line1: str = "Test Artist",
     now_playing_line2: str = "Test Album",
     now_playing_url: str = "https://example.com/art.jpg",
     media_length: int = 300,
-    media_position: int = 42,
+    media_position: int | None = 42,
     media_position_updated_at: datetime | None = None,
 ) -> AmazonMediaState:
     """Return a populated AmazonMediaState for use in tests."""
@@ -73,8 +75,9 @@ def _make_media_state(
         or datetime(2024, 1, 1, tzinfo=UTC),
         seek_back_enabled=False,
         seek_forward_enabled=False,
-        shuffle_enabled=False,
+        shuffle_enabled=shuffle_enabled,
         repeat_enabled=False,
+        shuffle_on=shuffle_on,
         media_provider="Test Provider",
         media_provider_url=None,
     )
@@ -419,6 +422,26 @@ async def test_media_metadata_attributes(
     )
     assert state.attributes.get("media_duration") == 354
     assert state.attributes.get("media_position") == 120
+    assert state.attributes.get("media_position_updated_at") is not None
+
+
+async def test_media_position_updated_at_absent_without_position(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """media_position_updated_at is absent when there is no media position."""
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    await _push_media_state(
+        mock_amazon_devices_client,
+        media_state=_make_media_state(media_position=None),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.attributes.get("media_position") is None
+    assert state.attributes.get("media_position_updated_at") is None
 
 
 async def test_media_metadata_none_when_no_state(
@@ -749,7 +772,7 @@ async def test_standard_features_always_present(
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """VOLUME_SET, VOLUME_STEP, VOLUME_MUTE, STOP, and PLAY_MEDIA are always supported."""
+    """VOLUME_SET, VOLUME_STEP, VOLUME_MUTE, and STOP are always supported."""
     await _setup_media_player_platform(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
@@ -760,9 +783,113 @@ async def test_standard_features_always_present(
         MediaPlayerEntityFeature.VOLUME_STEP,
         MediaPlayerEntityFeature.VOLUME_MUTE,
         MediaPlayerEntityFeature.STOP,
-        MediaPlayerEntityFeature.PLAY_MEDIA,
     ):
         assert raw & feature, f"Expected standard feature {feature!r} to always be set"
+
+
+@pytest.mark.parametrize(
+    ("shuffle_enabled", "feature_present"),
+    [(True, True), (False, False)],
+)
+async def test_shuffle_feature_flag(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    shuffle_enabled: bool,
+    feature_present: bool,
+) -> None:
+    """SHUFFLE_SET is advertised only when the API reports shuffle as enabled."""
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    await _push_media_state(
+        mock_amazon_devices_client,
+        media_state=_make_media_state(shuffle_enabled=shuffle_enabled),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    raw = state.attributes.get("supported_features", 0)
+    assert bool(raw & MediaPlayerEntityFeature.SHUFFLE_SET) is feature_present
+
+
+@pytest.mark.parametrize(
+    ("shuffle_on", "expected_attr"),
+    [(True, True), (False, False)],
+)
+async def test_shuffle_state(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    shuffle_on: bool,
+    expected_attr: bool,
+) -> None:
+    """The shuffle attribute reflects the shuffle state reported by the API."""
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    await _push_media_state(
+        mock_amazon_devices_client,
+        media_state=_make_media_state(shuffle_enabled=True, shuffle_on=shuffle_on),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.attributes.get("shuffle") is expected_attr
+
+
+@pytest.mark.parametrize("shuffle", [True, False])
+async def test_service_set_shuffle(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    shuffle: bool,
+) -> None:
+    """SERVICE_SHUFFLE_SET sends the shuffle command with the requested setting."""
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    await _push_media_state(
+        mock_amazon_devices_client,
+        media_state=_make_media_state(shuffle_enabled=True),
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.SHUFFLE_SET,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SHUFFLE: shuffle,
+        },
+        blocking=True,
+    )
+
+    mock_amazon_devices_client.send_media_command.assert_awaited_once()
+    call = mock_amazon_devices_client.send_media_command.call_args
+    assert call.args[1] == AmazonMediaControls.Shuffle
+    assert call.kwargs["command_setting"] is shuffle
+
+
+@pytest.mark.parametrize("voice_control_supported", [True, False])
+async def test_play_media_feature_requires_voice_control(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    voice_control_supported: bool,
+) -> None:
+    """PLAY_MEDIA is offered only for devices that support voice control.
+
+    Speaker groups do not support voice control, so they must not advertise it.
+    """
+    device = deepcopy(TEST_DEVICE_1)
+    device.voice_control_supported = voice_control_supported
+    mock_amazon_devices_client.get_devices_data.return_value = {
+        TEST_DEVICE_1_SN: device
+    }
+
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    raw = state.attributes.get("supported_features", 0)
+    assert bool(raw & MediaPlayerEntityFeature.PLAY_MEDIA) is voice_control_supported
 
 
 async def test_mute_volume_no_volume_state_returns_early(

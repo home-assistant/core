@@ -177,6 +177,7 @@ class HueBridge:
         )
 
         if unload_success:
+            await self.api.close()
             delattr(self.config_entry, "runtime_data")
 
         return unload_success

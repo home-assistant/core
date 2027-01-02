@@ -22,7 +22,7 @@ from unittest import mock
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 from pymodbus.exceptions import ModbusException
-from pymodbus.pdu import ExceptionResponse
+from pymodbus.pdu import PDUexception
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, get_fixture_path
 
@@ -967,7 +967,7 @@ SERVICE = "service"
     "do_return",
     [
         {VALUE: ReadResult([0x0001]), DATA: ""},
-        {VALUE: ExceptionResponse(0x06), DATA: "Pymodbus:"},
+        {VALUE: PDUexception(1, 0x06, 0), DATA: "Pymodbus:"},
         {VALUE: ModbusException("fail write_"), DATA: "Pymodbus:"},
     ],
 )
@@ -1090,7 +1090,7 @@ async def mock_modbus_read_pymodbus_fixture(
     ("do_return", "do_exception", "do_expect_state", "do_expect_value"),
     [
         (ReadResult([1]), None, STATE_ON, "1"),
-        (ExceptionResponse(0x99), None, STATE_UNAVAILABLE, STATE_UNAVAILABLE),
+        (PDUexception(1, 0x99, 0), None, STATE_UNAVAILABLE, STATE_UNAVAILABLE),
         (
             ReadResult([1]),
             ModbusException("fail read_"),
@@ -1779,7 +1779,7 @@ async def test_check_default_slave(
     "do_return",
     [
         {VALUE: ReadResult([0x0001]), DATA: ""},
-        {VALUE: ExceptionResponse(0x06), DATA: "Pymodbus:"},
+        {VALUE: PDUexception(1, 0x06, 0), DATA: "Pymodbus:"},
         {VALUE: ModbusException("fail write_"), DATA: "Pymodbus:"},
     ],
 )

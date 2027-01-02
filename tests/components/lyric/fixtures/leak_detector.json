@@ -1,0 +1,14 @@
+{
+  "waterPresent": false,
+  "currentSensorReadings": {
+    "time": "2019-04-24T13:59:02",
+    "temperature": 21.55,
+    "humidity": 30.5
+  },
+  "batteryRemaining": 50,
+  "isDeviceOffline": false,
+  "deviceClass": "LeakDetector",
+  "deviceType": "Water Leak Detector",
+  "deviceID": "d23a5cd8-9a23-4567-b91e-3ab6de9a2cd5",
+  "userDefinedDeviceName": "Basement"
+}

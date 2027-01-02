@@ -3,8 +3,10 @@
 from dataclasses import replace
 from datetime import timedelta
 import json
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 from mashumaro.exceptions import MissingField
 import pytest
@@ -19,7 +21,9 @@ from spotifyaio import (
     PlaybackState,
     Playlist,
     RepeatMode as SpotifyRepeatMode,
+    SpotifyAuthenticationFailedError,
     SpotifyConnectionError,
+    SpotifyForbiddenError,
     SpotifyNotFoundError,
     SpotifyRateLimitError,
 )
@@ -48,6 +52,11 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    OAuth2TokenRequestConnectionError,
+    ServiceValidationError,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
@@ -612,9 +621,7 @@ async def test_add_unsupported_media_to_queue(
 ) -> None:
     """Test the Spotify media player add unsupported media to queue."""
     await setup_integration(hass, mock_config_entry)
-    with pytest.raises(
-        ValueError, match="Media type playlist is not supported when enqueue is ADD"
-    ):
+    with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.PLAY_MEDIA,
@@ -626,6 +633,8 @@ async def test_add_unsupported_media_to_queue(
             },
             blocking=True,
         )
+    assert exc_info.value.translation_key == "unsupported_enqueue_media_type"
+    mock_spotify.return_value.add_to_queue.assert_not_called()
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -670,6 +679,133 @@ async def test_select_source(
     mock_spotify.return_value.transfer_playback.assert_called_with(
         "21dac6b0e0a1f181870fdc9749b2656466557666"
     )
+
+
+@pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    ("service", "service_data", "method"),
+    [
+        pytest.param(MediaPlayerService.MEDIA_PLAY, {}, "start_playback", id="play"),
+        pytest.param(MediaPlayerService.MEDIA_PAUSE, {}, "pause_playback", id="pause"),
+        pytest.param(
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            "previous_track",
+            id="previous_track",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_NEXT_TRACK, {}, "next_track", id="next_track"
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
+            "set_volume",
+            id="volume_set",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 100},
+            "seek_track",
+            id="seek",
+        ),
+        pytest.param(
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: True},
+            "set_shuffle",
+            id="shuffle_set",
+        ),
+        pytest.param(
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL},
+            "set_repeat",
+            id="repeat_set",
+        ),
+        pytest.param(
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "DESKTOP-BKC5SIK"},
+            "transfer_playback",
+            id="select_source",
+        ),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "spotify://track",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify:track:3oRoMXsP2NRzm51lldj1RO",
+            },
+            "start_playback",
+            id="play_media",
+        ),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "spotify://track",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify:track:3oRoMXsP2NRzm51lldj1RO",
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.ADD,
+            },
+            "add_to_queue",
+            id="add_to_queue",
+        ),
+    ],
+)
+async def test_action_error(
+    hass: HomeAssistant,
+    mock_spotify: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service: MediaPlayerService,
+    service_data: dict[str, Any],
+    method: str,
+) -> None:
+    """Test every action raises a translated error when Spotify rejects it."""
+    await setup_integration(hass, mock_config_entry)
+    client_method = getattr(mock_spotify.return_value, method)
+    client_method.side_effect = SpotifyForbiddenError
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "media_player.spotify_spotify_1", **service_data},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "command_rejected"
+    client_method.assert_called_once()
+
+
+@pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        (SpotifyForbiddenError, "command_rejected"),
+        (SpotifyNotFoundError, "resource_not_found"),
+        (SpotifyRateLimitError, "rate_limit_exceeded"),
+        (SpotifyConnectionError, "communication_error"),
+        (SpotifyAuthenticationFailedError, "communication_error"),
+        (ClientError, "communication_error"),
+        (TimeoutError, "communication_error"),
+        pytest.param(
+            OAuth2TokenRequestConnectionError(domain=DOMAIN),
+            "oauth2_helper_refresh_transient",
+            id="token_refresh_error",
+        ),
+    ],
+)
+async def test_action_error_translations(
+    hass: HomeAssistant,
+    mock_spotify: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    error: Exception | type[Exception],
+    translation_key: str,
+) -> None:
+    """Test the error message depends on the reason of the failure."""
+    await setup_integration(hass, mock_config_entry)
+    mock_spotify.return_value.pause_playback.side_effect = error
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_PAUSE,
+            {TargetKey.ENTITY_ID: "media_player.spotify_spotify_1"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == translation_key
 
 
 @pytest.mark.usefixtures("setup_credentials")

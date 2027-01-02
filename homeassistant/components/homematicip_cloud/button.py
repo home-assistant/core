@@ -2,12 +2,12 @@
 
 from typing import override
 
-from homematicip.base.enums import UserRole
+from homematicip.base.enums import FunctionalChannelType, UserRole
 from homematicip.base.functionalChannels import (
     AccessAuthorizationChannel,
     DeviceBaseChannel,
+    ImpulseOutputChannel,
 )
-from homematicip.device import WallMountedGarageDoorController
 
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.const import EntityCategory
@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .entity import HomematicipGenericEntity
 from .hap import HomematicIPConfigEntry, HomematicipHAP
 from .helpers import (
+    get_channels_from_device,
     get_door_opener_authorization_channel,
     get_own_client,
     handle_errors,
@@ -34,9 +35,14 @@ async def async_setup_entry(
     hap = config_entry.runtime_data
 
     entities: list[ButtonEntity] = [
-        HomematicipGarageDoorControllerButton(hap, device)
+        # the unique id has no channel, so one button per device
+        HomematicipGarageDoorControllerButton(hap, device, channels[0])
         for device in hap.home.devices
-        if isinstance(device, WallMountedGarageDoorController)
+        if (
+            channels := get_channels_from_device(
+                device, FunctionalChannelType.IMPULSE_OUTPUT_CHANNEL
+            )
+        )
     ]
     entities.extend(
         HomematicipDoorOpenerButton(hap, device, auth_channel)
@@ -61,15 +67,18 @@ async def async_setup_entry(
 class HomematicipGarageDoorControllerButton(HomematicipGenericEntity, ButtonEntity):
     """Representation of the HomematicIP Wall mounted Garage Door Controller."""
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(
+        self, hap: HomematicipHAP, device, impulse_channel: ImpulseOutputChannel
+    ) -> None:
         """Initialize a wall mounted garage door controller."""
         super().__init__(hap, device, feature_id="garage_button")
         self._attr_icon = "mdi:arrow-up-down"
+        self._impulse_channel = impulse_channel
 
     @override
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._device.send_start_impulse_async()
+        await self._impulse_channel.async_send_start_impulse()
 
 
 class HomematicipDoorOpenerButton(HomematicipGenericEntity, ButtonEntity):

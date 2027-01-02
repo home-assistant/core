@@ -31,7 +31,6 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
 )
 from homeassistant.helpers import config_validation as cv, device_registry as dr
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
     async_create_issue,
@@ -40,7 +39,7 @@ from homeassistant.helpers.issue_registry import (
 
 from .app import async_check_app_running
 from .const import ATTR_CONF_EXPOSE_PLAYER_TO_HA, DASHBOARD_ID_PREFIX, DOMAIN, LOGGER
-from .helpers import get_music_assistant_client
+from .helpers import async_get_mass_session, get_music_assistant_client
 from .services import async_setup_services
 
 if TYPE_CHECKING:
@@ -53,6 +52,7 @@ PLATFORMS = [
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,
     Platform.SELECT,
+    Platform.SENSOR,
     Platform.SWITCH,
     Platform.TEXT,
 ]
@@ -96,7 +96,7 @@ async def async_setup_entry(  # noqa: C901
     hass: HomeAssistant, entry: MusicAssistantConfigEntry
 ) -> None:
     """Set up Music Assistant from a config entry."""
-    http_session = async_get_clientsession(hass, verify_ssl=False)
+    http_session = async_get_mass_session(hass)
     mass_url = entry.data[CONF_URL]
     # Get token from config entry (for schema >= AUTH_SCHEMA_VERSION)
     token = entry.data.get(CONF_TOKEN)

@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 from enum import StrEnum
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 from uuid import UUID
 
 from aiohttp import ClientError
@@ -105,7 +105,9 @@ class HabiticaBaseNotifyEntity(HabiticaBase, NotifyEntity):
         """Send a Habitica message."""
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         try:
             await self._send_message(message)

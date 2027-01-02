@@ -107,7 +107,6 @@ class SpotifyCoordinator(DataUpdateCoordinator[SpotifyCoordinatorData]):
                 issue_domain=DOMAIN,
                 severity=IssueSeverity.ERROR,
                 translation_key="user_not_premium",
-                translation_placeholders={"entry_title": self.config_entry.title},
                 learn_more_url=FREE_API_BLOGPOST,
             )
             raise ConfigEntryError(

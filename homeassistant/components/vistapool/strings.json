@@ -263,7 +263,7 @@
       "message": "Invalid Vistapool credentials."
     },
     "no_pools": {
-      "message": "No pools were found on this account."
+      "message": "[%key:component::vistapool::config::error::no_pools%]"
     },
     "set_failed": {
       "message": "Failed to set {entity}."

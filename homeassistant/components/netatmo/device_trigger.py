@@ -9,7 +9,6 @@ from homeassistant.components.device_automation import (
 from homeassistant.components.homeassistant.triggers import event as event_trigger
 from homeassistant.components.homeassistant.triggers.event import EventTriggerArgument
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
@@ -27,6 +26,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .climate import STATE_NETATMO_AWAY, STATE_NETATMO_HG, STATE_NETATMO_SCHEDULE
 from .const import (
+    ATTR_DEVICE_ID,
     CLIMATE_TRIGGERS,
     DOMAIN,
     EVENT_TYPE_THERM_MODE,
@@ -84,7 +84,7 @@ async def async_validate_trigger_config(
     if device.model not in DEVICES or trigger not in DEVICES[device.model]:
         raise InvalidDeviceAutomationConfig(f"Unsupported model {device.model}")
 
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 async def async_get_triggers(
@@ -151,7 +151,7 @@ async def async_attach_trigger(
         EventTriggerArgument.EVENT_TYPE: NETATMO_EVENT,
         EventTriggerArgument.EVENT_DATA: {
             "type": config[CONF_TYPE],
-            ATTR_DEVICE_ID: config[ATTR_DEVICE_ID],
+            ATTR_DEVICE_ID: config[CONF_DEVICE_ID],
         },
     }
 

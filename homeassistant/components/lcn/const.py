@@ -15,7 +15,6 @@ PLATFORMS = [
 ]
 
 DOMAIN = "lcn"
-DEFAULT_NAME = "pchk"
 
 CONF_HARDWARE_SERIAL = "hardware_serial"
 CONF_SOFTWARE_SERIAL = "software_serial"
@@ -23,7 +22,6 @@ CONF_HARDWARE_TYPE = "hardware_type"
 CONF_DOMAIN_DATA = "domain_data"
 
 CONF_ACKNOWLEDGE = "acknowledge"
-CONF_CONNECTIONS = "connections"
 CONF_SK_NUM_TRIES = "sk_num_tries"
 CONF_OUTPUT = "output"
 CONF_DIM_MODE = "dim_mode"
@@ -33,7 +31,6 @@ CONF_MOTOR = "motor"
 CONF_LOCKABLE = "lockable"
 CONF_TARGET_VALUE_LOCKED = "target_value_locked"
 CONF_SETPOINT = "setpoint"
-CONF_LOCK_TIME = "lock_time"
 CONF_CLIMATES = "climates"
 CONF_MAX_TEMP = "max_temp"
 CONF_MIN_TEMP = "min_temp"

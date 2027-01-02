@@ -4,18 +4,22 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
-from typing import override
+from typing import Any, override
 
 from pyvesync.base_devices.fryer_base import FryerState
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import (
     RUNNING_STATUSES,
+    AirFryerChamber,
     AirFryerFeatures,
     AirQualityLevel,
+    DryingModes,
+    HumidifierFeatures,
     TemperatureUnits,
     TimeUnits,
 )
 from pyvesync.device_container import DeviceContainer
+from pyvesync.devices.vesyncpurifier import VeSyncAirEleva, VeSyncAirSprout
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -61,13 +65,16 @@ PARALLEL_UPDATES = 0
 class VeSyncSensorEntityDescription(SensorEntityDescription):
     """Describe VeSync sensor entity."""
 
-    exists_fn: Callable[[VeSyncBaseDevice], bool]
+    exists_fn: Callable[[VeSyncBaseDevice[Any]], bool]
 
-    value_fn: Callable[[VeSyncBaseDevice], StateType] | None = None
+    value_fn: Callable[[VeSyncBaseDevice[Any]], StateType] | None = None
     state_value_fn: Callable[[FryerState], StateType] | None = None
     use_device_temperature_unit: bool = False
     # The state value is a remaining time in seconds, shown as the time it ends.
     end_time_from_remaining: bool = False
+    # How far the end time may move before it is updated; defaults to the
+    # device's time unit.
+    end_time_variance: timedelta | None = None
 
 
 def _get_cook_status(state: FryerState) -> str | None:
@@ -77,6 +84,21 @@ def _get_cook_status(state: FryerState) -> str | None:
 
     cook_status = state.cook_status.lower()
     return AIR_FRYER_MODE_MAP.get(cook_status, cook_status)
+
+
+ACTIVE_BASKETS = {
+    AirFryerChamber.CHAMBER_1: "basket_1",
+    AirFryerChamber.CHAMBER_2: "basket_2",
+    AirFryerChamber.WHOLE: "grandzone",
+    AirFryerChamber.BOTH: "both",
+}
+
+
+def _get_active_basket(device: VeSyncBaseDevice[Any]) -> str | None:
+    """Return the basket in use, None when idle."""
+    if not is_air_fryer(device) or device.work_chamber is None:
+        return None
+    return ACTIVE_BASKETS[device.work_chamber]
 
 
 def _get_cook_time_remaining(state: FryerState) -> int | None:
@@ -99,9 +121,11 @@ def _end_time(remaining: int) -> datetime:
 # a fryer reporting minutes steps a whole minute when polled near its boundary.
 END_TIME_VARIANCE_SECONDS = timedelta(seconds=5)
 END_TIME_VARIANCE_MINUTES = timedelta(seconds=90)
+# The cloud only lowers the drying countdown every few minutes.
+DRYING_END_TIME_VARIANCE = timedelta(minutes=5)
 
 
-def _get_air_quality(device: VeSyncBaseDevice) -> str | None:
+def _get_air_quality(device: VeSyncBaseDevice[Any]) -> str | None:
     """Return the air quality level, mapping unknown to None."""
     if not is_purifier(device):
         return None
@@ -120,6 +144,48 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: device.state.filter_life,
         exists_fn=lambda device: rgetattr(device, "state.filter_life") is not None,
+    ),
+    VeSyncSensorEntityDescription(
+        key="aqi",
+        device_class=SensorDeviceClass.AQI,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: device.state.aq_percent,
+        exists_fn=lambda device: (
+            isinstance(device, (VeSyncAirEleva, VeSyncAirSprout))
+            and rgetattr(device, "state.aq_percent") is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
+        key="carbon-filter-life",
+        translation_key="carbon_filter_life",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.carbon_filter_life,
+        exists_fn=lambda device: (
+            rgetattr(device, "state.carbon_filter_life") is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
+        key="pre-filter-life",
+        translation_key="pre_filter_life",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.pre_filter_life,
+        exists_fn=lambda device: rgetattr(device, "state.pre_filter_life") is not None,
+    ),
+    VeSyncSensorEntityDescription(
+        key="filter-remaining-days",
+        translation_key="filter_remaining_days",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.filter_remain_day,
+        exists_fn=lambda device: (
+            rgetattr(device, "state.filter_remain_day") is not None
+        ),
     ),
     VeSyncSensorEntityDescription(
         key="hepa_filter_life",
@@ -204,7 +270,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         translation_key="energy_week",
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # No state class: a rolling window on some plugs, so it can drop without a reset
         value_fn=lambda device: getattr(
             device.state.weekly_history, "totalEnergy", None
         ),
@@ -215,7 +281,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         translation_key="energy_month",
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # No state class: a rolling window on some plugs, so it can drop without a reset
         value_fn=lambda device: getattr(
             device.state.monthly_history, "totalEnergy", None
         ),
@@ -263,6 +329,21 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         ),
     ),
     VeSyncSensorEntityDescription(
+        key="drying_end_time",
+        translation_key="drying_end_time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda device: (
+            device.state.drying_mode_time_remain
+            if device.state.drying_mode_status == DryingModes.RUNNING
+            else None
+        ),
+        end_time_from_remaining=True,
+        end_time_variance=DRYING_END_TIME_VARIANCE,
+        exists_fn=lambda device: (
+            is_humidifier(device) and HumidifierFeatures.DRYING_MODE in device.features
+        ),
+    ),
+    VeSyncSensorEntityDescription(
         key="cook_status",
         translation_key="cook_status",
         device_class=SensorDeviceClass.ENUM,
@@ -281,6 +362,14 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
             "pull_out",
             "standby",
         ],
+    ),
+    VeSyncSensorEntityDescription(
+        key="active_basket",
+        translation_key="active_basket",
+        device_class=SensorDeviceClass.ENUM,
+        value_fn=_get_active_basket,
+        exists_fn=lambda device: is_air_fryer(device) and device.is_dual_chamber,
+        options=list(ACTIVE_BASKETS.values()),
     ),
     VeSyncSensorEntityDescription(
         key="current_temp",
@@ -339,7 +428,7 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     @callback
-    def discover(devices: list[VeSyncBaseDevice]) -> None:
+    def discover(devices: list[VeSyncBaseDevice[Any]]) -> None:
         """Add new devices to platform."""
         _setup_entities(devices, async_add_entities, coordinator)
 
@@ -356,7 +445,7 @@ async def async_setup_entry(
 
 @callback
 def _setup_entities(
-    devices: DeviceContainer | list[VeSyncBaseDevice],
+    devices: DeviceContainer | list[VeSyncBaseDevice[Any]],
     async_add_entities: AddConfigEntryEntitiesCallback,
     coordinator: VeSyncDataCoordinator,
 ) -> None:
@@ -381,14 +470,14 @@ def _setup_entities(
     async_add_entities(entities, update_before_add=True)
 
 
-class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice], SensorEntity):
+class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice[Any]], SensorEntity):
     """Representation of a sensor describing a VeSync device."""
 
     entity_description: VeSyncSensorEntityDescription
 
     def __init__(
         self,
-        device: VeSyncBaseDevice,
+        device: VeSyncBaseDevice[Any],
         description: VeSyncSensorEntityDescription,
         coordinator: VeSyncDataCoordinator,
         chamber: int | None = None,
@@ -410,7 +499,7 @@ class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice], SensorEntity):
         self._end_time_variance: timedelta | None = None
         self._get_end_time: Callable[[int], datetime] | None = None
         if description.end_time_from_remaining:
-            self._end_time_variance = (
+            self._end_time_variance = description.end_time_variance or (
                 END_TIME_VARIANCE_SECONDS
                 if rgetattr(device, "time_units") == TimeUnits.SECONDS
                 else END_TIME_VARIANCE_MINUTES
@@ -420,22 +509,24 @@ class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice], SensorEntity):
     @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
+        value: StateType
         if self.entity_description.state_value_fn is not None:
             if self._fryer_state is None:
                 return None
             value = self.entity_description.state_value_fn(self._fryer_state)
-            if self._end_time_variance is None:
-                return value
-            if value is None:
-                # Paused, stopped or done: the next cook starts from a fresh end time.
-                self._get_end_time = None
-                return None
-            if self._get_end_time is None:
-                self._get_end_time = ignore_variance(_end_time, self._end_time_variance)
-            return self._get_end_time(int(value))
-        if self.entity_description.value_fn is None:
+        elif self.entity_description.value_fn is not None:
+            value = self.entity_description.value_fn(self.device)
+        else:
             return None
-        return self.entity_description.value_fn(self.device)
+        if self._end_time_variance is None:
+            return value
+        if value is None:
+            # Paused, stopped or done: the next run starts from a fresh end time.
+            self._get_end_time = None
+            return None
+        if self._get_end_time is None:
+            self._get_end_time = ignore_variance(_end_time, self._end_time_variance)
+        return self._get_end_time(int(value))
 
     @property
     @override

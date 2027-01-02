@@ -11,6 +11,10 @@
         'battery': 'sbattery(percent=93, secsleft=16628, power_plugged=False)',
         'boot_time': '2024-02-24 07:00:00-08:00',
         'cpu_percent': '10.0',
+        'disk_mounts': list([
+          '/',
+          '/media/share',
+        ]),
         'disk_usage': dict({
           '/': 'sdiskusage(total=536870912000, used=322122547200, free=214748364800, percent=60.0)',
           '/home/notexist/': 'sdiskusage(total=536870912000, used=322122547200, free=214748364800, percent=60.0)',
@@ -27,6 +31,10 @@
         }),
         'load': '(1, 2, 3)',
         'memory': 'VirtualMemory(total=104857600, available=41943040, percent=40.0, used=62914560, free=31457280)',
+        'network_interfaces': list([
+          'eth0',
+          'eth1',
+        ]),
         'pressure': dict({
           'cpu': dict({
             'some': dict({
@@ -119,6 +127,10 @@
         'battery': 'sbattery(percent=93, secsleft=16628, power_plugged=False)',
         'boot_time': '2024-02-24 07:00:00-08:00',
         'cpu_percent': '10.0',
+        'disk_mounts': list([
+          '/',
+          '/media/share',
+        ]),
         'disk_usage': dict({
           '/': 'sdiskusage(total=536870912000, used=322122547200, free=214748364800, percent=60.0)',
           '/home/notexist/': 'sdiskusage(total=536870912000, used=322122547200, free=214748364800, percent=60.0)',
@@ -131,6 +143,8 @@
         'io_counters': None,
         'load': '(1, 2, 3)',
         'memory': 'VirtualMemory(total=104857600, available=41943040, percent=40.0, used=62914560, free=31457280)',
+        'network_interfaces': list([
+        ]),
         'pressure': dict({
           'cpu': dict({
             'some': dict({

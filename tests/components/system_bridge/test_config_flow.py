@@ -317,6 +317,42 @@ async def test_form_cannot_connect(hass: HomeAssistant) -> None:
     assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(ConnectionErrorException, id="unreachable"),
+        pytest.param(TimeoutError, id="timeout"),
+    ],
+)
+async def test_form_version_check_cannot_connect(
+    hass: HomeAssistant,
+    mock_flow_version: MagicMock,
+    side_effect: type[Exception],
+) -> None:
+    """Test a failed version check can be tried again."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    mock_flow_version.side_effect = side_effect
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], FIXTURE_USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_flow_version.side_effect = None
+    with _patch_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], FIXTURE_USER_INPUT
+        )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_form_unsupported_version(
     hass: HomeAssistant, mock_flow_version: MagicMock
 ) -> None:
@@ -625,7 +661,7 @@ async def test_reauth_unique_id_mismatch(hass: HomeAssistant) -> None:
 async def test_reauth_authorization_error(hass: HomeAssistant) -> None:
     """Test we show user form on authorization error."""
     mock_config = MockConfigEntry(
-        domain=DOMAIN, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
+        domain=DOMAIN, minor_version=3, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
     )
     mock_config.add_to_hass(hass)
 
@@ -669,7 +705,7 @@ async def test_reauth_authorization_error(hass: HomeAssistant) -> None:
 async def test_reauth_connection_error(hass: HomeAssistant) -> None:
     """Test we show user form on connection error."""
     mock_config = MockConfigEntry(
-        domain=DOMAIN, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
+        domain=DOMAIN, minor_version=3, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
     )
     mock_config.add_to_hass(hass)
 
@@ -726,7 +762,7 @@ async def test_reauth_connection_error(hass: HomeAssistant) -> None:
 async def test_reauth_connection_closed_error(hass: HomeAssistant) -> None:
     """Test we show user form on connection error."""
     mock_config = MockConfigEntry(
-        domain=DOMAIN, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
+        domain=DOMAIN, minor_version=3, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
     )
     mock_config.add_to_hass(hass)
 
@@ -770,7 +806,7 @@ async def test_reauth_connection_closed_error(hass: HomeAssistant) -> None:
 async def test_reauth_unknown_error(hass: HomeAssistant) -> None:
     """Test reauth recovers from an unknown error."""
     mock_config = MockConfigEntry(
-        domain=DOMAIN, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
+        domain=DOMAIN, minor_version=3, unique_id=FIXTURE_UUID, data=FIXTURE_USER_INPUT
     )
     mock_config.add_to_hass(hass)
 
@@ -1160,6 +1196,7 @@ async def test_reconfigure_flow_old_token(hass: HomeAssistant) -> None:
     """Test reconfigure signs in with an old token as it is, without pairing."""
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id=FIXTURE_UUID,
         data={**FIXTURE_USER_INPUT, CONF_TOKEN: FIXTURE_OLD_TOKEN},
     )

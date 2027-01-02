@@ -283,7 +283,6 @@ async def test_options_flow(
     assert result["step_id"] == "pick_firmware"
     description_placeholders = result["description_placeholders"]
     assert description_placeholders is not None
-    assert description_placeholders["firmware_type"] == "spinel"
     assert description_placeholders["model"] == model
 
     async def mock_install_firmware_step(
@@ -557,6 +556,8 @@ async def test_firmware_callback_updates_existing_entry(
     # Create existing config entry with old device path
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        version=1,
+        minor_version=5,
         data={
             "firmware": ApplicationType.EZSP.value,
             "firmware_version": "7.4.4.0",

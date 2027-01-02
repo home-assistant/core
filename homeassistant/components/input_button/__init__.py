@@ -1,15 +1,20 @@
 """Support to keep track of user controlled buttons which can be used in automations."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 from typing import cast, override
 
 import probatio
 
-from homeassistant.components.button import SERVICE_PRESS
 from homeassistant.const import CONF_ICON, CONF_ID, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
@@ -48,6 +53,8 @@ CONFIG_SCHEMA = probatio.Schema(
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
 
+_DEPRECATED_SERVICE_PRESS = DeprecatedConstantEnum(InputButtonService.PRESS, "2028.2.0")
+
 __all__ = [
     "DOMAIN",
     "SERVICE_PRESS",
@@ -77,7 +84,7 @@ class InputButtonStorageCollection(collection.DictStorageCollection):
     async def _update_data(self, item: dict, update_data: dict) -> dict:
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
-        return {CONF_ID: item[CONF_ID]} | update_data
+        return {CONF_ID: item[CONF_ID]} | update_data  # type: ignore[no-any-return]
 
 
 @dataclass(slots=True)
@@ -102,7 +109,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
 
     storage_collection = InputButtonStorageCollection(
-        Store(hass, STORAGE_VERSION, STORAGE_KEY),
+        Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
     )
     collection.sync_entity_lifecycle(
@@ -117,8 +124,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     collection.DictStorageCollectionWebsocket(
         storage_collection, DOMAIN, DOMAIN, STORAGE_FIELDS, STORAGE_FIELDS
     ).async_setup(hass)
+    collection.async_register_helper_collection(
+        hass, DOMAIN, storage_collection, STORAGE_FIELDS
+    )
 
     hass.data[DATA_INPUT_BUTTON] = InputButtonData(component, yaml_collection)
 
     async_setup_services(hass)
     return True
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

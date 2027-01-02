@@ -164,6 +164,10 @@ class LightGroup(GroupEntity, LightEntity):
         data = {
             key: value for key, value in kwargs.items() if key in FORWARDED_ATTRIBUTES
         }
+        # The light helper has turned white into the target brightness.
+        if (white := data.pop(LightServiceArgument.WHITE, None)) is not None:
+            data[LightServiceArgument.WHITE] = True
+            data[LightServiceArgument.BRIGHTNESS] = white
         data[TargetKey.ENTITY_ID] = self._entity_ids
 
         _LOGGER.debug("Forwarded turn_on command: %s", data)

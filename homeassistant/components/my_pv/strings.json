@@ -45,7 +45,7 @@
         "data_description": {
           "password": "[%key:component::my_pv::common::password_description%]"
         },
-        "title": "{name} password"
+        "title": "[%key:component::my_pv::config::step::auth::title%]"
       },
       "reconfigure": {
         "data": {
@@ -63,7 +63,7 @@
         "data_description": {
           "password": "[%key:component::my_pv::common::password_description%]"
         },
-        "title": "{name} password"
+        "title": "[%key:component::my_pv::config::step::auth::title%]"
       },
       "user": {
         "data": {
@@ -94,6 +94,7 @@
         "state": {
           "0": "[%key:common::state::off%]",
           "1": "[%key:common::state::on%]",
+          "2": "Offline active",
           "3": "Relay",
           "4": "SELV relay",
           "5": "AUX relay"
@@ -101,6 +102,9 @@
       }
     },
     "sensor": {
+      "boostpower": {
+        "name": "Boost power"
+      },
       "cur_eth_mode": {
         "name": "Network mode",
         "state": {
@@ -136,6 +140,25 @@
           "6": "Block active"
         }
       },
+      "status": {
+        "name": "[%key:component::my_pv::entity::sensor::screen_mode_flag::name%]",
+        "state": {
+          "block_active": "Block active",
+          "boost": "Boost",
+          "device_disabled": "Device disabled",
+          "error_device_overheat": "Error device overheat",
+          "error_hardware": "Error hardware",
+          "error_overtemperature": "Error overtemperature",
+          "error_overtemperature_fuse": "Error overtemperature fuse",
+          "error_temperature_sensor": "Error temperature sensor",
+          "heat": "Heat",
+          "heating_finished": "Heating finished",
+          "legionella_boost": "Legionella boost",
+          "no_connection": "No connection",
+          "setup_mode": "Setup mode",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
       "temp1": {
         "name": "Temperature 1"
       },
@@ -149,6 +172,9 @@
         "name": "Temperature 4"
       },
       "temp_ps": {
+        "name": "Device temperature"
+      },
+      "tempchip": {
         "name": "Device temperature"
       },
       "uptime": {
@@ -178,6 +204,9 @@
       },
       "wifi_signal_strength": {
         "name": "Wi-Fi signal strength"
+      },
+      "ww1target": {
+        "name": "Target temperature"
       }
     },
     "switch": {
@@ -206,7 +235,7 @@
       "message": "The device could not complete the requested action."
     },
     "unsupported_device": {
-      "message": "This my-PV device is not supported."
+      "message": "[%key:component::my_pv::config::abort::unsupported_device%]"
     }
   }
 }

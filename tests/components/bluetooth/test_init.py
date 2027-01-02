@@ -209,7 +209,10 @@ async def test_setup_and_stop_old_bluez(
         await hass.async_block_till_done()
 
     assert init_kwargs == {
-        "bluez": {"adapter": "hci0"},
+        "bluez": {
+            **scanner.PASSIVE_SCANNER_ARGS,
+            "adapter": "hci0",
+        },
         "scanning_mode": "active",
     }
 

@@ -255,21 +255,21 @@ BINARY_SENSOR_DESCRIPTIONS: dict[str, NeoPoolBinarySensorEntityDescription] = {
         translation_key="ion_on_target",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        supported_fn=is_ionization_present,  # pragma: no cover
+        supported_fn=is_ionization_present,
     ),
     "ION Low": NeoPoolBinarySensorEntityDescription(
         key="ION Low",
         translation_key="ion_low",
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
-        supported_fn=is_ionization_present,  # pragma: no cover
+        supported_fn=is_ionization_present,
     ),
     "ION Program time exceeded": NeoPoolBinarySensorEntityDescription(
         key="ION Program time exceeded",
         translation_key="ion_program_time_exceeded",
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
-        supported_fn=is_ionization_present,  # pragma: no cover
+        supported_fn=is_ionization_present,
     ),
     "HIDRO Low": NeoPoolBinarySensorEntityDescription(
         key="HIDRO Low",
@@ -306,7 +306,7 @@ BINARY_SENSOR_DESCRIPTIONS: dict[str, NeoPoolBinarySensorEntityDescription] = {
         entity_category=EntityCategory.DIAGNOSTIC,
         supported_fn=lambda data: (
             is_hydrolysis_present(data) and is_redox_module_present(data)
-        ),  # pragma: no cover
+        ),
     ),
     "HIDRO Chlorine shock mode": NeoPoolBinarySensorEntityDescription(
         key="HIDRO Chlorine shock mode",

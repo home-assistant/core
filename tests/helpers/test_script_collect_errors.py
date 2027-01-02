@@ -70,6 +70,11 @@ _REGISTRY_TRIGGER = {"trigger": "state", "entity_id": REGISTRY_ID}
 _REGISTRY_CONDITION = {"condition": "state", "entity_id": REGISTRY_ID, "state": "on"}
 _DEVICE_ACTION = {"device_id": "abc", "domain": "light", "type": "turn_on"}
 _SERVICE_ACTION = {"action": "light.turn_on", "target": {"entity_id": "light.kitchen"}}
+_OPTIONS_CONDITION = {
+    "condition": "state",
+    "options": {"entity_id": "light.kitchen", "state": "on"},
+}
+_BAD_OPTIONS_CONDITION = {"condition": "state", "options": {"state": "on"}}
 
 _WALK_MISSED_ERROR = "one by one did not give the error of the block"
 
@@ -186,6 +191,14 @@ def _device_error(number: int, *path: str | int) -> Record:
 def _registry(number: int) -> dict[str, Any]:
     """Return a state condition of an unknown entity registry entry."""
     return {"condition": "state", "entity_id": f"{number:032x}", "state": "on"}
+
+
+def _registry_options(number: int) -> dict[str, Any]:
+    """Return a state condition of an unknown entity registry entry, with options."""
+    return {
+        "condition": "state",
+        "options": {"entity_id": f"{number:032x}", "state": "on"},
+    }
 
 
 def _registry_trigger(number: int) -> dict[str, Any]:
@@ -487,6 +500,43 @@ _ERRORS_PARAMS = [
         id="condition_long_forms_and_shorthands",
     ),
     pytest.param(
+        "conditions",
+        [
+            _registry_options(1),
+            {"and": [_OPTIONS_CONDITION, _registry_options(2)]},
+            {"condition": "not", "conditions": _registry_options(3)},
+        ],
+        [
+            _registry_error(1, 0),
+            _registry_error(2, 1, "and", 1),
+            _registry_error(3, 2, "conditions"),
+        ],
+        id="conditions_with_options",
+    ),
+    pytest.param(
+        "actions",
+        [
+            _registry_options(1),
+            {"if": [_registry_options(2)], "then": [_registry_options(3)]},
+            {
+                "choose": [
+                    {"conditions": [_registry_options(4)], "sequence": [OK_ACTION]}
+                ]
+            },
+            {"repeat": {"while": [_registry_options(5)], "sequence": [OK_ACTION]}},
+            {"repeat": {"until": _registry_options(6), "sequence": [OK_ACTION]}},
+        ],
+        [
+            _registry_error(1, 0),
+            _registry_error(2, 1, "if", 0),
+            _registry_error(3, 1, "then", 0),
+            _registry_error(4, 2, "choose", 0, "conditions", 0),
+            _registry_error(5, 3, "repeat", "while", 0),
+            _registry_error(6, 4, "repeat", "until"),
+        ],
+        id="actions_with_condition_options",
+    ),
+    pytest.param(
         "actions",
         [_device(1), OK_ACTION, _registry(2), _device(3)],
         [_device_error(1, 0), _registry_error(2, 2), _device_error(3, 3)],
@@ -728,6 +778,21 @@ async def test_valid_block_corpus(hass: HomeAssistant, cases: list[Case]) -> Non
         pytest.param("conditions", None, id="no_conditions"),
         pytest.param("conditions", "{{ true }}", id="template_condition"),
         pytest.param("conditions", ["{{ true }}", {"or": []}], id="template_in_list"),
+        pytest.param(
+            "conditions",
+            [
+                _OPTIONS_CONDITION,
+                {"or": [_OPTIONS_CONDITION, {"not": _OPTIONS_CONDITION}]},
+                {"condition": "and", "conditions": [_OPTIONS_CONDITION]},
+                {"condition": [_OPTIONS_CONDITION]},
+                {
+                    "condition": "template",
+                    "enabled": "{{ true }}",
+                    "options": {"value_template": "{{ true }}"},
+                },
+            ],
+            id="conditions_with_options",
+        ),
         pytest.param("actions", None, id="no_actions"),
         pytest.param("actions", [], id="empty_actions"),
         pytest.param(
@@ -756,6 +821,21 @@ async def test_valid_block_corpus(hass: HomeAssistant, cases: list[Case]) -> Non
                 {"if": "{{ true }}", "then": {"service": "light.turn_off"}},
             ],
             id="legacy_service",
+        ),
+        pytest.param(
+            "actions",
+            [
+                _OPTIONS_CONDITION,
+                {"if": [_OPTIONS_CONDITION], "then": [_OPTIONS_CONDITION]},
+                {
+                    "choose": [
+                        {"conditions": _OPTIONS_CONDITION, "sequence": [OK_ACTION]}
+                    ]
+                },
+                {"repeat": {"while": [_OPTIONS_CONDITION], "sequence": [OK_ACTION]}},
+                {"repeat": {"until": [_OPTIONS_CONDITION], "sequence": [OK_ACTION]}},
+            ],
+            id="actions_with_condition_options",
         ),
     ],
 )
@@ -812,6 +892,53 @@ async def test_schema_error_corpus(hass: HomeAssistant, cases: list[Case]) -> No
             id="several_errors",
         ),
         pytest.param("actions", 5, [()], id="not_an_action"),
+        pytest.param(
+            "conditions",
+            [
+                _BAD_OPTIONS_CONDITION,
+                {"and": [_OPTIONS_CONDITION, _BAD_OPTIONS_CONDITION]},
+                {"condition": "or", "conditions": [_BAD_OPTIONS_CONDITION]},
+                {"condition": [_BAD_OPTIONS_CONDITION]},
+            ],
+            [
+                (0, "options", "entity_id"),
+                (1, "and", 1, "options", "entity_id"),
+                (2, "conditions", 0, "options", "entity_id"),
+                (3, "condition", 0, "options", "entity_id"),
+            ],
+            id="conditions_with_options",
+        ),
+        pytest.param(
+            "actions",
+            [
+                _BAD_OPTIONS_CONDITION,
+                {"if": [_BAD_OPTIONS_CONDITION], "then": [_BAD_OPTIONS_CONDITION]},
+                {
+                    "choose": [
+                        {
+                            "conditions": [_OPTIONS_CONDITION, _BAD_OPTIONS_CONDITION],
+                            "sequence": [OK_ACTION],
+                        }
+                    ]
+                },
+                {
+                    "repeat": {
+                        "while": [_BAD_OPTIONS_CONDITION],
+                        "sequence": [OK_ACTION],
+                    }
+                },
+                {"repeat": {"until": _BAD_OPTIONS_CONDITION, "sequence": [OK_ACTION]}},
+            ],
+            [
+                (0, "options", "entity_id"),
+                (1, "if", 0, "options", "entity_id"),
+                (1, "then", 0, "options", "entity_id"),
+                (2, "choose", 0, "conditions", 1, "options", "entity_id"),
+                (3, "repeat", "while", 0, "options", "entity_id"),
+                (4, "repeat", "until", "options", "entity_id"),
+            ],
+            id="actions_with_condition_options",
+        ),
     ],
 )
 async def test_schema_error(

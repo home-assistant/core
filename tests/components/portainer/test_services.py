@@ -28,7 +28,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers.device_registry import DeviceRegistry
 
-from . import setup_integration
+from . import mock_container_images, setup_integration
 from .conftest import TEST_CONTAINER_ID, TEST_CONTAINER_NAME, TEST_ENTRY
 
 TEST_ENDPOINT_ID = 1
@@ -336,6 +336,34 @@ async def test_service_recreate_container_portainer_exceptions(
 
     assert err.value.translation_key == translation_key
     mock_portainer_client.container_recreate.assert_called_once()
+
+
+async def test_service_recreate_portainer_container(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the recreate container service refuses Portainer's agent."""
+    mock_container_images(
+        mock_portainer_client, "portainer/agent:2.21.0", "portainer/agent:2.21.0"
+    )
+    await setup_integration(hass, mock_config_entry)
+    container = device_registry.async_get_device_by_identifier(
+        (DOMAIN, TEST_CONTAINER_DEVICE_IDENTIFIER), mock_config_entry.entry_id
+    )
+    assert container is not None
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            PortainerService.RECREATE_CONTAINER,
+            {PortainerServiceArgument.CONTAINER_DEVICE_ID: container.id},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "recreate_portainer_container"
+    mock_portainer_client.container_recreate.assert_not_called()
 
 
 async def test_service_validation_errors(

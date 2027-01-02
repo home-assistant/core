@@ -16,7 +16,7 @@ from .conftest import DEFAULT_NAME, PINECIL_SERVICE_INFO, USER_INPUT
 
 @pytest.mark.usefixtures("discovery", "mock_pynecil")
 async def test_async_step_user(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, active_scan: AsyncMock
 ) -> None:
     """Test the user config flow."""
     result = await hass.config_entries.flow.async_init(
@@ -34,6 +34,7 @@ async def test_async_step_user(
     assert result["data"] == {}
     assert result["result"].unique_id == "c0:ff:ee:c0:ff:ee"
     assert len(mock_setup_entry.mock_calls) == 1
+    active_scan.assert_awaited_once_with(hass)
 
 
 @pytest.mark.parametrize(

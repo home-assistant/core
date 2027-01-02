@@ -1,7 +1,5 @@
 """Tests for Z-Wave JS credential management services."""
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock, create_autospec
 
 import probatio
@@ -24,7 +22,7 @@ from zwave_js_server.model.node import Node
 
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import get_device_id
-from homeassistant.const import ATTR_ENTITY_ID, CommonServiceArgument
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -1459,7 +1457,7 @@ async def test_set_credential_id_range_validation(
     api = _mock_access_control(lock_schlage_be469)
 
     payload: dict = {
-        ATTR_ENTITY_ID: _lock_entity_id(
+        CommonServiceArgument.ENTITY_ID: _lock_entity_id(
             entity_registry,
             device_registry,
             client,

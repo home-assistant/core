@@ -10,7 +10,7 @@
   "documentation": "https://www.home-assistant.io/integrations/onedrive_for_business",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "loggers": ["onedrive_personal_sdk"],
+  "loggers": ["aioonedrive"],
   "quality_scale": "platinum",
-  "requirements": ["onedrive-personal-sdk==0.2.0"]
+  "requirements": ["aioonedrive==0.3.0"]
 }

@@ -1,5 +1,6 @@
 """Test the Volvo application credentials."""
 
+from multidict import CIMultiDict
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from volvocarsapi.auth import LEGACY_VOLVOID_SERVER, VOLVOID_SERVER
@@ -44,7 +45,10 @@ async def test_implementation_name(
                 "refresh_token": "mock-refresh-token",
             },
             # base64 of "vid-dc-1234:5678"
-            {"Authorization": "Basic dmlkLWRjLTEyMzQ6NTY3OA=="},
+            {
+                "Authorization": "Basic dmlkLWRjLTEyMzQ6NTY3OA==",
+                "Accept": "application/json",
+            },
             id="client_secret_basic",
         ),
         pytest.param(
@@ -56,7 +60,7 @@ async def test_implementation_name(
                 "refresh_token": "mock-refresh-token",
                 "client_secret": CLIENT_SECRET,
             },
-            {},
+            {"Accept": "application/json"},
             id="client_secret_post",
         ),
     ],
@@ -81,4 +85,4 @@ async def test_token_auth_method(
 
     assert len(aioclient_mock.mock_calls) == 1
     assert aioclient_mock.mock_calls[0][2] == expected_data
-    assert aioclient_mock.mock_calls[0][3] == expected_headers
+    assert CIMultiDict(aioclient_mock.mock_calls[0][3]) == CIMultiDict(expected_headers)

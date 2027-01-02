@@ -63,7 +63,7 @@
       "message": "API error: {error}"
     },
     "api_key_wrong_type": {
-      "message": "Wrong API key type detected, use the 'main' API key"
+      "message": "[%key:component::uptimerobot::config::error::not_main_key%]"
     },
     "api_switch_exception": {
       "message": "Could not turn on/off monitoring: {error}"

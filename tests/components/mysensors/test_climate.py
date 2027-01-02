@@ -12,7 +12,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -29,7 +29,7 @@ async def test_hvac_node_auto(
 
     assert state
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
     assert state.attributes["supported_features"] == 394
 
@@ -152,7 +152,7 @@ async def test_hvac_node_heat(
 
     assert state
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
     assert state.attributes["supported_features"] == 393
 
@@ -270,7 +270,7 @@ async def test_hvac_node_cool(
 
     assert state
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
     assert state.attributes["supported_features"] == 393
 

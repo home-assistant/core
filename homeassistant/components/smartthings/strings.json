@@ -250,6 +250,9 @@
       }
     },
     "number": {
+      "audio_volume": {
+        "name": "[%key:component::smartthings::entity::sensor::audio_volume::name%]"
+      },
       "cool_select_plus_temperature": {
         "name": "CoolSelect+ temperature"
       },
@@ -1175,10 +1178,16 @@
       "message": "Option is not supported by the selected cycle"
     },
     "quota_exceeded": {
-      "message": "SmartThings API quota exceeded. SmartThings requires an active API plan with remaining API usage quotas to access the SmartThings APIs. Visit the SmartThings Developer Center to manage your plans: {manage_plans_url}"
+      "message": "[%key:component::smartthings::config::abort::quota_exceeded%]"
     },
     "remote_control_status": {
       "message": "Can only be changed when remote control is enabled"
+    }
+  },
+  "issues": {
+    "deprecated_button_event": {
+      "description": "The `smartthings.button` event is deprecated and will be removed. Something in Home Assistant, like an automation, listens to this event.\n\nUpdate your automations to use the event entities of your SmartThings buttons instead. This issue is fixed at the next restart or button press after nothing listens to the event anymore.",
+      "title": "SmartThings button event deprecated"
     }
   }
 }

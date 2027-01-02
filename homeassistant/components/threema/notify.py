@@ -1,6 +1,6 @@
 """Notify platform for Threema Gateway integration."""
 
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.notify import NotifyEntity, NotifyEntityFeature
 from homeassistant.config_entries import ConfigSubentry
@@ -62,7 +62,9 @@ class ThreemaNotifyEntity(NotifyEntity):
         )
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to the configured Threema recipient."""
         text = f"*{title}*\n{message}" if title else message
         try:

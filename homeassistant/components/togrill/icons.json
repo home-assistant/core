@@ -21,6 +21,20 @@
       "taste": {
         "default": "mdi:food-steak"
       }
+    },
+    "sensor": {
+      "cook_phase": {
+        "default": "mdi:chef-hat",
+        "state": {
+          "collecting": "mdi:timer-sand",
+          "cooling": "mdi:snowflake-thermometer",
+          "done": "mdi:check-circle",
+          "stall": "mdi:pause-circle"
+        }
+      },
+      "estimated_done": {
+        "default": "mdi:timer-check"
+      }
     }
   }
 }

@@ -155,7 +155,7 @@ class TagStorageCollection(collection.DictStorageCollection):
         # Create entity in entity_registry when creating the tag
         # This is done early to store name only once in entity registry
         _create_entry(self.entity_registry, data[CONF_ID], data.get(CONF_NAME))
-        return data
+        return data  # type: ignore[no-any-return]
 
     @callback
     @override
@@ -240,7 +240,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     id_manager = TagIDManager()
     hass.data[TAG_DATA] = storage_collection = TagStorageCollection(
         TagStore(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         ),
         id_manager,
     )

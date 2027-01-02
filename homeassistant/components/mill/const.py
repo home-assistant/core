@@ -8,6 +8,7 @@ CONSUMPTION_YEAR = "year_consumption"
 DOMAIN = "mill"
 ECO2 = "eco2"
 HUMIDITY = "humidity"
+LIMITED_HEATING_POWER = "limited_heating_power"
 LOCAL = "Local"
 MANUFACTURER = "Mill"
 MAX_TEMP = 35

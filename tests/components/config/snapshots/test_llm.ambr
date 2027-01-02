@@ -246,6 +246,19 @@
       ]),
       'type': 'object',
     }),
+    'config__get_entity_details': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'entity_id': dict({
+          'format': 'strip',
+          'type': 'string',
+        }),
+      }),
+      'required': list([
+        'entity_id',
+      ]),
+      'type': 'object',
+    }),
     'config__get_entity_settings': dict({
       'additionalProperties': False,
       'properties': dict({
@@ -383,6 +396,25 @@
       }),
       'type': 'object',
     }),
+    'config__set_config_entry_enabled': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'enabled': dict({
+          'description': 'True to enable the entry, false to disable it.',
+          'type': 'boolean',
+        }),
+        'entry_id': dict({
+          'description': "The config entry ID (e.g. 'hue:8K2M').",
+          'format': 'strip',
+          'type': 'string',
+        }),
+      }),
+      'required': list([
+        'entry_id',
+        'enabled',
+      ]),
+      'type': 'object',
+    }),
     'config__start_flow': dict({
       'additionalProperties': False,
       'properties': dict({
@@ -399,6 +431,11 @@
             }),
           ]),
           'description': "Integration domain to set up when flow_type is 'config' (e.g. 'local_todo', 'template').",
+        }),
+        'entity_id': dict({
+          'description': "The entity_id of a helper without a config entry when flow_type is 'options' (e.g. 'counter.visitors'). Submit all its fields, as a field that is left out is reset.",
+          'format': 'strip',
+          'type': 'string',
         }),
         'entry_id': dict({
           'description': "The entry_id of the config entry when flow_type is 'options', 'reconfigure', or 'subentry' (e.g. 'hue:8K2M').",

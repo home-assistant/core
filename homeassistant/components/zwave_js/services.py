@@ -4,20 +4,28 @@ import asyncio
 from collections.abc import Collection, Generator, Sequence
 import logging
 import math
-from typing import Any
+from typing import Any, cast
 
 import probatio
 from zwave_js_server.client import Client as ZwaveClient
 from zwave_js_server.const import SET_VALUE_SUCCESS, CommandClass, CommandStatus
 from zwave_js_server.const.command_class.lock import OperationType
 from zwave_js_server.const.command_class.notification import NotificationType
-from zwave_js_server.exceptions import FailedZWaveCommand, SetValueFailed
+from zwave_js_server.exceptions import (
+    BaseZwaveJSServerError,
+    FailedZWaveCommand,
+    SetValueFailed,
+)
 from zwave_js_server.model.endpoint import Endpoint
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
     ConfigurationValueFormat,
     ValueDataType,
     get_value_id_str,
+)
+from zwave_js_server.util.command_class.meter import (
+    async_reset_meters,
+    get_meter_reset_values,
 )
 from zwave_js_server.util.multicast import async_multicast_set_value
 from zwave_js_server.util.node import (
@@ -27,7 +35,7 @@ from zwave_js_server.util.node import (
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.const import ATTR_AREA_ID, CommonServiceArgument
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
@@ -36,13 +44,18 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.group import expand_entity_ids
-from homeassistant.helpers.service import async_register_platform_entity_service
+from homeassistant.helpers.service import (
+    async_register_batched_platform_entity_service,
+    async_register_platform_entity_service,
+)
 from homeassistant.helpers.typing import VolDictType
 
 from . import const
 from .config_validation import BITMASK_SCHEMA, VALUE_SCHEMA
 from .const import ZWaveJSService, ZWaveJSServiceArgument
+from .entity import ZWaveBaseEntity
 from .helpers import (
     DriverNotReadyError,
     async_get_node_from_device_id,
@@ -60,7 +73,9 @@ type _NodeOrEndpointType = ZwaveNode | Endpoint
 UNIT16_SCHEMA = probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=65535))
 
 TARGET_VALIDATORS: VolDictType = {
-    probatio.Optional(ATTR_AREA_ID): probatio.All(probatio.EnsureList(), [cv.string]),
+    probatio.Optional(ZWaveJSServiceArgument.AREA_ID): probatio.All(
+        probatio.EnsureList(), [cv.string]
+    ),
     probatio.Optional(CommonServiceArgument.DEVICE_ID): probatio.All(
         probatio.EnsureList(), [cv.string]
     ),
@@ -72,7 +87,7 @@ TARGET_VALIDATORS: VolDictType = {
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register integration services."""
     _async_register_credential_services(hass)
-    async_register_platform_entity_service(
+    async_register_batched_platform_entity_service(
         hass,
         const.DOMAIN,
         ZWaveJSService.RESET_METER,
@@ -81,7 +96,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Optional(ZWaveJSServiceArgument.METER_TYPE): probatio.Coerce(int),
             probatio.Optional(ZWaveJSServiceArgument.VALUE): probatio.Coerce(int),
         },
-        func="async_reset_meter",
+        func=_async_reset_meters,
     )
 
     async_register_platform_entity_service(
@@ -184,7 +199,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
                 probatio.AtMostOne(
                     ZWaveJSServiceArgument.BITMASK, ZWaveJSServiceArgument.VALUE_SIZE
@@ -222,7 +237,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -259,7 +274,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -297,7 +312,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     probatio.AtLeastOne(
                         CommonServiceArgument.DEVICE_ID,
                         CommonServiceArgument.ENTITY_ID,
-                        ATTR_AREA_ID,
+                        ZWaveJSServiceArgument.AREA_ID,
                     ),
                     broadcast_command,
                 ),
@@ -315,7 +330,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -343,7 +358,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -372,7 +387,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -616,12 +631,80 @@ async def _async_call_cc_api(
     raise_exceptions_from_results(nodes_or_endpoints_list, results)
 
 
+async def _async_reset_meters(entities: list[Entity], call: ServiceCall) -> None:
+    """Reset the meters once per node endpoint of the targeted meter sensors."""
+    endpoints = sorted(
+        {
+            entity.info.node.endpoints[entity.info.primary_value.endpoint or 0]
+            for entity in entities
+            if isinstance(entity, ZWaveBaseEntity)
+            and entity.info.primary_value.command_class == CommandClass.METER
+        },
+        key=lambda endpoint: (endpoint.node.node_id, endpoint.index),
+    )
+    if not endpoints:
+        raise ServiceValidationError(
+            translation_domain=const.DOMAIN,
+            translation_key="reset_meter_no_meter_sensor",
+        )
+    meter_type: int | None = call.data.get(ZWaveJSServiceArgument.METER_TYPE)
+    target_value: int | None = call.data.get(ZWaveJSServiceArgument.VALUE)
+
+    # A meter type or a target value needs single meter reset values. Check every
+    # endpoint before sending anything, so an invalid call doesn't reset some
+    # endpoints and then fail.
+    if meter_type is not None or target_value is not None:
+        for endpoint in endpoints:
+            if not get_meter_reset_values(endpoint, meter_type):
+                raise ServiceValidationError(
+                    translation_domain=const.DOMAIN,
+                    translation_key="reset_meter_options_not_supported",
+                    translation_placeholders={
+                        "node_id": str(endpoint.node.node_id),
+                        "endpoint": str(endpoint.index),
+                    },
+                )
+
+    results = await asyncio.gather(
+        *(
+            async_reset_meters(
+                endpoint, meter_type=meter_type, target_value=target_value
+            )
+            for endpoint in endpoints
+        ),
+        return_exceptions=True,
+    )
+    errors: list[str] = []
+    for endpoint, result in zip(endpoints, results, strict=True):
+        if isinstance(result, BaseZwaveJSServerError):
+            errors.append(
+                f"Failed to reset meters on node {endpoint.node} endpoint "
+                f"{endpoint.index}: {result}"
+            )
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            _LOGGER.debug(
+                "Meters on endpoint %s reset with meter type %s and target value %s",
+                endpoint,
+                meter_type,
+                target_value,
+            )
+    if errors:
+        raise HomeAssistantError("\n".join(errors))
+
+
 @callback
 def _async_get_target_nodes(call: ServiceCall) -> set[ZwaveNode]:
     """Get the nodes targeted by the action call."""
     try:
         return async_get_nodes_from_targets(
-            call.hass, call.data, logger=_LOGGER, raise_on_driver_not_ready=True
+            call.hass,
+            entity_ids=call.data.get(CommonServiceArgument.ENTITY_ID, []),
+            device_ids=call.data.get(CommonServiceArgument.DEVICE_ID, []),
+            area_ids=call.data.get(ZWaveJSServiceArgument.AREA_ID, []),
+            logger=_LOGGER,
+            raise_on_driver_not_ready=True,
         )
     except DriverNotReadyError as err:
         # Not a validation error, so continue_on_error can tolerate it
@@ -893,7 +976,8 @@ async def _async_multicast_set_value(call: ServiceCall) -> None:
     property_key: int | str | None = call.data.get(ZWaveJSServiceArgument.PROPERTY_KEY)
     endpoint: int | None = call.data.get(ZWaveJSServiceArgument.ENDPOINT)
 
-    value = ValueDataType(commandClass=command_class, property=property_)
+    # The multicast command only needs the value ID fields of the value data
+    value = cast(ValueDataType, {"commandClass": command_class, "property": property_})
     if property_key is not None:
         value["propertyKey"] = property_key
     if endpoint is not None:
@@ -991,7 +1075,7 @@ async def _async_invoke_cc_api(call: ServiceCall) -> None:
     # specified.
     ent_reg = er.async_get(call.hass)
     endpoints: set[Endpoint] = set()
-    for area_id in call.data.get(ATTR_AREA_ID, []):
+    for area_id in call.data.get(ZWaveJSServiceArgument.AREA_ID, []):
         for node in async_get_nodes_from_area_id(call.hass, area_id, ent_reg):
             endpoints.add(node.endpoints[0])
 
@@ -1021,7 +1105,16 @@ async def _async_invoke_cc_api(call: ServiceCall) -> None:
             _LOGGER.warning("Skipping entity %s as it has no value ID", entity_id)
             continue
 
-        endpoint_idx = node.values[value_id].endpoint
+        if (value := node.values.get(value_id)) is None:
+            _LOGGER.warning(
+                "Skipping entity %s as its value %s was not found on node %s",
+                entity_id,
+                value_id,
+                node.node_id,
+            )
+            continue
+
+        endpoint_idx = value.endpoint
         endpoints.add(node.endpoints[endpoint_idx if endpoint_idx is not None else 0])
 
     await _async_call_cc_api(endpoints, command_class, method_name, *parameters)

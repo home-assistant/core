@@ -24,4 +24,5 @@ async def async_get_config_entry_diagnostics(
         },
         "spelling_bee": data.spelling_bee.to_dict() if data.spelling_bee else None,
         "connections": data.connections.to_dict() if data.connections else None,
+        "strands": data.strands.to_dict() if data.strands else None,
     }

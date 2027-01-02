@@ -11,7 +11,7 @@ from homeassistant.components.amberelectric.services import (
     AmberElectricService,
     AmberElectricServiceArgument,
 )
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -34,7 +34,7 @@ async def test_get_general_forecasts(
         DOMAIN,
         AmberElectricService.GET_FORECASTS,
         {
-            ATTR_CONFIG_ENTRY_ID: GENERAL_ONLY_SITE_ID,
+            CommonServiceArgument.CONFIG_ENTRY_ID: GENERAL_ONLY_SITE_ID,
             AmberElectricServiceArgument.CHANNEL_TYPE: "general",
         },
         blocking=True,
@@ -66,7 +66,7 @@ async def test_get_controlled_load_forecasts(
         DOMAIN,
         AmberElectricService.GET_FORECASTS,
         {
-            ATTR_CONFIG_ENTRY_ID: GENERAL_AND_CONTROLLED_SITE_ID,
+            CommonServiceArgument.CONFIG_ENTRY_ID: GENERAL_AND_CONTROLLED_SITE_ID,
             AmberElectricServiceArgument.CHANNEL_TYPE: "controlled_load",
         },
         blocking=True,
@@ -98,7 +98,7 @@ async def test_get_feed_in_forecasts(
         DOMAIN,
         AmberElectricService.GET_FORECASTS,
         {
-            ATTR_CONFIG_ENTRY_ID: GENERAL_AND_FEED_IN_SITE_ID,
+            CommonServiceArgument.CONFIG_ENTRY_ID: GENERAL_AND_FEED_IN_SITE_ID,
             AmberElectricServiceArgument.CHANNEL_TYPE: "feed_in",
         },
         blocking=True,
@@ -138,7 +138,7 @@ async def test_incorrect_channel_type(
             DOMAIN,
             AmberElectricService.GET_FORECASTS,
             {
-                ATTR_CONFIG_ENTRY_ID: GENERAL_ONLY_SITE_ID,
+                CommonServiceArgument.CONFIG_ENTRY_ID: GENERAL_ONLY_SITE_ID,
                 AmberElectricServiceArgument.CHANNEL_TYPE: "incorrect",
             },
             blocking=True,
@@ -161,7 +161,7 @@ async def test_unavailable_channel_type(
             DOMAIN,
             AmberElectricService.GET_FORECASTS,
             {
-                ATTR_CONFIG_ENTRY_ID: GENERAL_ONLY_SITE_ID,
+                CommonServiceArgument.CONFIG_ENTRY_ID: GENERAL_ONLY_SITE_ID,
                 AmberElectricServiceArgument.CHANNEL_TYPE: "controlled_load",
             },
             blocking=True,
@@ -186,7 +186,7 @@ async def test_service_entry_availability(
             DOMAIN,
             AmberElectricService.GET_FORECASTS,
             {
-                ATTR_CONFIG_ENTRY_ID: mock_config_entry2.entry_id,
+                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry2.entry_id,
                 AmberElectricServiceArgument.CHANNEL_TYPE: "general",
             },
             blocking=True,
@@ -200,7 +200,7 @@ async def test_service_entry_availability(
             DOMAIN,
             AmberElectricService.GET_FORECASTS,
             {
-                ATTR_CONFIG_ENTRY_ID: "bad-config_id",
+                CommonServiceArgument.CONFIG_ENTRY_ID: "bad-config_id",
                 AmberElectricServiceArgument.CHANNEL_TYPE: "general",
             },
             blocking=True,

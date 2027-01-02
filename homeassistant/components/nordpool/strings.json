@@ -102,12 +102,6 @@
     "connection_error": {
       "message": "There was a connection error connecting to the API. Try again later."
     },
-    "could_not_fetch_data": {
-      "message": "Data could not be retrieved: {error}"
-    },
-    "initial_update_failed": {
-      "message": "Initial update failed on startup with error {error}"
-    },
     "no_day_data": {
       "message": "Data for current day is missing"
     }

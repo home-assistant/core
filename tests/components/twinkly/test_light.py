@@ -469,6 +469,49 @@ async def test_turn_off(
         blocking=True,
     )
     mock_twinkly_client.turn_off.assert_called_once_with()
+    assert mock_twinkly_client.default_mode == "color"
+
+
+@pytest.mark.parametrize("previous_mode", ["color", "effect", "playlist"])
+async def test_turn_off_saves_previous_mode_for_turn_on(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_twinkly_client: AsyncMock,
+    previous_mode: str,
+) -> None:
+    """Test turning off remembers the active mode so turn_on restores it."""
+    mock_twinkly_client.get_mode.return_value = {"mode": previous_mode}
+
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        service_data={TargetKey.ENTITY_ID: "light.tree_1"},
+        blocking=True,
+    )
+
+    assert mock_twinkly_client.default_mode == previous_mode
+    mock_twinkly_client.turn_off.assert_called_once_with()
+
+    mock_twinkly_client.is_on.return_value = False
+    mock_twinkly_client.get_mode.return_value = {"mode": "off"}
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        service_data={TargetKey.ENTITY_ID: "light.tree_1"},
+        blocking=True,
+    )
+    assert mock_twinkly_client.default_mode == previous_mode
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        service_data={TargetKey.ENTITY_ID: "light.tree_1"},
+        blocking=True,
+    )
+    mock_twinkly_client.turn_on.assert_called_once_with()
+    assert mock_twinkly_client.default_mode == previous_mode
 
 
 async def test_no_current_movie(

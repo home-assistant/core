@@ -48,6 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ImouConfigEntry) -> None
     imou_device_manager = ImouHaDeviceManager(device_manager)
     imou_coordinator = ImouDataUpdateCoordinator(hass, imou_device_manager, entry)
     await imou_coordinator.async_config_entry_first_refresh()
+    imou_coordinator.async_register_devices()
     entry.runtime_data = imou_coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -79,4 +80,4 @@ async def async_remove_config_entry_device(
         for identifier in device_entry.identifiers
         if identifier[0] == DOMAIN
     }
-    return not imou_device_keys.intersection(coordinator.devices_by_key)
+    return not imou_device_keys.intersection(coordinator.active_device_keys)

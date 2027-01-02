@@ -12,13 +12,11 @@ from homeassistant.components.recorder.models import (
     uuid_hex_to_bytes_or_none,
 )
 from homeassistant.const import (
-    ATTR_DOMAIN,
-    ATTR_ENTITY_ID,
-    ATTR_SERVICE,
     EVENT_CALL_SERVICE,
     STATE_OFF,
     STATE_ON,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -26,6 +24,11 @@ from homeassistant.helpers.json import JSONEncoder
 from homeassistant.util import dt as dt_util
 
 IDX_TO_NAME = dict(enumerate(EventAsRow._fields))
+
+
+def mock_recorder_loaded(hass: HomeAssistant) -> None:
+    """Mark the recorder as loaded, without a database."""
+    hass.config.components.add("recorder")
 
 
 class MockRow:
@@ -108,18 +111,18 @@ def simulate_thermostat_context_chain(
     hass_.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "climate",
-            ATTR_SERVICE: "set_hvac_mode",
-            "service_data": {ATTR_ENTITY_ID: "climate.living_room"},
+            "domain": "climate",
+            "service": "set_hvac_mode",
+            "service_data": {TargetKey.ENTITY_ID: "climate.living_room"},
         },
         context=parent_context,
     )
     hass_.bus.async_fire(
         EVENT_CALL_SERVICE,
         {
-            ATTR_DOMAIN: "homeassistant",
-            ATTR_SERVICE: "turn_on",
-            "service_data": {ATTR_ENTITY_ID: "switch.heater"},
+            "domain": "homeassistant",
+            "service": "turn_on",
+            "service_data": {TargetKey.ENTITY_ID: "switch.heater"},
         },
         context=child_context,
     )

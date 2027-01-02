@@ -3,6 +3,7 @@
 from abc import abstractmethod
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from datetime import timedelta
 import io
 import logging
 import os
@@ -10,7 +11,8 @@ from pathlib import Path
 import ssl
 import sys
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, cast, override
+from urllib.parse import unquote
 
 import httpx2
 from telegram import (
@@ -34,7 +36,7 @@ from telegram import (
     User,
 )
 from telegram.constants import ChatAction, InputMediaType, ParseMode
-from telegram.error import TelegramError
+from telegram.error import InvalidToken, TelegramError
 from telegram.ext import CallbackContext, filters
 from telegram.request import HTTPXRequest
 from yarl import URL
@@ -130,7 +132,7 @@ class BaseTelegramBot:
     """The base class for the telegram bot."""
 
     def __init__(
-        self, hass: HomeAssistant, config: TelegramBotConfigEntry, bot: Bot
+        self, hass: HomeAssistant, config: TelegramBotConfigEntry, bot: GuardedBot
     ) -> None:
         """Initialize the bot base class."""
         self.hass = hass
@@ -292,7 +294,7 @@ class TelegramNotificationService:
         self,
         hass: HomeAssistant,
         app: BaseTelegramBot | None,
-        bot: Bot,
+        bot: GuardedBot,
         config: TelegramBotConfigEntry,
         parser: str,
     ) -> None:
@@ -481,7 +483,16 @@ class TelegramNotificationService:
         **kwargs_msg: Any,
     ) -> Any:
         """Send one message."""
-        out = await func_send(*args_msg, **kwargs_msg)
+        try:
+            out = await func_send(*args_msg, **kwargs_msg)
+        except InvalidToken as err:
+            # Unlike polling, the webhooks and broadcast platforms make no
+            # regular request that would find a revoked token.
+            self.config.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_api_key",
+            ) from err
 
         message = out
         if isinstance(message, Iterable):
@@ -559,9 +570,10 @@ class TelegramNotificationService:
         ] = []
         input_media: list[dict[str, Any]] = kwargs[TelegramBotServiceArgument.MEDIA]
         for entry in input_media:
+            url = entry.get(TelegramBotServiceArgument.URL)
             file_content = await load_data(
                 self.hass,
-                url=entry.get(TelegramBotServiceArgument.URL),
+                url=url,
                 filepath=entry.get(TelegramBotServiceArgument.FILE),
                 username=entry.get(TelegramBotServiceArgument.USERNAME, ""),
                 password=entry.get(TelegramBotServiceArgument.PASSWORD, ""),
@@ -570,8 +582,9 @@ class TelegramNotificationService:
             )
             _LOGGER.debug(
                 "downloaded: %s",
-                entry.get(TelegramBotServiceArgument.URL)
-                or entry.get(TelegramBotServiceArgument.FILE),
+                _url_origin(url)
+                if url is not None
+                else entry.get(TelegramBotServiceArgument.FILE),
             )
 
             # The parse mode of the media group itself only applies to a caption
@@ -1136,7 +1149,62 @@ class TelegramNotificationService:
             os.makedirs(directory_path, exist_ok=True)
 
 
-def initialize_bot(hass: HomeAssistant, p_config: MappingProxyType[str, Any]) -> Bot:
+class GuardedBot(Bot):
+    """Telegram bot that reports an invalid token while polling.
+
+    When the token is invalid, the library polling loop logs a traceback and
+    stops without a call to its error callback. With a callback set, the call
+    that finds the invalid token waits until the polling loop cancels it, so
+    only the Updater polling loop must call get_updates on such a bot.
+    """
+
+    _invalid_token_callback: Callable[[], None] | None = None
+    _polling_stopping = False
+    _token_invalid = False
+
+    def set_invalid_token_callback(self, callback: Callable[[], None]) -> None:
+        """Set the callback to call when polling finds an invalid token."""
+        self._invalid_token_callback = callback
+
+    def set_polling_stopping(self) -> None:
+        """Mark that polling stops, so that no call waits to be cancelled."""
+        self._polling_stopping = True
+
+    @override
+    async def get_updates(
+        self,
+        offset: int | None = None,
+        limit: int | None = None,
+        timeout: int | timedelta | None = None,
+        allowed_updates: Sequence[str] | None = None,
+        **kwargs: Any,
+    ) -> tuple[Update, ...]:
+        """Get updates, and report an invalid token instead of raising it."""
+        if self._token_invalid:
+            # Polling stops with a last call to confirm the offset.
+            return ()
+        try:
+            return await super().get_updates(
+                offset, limit, timeout, allowed_updates, **kwargs
+            )
+        except InvalidToken:
+            if self._invalid_token_callback is None:
+                raise
+            self._token_invalid = True
+            if self._polling_stopping:
+                # Nothing cancels the last call that polling makes on stop.
+                return ()
+            self._invalid_token_callback()
+        # Wait until polling stops and cancels this call.
+        never_done: asyncio.Future[tuple[Update, ...]] = (
+            asyncio.get_running_loop().create_future()
+        )
+        return await never_done
+
+
+def initialize_bot(
+    hass: HomeAssistant, p_config: MappingProxyType[str, Any]
+) -> GuardedBot:
     """Initialize telegram bot with proxy support."""
 
     api_key: str = p_config[CONF_API_KEY]
@@ -1166,7 +1234,7 @@ def initialize_bot(hass: HomeAssistant, p_config: MappingProxyType[str, Any]) ->
 
     base_url: str = p_config[CONF_API_ENDPOINT]
 
-    return Bot(
+    return GuardedBot(
         token=api_key,
         base_url=f"{base_url}/bot",
         base_file_url=f"{base_url}/file/bot",
@@ -1182,6 +1250,28 @@ def _url_origin(url: str) -> str:
     except ValueError:
         # Not an absolute URL, which may still contain secrets
         return "URL"
+
+
+def _url_file_name(url: str) -> str | None:
+    """Return the last path segment of a URL as a file name.
+
+    The segment is percent-decoded, without query, fragment, path parameters
+    and non-printable characters. Dot segments give no file name.
+    """
+    try:
+        # Not normalized, so an encoded ";" in the name stays encoded
+        raw_name = URL(url, encoded=True).raw_name
+    except ValueError:
+        return None
+    # Invalid UTF-8 becomes lone surrogates, which are dropped as non-printable
+    name = unquote(raw_name.partition(";")[0], errors="surrogateescape")
+    # A decoded "%2F" can add a "/" to the segment
+    name = name.rpartition("/")[2]
+    name = "".join(char for char in name if char.isprintable())
+    # Dot segments are not normalized away with encoded=True
+    if name in ("", ".", ".."):
+        return None
+    return name
 
 
 def _is_cert_verification_error(
@@ -1209,6 +1299,7 @@ async def _load_url_data(
     num_retries: int,
 ) -> io.BytesIO:
     """Load data from a URL into a ByteIO/File container."""
+    origin = _url_origin(url)
     retry_num = 0
     async with get_async_client(hass, verify_ssl) as client:
         while retry_num < num_retries:
@@ -1221,7 +1312,7 @@ async def _load_url_data(
                     translation_domain=DOMAIN,
                     translation_key="failed_to_load_url",
                     translation_placeholders={
-                        "url": _url_origin(url),
+                        "url": origin,
                         "error": str(err),
                     },
                 ) from err
@@ -1231,16 +1322,17 @@ async def _load_url_data(
                     "Status code %s (retry #%s) loading %s",
                     response.status_code,
                     retry_num + 1,
-                    url,
+                    origin,
                 )
             else:
                 data = io.BytesIO(response.content)
                 if data.read():
                     data.seek(0)
-                    data.name = url
-                    _LOGGER.debug("file downloaded: %s", url)
+                    if file_name := _url_file_name(url):
+                        data.name = file_name
+                    _LOGGER.debug("file downloaded: %s", origin)
                     return data
-                _LOGGER.warning("Empty data (retry #%s) in %s)", retry_num + 1, url)
+                _LOGGER.warning("Empty data (retry #%s) in %s", retry_num + 1, origin)
             retry_num += 1
             if retry_num < num_retries:
                 # Add a sleep to allow other async operations to proceed
@@ -1251,13 +1343,13 @@ async def _load_url_data(
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="failed_to_load_url_empty",
-                translation_placeholders={"url": _url_origin(url)},
+                translation_placeholders={"url": origin},
             )
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="failed_to_load_url_status",
             translation_placeholders={
-                "url": _url_origin(url),
+                "url": origin,
                 "status_code": str(response.status_code),
             },
         )
@@ -1323,7 +1415,7 @@ async def load_data(
         )
         return await _load_url_data(hass, url, headers, params, False, num_retries)
     if filepath is not None:
-        if hass.config.is_allowed_path(filepath):
+        if await hass.async_add_executor_job(hass.config.is_allowed_path, filepath):
             return await hass.async_add_executor_job(_read_file_as_bytesio, filepath)
 
         raise ServiceValidationError(

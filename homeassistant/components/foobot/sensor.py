@@ -15,7 +15,6 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
 )
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     CONF_TOKEN,
     CONF_USERNAME,
     UnitOfDensity,
@@ -32,46 +31,40 @@ from homeassistant.util import Throttle
 
 _LOGGER = logging.getLogger(__name__)
 
-ATTR_HUMIDITY = "humidity"
-ATTR_PM2_5 = "PM2.5"
-ATTR_CARBON_DIOXIDE = "CO2"
-ATTR_VOLATILE_ORGANIC_COMPOUNDS = "VOC"
-ATTR_FOOBOT_INDEX = "index"
-
 SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
         key="pm",
-        name=ATTR_PM2_5,
+        name="PM2.5",
         native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         icon="mdi:cloud",
     ),
     SensorEntityDescription(
         key="tmp",
-        name=ATTR_TEMPERATURE,
+        name="temperature",
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
     ),
     SensorEntityDescription(
         key="hum",
-        name=ATTR_HUMIDITY,
+        name="humidity",
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         icon="mdi:water-percent",
     ),
     SensorEntityDescription(
         key="co2",
-        name=ATTR_CARBON_DIOXIDE,
+        name="CO2",
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         icon="mdi:molecule-co2",
     ),
     SensorEntityDescription(
         key="voc",
-        name=ATTR_VOLATILE_ORGANIC_COMPOUNDS,
+        name="VOC",
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_BILLION,
         icon="mdi:cloud",
     ),
     SensorEntityDescription(
         key="allpollu",
-        name=ATTR_FOOBOT_INDEX,
+        name="index",
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         icon="mdi:percent",
     ),

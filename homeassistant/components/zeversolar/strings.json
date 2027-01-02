@@ -26,5 +26,10 @@
         "name": "Energy today"
       }
     }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Error communicating with Zeversolar inverter"
+    }
   }
 }

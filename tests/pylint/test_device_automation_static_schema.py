@@ -2,7 +2,7 @@
 
 import astroid
 from pylint.testutils import MessageTest, UnittestLinter
-from pylint_home_assistant.checkers.device_automation_static_schema import (
+from pylint_homeassistant.checkers.device_automation_static_schema import (
     HassDeviceAutomationStaticSchemaChecker,
 )
 import pytest

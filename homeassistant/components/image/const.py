@@ -1,8 +1,15 @@
 """Constants for the image integration."""
 
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.util.hass_dict import HassKey
 
@@ -18,8 +25,6 @@ class ImageEntityStateAttribute(StrEnum):
 
 DOMAIN: Final = "image"
 
-ATTR_FILENAME: Final = "filename"
-SERVICE_SNAPSHOT: Final = "snapshot"
 DATA_COMPONENT: HassKey[EntityComponent[ImageEntity]] = HassKey(DOMAIN)
 
 IMAGE_TIMEOUT: Final = 10
@@ -53,3 +58,15 @@ class ImageServiceArgument(StrEnum):
     """Store keys for image service arguments."""
 
     FILENAME = "filename"
+
+
+_DEPRECATED_ATTR_FILENAME = DeprecatedConstantEnum(
+    ImageServiceArgument.FILENAME, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SNAPSHOT = DeprecatedConstantEnum(ImageService.SNAPSHOT, "2028.2.0")
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

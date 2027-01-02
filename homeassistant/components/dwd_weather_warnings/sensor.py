@@ -11,7 +11,11 @@ Wetterwarnungen (Stufe 1)
 
 from typing import Any, override
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -39,14 +43,20 @@ from .const import (
 )
 from .coordinator import DwdWeatherWarningsConfigEntry, DwdWeatherWarningsCoordinator
 
+PARALLEL_UPDATES = 0
+
 SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
         key=CURRENT_WARNING_SENSOR,
         translation_key=CURRENT_WARNING_SENSOR,
+        device_class=SensorDeviceClass.ENUM,
+        options=["0", "1", "2", "3", "4"],
     ),
     SensorEntityDescription(
         key=ADVANCE_WARNING_SENSOR,
         translation_key=ADVANCE_WARNING_SENSOR,
+        device_class=SensorDeviceClass.ENUM,
+        options=["0", "1", "2", "3", "4"],
     ),
 )
 
@@ -101,11 +111,16 @@ class DwdWeatherWarningsSensor(
             return []
 
         now = dt_util.utcnow()
-        return [warning for warning in warnings if warning[API_ATTR_WARNING_END] > now]
+        return [
+            warning
+            for warning in warnings
+            if warning[API_ATTR_WARNING_END] is None
+            or warning[API_ATTR_WARNING_END] > now
+        ]
 
     @property
     @override
-    def native_value(self) -> int | None:
+    def native_value(self) -> str:
         """Return the state of the sensor."""
         if self.entity_description.key == CURRENT_WARNING_SENSOR:
             warnings = self.coordinator.api.current_warnings
@@ -113,7 +128,7 @@ class DwdWeatherWarningsSensor(
             warnings = self.coordinator.api.expected_warnings
 
         warnings = self._filter_expired_warnings(warnings)
-        return max((w.get(API_ATTR_WARNING_LEVEL, 0) for w in warnings), default=0)
+        return str(max((w.get(API_ATTR_WARNING_LEVEL, 0) for w in warnings), default=0))
 
     @property
     @override
@@ -157,4 +172,4 @@ class DwdWeatherWarningsSensor(
     @override
     def available(self) -> bool:
         """Could the device be accessed during the last update call."""
-        return self.coordinator.api.data_valid
+        return super().available and self.coordinator.api.data_valid

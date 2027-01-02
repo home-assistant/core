@@ -9,17 +9,14 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.hue_ble.const import EFFECT_SPEED
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     ColorMode,
     LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -71,7 +68,7 @@ async def test_light_control_basic(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_off",
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -82,7 +79,7 @@ async def test_light_control_basic(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 50},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 50},
         blocking=True,
     )
 
@@ -95,7 +92,7 @@ async def test_light_control_basic(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 200},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 200},
         blocking=True,
     )
 
@@ -129,7 +126,7 @@ async def test_light_control_color_temp(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 3000},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 3000},
         blocking=True,
     )
 
@@ -165,7 +162,7 @@ async def test_light_control_color_xy(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_XY_COLOR: (0.1, 0.1)},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.XY_COLOR: (0.1, 0.1)},
         blocking=True,
     )
 
@@ -204,9 +201,9 @@ async def test_light_control_effect_xy(
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_EFFECT: EffectType.CANDLE.name.lower(),
-            ATTR_XY_COLOR: (0.3, 0.3),
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.EFFECT: EffectType.CANDLE.name.lower(),
+            LightServiceArgument.XY_COLOR: (0.3, 0.3),
         },
         blocking=True,
     )
@@ -226,8 +223,8 @@ async def test_light_control_effect_xy(
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_XY_COLOR: (0.5, 0.5),
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.XY_COLOR: (0.5, 0.5),
         },
         blocking=True,
     )
@@ -270,7 +267,10 @@ async def test_light_control_effect_temp(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: EffectType.COSMOS.name.lower()},
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.EFFECT: EffectType.COSMOS.name.lower(),
+        },
         blocking=True,
     )
 
@@ -288,16 +288,16 @@ async def test_light_control_effect_temp(
         LIGHT_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_EFFECT: EffectType.CANDLE.name.lower(),
-            ATTR_XY_COLOR: (0.3, 0.3),
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.EFFECT: EffectType.CANDLE.name.lower(),
+            LightServiceArgument.XY_COLOR: (0.3, 0.3),
         },
         blocking=True,
     )
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 4000},
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
         blocking=True,
     )
 
@@ -341,9 +341,9 @@ async def test_light_bad_effect(
             LIGHT_DOMAIN,
             "turn_on",
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_EFFECT: "invalid_effect_name",
-                ATTR_XY_COLOR: (0.3, 0.3),
+                TargetKey.ENTITY_ID: entity_id,
+                LightServiceArgument.EFFECT: "invalid_effect_name",
+                LightServiceArgument.XY_COLOR: (0.3, 0.3),
             },
             blocking=True,
         )

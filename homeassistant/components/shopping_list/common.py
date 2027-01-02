@@ -96,12 +96,21 @@ class ShoppingData:
         return removed
 
     async def async_complete(
-        self, name: str, context: Context | None = None
+        self,
+        name: str,
+        context: Context | None = None,
+        *,
+        case_sensitive: bool = True,
     ) -> list[dict[str, JsonValueType]]:
         """Mark all incomplete shopping list items with the given name as complete."""
-        complete_items = [
-            item for item in self.items if item["name"] == name and not item["complete"]
-        ]
+        target = name if case_sensitive else name.casefold()
+        complete_items = []
+        for item in self.items:
+            item_name = item["name"]
+            if item["complete"] or not isinstance(item_name, str):
+                continue
+            if (item_name if case_sensitive else item_name.casefold()) == target:
+                complete_items.append(item)
 
         if len(complete_items) == 0:
             raise NoMatchingShoppingListItem(f"No items with name '{name}' found")

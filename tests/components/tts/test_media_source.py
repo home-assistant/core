@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components import media_source
+from homeassistant.components import media_source, tts
 from homeassistant.components.media_player import BrowseError
 from homeassistant.components.tts.media_source import (
     generate_media_source_id,
@@ -376,3 +376,33 @@ async def test_generate_media_source_id_and_parse_media_source_id(
             "use_file_cache": True,
         },
     }
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "media-source://tts/"], ids=["identifier", "full_uri"]
+)
+async def test_get_media_source_audio_stream(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity, prefix: str
+) -> None:
+    """Test getting audio for a result stream."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    stream = MockResultStream(hass, "wav", b"beer")
+
+    assert await tts.async_get_media_source_audio(
+        hass, f"{prefix}-stream-/{stream.token}"
+    ) == ("wav", b"beer")
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "media-source://tts/"], ids=["identifier", "full_uri"]
+)
+async def test_get_media_source_audio_stream_not_found(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity, prefix: str
+) -> None:
+    """Test getting audio for an unknown result stream."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    with pytest.raises(media_source.Unresolvable, match="Stream not found"):
+        await tts.async_get_media_source_audio(
+            hass, f"{prefix}-stream-/not-a-valid-token"
+        )

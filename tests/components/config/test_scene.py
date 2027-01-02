@@ -1,5 +1,6 @@
 """Test Automation config panel."""
 
+import asyncio
 from http import HTTPStatus
 import json
 from typing import Any
@@ -10,8 +11,11 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import config
 from homeassistant.components.config import DOMAIN, scene
+from homeassistant.components.scene import async_get_config_editor
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.config_editor import ACTION_DELETE
+from homeassistant.helpers.entity import Entity
 from homeassistant.setup import async_setup_component
 
 
@@ -366,6 +370,47 @@ async def test_delete_scene(
     ]
 
     assert len(entity_registry.entities) == 1
+
+
+@pytest.mark.parametrize(
+    "scene_config",
+    [
+        [
+            {"id": "light_on", "name": "Light on", "entities": {}},
+            {"id": "light_off", "name": "Light off", "entities": {}},
+        ],
+    ],
+)
+@pytest.mark.usefixtures("setup_scene")
+async def test_delete_waits_for_entity_removal(hass: HomeAssistant) -> None:
+    """Test the delete hook waits until the entity is removed."""
+    release = asyncio.Event()
+
+    async def _will_remove(self: Entity) -> None:
+        await release.wait()
+
+    with patch.object(Entity, "async_internal_will_remove_from_hass", _will_remove):
+        task = hass.async_create_task(
+            async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "light_on")
+        )
+        await asyncio.sleep(0)
+        assert not task.done()
+
+        release.set()
+        await task
+
+    assert hass.states.get("scene.light_on") is None
+
+
+async def test_delete_without_integration(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the delete hook removes the entity when the integration is not set up."""
+    entry = entity_registry.async_get_or_create("scene", "homeassistant", "light_on")
+
+    await async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "light_on")
+
+    assert entity_registry.async_get(entry.entity_id) is None
 
 
 @pytest.mark.parametrize("scene_config", [{}])

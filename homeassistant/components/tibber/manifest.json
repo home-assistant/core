@@ -2,7 +2,7 @@
   "domain": "tibber",
   "name": "Tibber",
   "categories": ["energy.energy_prices", "energy.meters_monitoring"],
-  "codeowners": ["@danielhiversen"],
+  "codeowners": ["@Danielhiversen"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dependencies": ["application_credentials", "recorder"],

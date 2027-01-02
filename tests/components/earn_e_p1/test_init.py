@@ -15,6 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from .conftest import (
     CONF_SERIAL,
     DOMAIN,
+    MOCK_FORMATTED_MAC,
     MOCK_HOST_2,
     MOCK_MAC,
     MOCK_SERIAL,
@@ -188,7 +189,7 @@ async def test_device_info_with_mac(
         (DOMAIN, MOCK_SERIAL), mock_config_entry.entry_id
     )
     assert device is not None
-    assert (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:11:22:33") in device.connections
+    assert (dr.CONNECTION_NETWORK_MAC, MOCK_FORMATTED_MAC) in device.connections
 
 
 async def test_device_registry_not_updated_on_identical_callback(

@@ -4,10 +4,17 @@ from unittest.mock import patch
 
 from bthome_ble import BTHomeBluetoothDeviceData as DeviceData
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import (
+    inject_bluetooth_service_info_bleak,
+)
 
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import BluetoothChange
-from homeassistant.components.bthome.const import DOMAIN
+from homeassistant.components.bthome.const import (
+    CONF_BINDKEY,
+    CONF_DISCOVERED_EVENT_CLASSES,
+    DOMAIN,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -531,6 +538,38 @@ async def test_async_step_reauth(hass: HomeAssistant) -> None:
     )
     assert result2["type"] is FlowResultType.ABORT
     assert result2["reason"] == "reauth_successful"
+
+
+async def test_async_step_reauth_keeps_known_events(hass: HomeAssistant) -> None:
+    """Test a new key doesn't erase the event classes the device has sent."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="54:48:E6:8F:80:A5",
+        data={
+            CONF_BINDKEY: "5b51a7c91cde6707c9ef18dada143a58",
+            CONF_DISCOVERED_EVENT_CLASSES: ["button"],
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    inject_bluetooth_service_info_bleak(hass, TEMP_HUMI_ENCRYPTED_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "get_encryption_key"
+
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"],
+        user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_BINDKEY] == "231d39c1d7cc1ab1aee224cd096db932"
+    assert entry.data[CONF_DISCOVERED_EVENT_CLASSES] == ["button"]
 
 
 async def test_async_step_reauth_wrong_key(hass: HomeAssistant) -> None:

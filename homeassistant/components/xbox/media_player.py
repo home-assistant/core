@@ -82,7 +82,6 @@ async def async_setup_entry(
                 ]
             )
             devices_added |= new_devices
-        devices_added &= set(consoles.data)
 
     entry.async_on_unload(consoles.async_add_listener(add_entities))
     add_entities()
@@ -158,6 +157,12 @@ class XboxMediaPlayer(XboxConsoleBaseEntity, MediaPlayerEntity):
             if self.data.app_details and self.data.app_details.product_family == "Games"
             else MediaType.APP
         )
+
+    @property
+    @override
+    def app_id(self) -> str:
+        """Return the ID of the focused application."""
+        return self.data.status.focus_app_aumid
 
     @property
     @override

@@ -1,5 +1,7 @@
 """Coordinator for the Yoto integration."""
 
+import asyncio
+from collections import defaultdict
 from datetime import datetime
 from typing import override
 
@@ -44,6 +46,8 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             auth=AsyncConfigEntryAuth(session),
         )
         self._subscribed_players: set[str] = set()
+        # Each write replaces the whole player config, so writes must not interleave.
+        self.config_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     @override
     async def _async_setup(self) -> None:
@@ -151,7 +155,10 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
 
     def _mqtt_event(self, _player: YotoPlayer) -> None:
         """Handle a real-time update pushed by the Yoto MQTT broker."""
-        self.async_set_updated_data(self.client.players)
+        # async_set_updated_data would reset the poll timer, and the periodic
+        # status push keeps events flowing, so config would never be re-read.
+        self.last_update_success = True
+        self.async_update_listeners()
 
     @override
     async def async_shutdown(self) -> None:

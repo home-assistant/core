@@ -17,7 +17,7 @@ from homeassistant.components.fan import (
     FanService,
     FanServiceArgument,
 )
-from homeassistant.components.group import DOMAIN, SERVICE_RELOAD
+from homeassistant.components.group import DOMAIN, GroupService
 from homeassistant.components.group.fan import DEFAULT_NAME
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -414,7 +414,7 @@ async def test_reload(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )

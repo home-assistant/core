@@ -23,8 +23,6 @@ from homeassistant.const import (
     DEGREE,
     LIGHT_LUX,
     REVOLUTIONS_PER_MINUTE,
-    SERVICE_LOCK,
-    SERVICE_UNLOCK,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     STATE_CLOSED,
     STATE_CLOSING,
@@ -345,6 +343,8 @@ NODE_FILTERS: dict[Platform, dict[str, list[str]]] = {
             "RelayLampSwitch_ADV",
             "RelaySwitchOnlyPlusQuery",
             "RelaySwitchOnlyPlusQuery_ADV",
+            "RemoteLinc2",
+            "RemoteLinc2_ADV",
         ],
         # Type prefixes derived from observed eisy node families
         # (SwitchLinc / KeypadLinc / InLineLinc / BallastLinc) — catches
@@ -587,7 +587,7 @@ UOM_TO_STATES = {
         7: "up/down circulation",
         8: "quiet circulation",
     },
-    "84": {0: SERVICE_LOCK, 1: SERVICE_UNLOCK},  # Secure Mode
+    "84": {0: "lock", 1: "unlock"},  # Secure Mode
     "93": {  # Power Management Alarm
         1: "power applied",
         2: "ac mains disconnected",

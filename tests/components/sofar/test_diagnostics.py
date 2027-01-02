@@ -114,3 +114,36 @@ async def test_diagnostics_inverter_unreachable(
     assert diag["raw"] is None
     assert diag["address_masks"] is None
     assert len(unit.read_events) == 1
+
+
+async def test_legacy_diagnostics(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_legacy_integration: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test diagnostics for an older inverter, with its serial redacted."""
+    diag = await get_diagnostics_for_config_entry(
+        hass, hass_client, init_legacy_integration
+    )
+
+    assert diag == snapshot
+    assert diag["serial_number"] == "**REDACTED**"
+    assert "input" not in diag["raw"]
+
+
+async def test_legacy_diagnostics_reports_a_failed_read(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_legacy_integration: MockConfigEntry,
+    mock_legacy_connection: MockModbusConnection,
+) -> None:
+    """Test a dump that cannot be read names the error instead."""
+    mock_legacy_connection.for_unit(1).fail_requests(ModbusTimeoutError("asleep"))
+
+    diag = await get_diagnostics_for_config_entry(
+        hass, hass_client, init_legacy_integration
+    )
+
+    assert diag["read_error"] == "ModbusTimeoutError"
+    assert diag["raw"] is None

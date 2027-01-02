@@ -238,7 +238,7 @@ def test_aprs_listener_rx_msg_ambiguity(mock_ais: MagicMock) -> None:
     see.assert_called_with(
         dev_id=device_tracker.slugify("ZZ0FOOBAR-1"),
         gps=(0.0, 0.0),
-        attributes={device_tracker.ATTR_GPS_ACCURACY: 186},
+        attributes={"gps_accuracy": 186},
     )
 
 

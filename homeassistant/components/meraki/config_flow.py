@@ -6,8 +6,14 @@ from typing import Any, override
 from meraki import APIError
 import probatio
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_API_KEY
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -16,9 +22,12 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import async_create_client, is_auth_error
-from .const import CONF_ORGANIZATION_ID, DOMAIN
+from .const import CONF_NETWORKS, CONF_ORGANIZATION_ID, CONF_VLANS, DOMAIN
+from .coordinator import MerakiConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+MAX_VLAN_ID = 4094
 
 API_KEY_SCHEMA = probatio.Schema(
     {probatio.Required(probatio.Secret(CONF_API_KEY)): str}
@@ -29,6 +38,13 @@ class MerakiConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Meraki."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(config_entry: MerakiConfigEntry) -> MerakiOptionsFlow:
+        """Return the options flow."""
+        return MerakiOptionsFlow()
 
     def __init__(self) -> None:
         """Initialize the flow."""
@@ -111,3 +127,75 @@ class MerakiConfigFlow(ConfigFlow, domain=DOMAIN):
             organization["id"]: organization["name"] for organization in organizations
         }
         return {}
+
+
+class MerakiOptionsFlow(OptionsFlowWithReload):
+    """Choose the networks and VLANs of the clients that get a tracker."""
+
+    config_entry: MerakiConfigEntry
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose networks and VLANs; none chosen means all of them."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                vlans = sorted({_vlan_id(vlan) for vlan in user_input[CONF_VLANS]})
+            except ValueError:
+                errors[CONF_VLANS] = "invalid_vlan"
+            else:
+                return self.async_create_entry(
+                    data={
+                        CONF_NETWORKS: user_input[CONF_NETWORKS],
+                        CONF_VLANS: [str(vlan) for vlan in vlans],
+                    }
+                )
+
+        networks = dict(self.config_entry.runtime_data.data.networks)
+        # Keep chosen networks that are gone, so saving does not drop them.
+        for network_id in self.config_entry.options.get(CONF_NETWORKS, []):
+            networks.setdefault(network_id, network_id)
+        schema = probatio.Schema(
+            {
+                probatio.Optional(CONF_NETWORKS, default=[]): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            SelectOptionDict(value=network_id, label=name)
+                            for network_id, name in sorted(
+                                networks.items(), key=lambda item: item[1].lower()
+                            )
+                        ],
+                        multiple=True,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                # The API has no list of VLANs for every type of network.
+                probatio.Optional(CONF_VLANS, default=[]): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[],
+                        multiple=True,
+                        custom_value=True,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or self.config_entry.options
+            ),
+            errors=errors,
+        )
+
+
+def _vlan_id(value: str) -> int:
+    """Return a VLAN ID as a number; raise ValueError if it is not one."""
+    vlan = int(value)
+    if not 1 <= vlan <= MAX_VLAN_ID:
+        raise ValueError(value)
+    return vlan

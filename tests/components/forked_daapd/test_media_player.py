@@ -1687,19 +1687,6 @@ async def test_async_play_media_enqueue(
         MediaPlayerService.PLAY_MEDIA,
         {
             MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/add.mp3",
-            MediaPlayerServiceArgument.ENQUEUE: True,
-        },
-    )
-    mock_api_object.add_to_queue.assert_called_with(
-        uris="http://example.com/add.mp3", playback="start", clear=False
-    )
-    await _service_call(
-        hass,
-        TEST_MASTER_ENTITY_NAME,
-        MediaPlayerService.PLAY_MEDIA,
-        {
-            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
             MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/next.mp3",
             MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.NEXT,
         },

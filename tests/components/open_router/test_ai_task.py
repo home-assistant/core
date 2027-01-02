@@ -170,7 +170,10 @@ async def test_generate_structured_data(
     assert result.data == {"characters": ["Mario", "Luigi"]}
     assert mock_openai_client.chat.completions.create.call_args.kwargs[
         "extra_body"
-    ] == {"provider": {"require_parameters": True}}
+    ] == {
+        "provider": {"require_parameters": True},
+        "session_id": result.conversation_id,
+    }
     assert mock_openai_client.chat.completions.create.call_args_list[0][1][
         "response_format"
     ] == {

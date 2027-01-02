@@ -32,13 +32,13 @@ from homeassistant.components.humidifier import (
     HumidifierEntityStateAttribute,
 )
 from homeassistant.components.light import LightEntityStateAttribute
+from homeassistant.components.select import SelectEntityCapabilityAttribute
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.water_heater import (
     WaterHeaterCapabilityAttribute,
     WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     CONTENT_TYPE_TEXT_PLAIN,
     EVENT_STATE_CHANGED,
     PERCENTAGE,
@@ -202,6 +202,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+# Domains whose state can be an empty string, because it is one of the options.
+_EMPTY_STATE_DOMAINS = {"input_select", "select"}
+
+
 @dataclass(frozen=True, slots=True)
 class MetricNameWithLabelValues:
     """Class to represent a metric with its label values.
@@ -331,7 +335,10 @@ class PrometheusMetrics:
         else:
             domain, _ = hacore.split_entity_id(entity_id)
             handler = f"_handle_{domain}"
-            if hasattr(self, handler) and state.state:
+            # An empty state is skipped, except where it is a valid option.
+            if hasattr(self, handler) and (
+                state.state or domain in _EMPTY_STATE_DOMAINS
+            ):
                 getattr(self, handler)(state)
 
     @callback
@@ -644,7 +651,7 @@ class PrometheusMetrics:
         return area_id
 
     def _battery_metric(self, state: State) -> None:
-        if (battery_level := state.attributes.get(ATTR_BATTERY_LEVEL)) is None:
+        if (battery_level := state.attributes.get("battery_level")) is None:
             return
 
         try:
@@ -1077,6 +1084,26 @@ class PrometheusMetrics:
             [alarm_state.value for alarm_state in AlarmControlPanelState],
             "alarm_control_panel_state",
             "State of the alarm control panel (0/1)",
+            "state",
+        )
+
+    def _handle_input_select(self, state: State) -> None:
+        self._enum_metric(
+            state,
+            state.state,
+            state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS),
+            "input_select_state",
+            "State of the input select (0/1)",
+            "state",
+        )
+
+    def _handle_select(self, state: State) -> None:
+        self._enum_metric(
+            state,
+            state.state,
+            state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS),
+            "select_state",
+            "State of the select (0/1)",
             "state",
         )
 

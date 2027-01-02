@@ -15,9 +15,6 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightEntityStateAttribute,
@@ -87,17 +84,37 @@ async def test_turn_on_off(
 
 
 @pytest.mark.parametrize(
-    ("ic_type", "attribute", "color", "warm_white", "cold_white"),
+    (
+        "ic_type",
+        "service_argument",
+        "state_attribute",
+        "color",
+        "warm_white",
+        "cold_white",
+    ),
     [
         pytest.param(
-            TrimlightICType.RGB, ATTR_RGB_COLOR, (40, 50, 60), None, None, id="rgb"
+            TrimlightICType.RGB,
+            LightServiceArgument.RGB_COLOR,
+            LightEntityStateAttribute.RGB_COLOR,
+            (40, 50, 60),
+            None,
+            None,
+            id="rgb",
         ),
         pytest.param(
-            TrimlightICType.RGBW, ATTR_RGBW_COLOR, (40, 50, 60, 70), 70, None, id="rgbw"
+            TrimlightICType.RGBW,
+            LightServiceArgument.RGBW_COLOR,
+            LightEntityStateAttribute.RGBW_COLOR,
+            (40, 50, 60, 70),
+            70,
+            None,
+            id="rgbw",
         ),
         pytest.param(
             TrimlightICType.RGBCW,
-            ATTR_RGBWW_COLOR,
+            LightServiceArgument.RGBWW_COLOR,
+            LightEntityStateAttribute.RGBWW_COLOR,
             (40, 50, 60, 70, 80),
             80,
             70,
@@ -108,7 +125,8 @@ async def test_turn_on_off(
 async def test_color(
     hass: HomeAssistant,
     mock_trimlight: MagicMock,
-    attribute: str,
+    service_argument: str,
+    state_attribute: str,
     color: tuple[int, ...],
     warm_white: int | None,
     cold_white: int | None,
@@ -120,7 +138,7 @@ async def test_color(
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             LightServiceArgument.BRIGHTNESS: 80,
-            attribute: color,
+            service_argument: color,
         },
         blocking=True,
     )
@@ -136,7 +154,7 @@ async def test_color(
     )
     state = hass.states.get(ENTITY_ID)
     assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 80
-    assert state.attributes[attribute] == color
+    assert state.attributes[state_attribute] == color
 
 
 async def test_brightness_and_poll(

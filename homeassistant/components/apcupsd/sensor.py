@@ -396,6 +396,14 @@ SENSORS: dict[str, SensorEntityDescription] = {
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
+    "derived_power": SensorEntityDescription(
+        key="derived_power",
+        translation_key="derived_power",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
 }
 
 INFERRED_UNITS = {

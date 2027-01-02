@@ -81,7 +81,6 @@ class RehlkoConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         reauth_entry = self._get_reauth_entry()
         existing_data = reauth_entry.data
-        description_placeholders: dict[str, str] = {"email": existing_data[CONF_EMAIL]}
         if user_input is not None:
             errors, _ = await self._async_validate_or_error(
                 {**existing_data, **user_input}
@@ -93,7 +92,6 @@ class RehlkoConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
         return self.async_show_form(
-            description_placeholders=description_placeholders,
             step_id="reauth_confirm",
             data_schema=probatio.Schema(
                 {probatio.Required(probatio.Secret(CONF_PASSWORD)): str}

@@ -4,7 +4,7 @@ import logging
 from typing import TYPE_CHECKING, Any, override
 
 import probatio
-import serial
+import serialx
 from teleinfo import decode, read_frame
 
 from homeassistant.components import usb
@@ -45,11 +45,11 @@ class TeleinfoConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             frame = await self.hass.async_add_executor_job(read_frame, serial_port)
             decoded_data: dict[str, str] = decode(frame)
-        except serial.SerialException:
-            errors["base"] = "cannot_connect"
-            return errors, None
         except TimeoutError:
             errors["base"] = "timeout_connect"
+            return errors, None
+        except OSError, serialx.SerialException:
+            errors["base"] = "cannot_connect"
             return errors, None
         except Exception:
             _LOGGER.exception("Unexpected exception")

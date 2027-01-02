@@ -150,7 +150,10 @@ async def _async_reproduce_state(
                         state.entity_id,
                     )
                     return
-                service_data[cm_attr.parameter] = cm_attr_state
+                # White mode takes its level from the brightness set above.
+                service_data[cm_attr.parameter] = (
+                    True if color_mode == ColorMode.WHITE else cm_attr_state
+                )
         else:
             # Fall back to Choosing the first color that is specified
             for color_attribute, color_service_arg in COLOR_GROUP:

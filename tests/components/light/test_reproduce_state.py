@@ -4,11 +4,7 @@ import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import light
-from homeassistant.components.light import (
-    DOMAIN,
-    LightEntityStateAttribute,
-    LightServiceArgument,
-)
+from homeassistant.components.light import DOMAIN, LightServiceArgument
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.state import async_reproduce_state
 
@@ -177,12 +173,7 @@ async def test_filter_color_modes(
             **VALID_BRIGHTNESS,
             **VALID_HS_COLOR,
         },
-        light.ColorMode.WHITE: {
-            **VALID_BRIGHTNESS,
-            LightServiceArgument.WHITE: VALID_BRIGHTNESS[
-                LightEntityStateAttribute.BRIGHTNESS
-            ],
-        },
+        light.ColorMode.WHITE: {**VALID_BRIGHTNESS, LightServiceArgument.WHITE: True},
         light.ColorMode.XY: {**VALID_BRIGHTNESS, **VALID_XY_COLOR},
     }
     expected = expected_map[color_mode]

@@ -418,8 +418,6 @@ def process_turn_on_params(  # noqa: C901
             )
 
     # If white is set to True, set it to the light's brightness
-    # Add a warning in Home Assistant Core 2024.3 if the brightness is set to an
-    # integer.
     if params.get(LightServiceArgument.WHITE) is True:
         params[LightServiceArgument.WHITE] = light.brightness
 

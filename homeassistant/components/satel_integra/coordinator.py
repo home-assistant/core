@@ -86,6 +86,10 @@ class SatelIntegraZoneData:
     violated: bool | None
     tampered: bool | None
     bypassed: bool | None
+    alarm: bool | None
+    alarm_memory: bool | None
+    tamper_alarm: bool | None
+    tamper_alarm_memory: bool | None
 
 
 class SatelIntegraZonesCoordinator(
@@ -118,6 +122,10 @@ class SatelIntegraZonesCoordinator(
                 violated=zone_state.violated,
                 tampered=zone_state.tampered,
                 bypassed=zone_state.bypassed,
+                alarm=zone_state.alarm,
+                alarm_memory=zone_state.alarm_memory,
+                tamper_alarm=zone_state.tamper_alarm,
+                tamper_alarm_memory=zone_state.tamper_alarm_memory,
             )
             for zone, zone_state in zone_states.items()
         }

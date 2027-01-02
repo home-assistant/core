@@ -13,7 +13,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 from voip_utils import CallInfo
 
-from homeassistant.components import assist_pipeline, assist_satellite, voip
+from homeassistant.components import (
+    assist_pipeline,
+    assist_satellite,
+    conversation,
+    voip,
+)
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState
@@ -162,6 +167,62 @@ async def test_satellite_prepared(
         assert protocol == satellite
 
 
+@pytest.mark.parametrize(
+    ("stt_engine", "tts_engine", "accepted"),
+    [
+        (None, None, True),
+        # The conversation entity does not handle audio when an engine is set
+        ("test", None, False),
+        (None, "test", False),
+    ],
+)
+async def test_conversation_entity_handles_audio(
+    hass: HomeAssistant,
+    voip_devices: VoIPDevices,
+    voip_device: VoIPDevice,
+    call_info: CallInfo,
+    satellite: VoipAssistSatellite,
+    stt_engine: str | None,
+    tts_engine: str | None,
+    accepted: bool,
+) -> None:
+    """Test a call with a conversation entity that hears and speaks itself."""
+    pipeline = assist_pipeline.Pipeline(
+        conversation_engine="conversation.audio_agent",
+        conversation_language="en",
+        language="en",
+        name="test",
+        stt_engine=stt_engine,
+        stt_language=None,
+        tts_engine=tts_engine,
+        tts_language=None,
+        tts_voice=None,
+        wake_word_entity=None,
+        wake_word_id=None,
+    )
+
+    with (
+        patch(
+            "homeassistant.components.voip.voip.async_get_pipeline",
+            return_value=pipeline,
+        ),
+        patch(
+            "homeassistant.components.voip.voip.conversation.async_get_agent_info",
+            return_value=conversation.AgentInfo(
+                id="conversation.audio_agent",
+                name="Audio Agent",
+                supports_streaming=True,
+                supports_audio_input=True,
+                supports_audio_output=True,
+            ),
+        ),
+    ):
+        protocol = make_protocol(hass, voip_devices, call_info)
+
+    assert (protocol == satellite) is accepted
+    assert isinstance(protocol, PreRecordMessageProtocol) is not accepted
+
+
 async def test_pipeline(
     hass: HomeAssistant,
     voip_devices: VoIPDevices,
@@ -195,6 +256,7 @@ async def test_pipeline(
         # voip can only stream WAV
         assert tts_audio_output == {
             TextToSpeechCommonOption.PREFERRED_FORMAT: "wav",
+            TextToSpeechCommonOption.PREFERRED_GAIN: 6,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 16000,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
@@ -700,6 +762,43 @@ async def test_empty_tts_output(
         mock_send_tts.assert_not_called()
 
 
+async def test_run_without_tts(
+    hass: HomeAssistant,
+    satellite: VoipAssistSatellite,
+) -> None:
+    """Test that a run without a response does not block the next run."""
+    satellite.addr = ("192.168.1.1", 12345)
+
+    async def async_pipeline_from_audio_stream(*args, **kwargs):
+        event_callback = kwargs["event_callback"]
+        async for _chunk in kwargs["stt_stream"]:
+            break
+
+        # A conversation entity that speaks itself gave no response
+        event_callback(
+            assist_pipeline.PipelineEvent(
+                type=assist_pipeline.PipelineEventType.RUN_END
+            )
+        )
+
+    with (
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            new=async_pipeline_from_audio_stream,
+        ),
+        patch(
+            "homeassistant.components.voip.assist_satellite.VoipAssistSatellite._send_tts",
+        ) as mock_send_tts,
+    ):
+        satellite.connection_made(Mock())
+        satellite.on_chunk(bytes(_ONE_SECOND))
+
+        async with asyncio.timeout(2):
+            await satellite._tts_done.wait()
+
+        mock_send_tts.assert_not_called()
+
+
 async def test_pipeline_error(
     hass: HomeAssistant,
     satellite: VoipAssistSatellite,
@@ -1023,6 +1122,42 @@ async def test_announce_timeout(
         satellite.connection_made(Mock())
         with pytest.raises(TimeoutError):
             await satellite.async_announce(announcement)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_announce_cancelled(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    satellite: VoipAssistSatellite,
+) -> None:
+    """Test cancelling an announcement cancels the SIP call and cleans up."""
+    mock_tts_result_stream = MockResultStream(hass, "wav", _empty_wav())
+    announcement = assist_satellite.AssistSatelliteAnnouncement(
+        message="test announcement",
+        media_id=_MEDIA_ID,
+        tts_token=mock_tts_result_stream.token,
+        original_media_id=_MEDIA_ID,
+        media_id_source="tts",
+    )
+
+    call_info = Mock()
+    mock_protocol: AsyncMock = config_entry.runtime_data.domain_data.protocol
+    mock_protocol.outgoing_call = Mock(return_value=call_info)
+    mock_protocol.cancel_call = Mock()
+
+    announce_task = hass.async_create_background_task(
+        satellite.async_announce(announcement), "voip_announce"
+    )
+    await asyncio.sleep(0)
+    mock_protocol.outgoing_call.assert_called_once()
+
+    announce_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await announce_task
+
+    mock_protocol.cancel_call.assert_called_once_with(call_info)
+    assert satellite._check_announcement_pickup_task is None
+    assert satellite._announcement is None
 
 
 @pytest.mark.usefixtures("socket_enabled")

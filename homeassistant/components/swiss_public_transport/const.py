@@ -31,5 +31,4 @@ TRANSPORTATION_OPTIONS = ["train", "tram", "ship", "bus", "cableway"]
 
 PLACEHOLDERS = {
     "stationboard_url": "http://transport.opendata.ch/examples/stationboard.html",
-    "opendata_url": "http://transport.opendata.ch",
 }

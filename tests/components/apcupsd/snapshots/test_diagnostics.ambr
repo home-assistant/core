@@ -10,6 +10,7 @@
     'CABLE': 'USB Cable',
     'CUMONBATT': '8 Seconds',
     'DATE': '1970-01-01 00:00:00 +0000',
+    'DERIVED_POWER': '46.2 Watts',
     'DRIVER': 'USB UPS Driver',
     'END APC': '1970-01-01 00:00:00 +0000',
     'FIRMWARE': '928.a8 .D USB FW:a8',

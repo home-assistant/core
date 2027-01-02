@@ -30,7 +30,6 @@ from . import HomeAssistantSkyConnectConfigEntry
 from .const import (
     DESCRIPTION,
     DEVICE,
-    DOCS_WEB_FLASHER_URL,
     DOMAIN,
     FIRMWARE,
     FIRMWARE_VERSION,
@@ -77,18 +76,6 @@ class SkyConnectFirmwareMixin(ConfigEntryBaseFlow, FirmwareInstallFlowProtocol):
 
     ZIGBEE_BAUDRATE = 115200
     _flasher_type = FlasherType.ZBT1
-
-    @override
-    def _get_translation_placeholders(self) -> dict[str, str]:
-        """Shared translation placeholders."""
-        placeholders = {
-            **super()._get_translation_placeholders(),
-            "docs_web_flasher_url": DOCS_WEB_FLASHER_URL,
-        }
-
-        self.context["title_placeholders"] = placeholders
-
-        return placeholders
 
     async def async_step_install_zigbee_firmware(
         self, user_input: dict[str, Any] | None = None

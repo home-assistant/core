@@ -42,4 +42,5 @@ async def async_get_config_entry_diagnostics(
         "config_entry": async_redact_data(config_entry.as_dict(), TO_REDACT),
         "devices": async_redact_data(devices, TO_REDACT),
         "software": software,
+        "guest_agents": runtime_data.agent.data,
     }

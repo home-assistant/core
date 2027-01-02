@@ -94,6 +94,15 @@
         }
       }
     },
+    "runState": {
+      "currentState": {
+        "mode": ["r"],
+        "type": "enum",
+        "value": {
+          "r": ["NORMAL", "ERROR"]
+        }
+      }
+    },
     "temperature": {
       "coolTargetTemperature": {
         "mode": ["w"],

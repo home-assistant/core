@@ -83,6 +83,8 @@ PARALLEL_UPDATES = 0
 TELEMETRY_UPDATE_INTERVAL = timedelta(seconds=15)
 # A change this large is shown at once, so short peaks are kept
 TELEMETRY_IMMEDIATE_CHANGE = 10.0
+# Wireless uplink rates are in kbit/s; 100 Mbit/s keeps normal Wi-Fi rate jitter throttled
+WIRELESS_UPLINK_RATE_IMMEDIATE_CHANGE = 100_000.0
 
 # UniFi names the first WAN "WAN", not "WAN1".
 type WanName = Literal["WAN", "WAN2", "WAN3"]
@@ -254,6 +256,32 @@ def async_device_battery_pool_value_fn(
 
 
 @callback
+def async_device_speedtest_discovery_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Determine if a device reports speedtest results."""
+    return hub.api.devices[obj_id].speedtest_status is not None
+
+
+@callback
+def async_device_speedtest_value_fn(
+    field: str, hub: UnifiHub, device: Device
+) -> float | None:
+    """Retrieve a field of the last completed speedtest."""
+    status = device.speedtest_status
+    # While a test runs, UniFi empties the status or reports rundate 0
+    if not status or not status.get("rundate"):
+        return None
+    return cast(dict[str, float | None], status).get(field)
+
+
+@callback
+def async_speedtest_value_changed_fn(
+    old: StateType | date | datetime | Decimal, new: datetime | float | str | None
+) -> bool:
+    """Keep the last completed result while a new speedtest runs."""
+    return new is not None and new != old
+
+
+@callback
 def async_device_outlet_power_value_fn(
     hub: UnifiHub, outlet: Outlet
 ) -> float | str | None:
@@ -274,6 +302,14 @@ def async_device_uplink_mac_value_fn(hub: UnifiHub, device: Device) -> str | Non
     """Return the uplink MAC when its telemetry is present."""
     uplink = cast(TypedDeviceUplink | None, device.raw.get("uplink"))
     return uplink.get("uplink_mac") if uplink is not None else None
+
+
+@callback
+def async_device_uplink_mlo_links_value_fn(hub: UnifiHub, device: Device) -> int | None:
+    """Return the number of active Wi-Fi 7 MLO links on the uplink."""
+    if (links := device.uplink_mlo_links) is None:
+        return None
+    return len(links)
 
 
 def device_system_stats_discovery_fn(
@@ -631,9 +667,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         available_fn=async_device_available_fn,
         device_info_fn=async_port_device_info_fn,
         object_fn=lambda api, obj_id: api.ports[obj_id],
-        discovery_fn=lambda hub, obj_id: (
-            (hub.api.ports[obj_id].raw.get("speed") or 0) > 0
-        ),
+        discovery_fn=lambda hub, obj_id: "speed" in hub.api.ports[obj_id].raw,
         supported_fn=async_device_supported_fn,
         unique_id_fn=lambda hub, obj_id: f"port_link_speed-{obj_id}",
         value_fn=lambda hub, port: port.raw.get("speed"),
@@ -927,6 +961,65 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         is_connected_fn=lambda hub, obj_id: hub.api.devices[obj_id].state == 1,
     ),
     UnifiSensorEntityDescription[Devices, Device](
+        key="Device uplink RX rate",
+        translation_key="device_uplink_rx_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=0,
+        entity_registry_enabled_default=False,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=lambda hub, obj_id: (
+            hub.api.devices[obj_id].uplink_rx_rate is not None
+        ),
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"device_uplink_rx_rate-{obj_id}",
+        value_fn=lambda hub, device: device.uplink_rx_rate,
+        min_update_interval=TELEMETRY_UPDATE_INTERVAL,
+        immediate_change=WIRELESS_UPLINK_RATE_IMMEDIATE_CHANGE,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Device uplink TX rate",
+        translation_key="device_uplink_tx_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=0,
+        entity_registry_enabled_default=False,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=lambda hub, obj_id: (
+            hub.api.devices[obj_id].uplink_tx_rate is not None
+        ),
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"device_uplink_tx_rate-{obj_id}",
+        value_fn=lambda hub, device: device.uplink_tx_rate,
+        min_update_interval=TELEMETRY_UPDATE_INTERVAL,
+        immediate_change=WIRELESS_UPLINK_RATE_IMMEDIATE_CHANGE,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Device uplink MLO links",
+        translation_key="device_uplink_mlo_links",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=lambda hub, obj_id: (
+            hub.api.devices[obj_id].uplink_mlo_links is not None
+        ),
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"device_uplink_mlo_links-{obj_id}",
+        value_fn=async_device_uplink_mlo_links_value_fn,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
         key="Device State",
         translation_key="device_state",
         device_class=SensorDeviceClass.ENUM,
@@ -986,6 +1079,57 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         supported_fn=async_firewall_policy_supported_fn,
         unique_id_fn=lambda hub, obj_id: f"firewall_policy_schedule_status-{obj_id}",
         value_fn=async_firewall_policy_schedule_status_value_fn,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Speedtest download",
+        translation_key="speedtest_download",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=async_device_speedtest_discovery_fn,
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"speedtest_download-{obj_id}",
+        value_fn=partial(async_device_speedtest_value_fn, "xput_download"),
+        value_changed_fn=async_speedtest_value_changed_fn,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Speedtest upload",
+        translation_key="speedtest_upload",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=async_device_speedtest_discovery_fn,
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"speedtest_upload-{obj_id}",
+        value_fn=partial(async_device_speedtest_value_fn, "xput_upload"),
+        value_changed_fn=async_speedtest_value_changed_fn,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Speedtest ping",
+        translation_key="speedtest_ping",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=async_device_speedtest_discovery_fn,
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"speedtest_ping-{obj_id}",
+        value_fn=partial(async_device_speedtest_value_fn, "latency"),
+        value_changed_fn=async_speedtest_value_changed_fn,
     ),
 )
 

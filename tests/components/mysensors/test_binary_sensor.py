@@ -5,7 +5,7 @@ from collections.abc import Callable
 from mysensors.sensor import Sensor
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import ATTR_BATTERY_LEVEL, EntityStateAttribute
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 
@@ -25,7 +25,7 @@ async def test_door_sensor(
         state.attributes[EntityStateAttribute.DEVICE_CLASS]
         == BinarySensorDeviceClass.DOOR
     )
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     receive_message("1;1;1;0;16;1\n")
     await hass.async_block_till_done()

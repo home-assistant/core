@@ -1,0 +1,86 @@
+# serializer version: 1
+# name: test_get_node[thread]
+  dict({
+    'available': True,
+    'fabrics': list([
+      dict({
+        'current': True,
+        'fabric_index': 1,
+        'label': None,
+        'vendor_id': 4939,
+        'vendor_name': 'Nabu Casa',
+      }),
+      dict({
+        'current': False,
+        'fabric_index': 2,
+        'label': 'Phone',
+        'vendor_id': 4937,
+        'vendor_name': 'Example',
+      }),
+    ]),
+    'ip_addresses': list([
+      '192.168.1.1',
+      'fe80::260:97ff:fe02:6ea5',
+    ]),
+    'mac_address': '00:11:22:33:44:55',
+    'network_type': 'thread',
+    'node_id': 30,
+    'node_type': 'end_device',
+    'thread_network_name': 'MyHome',
+  })
+# ---
+# name: test_get_node[wifi]
+  dict({
+    'available': True,
+    'fabrics': list([
+      dict({
+        'current': True,
+        'fabric_index': 1,
+        'label': None,
+        'vendor_id': 4939,
+        'vendor_name': 'Nabu Casa',
+      }),
+      dict({
+        'current': False,
+        'fabric_index': 2,
+        'label': 'Phone',
+        'vendor_id': 4937,
+        'vendor_name': 'Example',
+      }),
+    ]),
+    'ip_addresses': list([
+      '192.168.1.1',
+      'fe80::260:97ff:fe02:6ea5',
+    ]),
+    'mac_address': '00:11:22:33:44:55',
+    'network_type': 'wifi',
+    'node_id': 30,
+    'node_type': 'end_device',
+    'thread_network_name': None,
+  })
+# ---
+# name: test_get_server
+  dict({
+    'bluetooth_enabled': False,
+    'min_supported_schema_version': 11,
+    'nodes': dict({
+      'available': 1,
+      'total': 2,
+      'unavailable': 1,
+    }),
+    'schema_version': 1,
+    'sdk_version': '2022.11.1',
+    'thread_credentials_set': True,
+    'wifi_credentials_set': True,
+  })
+# ---
+# name: test_list_nodes_fields
+  dict({
+    'area_id': None,
+    'available': True,
+    'bridge': False,
+    'last_interview': '2022-11-29T21:23:48.485057',
+    'name': 'Desk lamp',
+    'node_id': 30,
+  })
+# ---

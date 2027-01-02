@@ -22,7 +22,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -217,6 +217,27 @@ async def test_filtvalve_interval_writes_mapped_register(
     )
 
 
+async def test_mapped_register_off_map_option_writes_raw_value(
+    hass: HomeAssistant,
+    mock_config_entry_timers: MockConfigEntry,
+    mock_neopool_client: MagicMock,
+) -> None:
+    """Selecting the fallback option of an off-map value writes the raw value."""
+    mock_neopool_client.async_read_all.return_value = {
+        **MOCK_POOL_DATA,
+        "MBF_PAR_FILTVALVE_INTERVAL": 200,
+    }
+    await setup_integration(hass, mock_config_entry_timers)
+    entity_id = _select_entity_id(
+        hass, mock_config_entry_timers, "mbf_par_filtvalve_interval"
+    )
+    mock_neopool_client.async_set_config_option.reset_mock()
+    await _select_option(hass, entity_id, "200s")
+    mock_neopool_client.async_set_config_option.assert_awaited_once_with(
+        ConfigKind.FILTVALVE_INTERVAL, 200
+    )
+
+
 async def test_relay_activation_delay_uses_dedicated_lib_method(
     hass: HomeAssistant,
     mock_config_entry_timers: MockConfigEntry,
@@ -288,6 +309,34 @@ async def test_filtvalve_interval_current_option_reads_register(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "200s"
+
+
+@pytest.mark.parametrize(
+    ("missing_register", "key_lower_suffix"),
+    [
+        pytest.param("MBF_PAR_FILT_MODE", "mbf_par_filt_mode", id="register"),
+        pytest.param(
+            "MBF_PAR_FILTVALVE_MODE", "mbf_par_filtvalve_mode", id="filtvalve_mode"
+        ),
+    ],
+)
+async def test_select_state_unknown_when_register_missing(
+    hass: HomeAssistant,
+    mock_config_entry_timers: MockConfigEntry,
+    mock_neopool_client: MagicMock,
+    missing_register: str,
+    key_lower_suffix: str,
+) -> None:
+    """A register absent from the polled data reads as unknown."""
+    mock_neopool_client.async_read_all.return_value = {
+        k: v for k, v in MOCK_POOL_DATA.items() if k != missing_register
+    }
+    await setup_integration(hass, mock_config_entry_timers)
+
+    entity_id = _select_entity_id(hass, mock_config_entry_timers, key_lower_suffix)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
 
 
 async def test_filtvalve_mode_select_switches_via_lib_api(

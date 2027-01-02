@@ -99,11 +99,7 @@ class RejseplanenConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step of the config flow."""
 
         if user_input is None:
-            return self.async_show_form(
-                step_id="user",
-                data_schema=CONFIG_SCHEMA,
-                description_placeholders={"name": "Rejseplanen"},
-            )
+            return self.async_show_form(step_id="user", data_schema=CONFIG_SCHEMA)
 
         auth_key = user_input[CONF_API_KEY]
         errors = await self._async_validate_api_key(auth_key)

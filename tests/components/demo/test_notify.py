@@ -50,7 +50,7 @@ async def test_sending_message(hass: HomeAssistant, events: list[Event]) -> None
     await hass.services.async_call(notify.DOMAIN, NotifyService.SEND_MESSAGE, data)
     await hass.async_block_till_done()
     last_event = events[-1]
-    assert last_event.data == {notify.ATTR_MESSAGE: "Test message"}
+    assert last_event.data == {"message": "Test message"}
 
     data[NotifyServiceArgument.TITLE] = "My title"
     # Test with Title
@@ -58,8 +58,8 @@ async def test_sending_message(hass: HomeAssistant, events: list[Event]) -> None
     await hass.async_block_till_done()
     last_event = events[-1]
     assert last_event.data == {
-        notify.ATTR_MESSAGE: "Test message",
-        notify.ATTR_TITLE: "My title",
+        "message": "Test message",
+        "title": "My title",
     }
 
 

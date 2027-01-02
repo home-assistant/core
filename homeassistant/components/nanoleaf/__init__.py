@@ -56,9 +56,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: NanoleafConfigEntry) -> 
             """Receive touch event."""
             gesture_type = TOUCH_GESTURE_TRIGGER_MAP.get(event.gesture_id)
             if gesture_type is None:
-                _LOGGER.warning(
-                    "Received unknown touch gesture ID %s", event.gesture_id
-                )
+                # Devices frequently send undocumented IDs, such as 6
+                _LOGGER.debug("Received unknown touch gesture ID %s", event.gesture_id)
                 return
             _LOGGER.debug("Received touch gesture %s", gesture_type)
             hass.bus.async_fire(

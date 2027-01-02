@@ -1,5 +1,7 @@
 """The tests for Core components."""
 
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -11,11 +13,13 @@ from pytest_homeassistant.common import (
     MockUser,
     async_capture_events,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     patch_yaml_files,
 )
 import yaml
 
 from homeassistant import config, core as ha
+from homeassistant.components import homeassistant as homeassistant_integration
 from homeassistant.components.homeassistant import (
     DOMAIN,
     HomeAssistantService,
@@ -1129,3 +1133,86 @@ async def test_no_legacy_almond_store(
     await hass.async_block_till_done()
 
     assert await hass.auth.async_get_user(other_user.id) is not None
+
+
+@pytest.mark.parametrize(
+    ("module", "replacement", "constant_prefix"),
+    [
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.CHECK_CONFIG,
+            "SERVICE_",
+            id="root-SERVICE_CHECK_CONFIG",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.RESTART,
+            "SERVICE_HOMEASSISTANT_",
+            id="root-SERVICE_HOMEASSISTANT_RESTART",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.STOP,
+            "SERVICE_HOMEASSISTANT_",
+            id="root-SERVICE_HOMEASSISTANT_STOP",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.RELOAD_ALL,
+            "SERVICE_",
+            id="root-SERVICE_RELOAD_ALL",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.RELOAD_CONFIG_ENTRY,
+            "SERVICE_",
+            id="root-SERVICE_RELOAD_CONFIG_ENTRY",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.RELOAD_CORE_CONFIG,
+            "SERVICE_",
+            id="root-SERVICE_RELOAD_CORE_CONFIG",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.RELOAD_CUSTOM_TEMPLATES,
+            "SERVICE_",
+            id="root-SERVICE_RELOAD_CUSTOM_TEMPLATES",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.SET_LOCATION,
+            "SERVICE_",
+            id="root-SERVICE_SET_LOCATION",
+        ),
+        pytest.param(
+            homeassistant_integration,
+            HomeAssistantService.UPDATE_ENTITY,
+            "SERVICE_",
+            id="root-SERVICE_UPDATE_ENTITY",
+        ),
+        pytest.param(
+            homeassistant_integration.const,
+            HomeAssistantService.RESTART,
+            "SERVICE_HOMEASSISTANT_",
+            id="const-SERVICE_HOMEASSISTANT_RESTART",
+        ),
+        pytest.param(
+            homeassistant_integration.const,
+            HomeAssistantService.STOP,
+            "SERVICE_HOMEASSISTANT_",
+            id="const-SERVICE_HOMEASSISTANT_STOP",
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

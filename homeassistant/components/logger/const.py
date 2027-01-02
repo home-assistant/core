@@ -1,11 +1,17 @@
 """Constants for the Logger integration."""
 
 from enum import StrEnum
+from functools import partial
 import logging
 
-DOMAIN = "logger"
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 
-SERVICE_SET_LEVEL = "set_level"
+DOMAIN = "logger"
 
 LOGSEVERITY_NOTSET = "NOTSET"
 LOGSEVERITY_DEBUG = "DEBUG"
@@ -50,3 +56,14 @@ class LoggerServiceArgument(StrEnum):
     """Store keys for logger service arguments."""
 
     LEVEL = "level"
+
+
+_DEPRECATED_SERVICE_SET_LEVEL = DeprecatedConstantEnum(
+    LoggerService.SET_LEVEL, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

@@ -99,6 +99,8 @@ def mock_seafile_client() -> Generator[AsyncMock]:
         client.set_library_history_limit.side_effect = lambda _library_id, keep_days: (
             keep_days
         )
+        client.get_library_auto_delete_days.return_value = 0
+        client.set_library_auto_delete_days.side_effect = lambda _library_id, days: days
         client.get_directory.return_value = backup_listing(
             f"{BACKUP_BASE_NAME}.tar", f"{BACKUP_BASE_NAME}_meta.json"
         )

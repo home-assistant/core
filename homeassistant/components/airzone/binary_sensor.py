@@ -5,12 +5,17 @@ from typing import Any, Final, override
 
 from aioairzone.const import (
     AZD_AIR_DEMAND,
+    AZD_API_FEATURE_DHW,
+    AZD_API_FEATURE_IAQ,
+    AZD_API_FEATURE_SYSTEMS,
+    AZD_API_FEATURE_WEBSERVER,
     AZD_BATTERY_LOW,
     AZD_CLOUD_CONNECTED,
     AZD_COLD_DEMAND,
     AZD_ERRORS,
     AZD_FLOOR_DEMAND,
     AZD_HEAT_DEMAND,
+    AZD_MQTT_ONLINE,
     AZD_PROBLEMS,
     AZD_SYSTEMS,
     AZD_WEBSERVER,
@@ -57,10 +62,36 @@ WEBSERVER_BINARY_SENSOR_TYPES: Final[
     tuple[AirzoneBinarySensorEntityDescription, ...]
 ] = (
     AirzoneBinarySensorEntityDescription(
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_API_FEATURE_DHW,
+        translation_key="api_feature_dhw",
+    ),
+    AirzoneBinarySensorEntityDescription(
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_API_FEATURE_IAQ,
+        translation_key="api_feature_iaq",
+    ),
+    AirzoneBinarySensorEntityDescription(
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_API_FEATURE_SYSTEMS,
+        translation_key="api_feature_systems",
+    ),
+    AirzoneBinarySensorEntityDescription(
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_API_FEATURE_WEBSERVER,
+        translation_key="api_feature_webserver",
+    ),
+    AirzoneBinarySensorEntityDescription(
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
         key=AZD_CLOUD_CONNECTED,
         translation_key="cloud_connected",
+    ),
+    AirzoneBinarySensorEntityDescription(
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_MQTT_ONLINE,
+        translation_key="mqtt_online",
     ),
 )
 

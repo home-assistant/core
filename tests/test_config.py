@@ -23,6 +23,7 @@ from syrupy.assertion import SnapshotAssertion
 import yaml
 
 from homeassistant import config as config_util, loader
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.const import CONF_PACKAGES, __version__
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigValidationError, HomeAssistantError
@@ -714,6 +715,37 @@ async def test_merge_once_only_lists(hass: HomeAssistant) -> None:
         "list_2": ["item_4"],
         "list_3": [],
     }
+
+
+async def test_merge_keeps_falsy_list_items(hass: HomeAssistant) -> None:
+    """Test values are kept and empty entries, like an empty include, are dropped."""
+    packages = {
+        "pack_1": {
+            "script": {
+                "demo": {
+                    "variables": {
+                        "levels": [0, 0.0, 25],
+                        "flags": [True, False],
+                        "names": ["", "a", None],
+                    },
+                    "sequence": [{}, [], None, {"event": "test_event"}],
+                }
+            }
+        },
+        "pack_2": {"api": {"list_1": [0, 2]}},
+    }
+    config = {
+        HOMEASSISTANT_DOMAIN: {CONF_PACKAGES: packages},
+        "api": {"list_1": [0, 1]},
+    }
+    await config_util.merge_packages_config(hass, config, packages)
+    assert config["script"]["demo"]["variables"] == {
+        "levels": [0, 0.0, 25],
+        "flags": [True, False],
+        "names": ["", "a"],
+    }
+    assert config["script"]["demo"]["sequence"] == [{"event": "test_event"}]
+    assert config["api"] == {"list_1": [0, 1, 0, 2]}
 
 
 async def test_merge_once_only_dictionaries(hass: HomeAssistant) -> None:
@@ -1510,6 +1542,23 @@ async def test_stringify_invalid_redacts_a_secret(
     ) == (
         "Invalid config for 'demo': length of value must be at least 12 for "
         f"dictionary value 'password', got {expected_value}"
+    )
+
+
+async def test_stringify_invalid_translated(hass: HomeAssistant) -> None:
+    """Test a translated error is reported with its translation, not its key."""
+    err = InvalidDeviceAutomationConfig(
+        path=["triggers", 0],
+        translation_domain="homeassistant",
+        translation_key="service_not_found",
+        translation_placeholders={"domain": "test", "service": "missing"},
+    )
+
+    assert config_util.stringify_invalid(
+        hass, err, "template", {"triggers": [{"a": 1}]}, None, 500
+    ) == (
+        "Invalid config for 'template': Action test.missing not found "
+        "'triggers->0', got {'a': 1}"
     )
 
 

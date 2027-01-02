@@ -2,16 +2,15 @@
 
 import logging
 
-from qbittorrentapi import APIConnectionError, Forbidden403Error, LoginFailed
+from qbittorrentapi import (
+    APIConnectionError,
+    Forbidden403Error,
+    LoginFailed,
+    Unauthorized401Error,
+)
 from yarl import URL
 
-from homeassistant.const import (
-    CONF_PASSWORD,
-    CONF_URL,
-    CONF_USERNAME,
-    CONF_VERIFY_SSL,
-    Platform,
-)
+from homeassistant.const import CONF_URL, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, device_registry as dr
@@ -45,17 +44,13 @@ async def async_setup_entry(
     """Set up qBittorrent from a config entry."""
 
     try:
-        client = await hass.async_add_executor_job(
-            setup_client,
-            config_entry.data[CONF_URL],
-            config_entry.data[CONF_USERNAME],
-            config_entry.data[CONF_PASSWORD],
-            config_entry.data[CONF_VERIFY_SSL],
-        )
-    except LoginFailed as err:
+        client = await hass.async_add_executor_job(setup_client, config_entry.data)
+    except (LoginFailed, Unauthorized401Error) as err:
         raise ConfigEntryNotReady("Invalid credentials") from err
     except Forbidden403Error as err:
-        raise ConfigEntryNotReady("Fail to log in, banned user ?") from err
+        raise ConfigEntryNotReady(
+            "Access to qBittorrent denied; check credentials and WebUI settings"
+        ) from err
     except APIConnectionError as exc:
         raise ConfigEntryNotReady("Fail to connect to qBittorrent") from exc
 

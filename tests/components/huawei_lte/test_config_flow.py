@@ -20,6 +20,7 @@ from homeassistant.components.huawei_lte.const import (
     DOMAIN,
 )
 from homeassistant.const import (
+    CONF_MAC,
     CONF_NAME,
     CONF_PASSWORD,
     CONF_RECIPIENT,
@@ -53,27 +54,98 @@ FIXTURE_USER_INPUT: dict[str, Any] = {
 
 FIXTURE_USER_INPUT_OPTIONS = {
     CONF_NAME: DOMAIN,
-    CONF_RECIPIENT: "+15555551234",
+    CONF_RECIPIENT: ["+15555551234"],
 }
 
 
-async def test_show_set_form(hass: HomeAssistant) -> None:
-    """Test that the setup form is served."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_USER),
+@pytest.mark.parametrize("scheme", ["http", "https"])
+async def test_success(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker, scheme: str
+) -> None:
+    """Test successful flow provides entry creation data."""
+    user_input = {
+        **FIXTURE_USER_INPUT,
+        CONF_URL: urlunparse(
+            urlparse(FIXTURE_USER_INPUT[CONF_URL])._replace(scheme=scheme)
+        ),
+    }
+
+    login_requests_mock.request(
+        ANY,
+        f"{user_input[CONF_URL]}api/user/login",
+        text="<response>OK</response>",
     )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input=None,
+    login_requests_mock.request(
+        ANY,
+        f"{user_input[CONF_URL]}api/device/information",
+        text=f"<response><SerialNumber>{FIXTURE_UNIQUE_ID}</SerialNumber></response>",
     )
+    with (
+        patch("homeassistant.components.huawei_lte.async_setup"),
+        patch("homeassistant.components.huawei_lte.async_setup_entry"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_USER),
+        )
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "user"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input=user_input,
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == FIXTURE_UNIQUE_ID
+    assert result["data"][CONF_URL] == user_input[CONF_URL]
+    assert result["data"][CONF_USERNAME] == user_input[CONF_USERNAME]
+    assert result["data"][CONF_PASSWORD] == user_input[CONF_PASSWORD]
+
+
+async def test_disconnect_error(
+    hass: HomeAssistant,
+    login_requests_mock: requests_mock.Mocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failing logout does not prevent setting up the entry."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
+    )
+    login_requests_mock.request(
+        ANY,
+        f"{url}api/device/information",
+        text=f"<response><SerialNumber>{FIXTURE_UNIQUE_ID}</SerialNumber></response>",
+    )
+    login_requests_mock.request(
+        ANY,
+        f"{url}api/user/logout",
+        text=(
+            "<error><code>"
+            f"{ResponseCodeEnum.ERROR_SYSTEM_UNKNOWN}"
+            "</code><message/></error>"
+        ),
+    )
+    with (
+        patch("homeassistant.components.huawei_lte.async_setup"),
+        patch("homeassistant.components.huawei_lte.async_setup_entry"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_USER),
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input=FIXTURE_USER_INPUT,
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == FIXTURE_UNIQUE_ID
+    assert "Disconnect error" in caplog.text
 
 
 async def test_urlize_plain_host(
@@ -106,7 +178,9 @@ async def test_urlize_plain_host(
 
 
 async def test_already_configured(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker, login_requests_mock
+    hass: HomeAssistant,
+    requests_mock: requests_mock.Mocker,
+    login_requests_mock: requests_mock.Mocker,
 ) -> None:
     """Test we reject already configured devices."""
     MockConfigEntry(
@@ -228,6 +302,20 @@ def _mock_login_requests(requests_mock: requests_mock.Mocker) -> requests_mock.M
             f"{url}api/user/logout",
             text="<response>OK</response>",
         )
+        for endpoint in (
+            "device/information",
+            "device/basic_information",
+            "wlan/multi-basic-settings",
+        ):
+            requests_mock.request(
+                ANY,
+                f"{url}api/{endpoint}",
+                text=(
+                    "<error><code>"
+                    f"{ResponseCodeEnum.ERROR_SYSTEM_NO_SUPPORT}"
+                    "</code><message/></error>"
+                ),
+            )
     return requests_mock
 
 
@@ -353,20 +441,39 @@ async def test_login_error(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.parametrize("scheme", ["http", "https"])
-async def test_success(hass: HomeAssistant, login_requests_mock, scheme: str) -> None:
-    """Test successful flow provides entry creation data."""
-    user_input = {
-        **FIXTURE_USER_INPUT,
-        CONF_URL: urlunparse(
-            urlparse(FIXTURE_USER_INPUT[CONF_URL])._replace(scheme=scheme)
+@pytest.mark.parametrize(
+    "request_outcome",
+    [
+        pytest.param(
+            {
+                "text": (
+                    "<error><code>"
+                    f"{ResponseCodeEnum.ERROR_SYSTEM_NO_SUPPORT}"
+                    "</code><message/></error>"
+                )
+            },
+            id="response_error",
         ),
-    }
-
+        pytest.param({"exc": ConnectionError}, id="connection_error"),
+        pytest.param({"text": "<response>"}, id="malformed_xml"),
+        pytest.param({"text": "{"}, id="malformed_json"),
+    ],
+)
+async def test_device_information_fallback(
+    hass: HomeAssistant,
+    login_requests_mock: requests_mock.Mocker,
+    request_outcome: dict[str, Any],
+) -> None:
+    """Test basic information is used if device information cannot be fetched."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
+    )
+    login_requests_mock.request(ANY, f"{url}api/device/information", **request_outcome)
     login_requests_mock.request(
         ANY,
-        f"{user_input[CONF_URL]}api/user/login",
-        text="<response>OK</response>",
+        f"{url}api/device/basic_information",
+        text="<response><devicename>Mock device</devicename></response>",
     )
     with (
         patch("homeassistant.components.huawei_lte.async_setup"),
@@ -376,102 +483,52 @@ async def test_success(hass: HomeAssistant, login_requests_mock, scheme: str) ->
             DOMAIN,
             context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_USER),
         )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "user"
-
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
-            user_input=user_input,
+            user_input=FIXTURE_USER_INPUT,
         )
         await hass.async_block_till_done()
 
+    # Without a serial number there is no unique ID to check
     # pylint: disable-next=home-assistant-tests-config-flow-unique-id
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_URL] == user_input[CONF_URL]
-    assert result["data"][CONF_USERNAME] == user_input[CONF_USERNAME]
-    assert result["data"][CONF_PASSWORD] == user_input[CONF_PASSWORD]
+    assert result["title"] == "Mock device"
 
 
-@pytest.mark.parametrize(
-    (
-        "requests_mock_request_kwargs",
-        "upnp_data",
-        "expected_result",
-        "expected_unique_id",
-    ),
-    [
-        (
-            {
-                "method": ANY,
-                "url": f"{FIXTURE_USER_INPUT[CONF_URL]}api/device/basic_information",
-                "text": "<response><devicename>Mock device</devicename></response>",
-            },
-            {
-                ATTR_UPNP_FRIENDLY_NAME: "Mobile Wi-Fi",
-                ATTR_UPNP_SERIAL: "00000000",
-            },
-            {
-                "type": FlowResultType.FORM,
-                "step_id": "user",
-                "errors": {},
-            },
-            "00000000",
-        ),
-        (
-            {
-                "method": ANY,
-                "url": f"{FIXTURE_USER_INPUT[CONF_URL]}api/device/basic_information",
-                "text": "<error><code>100002</code><message/></error>",
-            },
-            {
-                ATTR_UPNP_FRIENDLY_NAME: "Mobile Wi-Fi",
-                # No ATTR_UPNP_SERIAL
-            },
-            {
-                "type": FlowResultType.FORM,
-                "step_id": "user",
-                "errors": {},
-            },
-            "uuid:XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX",
-        ),
-        (
-            {
-                "method": ANY,
-                "url": f"{FIXTURE_USER_INPUT[CONF_URL]}api/device/basic_information",
-                "exc": Exception("Something unexpected"),
-            },
-            {
-                # Does not matter
-            },
-            {
-                "type": FlowResultType.ABORT,
-                "reason": "unsupported_device",
-            },
-            "uuid:XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX",
-        ),
-    ],
-)
-async def test_ssdp(
-    hass: HomeAssistant,
-    login_requests_mock,
-    requests_mock_request_kwargs,
-    upnp_data,
-    expected_result,
-    expected_unique_id: str,
+async def test_unexpected_device_information_error(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
 ) -> None:
-    """Test SSDP discovery initiates config properly."""
+    """Test an unexpected error is not swallowed and the session is logged out."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
+    )
+    login_requests_mock.request(
+        ANY, f"{url}api/device/information", exc=RuntimeError("Unexpected")
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_USER),
+    )
+
+    with pytest.raises(RuntimeError):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input=FIXTURE_USER_INPUT,
+        )
+
+    assert login_requests_mock.request_history[-1].url == f"{url}api/user/logout"
+
+
+def _ssdp_service_info(upnp_data: dict[str, str]) -> SsdpServiceInfo:
+    """Return SSDP discovery info of a router."""
     url = FIXTURE_USER_INPUT[CONF_URL][:-1]  # strip trailing slash for appending port
-    context = config_entries.ConfigFlowContext(source=config_entries.SOURCE_SSDP)
-    login_requests_mock.request(**requests_mock_request_kwargs)
-    service_info = SsdpServiceInfo(
+    return SsdpServiceInfo(
         ssdp_usn="mock_usn",
         ssdp_st="upnp:rootdevice",
         ssdp_location=f"{url}:60957/rootDesc.xml",
         upnp={
-            ATTR_UPNP_DEVICE_TYPE: (
-                "urn:schemas-upnp-org:device:InternetGatewayDevice:1"
-            ),
+            ATTR_UPNP_DEVICE_TYPE: "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
             ATTR_UPNP_MANUFACTURER: "Huawei",
             ATTR_UPNP_MANUFACTURER_URL: "http://www.huawei.com/",
             ATTR_UPNP_MODEL_NAME: "Huawei router",
@@ -481,32 +538,65 @@ async def test_ssdp(
             **upnp_data,
         },
     )
+
+
+@pytest.mark.parametrize(
+    ("basic_information", "upnp_data", "expected_unique_id"),
+    [
+        pytest.param(
+            "<response><devicename>Mock device</devicename></response>",
+            {
+                ATTR_UPNP_FRIENDLY_NAME: "Mobile Wi-Fi",
+                ATTR_UPNP_SERIAL: "00000000",
+            },
+            "00000000",
+            id="serial",
+        ),
+        pytest.param(
+            "<error><code>100002</code><message/></error>",
+            {ATTR_UPNP_FRIENDLY_NAME: "Mobile Wi-Fi"},
+            "uuid:XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX",
+            id="udn",
+        ),
+    ],
+)
+async def test_ssdp(
+    hass: HomeAssistant,
+    login_requests_mock: requests_mock.Mocker,
+    basic_information: str,
+    upnp_data: dict[str, str],
+    expected_unique_id: str,
+) -> None:
+    """Test SSDP discovery initiates config properly."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY, f"{url}api/device/basic_information", text=basic_information
+    )
+    service_info = _ssdp_service_info(upnp_data)
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
-        context=context,
+        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_SSDP),
         data=service_info,
     )
 
-    for k, v in expected_result.items():
-        assert result[k] == v  # type: ignore[literal-required] # expected is a subset
-    # pylint: disable-next=home-assistant-test-non-deterministic
-    if result.get("data_schema"):
-        assert result["data_schema"] is not None
-        assert result["data_schema"]({})[CONF_URL] == url + "/"
-
-    if result["type"] is FlowResultType.ABORT:
-        return
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {}
+    assert result["data_schema"] is not None
+    assert result["data_schema"]({})[CONF_URL] == url
 
     login_requests_mock.request(
-        ANY,
-        f"{FIXTURE_USER_INPUT[CONF_URL]}api/user/login",
-        text="<response>OK</response>",
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={},
-    )
-    await hass.async_block_till_done()
+    with (
+        patch("homeassistant.components.huawei_lte.async_setup"),
+        patch("homeassistant.components.huawei_lte.async_setup_entry"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={},
+        )
+        await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == service_info.upnp[ATTR_UPNP_MODEL_NAME]
@@ -514,80 +604,192 @@ async def test_ssdp(
     assert result["result"].unique_id == expected_unique_id
 
 
-@pytest.mark.parametrize(
-    ("login_response_text", "expected_result", "expected_entry_data"),
-    [
-        (
-            "<response>OK</response>",
-            {
-                "type": FlowResultType.ABORT,
-                "reason": "reauth_successful",
-            },
-            FIXTURE_USER_INPUT,
-        ),
-        (
-            f"<error><code>{LoginErrorEnum.PASSWORD_WRONG}</code><message/></error>",
-            {
-                "type": FlowResultType.FORM,
-                "errors": {CONF_PASSWORD: "incorrect_password"},
-                "step_id": "reauth_confirm",
-            },
-            {**FIXTURE_USER_INPUT, CONF_PASSWORD: "invalid-password"},
-        ),
-    ],
-)
-async def test_reauth(
-    hass: HomeAssistant,
-    login_requests_mock,
-    login_response_text,
-    expected_result,
-    expected_entry_data,
+async def test_ssdp_login_error(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
 ) -> None:
-    """Test reauth."""
-    mock_entry_data = {**FIXTURE_USER_INPUT, CONF_PASSWORD: "invalid-password"}
+    """Test the discovery flow recovers after a failed login."""
+    url = FIXTURE_USER_INPUT[CONF_URL]
+    login_requests_mock.request(
+        ANY,
+        f"{url}api/device/basic_information",
+        text="<response><devicename>Mock device</devicename></response>",
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_SSDP),
+        data=_ssdp_service_info({ATTR_UPNP_SERIAL: FIXTURE_UNIQUE_ID}),
+    )
+
+    login_requests_mock.request(
+        ANY,
+        f"{url}api/user/login",
+        text=f"<error><code>{LoginErrorEnum.PASSWORD_WRONG}</code><message/></error>",
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**FIXTURE_USER_INPUT, CONF_PASSWORD: "wrong-password"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {CONF_PASSWORD: "incorrect_password"}
+
+    login_requests_mock.request(
+        ANY, f"{url}api/user/login", text="<response>OK</response>"
+    )
+    with (
+        patch("homeassistant.components.huawei_lte.async_setup"),
+        patch("homeassistant.components.huawei_lte.async_setup_entry"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input=FIXTURE_USER_INPUT,
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == FIXTURE_UNIQUE_ID
+
+
+async def test_ssdp_unsupported_device(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
+) -> None:
+    """Test SSDP discovery of a device without a compatible API is aborted."""
+    login_requests_mock.request(
+        ANY,
+        f"{FIXTURE_USER_INPUT[CONF_URL]}api/device/basic_information",
+        exc=Exception("Something unexpected"),
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_SSDP),
+        data=_ssdp_service_info({}),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unsupported_device"
+
+
+async def test_ssdp_already_configured(hass: HomeAssistant) -> None:
+    """Test SSDP discovery of a configured device updates its URL and UDN."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=FIXTURE_UNIQUE_ID,
-        data=mock_entry_data,
+        data={**FIXTURE_USER_INPUT, CONF_URL: "http://192.168.1.2/"},
+    )
+    entry.add_to_hass(hass)
+    service_info = _ssdp_service_info({ATTR_UPNP_SERIAL: FIXTURE_UNIQUE_ID})
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context=config_entries.ConfigFlowContext(source=config_entries.SOURCE_SSDP),
+        data=service_info,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_URL] == FIXTURE_USER_INPUT[CONF_URL]
+    assert entry.data[CONF_UPNP_UDN] == service_info.upnp[ATTR_UPNP_UDN]
+
+
+def _add_reauth_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """Add a config entry with an outdated password."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=3,
+        unique_id=FIXTURE_UNIQUE_ID,
+        data={**FIXTURE_USER_INPUT, CONF_PASSWORD: "invalid-password", CONF_MAC: []},
         title="Reauth canary",
     )
     entry.add_to_hass(hass)
+    return entry
+
+
+async def test_reauth(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
+) -> None:
+    """Test reauth."""
+    entry = _add_reauth_entry(hass)
 
     result = await entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
     assert result["data_schema"] is not None
     assert result["data_schema"]({}) == {
-        CONF_USERNAME: mock_entry_data[CONF_USERNAME],
-        CONF_PASSWORD: mock_entry_data[CONF_PASSWORD],
+        CONF_USERNAME: FIXTURE_USER_INPUT[CONF_USERNAME],
+        CONF_PASSWORD: "invalid-password",
     }
     assert not result["errors"]
 
     login_requests_mock.request(
         ANY,
         f"{FIXTURE_USER_INPUT[CONF_URL]}api/user/login",
-        text=login_response_text,
+        text="<response>OK</response>",
+    )
+    with patch("homeassistant.components.huawei_lte.async_setup_entry"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_USERNAME: FIXTURE_USER_INPUT[CONF_USERNAME],
+                CONF_PASSWORD: FIXTURE_USER_INPUT[CONF_PASSWORD],
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {**FIXTURE_USER_INPUT, CONF_MAC: []}
+
+
+async def test_reauth_wrong_password(
+    hass: HomeAssistant, login_requests_mock: requests_mock.Mocker
+) -> None:
+    """Test reauth recovers after a wrong password."""
+    entry = _add_reauth_entry(hass)
+    result = await entry.start_reauth_flow(hass)
+    user_input = {
+        CONF_USERNAME: FIXTURE_USER_INPUT[CONF_USERNAME],
+        CONF_PASSWORD: FIXTURE_USER_INPUT[CONF_PASSWORD],
+    }
+
+    login_requests_mock.request(
+        ANY,
+        f"{FIXTURE_USER_INPUT[CONF_URL]}api/user/login",
+        text=f"<error><code>{LoginErrorEnum.PASSWORD_WRONG}</code><message/></error>",
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONF_USERNAME: FIXTURE_USER_INPUT[CONF_USERNAME],
-            CONF_PASSWORD: FIXTURE_USER_INPUT[CONF_PASSWORD],
-        },
+        result["flow_id"], {**user_input, CONF_PASSWORD: "wrong-password"}
     )
-    await hass.async_block_till_done()
 
-    for k, v in expected_result.items():
-        assert result[k] == v  # type: ignore[literal-required] # expected is a subset
-    for k, v in expected_entry_data.items():
-        assert entry.data[k] == v
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {CONF_PASSWORD: "incorrect_password"}
+    assert entry.data[CONF_PASSWORD] == "invalid-password"
+
+    login_requests_mock.request(
+        ANY,
+        f"{FIXTURE_USER_INPUT[CONF_URL]}api/user/login",
+        text="<response>OK</response>",
+    )
+    with patch("homeassistant.components.huawei_lte.async_setup_entry"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == FIXTURE_USER_INPUT[CONF_PASSWORD]
 
 
 async def test_options(hass: HomeAssistant) -> None:
     """Test options produce expected data."""
 
     config_entry = MockConfigEntry(
-        domain=DOMAIN, data=FIXTURE_USER_INPUT, options=FIXTURE_USER_INPUT_OPTIONS
+        domain=DOMAIN,
+        version=3,
+        data={**FIXTURE_USER_INPUT, CONF_MAC: []},
+        options=FIXTURE_USER_INPUT_OPTIONS,
     )
     config_entry.add_to_hass(hass)
 

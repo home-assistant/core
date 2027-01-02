@@ -1,5 +1,8 @@
 """Tests for the OpenThread Border Router integration."""
 
+from python_otbr_api import tlv_parser
+from python_otbr_api.tlv_parser import MeshcopTLVType
+
 BASE_URL = "http://core-silabs-multiprotocol:8081"
 CONFIG_ENTRY_DATA_MULTIPAN = {"url": "http://core-silabs-multiprotocol:8081"}
 CONFIG_ENTRY_DATA_THREAD = {"url": "/dev/ttyAMA1"}
@@ -69,3 +72,23 @@ ROUTER_DISCOVERY_HASS = {
 TEST_COPROCESSOR_VERSION = (
     "SL-OPENTHREAD/2.4.4.0_GitHub-7074a43e4; EFR32; Oct 21 2024 14:40:57"
 )
+
+
+def assert_new_network_dataset(dataset_tlvs: str, channel: int) -> None:
+    """Assert the TLVs are a complete dataset for a new network on the channel."""
+    dataset = tlv_parser.parse_tlv(dataset_tlvs)
+    assert set(dataset) == {
+        MeshcopTLVType.ACTIVETIMESTAMP,
+        MeshcopTLVType.CHANNEL,
+        MeshcopTLVType.CHANNELMASK,
+        MeshcopTLVType.EXTPANID,
+        MeshcopTLVType.MESHLOCALPREFIX,
+        MeshcopTLVType.NETWORKKEY,
+        MeshcopTLVType.NETWORKNAME,
+        MeshcopTLVType.PANID,
+        MeshcopTLVType.PSKC,
+        MeshcopTLVType.SECURITYPOLICY,
+    }
+    assert str(dataset[MeshcopTLVType.CHANNEL]) == f"{channel:06x}"
+    pan_id = str(dataset[MeshcopTLVType.PANID])
+    assert str(dataset[MeshcopTLVType.NETWORKNAME]) == f"ha-thread-{pan_id}"

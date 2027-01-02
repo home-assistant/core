@@ -14,11 +14,15 @@ from homeassistant.components.homekit.accessories import (
     HomeDriver,
 )
 from homeassistant.components.homekit.const import (
+    ATTR_BATTERY_CHARGING,
+    ATTR_BATTERY_LEVEL,
     ATTR_DISPLAY_NAME,
+    ATTR_ENTITY_ID,
     ATTR_HW_VERSION,
     ATTR_INTEGRATION,
     ATTR_MANUFACTURER,
     ATTR_MODEL,
+    ATTR_SERVICE,
     ATTR_SW_VERSION,
     ATTR_VALUE,
     BRIDGE_MODEL,
@@ -39,13 +43,10 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.util import format_version
 from homeassistant.const import (
-    ATTR_BATTERY_CHARGING,
-    ATTR_BATTERY_LEVEL,
-    ATTR_ENTITY_ID,
-    ATTR_SERVICE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
     __version__ as hass_version,
 )
 from homeassistant.core import Event, HomeAssistant
@@ -713,7 +714,7 @@ async def test_call_service(
     test_value = "value"
 
     acc.async_call_service(
-        test_domain, test_service, {ATTR_ENTITY_ID: entity_id}, test_value
+        test_domain, test_service, {TargetKey.ENTITY_ID: entity_id}, test_value
     )
     await hass.async_block_till_done()
 
@@ -728,7 +729,7 @@ async def test_call_service(
     assert len(call_service) == 1
     assert call_service[0].domain == test_domain
     assert call_service[0].service == test_service
-    assert call_service[0].data == {ATTR_ENTITY_ID: entity_id}
+    assert call_service[0].data == {TargetKey.ENTITY_ID: entity_id}
 
 
 @pytest.mark.parametrize(
@@ -757,7 +758,7 @@ async def test_call_service_resyncs_on_failure(
 
     with patch.object(acc, "async_update_state") as mock_update_state:
         acc.async_call_service(
-            "cover", "open_cover", {ATTR_ENTITY_ID: entity_id}, "value"
+            "cover", "open_cover", {TargetKey.ENTITY_ID: entity_id}, "value"
         )
         await hass.async_block_till_done()
 
@@ -784,7 +785,7 @@ async def test_call_service_resync_failure_is_logged(
         acc, "async_update_state", side_effect=RuntimeError("resync boom")
     ):
         acc.async_call_service(
-            "cover", "open_cover", {ATTR_ENTITY_ID: entity_id}, "value"
+            "cover", "open_cover", {TargetKey.ENTITY_ID: entity_id}, "value"
         )
         await hass.async_block_till_done()
 
@@ -806,7 +807,9 @@ async def test_call_service_resync_skip_is_logged(
 
     hass.states.async_remove(entity_id)
     await hass.async_block_till_done()
-    acc.async_call_service("cover", "open_cover", {ATTR_ENTITY_ID: entity_id}, "value")
+    acc.async_call_service(
+        "cover", "open_cover", {TargetKey.ENTITY_ID: entity_id}, "value"
+    )
     await hass.async_block_till_done()
 
     assert "cannot re-sync HomeKit state" in caplog.text

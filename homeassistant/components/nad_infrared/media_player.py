@@ -1,12 +1,22 @@
 """Media player platform for NAD Infrared integration."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 from typing import Any, override
 
-from infrared_protocols.codes.nad.amplifier import NADAmplifierCode
-from infrared_protocols.codes.nad.cd import NADCDCode
-from infrared_protocols.codes.nad.tape import NADTapeCode
+from infrared_protocols.codes.nad.amplifier import (
+    NAD_AMPLIFIER_ADDRESS,
+    NADAmplifierCode,
+)
+from infrared_protocols.codes.nad.cd import NAD_CD_ADDRESS, NADCDCode
+from infrared_protocols.codes.nad.tape import NAD_TAPE_ADDRESS, NADTapeCode
+from infrared_protocols.commands.nec import NECCommand
 
+from homeassistant.components.infrared import (
+    InfraredReceivedSignal,
+    InfraredReceiverConsumerEntity,
+)
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
@@ -14,13 +24,20 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import CONF_DEVICE_TYPE, DOMAIN, NADDeviceType
+from .const import (
+    CONF_DEVICE_TYPE,
+    CONF_INFRARED_RECEIVER_ENTITY_ID,
+    DOMAIN,
+    NADDeviceType,
+)
 from .entity import NadIrEntity
+
+_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 1
 
@@ -50,6 +67,45 @@ SOUND_MODE_TO_CODE: dict[str, NADAmplifierCode] = {
     "direct": NADAmplifierCode.DIRECT,
     "bypass": NADAmplifierCode.BYPASS,
 }
+
+CODE_TO_SOURCE: dict[NADAmplifierCode, str] = {
+    code: source for source, code in SOURCE_TO_CODE.items()
+}
+
+CODE_TO_SOUND_MODE: dict[NADAmplifierCode, str] = {
+    code: sound_mode for sound_mode, code in SOUND_MODE_TO_CODE.items()
+}
+
+CD_CODE_TO_STATE: dict[NADCDCode, MediaPlayerState] = {
+    NADCDCode.PLAY: MediaPlayerState.PLAYING,
+    NADCDCode.PAUSE: MediaPlayerState.PAUSED,
+    NADCDCode.STOP: MediaPlayerState.IDLE,
+}
+
+TAPE_CODE_TO_STATE: dict[NADTapeCode, MediaPlayerState] = {
+    NADTapeCode.DECK_B_PLAY: MediaPlayerState.PLAYING,
+    NADTapeCode.DECK_B_REVERSE_PLAY: MediaPlayerState.PLAYING,
+    NADTapeCode.DECK_B_PAUSE: MediaPlayerState.PAUSED,
+    NADTapeCode.DECK_B_STOP: MediaPlayerState.IDLE,
+}
+
+
+def _decode_nad_code[CodeT: (NADAmplifierCode, NADCDCode, NADTapeCode)](
+    signal: InfraredReceivedSignal, address: int, code_type: type[CodeT]
+) -> CodeT | None:
+    """Return the code of a received signal, if it is one of the given code type.
+
+    NAD components share one IR address, so the command tells them apart.
+    """
+    nec_command = NECCommand.from_raw_timings(signal.timings)
+    if nec_command is None or nec_command.address != address:
+        return None
+    try:
+        code = code_type(nec_command.command)
+    except ValueError:
+        return None
+    _LOGGER.debug("Received NAD infrared command: %s", code.name)
+    return code
 
 
 @dataclass
@@ -83,13 +139,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up NAD Infrared media player from config entry."""
-    device_type = entry.data[CONF_DEVICE_TYPE]
-    if device_type in (NADDeviceType.RECEIVER, NADDeviceType.AMPLIFIER):
-        async_add_entities([NadIrAmplifierMediaPlayer(entry)])
-    elif device_type == NADDeviceType.CD_PLAYER:
-        async_add_entities([NadIrCDPlayerMediaPlayer(entry)])
-    elif device_type == NADDeviceType.CASSETTE_DECK:
-        async_add_entities([NadIrCassetteDeckMediaPlayer(entry)])
+    if (classes := MEDIA_PLAYER_CLASSES.get(entry.data[CONF_DEVICE_TYPE])) is None:
+        return
+    media_player_class, media_player_with_receiver_class = classes
+    if receiver_entity_id := entry.data.get(CONF_INFRARED_RECEIVER_ENTITY_ID):
+        async_add_entities(
+            [media_player_with_receiver_class(entry, receiver_entity_id)]
+        )
+    else:
+        async_add_entities([media_player_class(entry)])
 
 
 class NadIrAmplifierMediaPlayer(NadIrEntity, MediaPlayerEntity, RestoreEntity):
@@ -299,3 +357,124 @@ class NadIrCassetteDeckMediaPlayer(NadIrEntity, MediaPlayerEntity):
         await self._send_nad_command(NADTapeCode.DECK_B_STOP)
         self._attr_state = MediaPlayerState.IDLE
         self.async_write_ha_state()
+
+
+class NadIrAmplifierMediaPlayerWithReceiver(
+    NadIrAmplifierMediaPlayer, InfraredReceiverConsumerEntity
+):
+    """NAD Infrared amplifier or receiver media player that follows its remote."""
+
+    def __init__(self, entry: ConfigEntry, receiver_entity_id: str) -> None:
+        """Initialize NAD Infrared amplifier media player with a receiver."""
+        super().__init__(entry)
+        self._infrared_receiver_entity_id = receiver_entity_id
+
+    @override
+    @callback
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
+        """Update the assumed state from a command sent by the device's remote."""
+        if (
+            code := _decode_nad_code(signal, NAD_AMPLIFIER_ADDRESS, NADAmplifierCode)
+        ) is None:
+            return False
+
+        if code is NADAmplifierCode.ON or (
+            code is NADAmplifierCode.POWER_TOGGLE
+            and self._attr_state is MediaPlayerState.OFF
+        ):
+            self._attr_state = MediaPlayerState.ON
+        elif code is NADAmplifierCode.OFF or (
+            code is NADAmplifierCode.POWER_TOGGLE
+            and self._attr_state is MediaPlayerState.ON
+        ):
+            self._attr_state = MediaPlayerState.OFF
+        elif (source := CODE_TO_SOURCE.get(code)) is not None:
+            self._attr_source = source
+        elif code in (NADAmplifierCode.SOURCE_UP, NADAmplifierCode.SOURCE_DOWN):
+            # These keys step through the inputs, so the new one is unknown.
+            self._attr_source = None
+        elif (sound_mode := CODE_TO_SOUND_MODE.get(code)) is not None:
+            self._attr_sound_mode = sound_mode
+        elif code is NADAmplifierCode.SURROUND_MODE:
+            # This key steps through the listening modes, so the new one is unknown.
+            self._attr_sound_mode = None
+        else:
+            return True
+
+        self.async_write_ha_state()
+        return True
+
+
+class NadIrCDPlayerMediaPlayerWithReceiver(
+    NadIrCDPlayerMediaPlayer, InfraredReceiverConsumerEntity
+):
+    """NAD Infrared CD player media player that follows its remote."""
+
+    def __init__(self, entry: ConfigEntry, receiver_entity_id: str) -> None:
+        """Initialize NAD Infrared CD player media player with a receiver."""
+        super().__init__(entry)
+        self._infrared_receiver_entity_id = receiver_entity_id
+
+    @override
+    @callback
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
+        """Update the assumed state from a command sent by the device's remote."""
+        if (code := _decode_nad_code(signal, NAD_CD_ADDRESS, NADCDCode)) is None:
+            return False
+
+        if (state := CD_CODE_TO_STATE.get(code)) is not None:
+            self._attr_state = state
+            self.async_write_ha_state()
+        return True
+
+
+class NadIrCassetteDeckMediaPlayerWithReceiver(
+    NadIrCassetteDeckMediaPlayer, InfraredReceiverConsumerEntity
+):
+    """NAD Infrared cassette deck media player that follows its remote."""
+
+    def __init__(self, entry: ConfigEntry, receiver_entity_id: str) -> None:
+        """Initialize NAD Infrared cassette deck media player with a receiver."""
+        super().__init__(entry)
+        self._infrared_receiver_entity_id = receiver_entity_id
+
+    @override
+    @callback
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
+        """Update the assumed state from a command sent by the device's remote."""
+        if (code := _decode_nad_code(signal, NAD_TAPE_ADDRESS, NADTapeCode)) is None:
+            return False
+
+        # Only deck B is tracked, as the media player only controls deck B.
+        if (state := TAPE_CODE_TO_STATE.get(code)) is not None:
+            self._attr_state = state
+            self.async_write_ha_state()
+        return True
+
+
+# The media player of each device type, without and with an infrared receiver.
+# A tuner has no media player.
+MEDIA_PLAYER_CLASSES: dict[
+    NADDeviceType,
+    tuple[
+        Callable[[ConfigEntry], MediaPlayerEntity],
+        Callable[[ConfigEntry, str], MediaPlayerEntity],
+    ],
+] = {
+    NADDeviceType.RECEIVER: (
+        NadIrAmplifierMediaPlayer,
+        NadIrAmplifierMediaPlayerWithReceiver,
+    ),
+    NADDeviceType.AMPLIFIER: (
+        NadIrAmplifierMediaPlayer,
+        NadIrAmplifierMediaPlayerWithReceiver,
+    ),
+    NADDeviceType.CD_PLAYER: (
+        NadIrCDPlayerMediaPlayer,
+        NadIrCDPlayerMediaPlayerWithReceiver,
+    ),
+    NADDeviceType.CASSETTE_DECK: (
+        NadIrCassetteDeckMediaPlayer,
+        NadIrCassetteDeckMediaPlayerWithReceiver,
+    ),
+}

@@ -21,12 +21,12 @@
         "sections": {
           "api_key_options": {
             "data": {
-              "referrer": "HTTP referrer"
+              "referrer": "[%key:component::google_travel_time::config::step::user::sections::api_key_options::data::referrer%]"
             },
             "data_description": {
-              "referrer": "Specify this only if the API key has a [website application restriction]({restricting_api_keys_url})"
+              "referrer": "[%key:component::google_travel_time::config::step::user::sections::api_key_options::data_description::referrer%]"
             },
-            "name": "Optional API key options"
+            "name": "[%key:component::google_travel_time::config::step::user::sections::api_key_options::name%]"
           }
         }
       },

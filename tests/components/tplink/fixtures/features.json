@@ -227,6 +227,11 @@
     "type": "BinarySensor",
     "category": "Info"
   },
+  "available": {
+    "value": true,
+    "type": "BinarySensor",
+    "category": "Info"
+  },
   "cloud_connection": {
     "value": false,
     "type": "BinarySensor",

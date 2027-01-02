@@ -115,7 +115,9 @@ class APCUPSdCoordinator(DataUpdateCoordinator[APCUPSdData]):
         """
         async with asyncio.timeout(CONNECTION_TIMEOUT):
             try:
-                data = await aioapcaccess.request_status(self._host, self._port)
+                data = await aioapcaccess.request_status(
+                    self._host, self._port, include_derived=True
+                )
                 return APCUPSdData(data)
             except (OSError, asyncio.IncompleteReadError) as error:
                 raise UpdateFailed(

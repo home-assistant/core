@@ -1,9 +1,16 @@
 """Constants for the Homeassistant integration."""
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from functools import partial
+from typing import TYPE_CHECKING
 
 from homeassistant import core as ha
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -43,6 +50,15 @@ class HomeAssistantServiceArgument(StrEnum):
     SAFE_MODE = "safe_mode"
 
 
-# To be deprecated at a later stage, replaced by HomeAssistantService
-SERVICE_HOMEASSISTANT_STOP: Final = HomeAssistantService.STOP.value
-SERVICE_HOMEASSISTANT_RESTART: Final = HomeAssistantService.RESTART.value
+_DEPRECATED_SERVICE_HOMEASSISTANT_STOP = DeprecatedConstantEnum(
+    HomeAssistantService.STOP, "2028.2.0"
+)
+_DEPRECATED_SERVICE_HOMEASSISTANT_RESTART = DeprecatedConstantEnum(
+    HomeAssistantService.RESTART, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

@@ -2,9 +2,11 @@
 
 import asyncio
 from collections.abc import Callable
+from enum import StrEnum
 import errno
 from http import HTTPStatus
 import io
+from types import ModuleType
 from typing import Any
 from unittest.mock import ANY, AsyncMock, Mock, PropertyMock, mock_open, patch
 
@@ -12,6 +14,8 @@ from aiohttp import hdrs
 import pytest
 from pytest_homeassistant.common import (
     async_fire_time_changed,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     setup_test_component_platform,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
@@ -1500,3 +1504,91 @@ async def test_camera_prefs_update_provider_callback_error(
     assert msg["success"]
     assert msg["result"][PREF_PRELOAD_STREAM] is True
     mock_prefs_update.assert_called_once_with(camera_obj)
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(CameraServiceArgument.FILENAME, "ATTR_", id="ATTR_FILENAME"),
+        pytest.param(CameraServiceArgument.DURATION, "CONF_", id="CONF_DURATION"),
+        pytest.param(CameraServiceArgument.LOOKBACK, "CONF_", id="CONF_LOOKBACK"),
+        pytest.param(CameraServiceArgument.FORMAT, "ATTR_", id="ATTR_FORMAT"),
+        pytest.param(
+            CameraServiceArgument.MEDIA_PLAYER, "ATTR_", id="ATTR_MEDIA_PLAYER"
+        ),
+        pytest.param(CameraService.PLAY_STREAM, "SERVICE_", id="SERVICE_PLAY_STREAM"),
+        pytest.param(CameraService.RECORD, "SERVICE_", id="SERVICE_RECORD"),
+        pytest.param(CameraService.SNAPSHOT, "SERVICE_", id="SERVICE_SNAPSHOT"),
+    ],
+)
+@pytest.mark.parametrize("module", [camera, camera.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "SERVICE_DISABLE_MOTION",
+            "CameraService.DISABLE_MOTION_DETECTION",
+            CameraService.DISABLE_MOTION_DETECTION,
+            id="SERVICE_DISABLE_MOTION",
+        ),
+        pytest.param(
+            "SERVICE_ENABLE_MOTION",
+            "CameraService.ENABLE_MOTION_DETECTION",
+            CameraService.ENABLE_MOTION_DETECTION,
+            id="SERVICE_ENABLE_MOTION",
+        ),
+    ],
+)
+@pytest.mark.parametrize("module", [camera, camera.const])
+def test_deprecated_renamed_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CameraService,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants that do not match the enum member name."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(CameraService.TURN_OFF, id="SERVICE_TURN_OFF"),
+        pytest.param(CameraService.TURN_ON, id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: CameraService,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, camera, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+def test_deprecated_conf_filename(caplog: pytest.LogCaptureFixture) -> None:
+    """Test the deprecated re-export of CONF_FILENAME."""
+    import_and_test_deprecated_constant(
+        caplog,
+        camera,
+        "CONF_FILENAME",
+        "CameraServiceArgument.FILENAME",
+        CameraServiceArgument.FILENAME,
+        "2028.2.0",
+    )

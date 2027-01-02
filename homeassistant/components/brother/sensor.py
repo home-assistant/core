@@ -3,13 +3,11 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-import logging
 from typing import override
 
 from brother import BrotherSensors
 
 from homeassistant.components.sensor import (
-    DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -17,11 +15,9 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import DOMAIN
 from .coordinator import BrotherConfigEntry
 from .entity import BrotherPrinterEntity
 
@@ -30,8 +26,6 @@ PARALLEL_UPDATES = 0
 
 ATTR_COUNTER = "counter"
 ATTR_REMAINING_PAGES = "remaining_pages"
-
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -328,22 +322,6 @@ async def async_setup_entry(
 ) -> None:
     """Add Brother entities from a config_entry."""
     coordinator = entry.runtime_data
-    # Due to the change of the attribute name of one sensor, it is necessary to migrate
-    # the unique_id to the new one.
-    entity_registry = er.async_get(hass)
-    old_unique_id = f"{coordinator.brother.serial.lower()}_b/w_counter"
-    if entity_id := entity_registry.async_get_entity_id(
-        SENSOR_DOMAIN, DOMAIN, old_unique_id
-    ):
-        new_unique_id = f"{coordinator.brother.serial.lower()}_bw_counter"
-        _LOGGER.debug(
-            "Migrating entity %s from old unique ID '%s' to new unique ID '%s'",
-            entity_id,
-            old_unique_id,
-            new_unique_id,
-        )
-        entity_registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
-
     async_add_entities(
         BrotherPrinterSensor(coordinator, description)
         for description in SENSOR_TYPES

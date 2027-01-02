@@ -210,4 +210,4 @@ class PlugwiseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, GwEntityData
             )
             return True
 
-        return False  # pragma: no cover
+        return False

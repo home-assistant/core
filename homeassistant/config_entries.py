@@ -4,6 +4,7 @@ import asyncio
 from collections import UserDict, defaultdict
 from collections.abc import (
     Callable,
+    Container,
     Coroutine,
     Generator,
     Hashable,
@@ -59,6 +60,7 @@ from .helpers import (
     issue_registry as ir,
     restore_state,
     storage,
+    system_state,
 )
 from .helpers.debounce import Debouncer
 from .helpers.deprecation import (
@@ -480,6 +482,7 @@ class ConfigEntry[_DataT = Any]:
     _integration_for_domain: loader.Integration | None
     _tries: int
     _migration_pending: bool
+    _migrated: bool
     created_at: datetime
     modified_at: datetime
     discovery_keys: MappingProxyType[str, tuple[DiscoveryKey, ...]]
@@ -613,6 +616,7 @@ class ConfigEntry[_DataT = Any]:
         _setter(self, "_integration_for_domain", None)
         _setter(self, "_tries", 0)
         _setter(self, "_migration_pending", False)
+        _setter(self, "_migrated", False)
         _setter(self, "created_at", created_at or utcnow())
         _setter(self, "modified_at", modified_at or utcnow())
         _setter(self, "discovery_keys", discovery_keys)
@@ -1282,6 +1286,10 @@ class ConfigEntry[_DataT = Any]:
             hass, SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange.UPDATED, self
         )
 
+        # There is no way out of this state other than a restart
+        if state is ConfigEntryState.FAILED_UNLOAD:
+            system_state.async_set_home_assistant_restart_required(hass, self.domain)
+
         self._async_process_on_state_change()
 
     async def async_migrate(self, hass: HomeAssistant) -> bool:
@@ -1298,7 +1306,32 @@ class ConfigEntry[_DataT = Any]:
         if not await self._async_migrate(hass):
             return False
         self._migration_pending = False
+        self._migrated = True
         return True
+
+    @callback
+    def _async_check_flow_update(self) -> str | None:
+        """Check if flows may update the entry, return the abort reason if not.
+
+        Flows store config entry data in the current format. An entry which is
+        disabled or was not set up may be missing migrations, including those done
+        in setup without a version bump.
+        """
+        if self.disabled_by:
+            return "entry_disabled"
+        if self._migration_pending:
+            return "entry_not_migrated"
+        if self._migrated:
+            return None
+        handler = HANDLERS.get(self.domain)
+        while isinstance(handler, functools.partial):
+            handler = handler.func  # type: ignore[unreachable]
+        if handler is not None and (self.version, self.minor_version) != (
+            handler.VERSION,
+            handler.MINOR_VERSION,
+        ):
+            return "entry_not_migrated"
+        return None
 
     async def _async_migrate(self, hass: HomeAssistant) -> bool:
         """Migrate an entry, see async_migrate."""
@@ -1683,6 +1716,19 @@ class ConfigEntriesFlowManager(
             )
 
         flow_id = ulid_util.secure_ulid_now()
+
+        if source == SOURCE_RECONFIGURE and (
+            entry := self.config_entries.async_get_entry(context["entry_id"])
+        ):
+            await _async_get_flow_handler(self.hass, handler, self._hass_config)
+            if reason := entry._async_check_flow_update():  # noqa: SLF001
+                return ConfigFlowResult(
+                    type=data_entry_flow.FlowResultType.ABORT,
+                    flow_id=flow_id,
+                    handler=handler,
+                    reason=reason,
+                    translation_domain=HOMEASSISTANT_DOMAIN,
+                )
 
         # Avoid starting a config flow on an integration that only supports
         # a single config entry, but which already has an entry
@@ -2254,6 +2300,7 @@ class ConfigEntryStore(storage.Store[dict[str, list[dict[str, Any]]]]):
             STORAGE_VERSION,
             STORAGE_KEY,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=HOMEASSISTANT_DOMAIN,
         )
 
     @override
@@ -3467,7 +3514,6 @@ class ConfigEntries:
                     translation_placeholders = {
                         "domain": domain,
                         "configure_url": f"/config/integrations/integration/{domain}",
-                        "unique_id": str(unique_id),
                     }
                     if len(titles) <= UNIQUE_ID_COLLISION_TITLE_LIMIT:
                         translation_key = "config_entry_unique_id_collision"
@@ -4162,6 +4208,42 @@ class ConfigFlow(ConfigEntryBaseFlow):
         preview: str | None = None,
     ) -> ConfigFlowResult:
         """Return the definition of a form to gather user input."""
+        return super().async_show_form(
+            step_id=step_id,
+            data_schema=data_schema,
+            errors=errors,
+            description_placeholders=self._add_reauth_name_placeholder(
+                description_placeholders
+            ),
+            last_step=last_step,
+            preview=preview,
+        )
+
+    @callback
+    @override
+    def async_show_menu(
+        self,
+        *,
+        step_id: str | None = None,
+        menu_options: Container[str],
+        sort: bool = False,
+        description_placeholders: Mapping[str, str] | None = None,
+    ) -> ConfigFlowResult:
+        """Show a navigation menu to the user."""
+        return super().async_show_menu(
+            step_id=step_id,
+            menu_options=menu_options,
+            sort=sort,
+            description_placeholders=self._add_reauth_name_placeholder(
+                description_placeholders
+            ),
+        )
+
+    @callback
+    def _add_reauth_name_placeholder(
+        self, description_placeholders: Mapping[str, str] | None
+    ) -> Mapping[str, str] | None:
+        """Add the entry title as name placeholder to reauth steps."""
         if self.source == SOURCE_REAUTH and "entry_id" in self.context:
             # If the integration does not provide a name for the reauth title,
             # we append it to the description placeholders.
@@ -4170,14 +4252,7 @@ class ConfigFlow(ConfigEntryBaseFlow):
             description_placeholders = dict(description_placeholders or {})
             if description_placeholders.get(CONF_NAME) is None:
                 description_placeholders[CONF_NAME] = self._get_reauth_entry().title
-        return super().async_show_form(
-            step_id=step_id,
-            data_schema=data_schema,
-            errors=errors,
-            description_placeholders=description_placeholders,
-            last_step=last_step,
-            preview=preview,
-        )
+        return description_placeholders
 
     def is_matching(self, other_flow: Self) -> bool:
         """Return True if other_flow is matching this flow."""
@@ -4229,6 +4304,27 @@ class ConfigSubentryFlowManager(
     """Manage all the config subentry flows that are in progress."""
 
     _flow_result = SubentryFlowResult
+
+    @override
+    async def async_init(
+        self,
+        handler: tuple[str, str],
+        *,
+        context: SubentryFlowContext | None = None,
+        data: Any = None,
+    ) -> SubentryFlowResult:
+        """Start a subentry flow, unless flows must not update the config entry."""
+        entry = self._async_get_config_entry(handler[0])
+        await _async_get_flow_handler(self.hass, entry.domain, {})
+        if reason := entry._async_check_flow_update():  # noqa: SLF001
+            return SubentryFlowResult(
+                type=data_entry_flow.FlowResultType.ABORT,
+                flow_id=ulid_util.secure_ulid_now(),
+                handler=handler,
+                reason=reason,
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+        return await super().async_init(handler, context=context, data=data)
 
     @override
     async def async_create_flow(
@@ -4482,6 +4578,27 @@ class OptionsFlowManager(
     _flow_result = ConfigFlowResult
 
     @override
+    async def async_init(
+        self,
+        handler: str,
+        *,
+        context: ConfigFlowContext | None = None,
+        data: Any = None,
+    ) -> ConfigFlowResult:
+        """Start an options flow, unless flows must not update the config entry."""
+        entry = self._async_get_config_entry(handler)
+        await _async_get_flow_handler(self.hass, entry.domain, {})
+        if reason := entry._async_check_flow_update():  # noqa: SLF001
+            return ConfigFlowResult(
+                type=data_entry_flow.FlowResultType.ABORT,
+                flow_id=ulid_util.secure_ulid_now(),
+                handler=handler,
+                reason=reason,
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+        return await super().async_init(handler, context=context, data=data)
+
+    @override
     async def async_create_flow(
         self,
         handler_key: str,
@@ -4668,20 +4785,29 @@ class EntityRegistryDisabledHandler:
         if (
             # Stop if no entry found
             entity_entry is None
-            # Stop if entry not connected to config entry
-            or entity_entry.config_entry_id is None
             # Stop if the entry got disabled. In that case the entity handles it
             # themselves.
             or entity_entry.disabled_by
         ):
             return
 
+        # Without a config entry to reload, only a restart adds the entity
+        if entity_entry.config_entry_id is None:
+            system_state.async_set_home_assistant_restart_required(
+                self.hass, entity_entry.platform
+            )
+            return
+
         config_entry = self.hass.config_entries.async_get_known_entry(
             entity_entry.config_entry_id
         )
 
-        if config_entry.entry_id not in self.changed and config_entry.supports_unload:
+        if config_entry.supports_unload:
             self.changed.add(config_entry.entry_id)
+        elif config_entry.state is ConfigEntryState.LOADED:
+            system_state.async_set_home_assistant_restart_required(
+                self.hass, config_entry.domain
+            )
 
         if not self.changed:
             return

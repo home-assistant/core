@@ -28,12 +28,8 @@ FLUX_COLOR_MODE_TO_HASS: Final = {
 
 MULTI_BRIGHTNESS_COLOR_MODES: Final = {ColorMode.RGBWW, ColorMode.RGBW}
 
-API: Final = "flux_api"
-
 SIGNAL_STATE_UPDATED = "flux_led_{}_state_updated"
 
-DEFAULT_NETWORK_SCAN_INTERVAL: Final = 120
-DEFAULT_SCAN_INTERVAL: Final = 5
 DEFAULT_EFFECT_SPEED: Final = 50
 
 FLUX_LED_DISCOVERY: HassKey[list[FluxLEDDiscovery]] = HassKey(DOMAIN)
@@ -45,7 +41,6 @@ FLUX_LED_EXCEPTIONS: Final = (
     BrokenPipeError,
 )
 
-STARTUP_SCAN_TIMEOUT: Final = 5
 DISCOVER_SCAN_TIMEOUT: Final = 10
 DIRECTED_DISCOVERY_TIMEOUT: Final = 15
 
@@ -62,9 +57,6 @@ CONF_WHITE_CHANNEL_TYPE: Final = "white_channel_type"
 TRANSITION_GRADUAL: Final = "gradual"
 TRANSITION_JUMP: Final = "jump"
 TRANSITION_STROBE: Final = "strobe"
-
-
-EFFECT_SPEED_SUPPORT_MODES: Final = {ColorMode.RGB, ColorMode.RGBW, ColorMode.RGBWW}
 
 
 CONF_CUSTOM_EFFECT_COLORS: Final = "custom_effect_colors"

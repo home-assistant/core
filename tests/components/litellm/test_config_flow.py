@@ -1,5 +1,6 @@
 """Test the LiteLLM config flow."""
 
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx2
@@ -12,23 +13,38 @@ from openai import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.litellm.config_flow import CannotConnect, InvalidAuth
+from homeassistant.components.litellm.config_flow import (
+    REASONING_EFFORT_UNSET,
+    CannotConnect,
+    InvalidAuth,
+)
 from homeassistant.components.litellm.const import (
     CONF_PROMPT,
+    CONF_REASONING_EFFORT,
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
+    CONF_TTS_PREFERRED_FORMAT,
     CONF_TTS_VOICE,
+    CONF_WEB_SEARCH,
+    DEFAULT_TTS_FORMAT,
     DOMAIN,
+    SUPPORTED_TTS_FORMATS,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
-from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL, CONF_URL
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_HEADERS,
+    CONF_LLM_HASS_API,
+    CONF_MODEL,
+    CONF_URL,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import llm
 
 from . import get_subentry_id, setup_integration
-from .conftest import TEST_URL
+from .conftest import TEST_URL, models_response
 
 CONVERSATION_MODEL_OPTIONS = [
     {"value": "gpt-3.5-turbo", "label": "gpt-3.5-turbo"},
@@ -72,6 +88,132 @@ async def test_full_flow_without_api_key(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_URL: TEST_URL}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_full_flow_with_headers(hass: HomeAssistant) -> None:
+    """Test the config flow stores the custom HTTP headers."""
+    headers = {"x-bf-dim-user": "alice"}
+
+    with patch(
+        "homeassistant.components.litellm.config_flow._get_models",
+        new_callable=AsyncMock,
+        return_value=["gpt-4"],
+    ) as mock_get_models:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_URL: "http://localhost:4000",
+                CONF_API_KEY: "bla",
+                CONF_HEADERS: headers,
+            },
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_URL: TEST_URL,
+        CONF_API_KEY: "bla",
+        CONF_HEADERS: headers,
+    }
+    assert mock_get_models.call_args.kwargs["headers"] == headers
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_full_flow_passes_headers_to_model_client(
+    hass: HomeAssistant,
+) -> None:
+    """Test the header reaches the OpenAI client used to discover models."""
+    headers = {"x-bf-dim-user": "alice"}
+
+    with patch(
+        "homeassistant.components.litellm.config_flow.AsyncOpenAI"
+    ) as mock_client:
+        mock_client.return_value.with_options.return_value.models.list.side_effect = (
+            lambda *args, **kwargs: models_response("gpt-4")
+        )
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_URL: "http://localhost:4000", CONF_HEADERS: headers},
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_client.call_args.kwargs["default_headers"] == headers
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_models")
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({"invalid name": "value"}, id="space_in_name"),
+        pytest.param({" X-Test": "value"}, id="leading_space_in_name"),
+        pytest.param({"": "value"}, id="empty_name"),
+        pytest.param({"X-Test": "line\nbreak"}, id="line_break_in_value"),
+        pytest.param({"X-Test": "value\r\n"}, id="trailing_line_break_in_value"),
+        pytest.param({"X-Test": "J\u00e4nek"}, id="non_ascii_value"),
+        pytest.param(["X-Test", "value"], id="non_empty_list"),
+        pytest.param([], id="empty_list"),
+        pytest.param(False, id="false"),
+        pytest.param(0, id="zero"),
+        pytest.param("", id="empty_string"),
+        pytest.param({1: "value"}, id="non_string_name"),
+        pytest.param({"X-Test": 1}, id="non_string_value"),
+    ],
+)
+async def test_invalid_headers(hass: HomeAssistant, headers: Any) -> None:
+    """Test the config flow rejects malformed custom HTTP headers."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://localhost:4000", CONF_HEADERS: headers},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_headers"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: "http://localhost:4000"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_models")
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        pytest.param(
+            {"X-Test": " alice "},
+            {"X-Test": "alice"},
+            id="strips_surrounding_whitespace",
+        ),
+        pytest.param({"X-Test": "a\tb"}, {"X-Test": "a\tb"}, id="allows_tabs"),
+    ],
+)
+async def test_valid_headers_are_stored(
+    hass: HomeAssistant, headers: dict[str, str], expected: dict[str, str]
+) -> None:
+    """Test valid custom HTTP headers are normalized before storing."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://localhost:4000", CONF_HEADERS: headers},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_URL: TEST_URL, CONF_HEADERS: expected}
 
 
 @pytest.mark.parametrize(
@@ -187,6 +329,32 @@ async def test_duplicate_entry(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_openai_client")
+async def test_subentry_uses_custom_headers(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the subentry model lookup sends the custom HTTP headers."""
+    headers = {"x-bf-dim-user": "alice"}
+    await setup_integration(hass, mock_config_entry)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_HEADERS: headers}
+    )
+    await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.litellm.config_flow._get_models",
+        new_callable=AsyncMock,
+        return_value=["gpt-4"],
+    ) as mock_get_models:
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "conversation"),
+            context={"source": SOURCE_USER},
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert mock_get_models.call_args.kwargs["headers"] == headers
 
 
 @pytest.mark.parametrize("subentry_type", ["ai_task_evaluate", "stt", "tts"])
@@ -305,7 +473,7 @@ async def test_create_ai_task_evaluate_subentry(
 async def test_create_tts_subentry(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test creating a TTS subentry and changing its voice."""
+    """Test creating a TTS subentry and changing its voice and format."""
     await setup_integration(hass, mock_config_entry)
 
     result = await hass.config_entries.subentries.async_init(
@@ -315,21 +483,42 @@ async def test_create_tts_subentry(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
+    schema = result["data_schema"].schema
+    format_key = next(k for k in schema if k == CONF_TTS_PREFERRED_FORMAT)
+    assert format_key.default() == DEFAULT_TTS_FORMAT
+    assert schema[format_key].config["options"] == SUPPORTED_TTS_FORMATS
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_MODEL: "gpt-4", CONF_TTS_VOICE: "alloy"}
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_TTS_VOICE: "alloy",
+            CONF_TTS_PREFERRED_FORMAT: "wav",
+        },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "gpt-4"
-    assert result["data"] == {CONF_MODEL: "gpt-4", CONF_TTS_VOICE: "alloy"}
+    assert result["data"] == {
+        CONF_MODEL: "gpt-4",
+        CONF_TTS_VOICE: "alloy",
+        CONF_TTS_PREFERRED_FORMAT: "wav",
+    }
 
     subentry_id = get_subentry_id(mock_config_entry, "tts")
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
     assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    format_key = next(k for k in schema if k == CONF_TTS_PREFERRED_FORMAT)
+    assert format_key.default() == "wav"
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_MODEL: "gpt-4", CONF_TTS_VOICE: "af_bella"}
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_TTS_VOICE: "af_bella",
+            CONF_TTS_PREFERRED_FORMAT: "opus",
+        },
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -337,6 +526,7 @@ async def test_create_tts_subentry(
     assert mock_config_entry.subentries[subentry_id].data == {
         CONF_MODEL: "gpt-4",
         CONF_TTS_VOICE: "af_bella",
+        CONF_TTS_PREFERRED_FORMAT: "opus",
     }
 
 
@@ -443,10 +633,12 @@ async def test_reconfigure_stt_disable_hints(
 
 
 @pytest.mark.usefixtures("mock_models")
+@pytest.mark.parametrize("enable_web_search", [False, True])
 async def test_create_conversation_agent(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    enable_web_search: bool,
 ) -> None:
     """Test creating a conversation agent."""
     await setup_integration(hass, mock_config_entry)
@@ -461,6 +653,8 @@ async def test_create_conversation_agent(
     assert schema["model"].config["options"] == CONVERSATION_MODEL_OPTIONS
     key = next(k for k in schema if k == CONF_LLM_HASS_API)
     assert key.default() == [llm.LLM_API_ASSIST]
+    key = next(k for k in schema if k == CONF_WEB_SEARCH)
+    assert key.default() is False
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -468,6 +662,7 @@ async def test_create_conversation_agent(
             CONF_MODEL: "gpt-3.5-turbo",
             CONF_PROMPT: "you are an assistant",
             CONF_LLM_HASS_API: ["assist"],
+            CONF_WEB_SEARCH: enable_web_search,
         },
     )
 
@@ -477,6 +672,7 @@ async def test_create_conversation_agent(
         CONF_MODEL: "gpt-3.5-turbo",
         CONF_PROMPT: "you are an assistant",
         CONF_LLM_HASS_API: ["assist"],
+        CONF_WEB_SEARCH: enable_web_search,
     }
 
 
@@ -500,6 +696,7 @@ async def test_create_conversation_agent_no_control(
             CONF_MODEL: "gpt-3.5-turbo",
             CONF_PROMPT: "you are an assistant",
             CONF_LLM_HASS_API: [],
+            CONF_WEB_SEARCH: False,
         },
     )
 
@@ -508,6 +705,7 @@ async def test_create_conversation_agent_no_control(
         CONF_MODEL: "gpt-3.5-turbo",
         CONF_PROMPT: "you are an assistant",
         CONF_LLM_HASS_API: [],
+        CONF_WEB_SEARCH: False,
     }
 
 
@@ -614,6 +812,74 @@ async def test_subentry_model_options_without_modes(
     ]
 
 
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_create_conversation_subentry_with_reasoning_effort(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the reasoning effort is offered and stored on the conversation agent."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert "reasoning_effort" in result["data_schema"].schema
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_PROMPT: "You are a helpful assistant.",
+            CONF_REASONING_EFFORT: "none",
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_REASONING_EFFORT] == "none"
+
+
+@pytest.mark.usefixtures("mock_models")
+@pytest.mark.parametrize(
+    "conversation_subentry_data",
+    [
+        {
+            CONF_MODEL: "gpt-3.5-turbo",
+            CONF_PROMPT: "You are a helpful assistant.",
+            CONF_REASONING_EFFORT: "none",
+        }
+    ],
+)
+async def test_reconfigure_conversation_agent_clears_reasoning_effort(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the proxy default removes a saved reasoning effort."""
+    await setup_integration(hass, mock_config_entry)
+
+    subentry_id = get_subentry_id(mock_config_entry, "conversation")
+    assert (
+        mock_config_entry.subentries[subentry_id].data[CONF_REASONING_EFFORT] == "none"
+    )
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_PROMPT: "updated prompt",
+            CONF_REASONING_EFFORT: REASONING_EFFORT_UNSET,
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert CONF_REASONING_EFFORT not in mock_config_entry.subentries[subentry_id].data
+
+
 @pytest.mark.parametrize(
     ("exception", "reason"),
     [
@@ -646,6 +912,53 @@ async def test_subentry_exceptions(
     assert result["reason"] == reason
 
 
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+@pytest.mark.parametrize(
+    ("subentry_type", "options"),
+    [
+        ("conversation", {CONF_WEB_SEARCH: False}),
+        ("ai_task_evaluate", {}),
+        ("stt", {}),
+        ("tts", {CONF_TTS_VOICE: "alloy", CONF_TTS_PREFERRED_FORMAT: "wav"}),
+    ],
+)
+async def test_reconfigure_keeps_custom_title(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    subentry_type: str,
+    options: dict[str, Any],
+) -> None:
+    """Test changing the model of a renamed subentry keeps its title."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, subentry_type),
+        context={"source": SOURCE_USER},
+    )
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "gpt-4", **options}
+    )
+    subentry = list(mock_config_entry.subentries.values())[-1]
+    assert subentry.title == "gpt-4"
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, title="Kitchen helper"
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "gpt-3.5-turbo", **options}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = mock_config_entry.subentries[subentry.subentry_id]
+    assert subentry.title == "Kitchen helper"
+    assert subentry.data[CONF_MODEL] == "gpt-3.5-turbo"
+
+
 @pytest.mark.usefixtures("mock_models")
 async def test_reconfigure_conversation_agent(
     hass: HomeAssistant,
@@ -667,6 +980,7 @@ async def test_reconfigure_conversation_agent(
             CONF_MODEL: "gpt-4",
             CONF_PROMPT: "updated prompt",
             CONF_LLM_HASS_API: ["assist"],
+            CONF_WEB_SEARCH: True,
         },
     )
 
@@ -678,6 +992,45 @@ async def test_reconfigure_conversation_agent(
     assert subentry.data[CONF_MODEL] == "gpt-4"
     assert subentry.data[CONF_PROMPT] == "updated prompt"
     assert subentry.data[CONF_LLM_HASS_API] == ["assist"]
+    assert subentry.data[CONF_WEB_SEARCH] is True
+
+
+@pytest.mark.usefixtures("mock_models")
+async def test_reconfigure_conversation_agent_web_search_default(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test web search defaults when reconfiguring legacy and enabled subentries."""
+    await setup_integration(hass, mock_config_entry)
+
+    subentry_id = get_subentry_id(mock_config_entry, "conversation")
+    subentry = mock_config_entry.subentries[subentry_id]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={
+            key: value for key, value in subentry.data.items() if key != CONF_WEB_SEARCH
+        },
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    schema = result["data_schema"].schema
+    key = next(k for k in schema if k == CONF_WEB_SEARCH)
+    assert key.default() is False
+
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_WEB_SEARCH: True},
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    schema = result["data_schema"].schema
+    key = next(k for k in schema if k == CONF_WEB_SEARCH)
+    assert key.default() is True
 
 
 @pytest.mark.usefixtures("mock_models")
@@ -698,6 +1051,7 @@ async def test_reconfigure_conversation_agent_disable_llm_api(
             CONF_MODEL: "gpt-4",
             CONF_PROMPT: "updated prompt",
             CONF_LLM_HASS_API: [],
+            CONF_WEB_SEARCH: False,
         },
     )
     assert result["type"] is FlowResultType.ABORT
@@ -780,6 +1134,188 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
     ] == expected_options
 
 
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_reconfigure_entry_headers(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reconfiguring the proxy connection stores custom HTTP headers."""
+    await setup_integration(hass, mock_config_entry)
+    headers = {"x-bf-dim-user": "alice"}
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_URL: TEST_URL, CONF_API_KEY: "bla", CONF_HEADERS: headers},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    # A loaded entry has an update listener, so no extra reload is scheduled
+    mock_schedule_reload.assert_not_called()
+    assert mock_config_entry.data == {
+        CONF_URL: TEST_URL,
+        CONF_API_KEY: "bla",
+        CONF_HEADERS: headers,
+    }
+
+
+@pytest.mark.usefixtures("mock_models")
+async def test_reconfigure_schedules_reload_without_listener(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reconfiguring reloads an entry that never registered a listener."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        result = await mock_config_entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_URL: TEST_URL, CONF_API_KEY: "bla"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_reconfigure_unchanged_schedules_reload(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test an unchanged reconfiguration still reloads the loaded entry."""
+    await setup_integration(hass, mock_config_entry)
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        result = await mock_config_entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_URL: TEST_URL, CONF_API_KEY: "bla"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_reconfigure_entry_removes_headers(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test leaving the custom HTTP headers empty removes them."""
+    await setup_integration(hass, mock_config_entry)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_HEADERS: {"x-bf-dim-user": "alice"}},
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: TEST_URL, CONF_API_KEY: "bla"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == {CONF_URL: TEST_URL, CONF_API_KEY: "bla"}
+
+
+@pytest.mark.usefixtures("mock_openai_client")
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        (InvalidAuth, "invalid_auth"),
+        (CannotConnect, "cannot_connect"),
+        (Exception, "unknown"),
+    ],
+)
+async def test_reconfigure_entry_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    exception: type[Exception],
+    error: str,
+) -> None:
+    """Test reconfiguration errors and recovery."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    with patch(
+        "homeassistant.components.litellm.config_flow._get_models",
+        new_callable=AsyncMock,
+        side_effect=exception,
+    ) as mock_get_models:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_URL: TEST_URL, CONF_API_KEY: "bla"}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": error}
+
+        mock_get_models.side_effect = None
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_URL: TEST_URL, CONF_API_KEY: "bla"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_reconfigure_entry_duplicate_url(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reconfiguring to another entry's URL aborts."""
+    await setup_integration(hass, mock_config_entry)
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="other",
+        data={CONF_URL: "http://other:4000/v1", CONF_API_KEY: "other"},
+    )
+    other_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://other:4000", CONF_API_KEY: "bla"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_reconfigure_entry_invalid_headers(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reconfiguring rejects malformed custom HTTP headers."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: TEST_URL, CONF_HEADERS: {"invalid name": "value"}},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_headers"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: TEST_URL, CONF_API_KEY: "bla"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
 @pytest.mark.usefixtures("mock_setup_entry", "mock_models")
 async def test_reauth_flow(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
@@ -802,6 +1338,42 @@ async def test_reauth_flow(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert mock_config_entry.data == {CONF_URL: TEST_URL, CONF_API_KEY: "new-key"}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_flow_with_custom_headers(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reauthentication sends and preserves stored custom HTTP headers."""
+    headers = {"x-bf-dim-user": "alice"}
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_HEADERS: headers}
+    )
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    with patch(
+        "homeassistant.components.litellm.config_flow.AsyncOpenAI"
+    ) as mock_client:
+        mock_client.return_value.with_options.return_value.models.list.side_effect = (
+            lambda *args, **kwargs: models_response("gpt-4")
+        )
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "new-key"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_client.call_args.kwargs["default_headers"] == headers
+    assert mock_config_entry.data == {
+        CONF_URL: TEST_URL,
+        CONF_API_KEY: "new-key",
+        CONF_HEADERS: headers,
+    }
 
 
 @pytest.mark.parametrize(

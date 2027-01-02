@@ -36,6 +36,7 @@ from homeassistant.core import (
     callback,
     valid_entity_id,
 )
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import MaxLengthExceeded
 from homeassistant.helpers import (
     area_registry as ar,
@@ -293,6 +294,7 @@ def test_get_or_create_updates_data(
         original_device_class="mock-device-class",
         original_icon="initial-original_icon",
         original_name="initial-original_name",
+        original_unit_of_measurement="initial-original_unit_of_measurement",
         supported_features=5,
         translation_key="initial-translation_key",
         unit_of_measurement="initial-unit_of_measurement",
@@ -324,6 +326,7 @@ def test_get_or_create_updates_data(
         original_device_class="mock-device-class",
         original_icon="initial-original_icon",
         original_name="initial-original_name",
+        original_unit_of_measurement="initial-original_unit_of_measurement",
         suggested_object_id=None,
         supported_features=5,
         translation_key="initial-translation_key",
@@ -355,6 +358,7 @@ def test_get_or_create_updates_data(
         original_device_class="new-mock-device-class",
         original_icon="updated-original_icon",
         original_name="updated-original_name",
+        original_unit_of_measurement="updated-original_unit_of_measurement",
         suggested_object_id="suggested",
         supported_features=10,
         translation_key="updated-translation_key",
@@ -386,6 +390,7 @@ def test_get_or_create_updates_data(
         original_device_class="new-mock-device-class",
         original_icon="updated-original_icon",
         original_name="updated-original_name",
+        original_unit_of_measurement="updated-original_unit_of_measurement",
         suggested_object_id="suggested",
         supported_features=10,
         translation_key="updated-translation_key",
@@ -411,6 +416,7 @@ def test_get_or_create_updates_data(
         original_device_class=None,
         original_icon=None,
         original_name=None,
+        original_unit_of_measurement=None,
         suggested_object_id=None,
         supported_features=None,
         translation_key=None,
@@ -442,6 +448,7 @@ def test_get_or_create_updates_data(
         original_device_class=None,
         original_icon=None,
         original_name=None,
+        original_unit_of_measurement=None,
         suggested_object_id=None,
         supported_features=0,  # supported_features is stored as an int
         translation_key=None,
@@ -531,6 +538,7 @@ async def test_loading_saving_data(
         original_device_class="mock-device-class",
         original_icon="hass:original-icon",
         original_name="Original Name",
+        original_unit_of_measurement="initial-original_unit_of_measurement",
         supported_features=5,
         translation_key="initial-translation_key",
         unit_of_measurement="initial-unit_of_measurement",
@@ -608,6 +616,10 @@ async def test_loading_saving_data(
     assert new_entry2.original_device_class == "mock-device-class"
     assert new_entry2.original_icon == "hass:original-icon"
     assert new_entry2.original_name == "Original Name"
+    assert (
+        new_entry2.original_unit_of_measurement
+        == "initial-original_unit_of_measurement"
+    )
     assert new_entry2.supported_features == 5
     assert new_entry2.translation_key == "initial-translation_key"
     assert new_entry2.unit_of_measurement == "initial-unit_of_measurement"
@@ -1839,6 +1851,7 @@ async def test_load_bad_data(
                     "original_device_class": None,
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -1874,6 +1887,7 @@ async def test_load_bad_data(
                     "original_device_class": None,
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2327,6 +2341,7 @@ async def test_migration_1_1(hass: HomeAssistant, hass_storage: dict[str, Any]) 
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2355,6 +2370,7 @@ async def test_migration_1_1(hass: HomeAssistant, hass_storage: dict[str, Any]) 
                     "original_device_class": "best_class",
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2530,6 +2546,7 @@ async def test_migration_1_11(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2558,6 +2575,7 @@ async def test_migration_1_11(
                     "original_device_class": "best_class",
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2702,6 +2720,7 @@ async def test_migration_1_18(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2730,6 +2749,7 @@ async def test_migration_1_18(
                     "original_device_class": "best_class",
                     "original_icon": None,
                     "original_name": "Test Entity",
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2936,6 +2956,7 @@ async def test_migration_1_21(
         "original_device_class": "temperature",
         "original_icon": None,
         "original_name": "Temperature",
+        "original_unit_of_measurement": None,
         "platform": "super_platform",
         "previous_unique_id": None,
         "suggested_object_id": None,
@@ -2948,6 +2969,7 @@ async def test_migration_1_21(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -3173,6 +3195,7 @@ async def test_update_entity(
         ("disabled_by", er.RegistryEntryDisabler.USER),
         ("icon", "new icon"),
         ("name", "new name"),
+        ("original_unit_of_measurement", "new unit"),
     ):
         changes = {attr_name: new_value}
         updated_entry = entity_registry.async_update_entity(entry.entity_id, **changes)
@@ -3757,6 +3780,7 @@ async def test_update_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -3801,6 +3825,7 @@ async def test_update_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -3883,6 +3908,7 @@ async def test_update_entity_disabled_by_2(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -3929,6 +3955,7 @@ async def test_update_entity_disabled_by_2(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -4371,6 +4398,49 @@ async def test_restore_states(
     assert hass.states.get("light.simple") is None
     assert hass.states.get("light.disabled") is None
     assert hass.states.get("light.all_info_set") is None
+
+
+@pytest.mark.parametrize(
+    ("customize_key", "customize_match"),
+    [
+        pytest.param("customize", "sensor.simple", id="entity"),
+        pytest.param("customize_domain", "sensor", id="domain"),
+        pytest.param("customize_glob", "sensor.sim*", id="glob"),
+    ],
+)
+async def test_restore_states_applies_customize(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    customize_key: str,
+    customize_match: str,
+) -> None:
+    """Test customizations are applied to restored states."""
+    await async_process_ha_core_config(
+        hass,
+        {customize_key: {customize_match: {"state_class": None, "icon": "mdi:custom"}}},
+    )
+    hass.set_state(CoreState.not_running)
+    entity_registry.async_get_or_create(
+        "sensor",
+        "hue",
+        "1234",
+        suggested_object_id="simple",
+        capabilities={"state_class": "measurement"},
+        original_icon="mdi:original",
+    )
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START, {})
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.simple")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert state.attributes == {
+        "icon": "mdi:custom",
+        "restored": True,
+        "state_class": None,
+        "supported_features": 0,
+    }
 
 
 @pytest.mark.parametrize(
@@ -6285,6 +6355,7 @@ async def test_restore_entity(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="suggested_1",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6347,6 +6418,7 @@ async def test_restore_entity(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6396,6 +6468,7 @@ async def test_restore_entity(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6523,6 +6596,7 @@ async def test_restore_migrated_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6556,6 +6630,7 @@ async def test_restore_migrated_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6594,6 +6669,7 @@ async def test_restore_migrated_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6648,6 +6724,7 @@ async def test_restore_migrated_entity_hidden_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6681,6 +6758,7 @@ async def test_restore_migrated_entity_hidden_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6719,6 +6797,7 @@ async def test_restore_migrated_entity_hidden_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6764,6 +6843,7 @@ async def test_restore_migrated_entity_initial_options(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6797,6 +6877,7 @@ async def test_restore_migrated_entity_initial_options(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6835,6 +6916,7 @@ async def test_restore_migrated_entity_initial_options(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6956,6 +7038,7 @@ async def test_restore_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6989,6 +7072,7 @@ async def test_restore_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -7027,6 +7111,7 @@ async def test_restore_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -7086,6 +7171,7 @@ async def test_restore_entity_disabled_by_2(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -7119,6 +7205,7 @@ async def test_restore_entity_disabled_by_2(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -7157,6 +7244,7 @@ async def test_restore_entity_disabled_by_2(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -8573,14 +8661,19 @@ async def test_migration_1_23(
     # Check migrated data
     await flush_store(registry._store)
     migrated_data = hass_storage[er.STORAGE_KEY]
+    migrated_entity_base = {
+        **NAME_MIGRATION_ENTITY_BASE,
+        "original_unit_of_measurement": None,
+    }
     assert migrated_data == {
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.stripped",
                     "id": "entity_stripped",
                     "unique_id": "stripped",
@@ -8589,7 +8682,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.custom",
                     "id": "entity_custom",
                     "unique_id": "custom",
@@ -8597,7 +8690,7 @@ async def test_migration_1_23(
                     "compat_name": "Custom",
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.exposed_custom",
                     "id": "entity_exposed_custom",
                     "unique_id": "exposed_custom",
@@ -8607,7 +8700,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.exposed_user_alias",
                     "id": "entity_exposed_user_alias",
                     "unique_id": "exposed_user_alias",
@@ -8617,7 +8710,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.exposed_no_aliases",
                     "id": "entity_exposed_no_aliases",
                     "unique_id": "exposed_no_aliases",
@@ -8627,7 +8720,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.no_name",
                     "id": "entity_no_name",
                     "unique_id": "no_name",
@@ -8635,7 +8728,7 @@ async def test_migration_1_23(
                     "compat_name": None,
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.own_area",
                     "id": "entity_own_area",
                     "unique_id": "own_area",
@@ -8646,7 +8739,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.empty_name",
                     "id": "entity_empty_name",
                     "unique_id": "empty_name",
@@ -8655,7 +8748,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.no_device",
                     "id": "entity_no_device",
                     "unique_id": "no_device",
@@ -8681,6 +8774,65 @@ async def test_migration_1_23(
     registry.async_schedule_save()
     await flush_store(registry._store)
     assert hass_storage[er.STORAGE_KEY] == migrated_data
+
+
+@pytest.mark.parametrize("load_registries", [False])
+async def test_migration_1_24(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test migration from version 1.24."""
+    entity_with_unit = {
+        **NAME_MIGRATION_ENTITY_BASE,
+        "compat_name": None,
+        "device_id": None,
+        "entity_id": "test.with_unit",
+        "id": "entity_with_unit",
+        "unique_id": "with_unit",
+        "unit_of_measurement": "°C",
+    }
+    entity_without_unit = {
+        **NAME_MIGRATION_ENTITY_BASE,
+        "compat_name": None,
+        "device_id": None,
+        "entity_id": "test.without_unit",
+        "id": "entity_without_unit",
+        "unique_id": "without_unit",
+    }
+    hass_storage[er.STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 24,
+        "data": {
+            "entities": [dict(entity_with_unit), dict(entity_without_unit)],
+            "deleted_entities": [],
+            "settings": {"entity_id_parts": None},
+        },
+    }
+
+    dr.async_setup(hass)
+    await dr.async_load(hass)
+
+    await er.async_load(hass)
+    registry = er.async_get(hass)
+
+    assert registry.entities["test.with_unit"].original_unit_of_measurement == "°C"
+    assert registry.entities["test.without_unit"].original_unit_of_measurement is None
+
+    # Check migrated data
+    await flush_store(registry._store)
+    assert hass_storage[er.STORAGE_KEY] == {
+        "version": er.STORAGE_VERSION_MAJOR,
+        "minor_version": er.STORAGE_VERSION_MINOR,
+        "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
+        "data": {
+            "entities": [
+                {**entity_with_unit, "original_unit_of_measurement": "°C"},
+                {**entity_without_unit, "original_unit_of_measurement": None},
+            ],
+            "deleted_entities": [],
+            "settings": {"entity_id_parts": None},
+        },
+    }
 
 
 @pytest.mark.parametrize("load_registries", [False])

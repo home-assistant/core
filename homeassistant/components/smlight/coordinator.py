@@ -10,7 +10,7 @@ from pysmlight.const import Settings, SettingsProp
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 from pysmlight.models import AmbilightPayload, FirmwareList
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
@@ -92,6 +92,24 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         self.unique_id: str | None = None
         self.legacy_api: int = 0
 
+    def _verify_device(self, info: Info) -> None:
+        """Raise if another device answers at the configured host."""
+        if (found := format_mac(info.MAC)) != self.config_entry.unique_id:
+            if self.config_entry.state is ConfigEntryState.LOADED:
+                # Unload everything and let setup retry until the device is back.
+                self.hass.config_entries.async_schedule_reload(
+                    self.config_entry.entry_id
+                )
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="unexpected_device",
+                translation_placeholders={
+                    "host": self.config_entry.data[CONF_HOST],
+                    "expected": str(self.config_entry.unique_id),
+                    "found": found,
+                },
+            )
+
     @override
     async def _async_setup(self) -> None:
         """Authenticate if needed during initial setup."""
@@ -111,6 +129,7 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         except SmlightAuthError as err:
             raise ConfigEntryAuthFailed from err
 
+        self._verify_device(info)
         self.unique_id = format_mac(info.MAC)
         self.legacy_api = info.legacy_api
 
@@ -175,13 +194,20 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
 class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
     """Class to manage fetching SMLIGHT sensor data."""
 
+    def _async_push_updated(self) -> None:
+        """Update listeners after a pushed change."""
+        if not self.last_update_success:
+            # A push does not prove which device answers, so poll it to recover.
+            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+        self.async_update_listeners()
+
     def update_setting(self, setting: Settings, value: bool | int) -> None:
         """Update the sensor value from event."""
 
         prop = SettingsProp[setting.name].value
         setattr(self.data.sensors, prop, value)
 
-        self.async_set_updated_data(self.data)
+        self._async_push_updated()
 
     def update_ambilight(self, changes: dict) -> None:
         """Update the ambilight state from event."""
@@ -189,19 +215,19 @@ class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
             if isinstance(color := changes.get(key), int):
                 changes[key] = f"#{color:06x}"
         self.data.sensors.ambilight = AmbilightPayload(**changes)
-        self.async_set_updated_data(self.data)
+        self._async_push_updated()
 
     @override
     async def _internal_update_data(self) -> SmData:
         """Fetch sensor data from the SMLIGHT device."""
+        info = await self.client.get_info()
+        self._verify_device(info)
+
         sensors = Sensors()
         if not self.legacy_api:
             sensors = await self.client.get_sensors()
 
-        return SmData(
-            sensors=sensors,
-            info=await self.client.get_info(),
-        )
+        return SmData(sensors=sensors, info=info)
 
 
 class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
@@ -221,6 +247,8 @@ class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
     async def _internal_update_data(self) -> SmFwData:
         """Fetch data from the SMLIGHT device."""
         info = await self.client.get_info()
+        self._verify_device(info)
+
         # Defer cloud discovery until the platforms have loaded.
         if (data := self.data_or_none) is None:
             return SmFwData(info=info, esp_firmware=[], zb_firmware=[])
@@ -234,15 +262,16 @@ class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
 
         esp_firmware: FirmwareList = []
         zb_firmware: list[FirmwareList] = []
+        channel = info.sel_fw_channel or info.fw_channel
 
         try:
             esp_firmware = await self.client.get_firmware_version(
-                info.fw_channel, device=info.model
+                channel, device=info.model
             )
             zb_firmware.extend(
                 [
                     await self.client.get_firmware_version(
-                        info.fw_channel,
+                        channel,
                         device=info.model,
                         mode="zigbee",
                         zb_type=r.zb_type,

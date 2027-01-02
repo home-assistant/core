@@ -6,8 +6,12 @@ from typing import Any, override
 from aiohue import HueBridgeV2
 from aiohue.v2.controllers.events import EventType
 from aiohue.v2.controllers.lights import LightsController
-from aiohue.v2.models.feature import EffectStatus, TimedEffectStatus
-from aiohue.v2.models.light import Light
+from aiohue.v2.models.feature import (
+    EffectStatus,
+    SignalingFeaturePut,
+    TimedEffectStatus,
+)
+from aiohue.v2.models.light import Light, LightPut
 
 from homeassistant.components.light import (
     EFFECT_OFF,
@@ -277,17 +281,6 @@ class HueLight(HueBaseEntity, LightEntity):
         brightness = normalize_hue_brightness(
             kwargs.get(LightServiceArgument.BRIGHTNESS)
         )
-        if self._last_brightness and brightness is None:
-            # The Hue bridge sets the brightness to 1% when turning on a bulb
-            # when a transition was used to turn off the bulb.
-            # This issue has been reported on the Hue forum several times:
-            # https://developers.meethue.com/forum/t/brightness-turns-down-to-1-automatically-shortly-after-sending-off-signal-hue-bug/5692
-            # https://developers.meethue.com/forum/t/lights-turn-on-with-lowest-brightness-via-siri-if-turned-off-via-api/6700
-            # https://developers.meethue.com/forum/t/using-transitiontime-with-on-false-resets-bri-to-1/4585
-            # https://developers.meethue.com/forum/t/bri-value-changing-in-switching-lights-on-off/6323
-            # https://developers.meethue.com/forum/t/fade-in-fade-out/6673
-            brightness = self._last_brightness
-            self._last_brightness = None
         self._color_temp_active = color_temp is not None
         flash = kwargs.get(LightServiceArgument.FLASH)
         effect = effect_str = kwargs.get(LightServiceArgument.EFFECT)
@@ -317,6 +310,19 @@ class HueLight(HueBaseEntity, LightEntity):
             # short flash (identify) and the light is kept turned
             # on for long flash (breathe effect)
             return
+
+        restore_brightness = self._last_brightness
+        self._last_brightness = None
+        if restore_brightness and brightness is None:
+            # The Hue bridge sets the brightness to 1% when turning on a bulb
+            # when a transition was used to turn off the bulb.
+            # This issue has been reported on the Hue forum several times:
+            # https://developers.meethue.com/forum/t/brightness-turns-down-to-1-automatically-shortly-after-sending-off-signal-hue-bug/5692
+            # https://developers.meethue.com/forum/t/lights-turn-on-with-lowest-brightness-via-siri-if-turned-off-via-api/6700
+            # https://developers.meethue.com/forum/t/using-transitiontime-with-on-false-resets-bri-to-1/4585
+            # https://developers.meethue.com/forum/t/bri-value-changing-in-switching-lights-on-off/6323
+            # https://developers.meethue.com/forum/t/fade-in-fade-out/6673
+            brightness = restore_brightness
 
         await self.bridge.async_request_call(
             self.controller.set_state,
@@ -361,6 +367,14 @@ class HueLight(HueBaseEntity, LightEntity):
             self.controller.set_flash,
             id=self.resource.id,
             short=flash == FLASH_SHORT,
+        )
+
+    async def async_set_signal(self, signaling: SignalingFeaturePut) -> None:
+        """Send signal command to light."""
+        await self.bridge.async_request_call(
+            self.controller.update,
+            self.resource.id,
+            LightPut(signaling=signaling),
         )
 
 

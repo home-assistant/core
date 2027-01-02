@@ -253,32 +253,47 @@ async def test_battery_pack_filtering(
     pack1_sensors = [
         e
         for e in entity_entries
-        if any(key in e.unique_id for key in ("9032", "9016", "9030", "9020", "19173"))
+        if any(
+            key in e.unique_id
+            for key in ("9032", "9016", "9018", "9030", "9020", "19173")
+        )
     ]
     pack2_sensors = [
         e
         for e in entity_entries
-        if any(key in e.unique_id for key in ("9051", "9035", "9049", "9039", "19174"))
+        if any(
+            key in e.unique_id
+            for key in ("9051", "9035", "9037", "9049", "9039", "19174")
+        )
     ]
 
-    assert len(pack1_sensors) == 5
-    assert len(pack2_sensors) == 5
+    assert len(pack1_sensors) == 6
+    assert len(pack2_sensors) == 6
 
     # Verify sensors for packs 3, 4, and 5 don't exist (no SNs)
     pack3_sensors = [
         e
         for e in entity_entries
-        if any(key in e.unique_id for key in ("9070", "9054", "9068", "9058", "19175"))
+        if any(
+            key in e.unique_id
+            for key in ("9070", "9054", "9056", "9068", "9058", "19175")
+        )
     ]
     pack4_sensors = [
         e
         for e in entity_entries
-        if any(key in e.unique_id for key in ("9165", "9149", "9163", "9153", "19176"))
+        if any(
+            key in e.unique_id
+            for key in ("9165", "9149", "9151", "9163", "9153", "19176")
+        )
     ]
     pack5_sensors = [
         e
         for e in entity_entries
-        if any(key in e.unique_id for key in ("9218", "9202", "9216", "9206", "19177"))
+        if any(
+            key in e.unique_id
+            for key in ("9218", "9202", "9204", "9216", "9206", "19177")
+        )
     ]
 
     assert len(pack3_sensors) == 0

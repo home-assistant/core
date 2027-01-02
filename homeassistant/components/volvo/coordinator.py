@@ -133,6 +133,21 @@ class VolvoBaseCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if not self._api_calls:
             return data
 
+        # Refresh once up front, so a failing refresh isn't retried by every call.
+        try:
+            await self.context.api.async_get_access_token()
+        except VolvoAuthException as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="unauthorized",
+                translation_placeholders={"message": err.message},
+            ) from err
+        except VolvoApiException as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+            ) from err
+
         valid = False
         exception: Exception | None = None
 

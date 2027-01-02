@@ -27,6 +27,7 @@ _BPUP_ALIVE_SCAN_INTERVAL = 60
 class BondEntity(Entity):
     """Generic Bond entity encapsulating common features of any Bond device."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
 
     def __init__(
@@ -55,10 +56,9 @@ class BondEntity(Entity):
             sub_device_id = ""
         self._attr_unique_id = f"{hub.bond_id}_{device.device_id}{sub_device_id}"
         if sub_device:
-            sub_device_name = sub_device.replace("_", " ").title()
-            self._attr_name = f"{device.name} {sub_device_name}"
+            self._attr_translation_key = sub_device
         else:
-            self._attr_name = device.name
+            self._attr_name = None
         self._attr_assumed_state = self._hub.is_bridge and not self._device.trust_state
         self._apply_state()
         self._bpup_polling_fallback: CALLBACK_TYPE | None = None
@@ -75,9 +75,8 @@ class BondEntity(Entity):
             # type ignore: tuple items should not be Optional
             identifiers={(DOMAIN, self._hub.bond_id, self._device_id)},  # type: ignore[arg-type]
             configuration_url=f"http://{self._hub.host}",
+            name=self._device.name,
         )
-        if self.name is not None:
-            device_info.name = self._device.name
         if self._hub.bond_id is not None:
             config_entry = self.platform.config_entry
             if TYPE_CHECKING:
@@ -127,7 +126,7 @@ class BondEntity(Entity):
             )
             return
         self.hass.async_create_background_task(
-            self._async_update(), f"{DOMAIN} {self.name} update", eager_start=True
+            self._async_update(), f"{DOMAIN} {self.entity_id} update", eager_start=True
         )
 
     async def _async_update(self) -> None:
@@ -161,7 +160,7 @@ class BondEntity(Entity):
             _LOGGER.info("Entity %s has come back", self.entity_id)
         self._attr_available = True
         _LOGGER.debug(
-            "Device state for %s (%s) is:\n%s", self.name, self.entity_id, state
+            "Device state for %s (%s) is:\n%s", self._device.name, self.entity_id, state
         )
         self._device.state = state
         self._apply_state()

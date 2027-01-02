@@ -4,8 +4,14 @@
   },
   "config": {
     "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "existing_entry_unidentified": "Home Assistant can't tell which Honeywell account your existing Honeywell Lyric entry uses, so it can't tell if this is the same one. If that entry is disabled, enable it. If it asks you to sign in again, do that. If it is retrying, wait until it has loaded. Otherwise, reload it. If you still see this message, delete that entry. Then add this account.",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+      "no_locations": "Honeywell did not return any locations for this account. This sometimes happens for a short time, so wait a few minutes and try again. If it keeps happening, check that your thermostat shows up in the Resideo or First Alert app when you sign in with the same account.",
+      "unknown_account": "Honeywell did not say which account you signed in with, so nothing was changed. Wait a few minutes and try again.",
+      "wrong_account": "You signed in with a different Honeywell account. Sign in with the account you used to set up this entry. To use another account, add it as a new entry."
     },
     "create_entry": {
       "default": "[%key:common::config_flow::create_entry::authenticated%]"
@@ -89,6 +95,11 @@
       "emergency_heat": {
         "name": "Emergency heat"
       }
+    },
+    "time": {
+      "hold_until": {
+        "name": "Hold until"
+      }
     }
   },
   "exceptions": {
@@ -112,6 +123,9 @@
     },
     "failed_to_set_temperature": {
       "message": "Failed to set temperature"
+    },
+    "hold_until_invalid_time": {
+      "message": "The hold time must be in steps of {step} minutes, with no seconds"
     }
   },
   "services": {

@@ -39,6 +39,24 @@ async def test_diagnostics(
     mock_websocket_client.get_diagnostics.assert_not_called()
 
 
+async def test_diagnostics_without_services(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_version: MagicMock,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test diagnostics from a host that hasn't sent any services data."""
+    mock_websocket_client.listen.side_effect = None
+    assert await setup_integration(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    assert diagnostics["data"]["services"] is None
+
+
 @pytest.fixture
 async def listening_integration(
     hass: HomeAssistant,

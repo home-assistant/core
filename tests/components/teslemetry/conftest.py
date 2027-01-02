@@ -16,12 +16,14 @@ from .const import (
     COMMAND_OK,
     ENERGY_TOTALS,
     ENERGY_TOTALS_DATE,
+    GATEWAY_DIN,
     LIVE_STATUS,
     METADATA,
     METADATA_ENERGY,
     METADATA_LEGACY,
     METADATA_OLD_FIRMWARE,
     POWERWALL_COMPONENTS,
+    POWERWALL_CONFIG,
     POWERWALL_STATUS,
     PRODUCTS,
     PRODUCTS_ENERGY,
@@ -76,6 +78,16 @@ def mock_products():
         "tesla_fleet_api.teslemetry.Teslemetry.products", return_value=PRODUCTS
     ) as mock_products:
         yield mock_products
+
+
+@pytest.fixture(autouse=True)
+def mock_charging_history() -> Generator[AsyncMock]:
+    """Mock Tesla Fleet API charging history method, for an account without sessions."""
+    with patch(
+        "tesla_fleet_api.tesla.charging.Charging.history",
+        return_value={"data": None, "totalResults": 0},
+    ) as mock_history:
+        yield mock_history
 
 
 @pytest.fixture(autouse=True)
@@ -427,7 +439,7 @@ def mock_powerwall_connect() -> Generator[AsyncMock]:
     """Mock the local Powerwall gateway connection."""
     with patch(
         "tesla_fleet_api.tesla.powerwall.PowerwallClient.connect",
-        return_value="GATEWAY-DIN",
+        return_value=GATEWAY_DIN,
     ) as mock_connect:
         yield mock_connect
 
@@ -450,3 +462,13 @@ def mock_powerwall_components() -> Generator[AsyncMock]:
         side_effect=lambda: deepcopy(POWERWALL_COMPONENTS),
     ) as mock_components:
         yield mock_components
+
+
+@pytest.fixture(autouse=True)
+def mock_powerwall_config() -> Generator[AsyncMock]:
+    """Mock the local Powerwall gateway configuration."""
+    with patch(
+        "tesla_fleet_api.tesla.powerwall.PowerwallClient.get_config",
+        side_effect=lambda: deepcopy(POWERWALL_CONFIG),
+    ) as mock_config:
+        yield mock_config

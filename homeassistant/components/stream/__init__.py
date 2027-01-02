@@ -432,7 +432,7 @@ class Stream:
                 if (
                     not self.dynamic_stream_settings.preload_stream
                     or fmt == RECORDER_PROVIDER
-                ) and fmt in self._outputs:
+                ) and self._outputs.get(fmt) is provider:
                     await self.remove_provider(self._outputs[fmt])
                 self.check_idle()
 
@@ -442,6 +442,8 @@ class Stream:
                 self._stream_settings,
                 self.dynamic_stream_settings,
             )
+            if fmt == HLS_PROVIDER:
+                provider.idle_timer.start()
             self._outputs[fmt] = provider
 
         return provider
@@ -638,7 +640,9 @@ class Stream:
         from .recorder import RecorderOutput  # noqa: PLC0415
 
         # Check for file access
-        if not self.hass.config.is_allowed_path(video_path):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, video_path
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="path_not_allowed",

@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, override
+from typing import Any, TypedDict, override
 
 import probatio
 from xknx.telegram.address import DeviceAddressableType
@@ -14,7 +14,14 @@ from homeassistant.helpers import selector
 from ..const import CONF_PAYLOAD_LENGTH, CONF_VALUE, SelectConf
 from ..dpt import HaDptClass, get_supported_dpts
 from ..validation import ga_validator, maybe_ga_validator, sync_state_validator
-from .const import CONF_DPT, CONF_GA_PASSIVE, CONF_GA_STATE, CONF_GA_WRITE
+from .const import (
+    CONF_AREA_FROM_SPACE,
+    CONF_AREA_ID,
+    CONF_DPT,
+    CONF_GA_PASSIVE,
+    CONF_GA_STATE,
+    CONF_GA_WRITE,
+)
 from .util import dpt_string_to_dict
 
 
@@ -68,6 +75,31 @@ class KNXSectionFlat(KNXSelectorBase):
             "type": self.selector_type,
             "collapsible": self.collapsible,
         }
+
+
+class RegistryAreaOption(TypedDict, total=False):
+    """Value of KNXAreaSelector - one of both keys."""
+
+    area_id: str
+    # identifier of a space of the project; its area is created if missing
+    area_from_space: str
+
+
+class KNXAreaSelector(KNXSelectorBase):
+    """Area picker of a new entity, offering the areas of the project too."""
+
+    selector_type = "knx_area"
+    schema = probatio.Schema(
+        {
+            probatio.Exclusive(CONF_AREA_ID, "area"): str,
+            probatio.Exclusive(CONF_AREA_FROM_SPACE, "area"): str,
+        }
+    )
+
+    @override
+    def serialize(self) -> dict[str, Any]:
+        """Serialize the selector to a dictionary."""
+        return {"type": self.selector_type}
 
 
 class KNXSection(KNXSelectorBase):
@@ -209,6 +241,7 @@ class GASelector(KNXSelectorBase):
 
     `dpt_required` optional dpt only apply to dpt-class lists, enums are always required.
     `valid_dpt` is used in frontend to filter dropdown menu - no validation is done.
+    Combined with a dpt-class list it names additional DPTs outside of these classes.
     `dpa_write` / `dpa_state` are KNX Information Model datapoint application
     identifiers used by entity suggestion providers to assign addresses from
     project data to that key - no validation is done and they are not serialized.

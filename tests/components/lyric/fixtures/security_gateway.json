@@ -1,0 +1,15 @@
+{
+  "geoFence": "off",
+  "deviceClass": "DeviceGateway",
+  "deviceType": "HONDAS",
+  "deviceID": "LSC-AABBCC000021",
+  "userDefinedDeviceName": "Security",
+  "name": "Security",
+  "isAlive": true,
+  "isProvisioned": true,
+  "macID": "AABBCC000021",
+  "deviceSettings": {},
+  "service": {
+    "mode": "Up"
+  }
+}

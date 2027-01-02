@@ -135,6 +135,12 @@ def calendar_events() -> dict[str, list[str]] | None:
     return None
 
 
+@pytest.fixture
+def config_entry_version() -> int:
+    """Return the current config entry version, unless it is parametrized."""
+    return 4
+
+
 @pytest.fixture(autouse=True)
 async def setup_hass(hass: HomeAssistant, location_data: _LocationData | None) -> None:
     """Set up Home Assistant for testing the jewish_calendar integration."""
@@ -151,6 +157,7 @@ def config_entry(
     language: str,
     havdalah_offset: int | None,
     calendar_events: dict[str, list[str]] | None,
+    config_entry_version: int,
 ) -> MockConfigEntry:
     """Set up the jewish_calendar integration for testing."""
     param_data = {}
@@ -183,6 +190,7 @@ def config_entry(
         entry_id="01JJJJJJJJJJJJJJJJJJJJJJJJ",
         data={CONF_LANGUAGE: language, **param_data},
         options=param_options,
+        version=config_entry_version,
     )
 
 

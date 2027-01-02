@@ -31,6 +31,7 @@ LITTER_BOX_STATUS_STATE_MAP = {
     LitterBoxStatus.DRAWER_FULL_2: VacuumActivity.DOCKED,
     LitterBoxStatus.READY: VacuumActivity.DOCKED,
     LitterBoxStatus.CAT_SENSOR_INTERRUPTED: VacuumActivity.PAUSED,
+    LitterBoxStatus.PAUSED: VacuumActivity.PAUSED,
     LitterBoxStatus.OFF: VacuumActivity.DOCKED,
 }
 

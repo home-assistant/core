@@ -474,10 +474,6 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
         self._dnd_states = dict(dnd_states)
         self.async_update_listeners()
 
-    def set_dnd_state(self, serial_num: str, state: bool) -> None:
-        """Set the local DND state; caller writes its own state, so listeners aren't notified."""
-        self._dnd_states[serial_num] = state
-
     @property
     def dnd_states(self) -> Mapping[str, bool]:
         """DND states of devices."""

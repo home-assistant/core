@@ -63,6 +63,8 @@ async def test_telemetry_sensors_snapshot(
         MOCK_VEHICLE_ID,
         Telemetry(
             soc=build_metric_value(85.0),
+            charge_limit_ac=build_metric_value(80.0),
+            charge_limit_dc=build_metric_value(90.0),
             power=build_metric_value(23300.0),
             voltage=build_metric_value(704.0),
             soe=build_metric_value(68000.0),

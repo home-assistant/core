@@ -1,6 +1,8 @@
 """Fixtures for the Kodi tests."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Awaitable, Callable, Generator
+import inspect
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -22,10 +24,17 @@ from homeassistant.const import (
 from .util import UUID
 
 APPLICATION_PROPERTIES: dict[str, Any] = {
-    "version": {"major": 21, "minor": 2},
+    "version": {"major": 21, "minor": 2, "tag": "stable"},
     "volume": 80,
     "muted": False,
 }
+
+
+def thumbnail_url(thumbnail: str | None) -> str | None:
+    """Return the URL of a Kodi image, like pykodi does."""
+    if thumbnail is None or not thumbnail.startswith("image://"):
+        return None
+    return f"http://1.1.1.1:8080/image/{thumbnail}"
 
 
 @pytest.fixture
@@ -70,6 +79,40 @@ def mock_connection(can_subscribe: bool) -> Generator[MagicMock]:
     )
     connection.connected = True
     connection.can_subscribe = can_subscribe
+    subscriptions: dict[str, list[Callable[[str, Any], Any]]] = {}
+
+    def subscribe(
+        method: str, handler: Callable[[str, Any], Any]
+    ) -> Callable[[], None]:
+        """Call the handler when the test calls the notification on the server.
+
+        Awaiting that call runs coroutine handlers and raises their errors.
+        """
+        if not can_subscribe:
+            raise NotImplementedError
+
+        def dispatch(sender: str, data: Any) -> Awaitable[list[Any]]:
+            results = [subscribed(sender, data) for subscribed in list(handlers)]
+            return asyncio.gather(
+                *(result for result in results if inspect.isawaitable(result))
+            )
+
+        if (handlers := subscriptions.get(method)) is None:
+            handlers = subscriptions[method] = []
+            *path, name = method.split(".")
+            target = connection.server
+            for part in path:
+                target = getattr(target, part)
+            setattr(target, name, dispatch)
+        handlers.append(handler)
+
+        def unsubscribe() -> None:
+            if handler in handlers:
+                handlers.remove(handler)
+
+        return unsubscribe
+
+    connection.subscribe.side_effect = subscribe
 
     async def close() -> None:
         connection.connected = False
@@ -95,5 +138,5 @@ def mock_kodi(mock_connection: MagicMock) -> Generator[MagicMock]:
         kodi = kodi_class.return_value
         kodi.get_application_properties.side_effect = get_application_properties
         kodi.get_players.return_value = []
-        kodi.thumbnail_url.return_value = "http://1.1.1.1:8080/image/thumbnail"
+        kodi.thumbnail_url.side_effect = thumbnail_url
         yield kodi

@@ -8,22 +8,24 @@ import probatio
 from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.lock import ATTR_CODE_SLOT, ATTR_USERCODE
 from zwave_js_server.const.command_class.meter import CC_SPECIFIC_METER_TYPE
+from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import get_value_id_str
-from zwave_js_server.util.command_class.meter import get_meter_type
+from zwave_js_server.util.command_class.meter import (
+    get_meter_reset_values,
+    get_meter_type,
+)
 
 from homeassistant.components.device_automation import async_validate_entity_schema
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_DOMAIN,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     config_validation as cv,
@@ -157,7 +159,12 @@ async def async_get_actions(
     registry = er.async_get(hass)
     actions: list[dict] = []
 
-    node = async_get_node_from_device_id(hass, device_id)
+    try:
+        node = async_get_node_from_device_id(hass, device_id)
+    except ValueError:
+        # A device without a node, like a SmartStart placeholder or a device that
+        # only has a hardware identifier, has no actions.
+        return actions
 
     if node.client.driver and node.client.driver.controller.own_node == node:
         return actions
@@ -250,6 +257,8 @@ async def async_get_actions(
                 CONF_SUBTYPE: f"Endpoint {endpoint} ({meter_type.name})",
             }
             for meter_type in endpoint_data[ATTR_METER_TYPE]
+            # Only single meter reset values (Meter CC version 6) can reset one type
+            if get_meter_reset_values(node.endpoints[endpoint], meter_type)
         )
 
     return actions
@@ -270,7 +279,7 @@ async def async_call_action_from_config(
     service_data = {
         k: v
         for k, v in config.items()
-        if k not in (ATTR_DOMAIN, CONF_TYPE, CONF_SUBTYPE) and v not in (None, "")
+        if k not in (CONF_DOMAIN, CONF_TYPE, CONF_SUBTYPE) and v not in (None, "")
     }
 
     # Entity services (including refresh value which is a fake entity service) expect
@@ -281,9 +290,33 @@ async def async_call_action_from_config(
         ZWaveJSService.CLEAR_LOCK_USERCODE,
         ZWaveJSService.RESET_METER,
     ):
-        service_data.pop(ATTR_DEVICE_ID)
+        service_data.pop(CONF_DEVICE_ID)
     await hass.services.async_call(
         DOMAIN, service, service_data, blocking=True, context=context
+    )
+
+
+@callback
+def _async_meter_supports_target_value(
+    hass: HomeAssistant, node: ZwaveNode, config: ConfigType
+) -> bool:
+    """Return if the meter of a reset_meter action can be reset to a target value.
+
+    Return True when the meter value can't be found, to keep the field.
+    """
+    registry = er.async_get(hass)
+    if (
+        not (entity_id := er.async_resolve_entity_id(registry, config[CONF_ENTITY_ID]))
+        or not (entry := registry.async_get(entity_id))
+        or not (value := node.values.get(entry.unique_id.split(".", 1)[-1]))
+    ):
+        return True
+    meter_type = config.get(ATTR_METER_TYPE)
+    return bool(
+        get_meter_reset_values(
+            node.endpoints[value.endpoint or 0],
+            None if meter_type is None else int(meter_type),
+        )
     )
 
 
@@ -315,6 +348,9 @@ async def async_get_action_capabilities(
         }
 
     if action_type == ZWaveJSService.RESET_METER:
+        # A target value needs single meter reset values (Meter CC version 6)
+        if not _async_meter_supports_target_value(hass, node, config):
+            return {}
         return {
             "extra_fields": probatio.Schema(
                 {

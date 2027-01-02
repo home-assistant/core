@@ -6,7 +6,7 @@
     "plugs_switches",
     "blinds_curtains"
   ],
-  "codeowners": ["@cdheiser", "@wilburCForce"],
+  "codeowners": ["@cdheiser", "@wilburCforce"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/lutron",

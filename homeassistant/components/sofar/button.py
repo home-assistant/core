@@ -4,14 +4,17 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import override
 
+from modbus_connection import ModbusError
 from sofar_modbus import SofarInverter
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import SofarConfigEntry
+from .const import DOMAIN
+from .coordinator import SofarAnyConfigEntry, is_legacy_entry
 from .entity import SofarEntity, SofarEntityDescription, async_remove_unserved_entities
 
 PARALLEL_UPDATES = 1
@@ -49,10 +52,12 @@ BUTTON_DESCRIPTIONS: tuple[SofarButtonEntityDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: SofarConfigEntry,
+    entry: SofarAnyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Sofar button platform."""
+    if is_legacy_entry(entry):
+        return
     async_remove_unserved_entities(hass, entry, Platform.BUTTON, BUTTON_DESCRIPTIONS)
     runtime_data = entry.runtime_data
     added: set[str] = set()
@@ -87,6 +92,12 @@ class SofarButton(SofarEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Press the button."""
-        await self.entity_description.press_fn(self.coordinator.device)
+        try:
+            await self.entity_description.press_fn(self.coordinator.device)
+        except ModbusError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+            ) from err
         if self.entity_description.refresh_after:
             await self.coordinator.async_request_refresh()

@@ -4,7 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast, override
 
-from bluetti_modbus_lib import InverterStatus, PvType
+from bluetti_modbus_lib import (
+    EXPANSION_PACK_FIRST_SLAVE_ID,
+    InverterStatus,
+    PackChargingStatus,
+    PvType,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -20,9 +25,11 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfFrequency,
     UnitOfPower,
+    UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import ChildDeviceInfo
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -41,6 +48,12 @@ _INVERTER_STATUS: dict[InverterStatus, str] = {
     InverterStatus.GridConnectedDischarging: "grid_connected_discharging",
     InverterStatus.InverterFault: "inverter_fault",
     InverterStatus.AbnormalOffGrid: "abnormal_off_grid",
+}
+
+_BATTERY_STATUS: dict[PackChargingStatus, str] = {
+    PackChargingStatus.Idle: "idle",
+    PackChargingStatus.Charging: "charging",
+    PackChargingStatus.Discharging: "discharging",
 }
 
 _PV_TYPE: dict[PvType, str] = {
@@ -68,6 +81,9 @@ class BluettiModbusSensorEntityDescription(SensorEntityDescription):
     """Describes a BLUETTI Modbus sensor."""
 
     value_fn: Callable[[Any], StateType] = _as_is
+    # The estimate is only kept up to date in this battery status; in any
+    # other it holds a stale value.
+    only_while: PackChargingStatus | None = None
 
 
 _PV_INPUT_DESCRIPTIONS = tuple(
@@ -82,6 +98,7 @@ _PV_INPUT_DESCRIPTIONS = tuple(
             options=list(_PV_TYPE.values()),
             value_fn=_PV_TYPE.get,
             entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
         ),
         BluettiModbusSensorEntityDescription(
             key=f"pv_{pv_input}_i_p",
@@ -133,6 +150,7 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         key="d_num_inverters",
         translation_key="inverter_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="ac_o_p_total",
@@ -224,6 +242,7 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.FREQUENCY,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="g_1_i_v",
@@ -264,6 +283,7 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="d_inverter_1_c",
@@ -272,11 +292,13 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="pv_dc_count",
         translation_key="dc_pv_input_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     *_PV_INPUT_DESCRIPTIONS,
     BluettiModbusSensorEntityDescription(
@@ -292,6 +314,46 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="d_num_battery_packs",
+        translation_key="battery_pack_count",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_status",
+        translation_key="battery_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(_BATTERY_STATUS.values()),
+        value_fn=_BATTERY_STATUS.get,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_soc_total",
+        translation_key="total_battery_soc",
+        native_unit_of_measurement=PERCENTAGE,
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_soh_total",
+        translation_key="total_battery_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_time_to_full_total",
+        translation_key="time_to_full",
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        only_while=PackChargingStatus.Charging,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_time_to_empty_total",
+        translation_key="time_to_empty",
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        only_while=PackChargingStatus.Discharging,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_soc",
@@ -317,11 +379,13 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         key="b_cell_count",
         translation_key="cell_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_ntc_count",
         translation_key="temperature_sensor_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_i_e",
@@ -339,6 +403,13 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
     ),
 )
 
+# The built-in battery's sensors, which each expansion pack has too.
+PACK_SENSOR_DESCRIPTIONS = tuple(
+    description
+    for description in SENSOR_DESCRIPTIONS
+    if description.key in BUILT_IN_BATTERY_KEYS
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -350,6 +421,35 @@ async def async_setup_entry(
         BluettiModbusSensor(entry=entry, description=description)
         for description in SENSOR_DESCRIPTIONS
     )
+
+    coordinator = entry.runtime_data.coordinator
+    device_registry = dr.async_get(hass)
+    known_packs: set[str] = set()
+
+    @callback
+    def _async_update_packs() -> None:
+        """Add new packs, and update the firmware version of the known ones."""
+        new_packs: list[str] = []
+        for pack_serial, pack in coordinator.packs.items():
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, pack_serial), entry.entry_id
+            )
+            # A pack whose device was removed is added again once it is back.
+            if device is None or pack_serial not in known_packs:
+                new_packs.append(pack_serial)
+            else:
+                device_registry.async_update_device(device.id, sw_version=pack.firmware)
+        known_packs.update(new_packs)
+        async_add_entities(
+            BluettiModbusPackSensor(
+                entry=entry, description=description, pack_serial=pack_serial
+            )
+            for pack_serial in new_packs
+            for description in PACK_SENSOR_DESCRIPTIONS
+        )
+
+    _async_update_packs()
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_packs))
 
 
 class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
@@ -374,6 +474,64 @@ class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return whether the last poll read the field."""
+        return super().available and self._field_name in self.coordinator.data
+
+    @property
+    @override
     def native_value(self) -> StateType:
         """Return the field's most recently read value."""
-        return self.entity_description.value_fn(self.coordinator.data[self._field_name])
+        data = self.coordinator.data
+        only_while = self.entity_description.only_while
+        if only_while is not None and data["b_status"] is not only_while:
+            return None
+        return self.entity_description.value_fn(data[self._field_name])
+
+
+class BluettiModbusPackSensor(BluettiModbusEntity, SensorEntity):
+    """Defines a sensor on a BC260 expansion pack."""
+
+    entity_description: BluettiModbusSensorEntityDescription
+
+    def __init__(
+        self,
+        *,
+        entry: BluettiModbusConfigEntry,
+        description: BluettiModbusSensorEntityDescription,
+        pack_serial: str,
+    ) -> None:
+        """Initialize an expansion pack sensor."""
+        super().__init__(entry=entry, field_name=description.key)
+        self.entity_description = description
+        self._pack_serial = pack_serial
+        pack = self.coordinator.packs[pack_serial]
+        # A pack moved to another power station gets entities of its own there.
+        self._attr_unique_id = (
+            f"{entry.runtime_data.serial}_{pack_serial}_{description.key}"
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, pack_serial)},
+            manufacturer="BLUETTI",
+            model="BC260",
+            translation_key="expansion_pack",
+            translation_placeholders={
+                "number": str(pack.unit_id - EXPANSION_PACK_FIRST_SLAVE_ID + 1)
+            },
+            serial_number=pack_serial,
+            sw_version=pack.firmware,
+            via_device_id=entry.runtime_data.device_id,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the pack reported data in the last poll."""
+        return super().available and self._pack_serial in self.coordinator.packs
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the pack's most recently read value."""
+        pack = self.coordinator.packs[self._pack_serial]
+        return self.entity_description.value_fn(pack.values[self._field_name])

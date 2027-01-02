@@ -6,6 +6,7 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 from midealocal.const import DeviceType
 from midealocal.devices.ac import DeviceAttributes as ACAttributes
+from midealocal.devices.ad import DeviceAttributes as ADAttributes
 from midealocal.devices.b0 import DeviceAttributes as B0Attributes
 from midealocal.devices.b1 import DeviceAttributes as B1Attributes
 from midealocal.devices.c3 import DeviceAttributes as C3Attributes
@@ -13,10 +14,12 @@ from midealocal.devices.ca import DeviceAttributes as CAAttributes, MideaCADevic
 from midealocal.devices.da import DeviceAttributes as DAAttributes
 from midealocal.devices.db import DeviceAttributes as DBAttributes, MideaDBDevice
 from midealocal.devices.dc import DeviceAttributes as DCAttributes
+from midealocal.devices.e1 import DeviceAttributes as E1Attributes
 from midealocal.devices.e8 import DeviceAttributes as E8Attributes
 from midealocal.devices.ea import DeviceAttributes as EAAttributes, MideaEADevice
 from midealocal.devices.ec import DeviceAttributes as ECAttributes, MideaECDevice
 from midealocal.devices.ed import DeviceAttributes as EDAttributes
+from midealocal.devices.x34 import DeviceAttributes as X34Attributes
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -51,9 +54,28 @@ from .const import TEST_DEVICE_ID
                     ACAttributes.swing_vertical: True,
                     ACAttributes.swing_horizontal: True,
                     ACAttributes.indoor_humidity: 50,
+                    ACAttributes.error_code: 0,
                 },
             ),
             id="ac",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.AD,
+                attributes={
+                    ADAttributes.temperature: 23.5,
+                    ADAttributes.humidity: 55.0,
+                    ADAttributes.tvoc: 120,
+                    ADAttributes.co2: 450,
+                    ADAttributes.pm25: 12,
+                    ADAttributes.hcho: 20,
+                    ADAttributes.temperature_raw: 24.0,
+                    ADAttributes.humidity_raw: 54.0,
+                    ADAttributes.temperature_compensate: -0.5,
+                    ADAttributes.humidity_compensate: 1.0,
+                },
+            ),
+            id="ad",
         ),
         pytest.param(
             DummyDevice(
@@ -120,9 +142,21 @@ from .const import TEST_DEVICE_ID
                     CAAttributes.freezer_actual_temp: 1,
                     CAAttributes.flex_zone_actual_temp: 4,
                     CAAttributes.right_flex_zone_actual_temp: 3,
+                    CAAttributes.humidity: "high",
                 },
             ),
             id="ca",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.E1,
+                attributes={
+                    E1Attributes.temperature: 55,
+                    E1Attributes.humidity: 60,
+                    E1Attributes.time_remaining: 45,
+                },
+            ),
+            id="e1",
         ),
         pytest.param(
             DummyDevice(
@@ -261,8 +295,20 @@ from .const import TEST_DEVICE_ID
             ),
             id="ed",
         ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.X34,
+                attributes={
+                    X34Attributes.temperature: 50,
+                    X34Attributes.humidity: 65,
+                    X34Attributes.time_remaining: 30,
+                },
+            ),
+            id="x34",
+        ),
     ],
 )
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_all_entities(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -278,6 +324,33 @@ async def test_all_entities(
         await setup_integration(hass, config_entry, device)
 
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+
+
+async def test_e1_working_mode(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    set_device_attribute: SetDeviceAttribute,
+) -> None:
+    """Distinguish the initial mode from a reported neutral program."""
+    device = DummyDevice(DeviceType.E1, attributes={E1Attributes.mode: 0})
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, config_entry, device)
+
+    entity_id = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_mode"].entity_id
+    assert hass.states.is_state(entity_id, "unknown")
+
+    await set_device_attribute(device, E1Attributes.mode, "none")
+    assert hass.states.is_state(entity_id, "none")
+
+    await set_device_attribute(device, E1Attributes.mode, "glass_wash")
+    assert hass.states.is_state(entity_id, "glass_wash")
+
+    await set_device_attribute(device, E1Attributes.mode, "cloud_wash")
+    assert hass.states.is_state(entity_id, "cloud_wash")
+
+    await set_device_attribute(device, E1Attributes.mode, None)
+    assert hass.states.is_state(entity_id, "unknown")
 
 
 async def test_sensor_state_update(
@@ -335,6 +408,64 @@ async def test_sensor_state_update(
     state = hass.states.get(entity_entry.entity_id)
     assert state is not None
     assert state.state == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("attribute", "name", "value"),
+    [
+        pytest.param(
+            ACAttributes.outdoor_temperature, "Outdoor temperature", 1.0, id="outdoor"
+        ),
+        pytest.param(
+            ACAttributes.outdoor_ambient_temperature,
+            "Outdoor ambient temperature",
+            2.0,
+            id="ambient",
+        ),
+        pytest.param(
+            ACAttributes.outdoor_coil_temperature,
+            "Outdoor coil temperature",
+            -3.0,
+            id="coil",
+        ),
+    ],
+)
+async def test_outdoor_temperature_sensors(
+    hass: HomeAssistant,
+    set_device_attribute: SetDeviceAttribute,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    attribute: str,
+    name: str,
+    value: float,
+) -> None:
+    """Test distinct outdoor temperature sensors and their updates."""
+    device = DummyDevice(
+        DeviceType.AC,
+        attributes={
+            ACAttributes.outdoor_temperature: 1.0,
+            ACAttributes.outdoor_ambient_temperature: 2.0,
+            ACAttributes.outdoor_coil_temperature: -3.0,
+        },
+    )
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, config_entry, device)
+
+    entries = entity_entries(hass, config_entry)
+    assert len(entries) == 3
+    entity_entry = entries[f"{TEST_DEVICE_ID}_{attribute}"]
+    assert entity_entry.translation_key == attribute
+    assert entity_entry.original_name == name
+
+    state = hass.states.get(entity_entry.entity_id)
+    assert state is not None
+    assert state.state == str(value)
+
+    await set_device_attribute(device, attribute, 5.5)
+
+    state = hass.states.get(entity_entry.entity_id)
+    assert state is not None
+    assert state.state == "5.5"
 
 
 async def test_db_sensor_with_invalid_dehydration_speed(

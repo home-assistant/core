@@ -296,5 +296,4 @@ class HolidayOptionsFlowHandler(OptionsFlowWithReload):
             data_schema=self.add_suggested_values_to_schema(
                 schema, self.config_entry.options
             ),
-            description_placeholders={"country": self.config_entry.data[CONF_COUNTRY]},
         )

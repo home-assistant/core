@@ -4,8 +4,7 @@ from typing import Any, override
 
 from yalesmartalarmclient import YaleLock, YaleLockState
 
-from homeassistant.components.lock import LockEntity, LockState
-from homeassistant.const import ATTR_CODE
+from homeassistant.components.lock import LockEntity, LockServiceArgument, LockState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -57,7 +56,7 @@ class YaleDoorlock(YaleLockEntity, LockEntity):
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Send unlock command."""
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         return await self.async_set_lock(YaleLockState.UNLOCKED, code)
 
     @override

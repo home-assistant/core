@@ -124,6 +124,69 @@ async def test_favorite_firmness(
     assert hass.states.get(FAVORITE_L_ENTITY_ID).state == "60.0"
 
 
+async def test_missing_favorite_firmness_preserves_other_number_entities(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_asyncsleepiq: MagicMock,
+) -> None:
+    """Keep the integration running when one sleeper's favorite is unsupported."""
+    bed = mock_asyncsleepiq.beds[BED_ID]
+    unsupported, supported = bed.sleepers
+    unsupported.has_favsleepnumber.return_value = False
+
+    await setup_platform(hass, NUMBER_DOMAIN)
+
+    assert hass.states.get(FAVORITE_L_ENTITY_ID) is None
+    assert (
+        hass.states.get(
+            f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}"
+            f"_{SLEEPER_L_NAME_LOWER}_firmness"
+        ).state
+        == "40.0"
+    )
+    assert (
+        hass.states.get(
+            f"number.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}"
+            f"_{SLEEPER_R_NAME_LOWER}_favorite_firmness"
+        ).state
+        == "65.0"
+    )
+
+    freezer.tick(LONGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    unsupported.fetch_favsleepnumber.assert_not_awaited()
+    # First refresh and the poll above.
+    assert supported.fetch_favsleepnumber.await_count == 2
+    assert bed.fetch_pause_mode.await_count == 2
+
+
+async def test_favorite_firmness_recovers_from_not_found_after_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_asyncsleepiq: MagicMock,
+) -> None:
+    """Test a 404 after setup does not disable favorite firmness until a reload."""
+    await setup_platform(hass, NUMBER_DOMAIN)
+    assert hass.states.get(FAVORITE_L_ENTITY_ID).state == "50.0"
+
+    sleeper = mock_asyncsleepiq.beds[BED_ID].sleepers[0]
+    sleeper.fetch_favsleepnumber.side_effect = SleepIQAPIException(
+        HTTPStatus.NOT_FOUND, "Not Found"
+    )
+    freezer.tick(LONGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(FAVORITE_L_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    sleeper.fetch_favsleepnumber.side_effect = None
+    freezer.tick(LONGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(FAVORITE_L_ENTITY_ID).state == "50.0"
+
+
 @pytest.mark.parametrize(
     "error",
     [

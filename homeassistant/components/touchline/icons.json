@@ -12,6 +12,14 @@
           }
         }
       }
+    },
+    "sensor": {
+      "error": {
+        "default": "mdi:alert-circle-outline",
+        "state": {
+          "no_error": "mdi:check-circle-outline"
+        }
+      }
     }
   }
 }

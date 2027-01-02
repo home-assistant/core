@@ -35,7 +35,8 @@ async def async_setup_entry(
         LyricEmergencyHeatSwitch(coordinator, location, device)
         for location in coordinator.data.locations
         for device in location.devices
-        if LYRIC_HVAC_MODE_EMERGENCY_HEAT in device.allowed_modes
+        if device.device_class == "Thermostat"
+        and LYRIC_HVAC_MODE_EMERGENCY_HEAT in device.allowed_modes
     )
 
 

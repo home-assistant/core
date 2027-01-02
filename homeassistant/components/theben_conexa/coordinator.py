@@ -1,6 +1,6 @@
 """Coordinator for the Theben Conexa Smartmeter gateway integration."""
 
-from asyncio import Lock, sleep as async_sleep
+from asyncio import CancelledError, Lock, sleep as async_sleep
 from datetime import datetime
 import logging
 from typing import override
@@ -10,7 +10,7 @@ from theben_conexa_smgw import ConexaSMGW, ConexaSmgwErr, checkNetworkConnection
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_utc_time_change
@@ -100,12 +100,28 @@ class SmgwSensorCoordinator(DataUpdateCoordinator[dict[str, ConexaSMGW.MeterValu
             except ConexaSmgwErr as e:
                 raise UpdateFailed(f"Unexpected reply from gateway: {e}") from e
             finally:
-                await async_sleep(0.5)
+                await self._async_cooldown()
 
-    async def _scheduled_update(self, now: datetime) -> None:
+    async def _async_cooldown(self) -> None:
+        """Wait before the next request, also when cancelled meanwhile."""
+        end = self.hass.loop.time() + 0.5
+        cancelled: CancelledError | None = None
+        while (remaining := end - self.hass.loop.time()) > 0:
+            try:
+                await async_sleep(remaining)
+            except CancelledError as err:
+                cancelled = err
+        if cancelled is not None:
+            raise cancelled
+
+    @callback
+    def _scheduled_update(self, now: datetime) -> None:
         """Triggered exactly at the time pattern specified in async_init."""
         _LOGGER.debug("Starting scheduled poll at %s", now)
-        await self.async_refresh()
+        # A background task of the entry is cancelled when the entry is unloaded
+        self.config_entry.async_create_background_task(
+            self.hass, self.async_refresh(), "theben_conexa scheduled poll"
+        )
 
     @override
     async def async_shutdown(self) -> None:

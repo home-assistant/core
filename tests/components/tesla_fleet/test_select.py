@@ -3,8 +3,9 @@
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode
 from tesla_fleet_api.exceptions import VehicleOffline
@@ -14,13 +15,16 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
+from homeassistant.components.tesla_fleet.coordinator import ENERGY_INTERVAL
 from homeassistant.components.tesla_fleet.select import HIGH, LOW, OFF
 from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import assert_entities, setup_platform
-from .const import COMMAND_OK, VEHICLE_DATA_ALT
+from .const import COMMAND_OK, SITE_INFO, VEHICLE_DATA_ALT
+
+EXPORT_RULE_ENTITY_ID = "select.energy_site_allow_export"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -223,3 +227,55 @@ async def test_select_steering_wheel_heat_level(
         )
     remote_steering_wheel_heat_level_request.assert_called_once_with(level)
     assert hass.states.get(entity_id).state == option
+
+
+@pytest.mark.parametrize(
+    ("initial_rule", "components", "expected_state"),
+    [
+        pytest.param(
+            EnergyExportMode.BATTERY_OK.value,
+            {},
+            EnergyExportMode.BATTERY_OK.value,
+            id="keeps_last_rule",
+        ),
+        pytest.param(
+            EnergyExportMode.BATTERY_OK.value,
+            {"non_export_configured": True},
+            EnergyExportMode.NEVER.value,
+            id="export_disabled",
+        ),
+        pytest.param(
+            EnergyExportMode.NEVER.value,
+            {},
+            STATE_UNKNOWN,
+            id="export_not_disabled",
+        ),
+    ],
+)
+async def test_select_export_rule_omitted(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info: AsyncMock,
+    normal_config_entry: MockConfigEntry,
+    initial_rule: str,
+    components: dict[str, bool],
+    expected_state: str,
+) -> None:
+    """Tests the export rule when the energy site stops reporting it."""
+    site_info = deepcopy(SITE_INFO)
+    site_info["response"]["components"]["customer_preferred_export_rule"] = initial_rule
+    mock_site_info.side_effect = None
+    mock_site_info.return_value = site_info
+    await setup_platform(hass, normal_config_entry, [Platform.SELECT])
+    assert hass.states.get(EXPORT_RULE_ENTITY_ID).state == initial_rule
+
+    # Tesla drops the export rule from site_info while the site is in a VPP
+    site_info = deepcopy(site_info)
+    del site_info["response"]["components"]["customer_preferred_export_rule"]
+    site_info["response"]["components"].update(components)
+    mock_site_info.return_value = site_info
+    freezer.tick(ENERGY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(EXPORT_RULE_ENTITY_ID).state == expected_state

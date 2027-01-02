@@ -4,6 +4,7 @@ import asyncio
 from copy import deepcopy
 from datetime import timedelta
 import logging
+from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 from aiohttp import ClientError
@@ -38,7 +39,7 @@ from homeassistant.components.tesla_fleet.coordinator import (
 )
 from homeassistant.components.tesla_fleet.models import TeslaFleetData
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_TOKEN
+from homeassistant.const import CONF_TOKEN, EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import (
@@ -48,6 +49,10 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
+)
+from homeassistant.helpers.restore_state import (
+    RESTORE_SCOPE_CONFIG_ENTRIES,
+    RESTORE_STORAGE_KEY,
 )
 
 from . import setup_platform
@@ -320,6 +325,32 @@ async def test_vehicle_refresh_offline(
 
     mock_vehicle_state.assert_called_once()
     mock_vehicle_data.assert_not_called()
+
+
+async def test_vehicle_refresh_offline_stores_state(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    normal_config_entry: MockConfigEntry,
+    mock_vehicle_data: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the asleep state set when the vehicle is offline can be stored."""
+    await setup_platform(hass, normal_config_entry)
+
+    mock_vehicle_data.side_effect = VehicleOffline
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+
+    assert "Error serializing restore coordinator data" not in caplog.text
+    stored = hass_storage[RESTORE_STORAGE_KEY]["data"][RESTORE_SCOPE_CONFIG_ENTRIES][
+        normal_config_entry.entry_id
+    ]["LRWXF7EK4KC700000"]
+    assert stored["data"]["state"] == "asleep"
 
 
 @pytest.mark.parametrize("side_effect", RUNTIME_ERRORS)

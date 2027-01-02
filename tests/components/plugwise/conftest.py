@@ -63,24 +63,6 @@ def gateway_id(request: pytest.FixtureRequest) -> str:
 
 
 @pytest.fixture
-def heater_id(request: pytest.FixtureRequest) -> str:
-    """Pass the heater_idstring.
-
-    Used with fixtures that require parametrization of the heater_id.
-    """
-    return request.param
-
-
-@pytest.fixture
-def reboot(request: pytest.FixtureRequest) -> str:
-    """Pass the reboot boolean.
-
-    Used with fixtures that require parametrization of the reboot capability.
-    """
-    return request.param
-
-
-@pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(

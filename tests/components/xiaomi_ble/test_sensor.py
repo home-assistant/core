@@ -69,7 +69,7 @@ async def test_sensors(hass: HomeAssistant) -> None:
 
     temp_sensor = hass.states.get("sensor.baby_thermometer_6fc1_temperature")
     temp_sensor_attribtes = temp_sensor.attributes
-    assert temp_sensor.state == "36.8719980616822"
+    assert temp_sensor.state == "36.431621704"
     assert (
         temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
         == "Baby Thermometer 6FC1 Temperature"
@@ -192,6 +192,41 @@ async def test_xiaomi_score(hass: HomeAssistant) -> None:
     assert (
         sensor_attr[EntityStateAttribute.FRIENDLY_NAME] == "Smart Toothbrush 480C Score"
     )
+    assert sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_xiaomi_co2(hass: HomeAssistant) -> None:
+    """Make sure that CO₂ sensors are correctly mapped."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="A4:C1:38:12:34:56",
+        data={"bindkey": "00112233445566778899aabbccddeeff"},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert len(hass.states.async_all()) == 0
+    # Synthetic MHO-H413 advertisement from xiaomi-ble PR #414.
+    inject_bluetooth_service_info_bleak(
+        hass,
+        make_advertisement(
+            "A4:C1:38:12:34:56", bytes.fromhex("4859df6b1dd05f180cf9000000db1511b4")
+        ),
+    )
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all()) == 1
+
+    sensor = hass.states.get("sensor.co2_monitor_lite_3456_carbon_dioxide")
+
+    sensor_attr = sensor.attributes
+    assert sensor.state == "951"
+    assert sensor_attr[EntityStateAttribute.DEVICE_CLASS] == "carbon_dioxide"
+    assert sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "ppm"
     assert sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
