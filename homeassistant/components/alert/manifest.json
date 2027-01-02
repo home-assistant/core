@@ -1,7 +1,7 @@
 {
   "domain": "alert",
   "name": "Alert",
-  "after_dependencies": ["notify"],
+  "after_dependencies": ["automation", "notify"],
   "categories": ["helpers", "messaging_notifications"],
   "codeowners": ["@home-assistant/core", "@frenck"],
   "documentation": "https://www.home-assistant.io/integrations/alert",

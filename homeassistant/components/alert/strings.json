@@ -9,6 +9,44 @@
       }
     }
   },
+  "issues": {
+    "deprecated_integration": {
+      "description": "The Alert integration is deprecated and will be removed in Home Assistant 2027.7.0. After removal, alerts will no longer send notifications. Some legacy `notify` actions will be removed earlier, so migrate alerts using them before those actions are removed.\n\nTo keep receiving your notifications:\n\n1. [Replace your alerts with automations]({docs_url}) that reproduce the notification behavior you need.\n2. Update any automations, scripts, and dashboards that use `alert` entities or actions.\n3. Remove `alert` from your YAML configuration.\n4. Restart Home Assistant to resolve this issue.",
+      "title": "The Alert integration is deprecated"
+    },
+    "remove_alert": {
+      "description": "Your alert `{entity_id}` was replaced by [an automation]({automation_url}) and no longer sends notifications.\n\n1. Update any automations, scripts, and dashboards that use `{entity_id}`.\n2. Remove the alert from your YAML configuration.\n3. Restart Home Assistant to resolve this issue.",
+      "title": "Remove the \"{name}\" alert from your YAML configuration"
+    },
+    "suggested_automation": {
+      "fix_flow": {
+        "abort": {
+          "configuration_changed": "The automation was not created, because Home Assistant couldn't find a valid YAML configuration for your alert `{entity_id}`. Your alert is still active.\n\nIf you still want to migrate this alert, correct or restore its YAML configuration and try again.",
+          "configuration_not_readable": "The automation was not created, because Home Assistant can't read your YAML configuration. Your alert `{entity_id}` is still active.\n\nCheck the logs for the error, correct your YAML configuration, and try again.",
+          "invalid_automation": "The automation was not created, because the configuration of your alert `{entity_id}` can't be used in an automation. Your alert is still active.\n\nTo create the automation yourself:\n\n1. Create a new automation, select **Edit in YAML**, and paste the following YAML.\n2. Correct the parts that are not valid.\n3. If the automation uses a toggle helper, create it with the same entity ID.\n4. Remove the alert from your YAML configuration and restart Home Assistant to resolve this issue.\n\n```yaml\n{automation}\n```",
+          "missing_actions": "The automation can't be created for you, because your alert `{entity_id}` uses notification actions that don't exist: {actions}. Your alert is still active.\n\nTo create the automation yourself:\n\n1. Create a new automation, select **Edit in YAML**, and paste the following YAML.\n2. Replace the actions that don't exist.\n3. If the automation uses a toggle helper, create it with the same entity ID.\n4. Remove the alert from your YAML configuration and restart Home Assistant to resolve this issue.\n\n```yaml\n{automation}\n```",
+          "not_loaded": "The automation can't replace your alert `{entity_id}` yet, because it is not active. Your alert is still active.\n\nCheck the following, and try again:\n\n- Home Assistant loads the automations from `automations.yaml`. Your configuration must be valid and contain `automation: !include automations.yaml`.\n- Home Assistant can read and write `automations.yaml`.\n- If you already have an automation with the ID `{automation_id}`, it is valid and not disabled.\n\nOr add the following automation to your YAML configuration:\n\n```yaml\nid: {automation_id}\n{automation}\n```",
+          "uses_secrets": "The automation can't be created for you, because your alert `{entity_id}` uses values from `secrets.yaml`. These values would become readable in `automations.yaml`, which doesn't support secrets. Your alert is still active.\n\n1. [Create the automation yourself]({docs_url}). To keep using your secrets, add the automation to `configuration.yaml`.\n2. Remove the alert from your YAML configuration and restart Home Assistant to resolve this issue."
+        },
+        "create_entry": {
+          "default": "An automation now replaces your alert `{entity_id}`. [Open the automation]({automation_url})\n\nRemove the alert from your YAML configuration and restart Home Assistant. A new repair issue helps you with this."
+        },
+        "step": {
+          "confirm": {
+            "description": "This creates the following automation, which replaces your alert `{entity_id}`. The alert stops when the automation is created.\n\nThe automation uses your current notification actions. If one of them is deprecated, replace it with the new action of that integration.\n\nThe values in this YAML are saved as readable text. If one of them is a secret, create the automation yourself instead.\n\n```yaml\n{automation}\n```",
+            "submit": "Create automation",
+            "title": "[%key:component::alert::issues::suggested_automation::title%]"
+          },
+          "confirm_acknowledge": {
+            "description": "This creates the following automation, which replaces your alert `{entity_id}`. The alert stops when the automation is created.\n\nTo acknowledge the notifications, the automation uses a toggle helper that you need to create yourself. Name it `{helper_name}` and check that its entity ID is `{helper_entity_id}`. Turn it on to acknowledge the notifications. Without the helper, you still receive all notifications.\n\nThe automation uses your current notification actions. If one of them is deprecated, replace it with the new action of that integration.\n\nThe values in this YAML are saved as readable text. If one of them is a secret, create the automation yourself instead.\n\n```yaml\n{automation}\n```",
+            "submit": "[%key:component::alert::issues::suggested_automation::fix_flow::step::confirm::submit%]",
+            "title": "[%key:component::alert::issues::suggested_automation::title%]"
+          }
+        }
+      },
+      "title": "Replace the \"{name}\" alert with an automation"
+    }
+  },
   "services": {
     "toggle": {
       "description": "Toggles alert's notifications.",

@@ -35,6 +35,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 NAME = "alert_test"
@@ -88,6 +89,19 @@ async def test_setup(hass: HomeAssistant) -> None:
     """Test setup method."""
     assert await async_setup_component(hass, DOMAIN, TEST_CONFIG)
     assert hass.states.get(ENTITY_ID).state == STATE_IDLE
+
+
+async def test_deprecation_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a repair issue is created for the deprecated integration."""
+    assert await async_setup_component(hass, DOMAIN, TEST_CONFIG)
+
+    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_integration")
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_key == "deprecated_integration"
 
 
 async def test_fire(hass: HomeAssistant, mock_notifier: list[ServiceCall]) -> None:

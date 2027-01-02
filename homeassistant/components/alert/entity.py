@@ -73,20 +73,30 @@ class AlertEntity(Entity):
         self._watched_entity_id = watched_entity_id
         self.entity_id = f"{DOMAIN}.{entity_id}"
 
-        async_track_state_change_event(
-            hass, [watched_entity_id], self.watched_entity_change
-        )
-
     @override
     async def async_added_to_hass(self) -> None:
         """Start alerting if the watched entity is already in the alert state."""
         await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_state_change_event(
+                self.hass, [self._watched_entity_id], self.watched_entity_change
+            )
+        )
         if (
             (state := self.hass.states.get(self._watched_entity_id)) is not None
             and state.state == self._alert_state
             and not self._firing
         ):
             await self.begin_alerting()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop alerting."""
+        await super().async_will_remove_from_hass()
+        self._firing = False
+        if self._cancel is not None:
+            self._cancel()
+            self._cancel = None
 
     @property
     @override

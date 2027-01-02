@@ -16,6 +16,9 @@ DATA_COMPONENT: HassKey[EntityComponent[AlertEntity]] = HassKey(DOMAIN)
 
 LOGGER = logging.getLogger(__package__)
 
+BREAKS_IN_HA_VERSION = "2027.7.0"
+DOCS_URL = "https://www.home-assistant.io/integrations/alert/#replacing-an-alert-with-an-automation"
+
 CONF_CAN_ACK = "can_acknowledge"
 CONF_NOTIFIERS = "notifiers"
 CONF_SKIP_FIRST = "skip_first"

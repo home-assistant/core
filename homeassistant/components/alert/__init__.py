@@ -13,11 +13,12 @@ from homeassistant.const import (
     STATE_ON,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    BREAKS_IN_HA_VERSION,
     CONF_ALERT_MESSAGE,
     CONF_CAN_ACK,
     CONF_DATA,
@@ -28,11 +29,17 @@ from .const import (
     DATA_COMPONENT,
     DEFAULT_CAN_ACK,
     DEFAULT_SKIP_FIRST,
+    DOCS_URL,
     DOMAIN,
     LOGGER,
     AlertService,
 )
 from .entity import AlertEntity
+from .migration import (
+    async_create_automation_issue,
+    async_create_remove_issue,
+    async_get_automation,
+)
 from .services import async_setup_services
 
 ALERT_SCHEMA = probatio.Schema(
@@ -73,6 +80,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     DEVELOPMENT OF THE ALERT INTEGRATION IS FROZEN.
     """
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "deprecated_integration",
+        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_integration",
+        translation_placeholders={"docs_url": DOCS_URL},
+    )
+
     component = hass.data[DATA_COMPONENT] = EntityComponent[AlertEntity](
         LOGGER, DOMAIN, hass
     )
@@ -95,6 +113,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         title_template = cfg.get(CONF_TITLE)
         data = cfg.get(CONF_DATA)
 
+        if async_get_automation(hass, object_id) is not None:
+            async_create_remove_issue(hass, object_id, name)
+            continue
+
+        if notifiers:
+            async_create_automation_issue(hass, object_id, name)
+
         entities.append(
             AlertEntity(
                 hass,
@@ -113,7 +138,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         )
 
-    if not entities:
+    if not config[DOMAIN]:
         return False
 
     async_setup_services(hass)
