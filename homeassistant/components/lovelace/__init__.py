@@ -1,5 +1,7 @@
 """Support for the Lovelace UI."""
 
+import asyncio
+from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -191,6 +193,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if hass.config.recovery_mode:
         return True
 
+    # A renamed dashboard is still registered under its previous url path.
+    storage_url_paths: dict[str, str] = {}
+    # Another integration can own the url path of a stored dashboard.
+    registered_panels: set[str] = set()
+    # Keeps quick successive renames migrating default panels in order.
+    default_panel_lock = asyncio.Lock()
+
     async def storage_dashboard_changed(
         change_type: str, item_id: str, item: dict
     ) -> None:
@@ -198,12 +207,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         url_path = item[CONF_URL_PATH]
 
         if change_type == collection.CHANGE_REMOVED:
-            frontend.async_remove_panel(hass, url_path)
+            storage_url_paths.pop(item_id, None)
+            if item_id in registered_panels:
+                registered_panels.remove(item_id)
+                frontend.async_remove_panel(hass, url_path)
             await hass.data[LOVELACE_DATA].dashboards.pop(url_path).async_delete()
             # Re-register default lovelace panel if the "lovelace" dashboard was deleted
             if url_path == DOMAIN:
                 _async_ensure_default_panel(hass)
             return
+
+        renamed_from: str | None = None
 
         if change_type == collection.CHANGE_ADDED:
             existing = hass.data[LOVELACE_DATA].dashboards.get(url_path)
@@ -221,14 +235,41 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
 
             update = False
+        elif item_id not in storage_url_paths:
+            # Not registered at startup because its url path was taken; a new
+            # url path is free, so register it there now.
+            if url_path in hass.data[LOVELACE_DATA].dashboards:
+                return
+            hass.data[LOVELACE_DATA].dashboards[url_path] = dashboard.LovelaceStorage(
+                hass, item
+            )
+            update = False
         else:
-            hass.data[LOVELACE_DATA].dashboards[url_path].config = item
-            update = True
+            dashboards = hass.data[LOVELACE_DATA].dashboards
+            old_url_path = storage_url_paths[item_id]
+            owns_panel = item_id in registered_panels
+            update = owns_panel and old_url_path == url_path
+            if old_url_path != url_path:
+                if owns_panel:
+                    renamed_from = old_url_path
+                    frontend.async_remove_panel(hass, old_url_path)
+                dashboards[url_path] = dashboards.pop(old_url_path)
+            dashboards[url_path].config = item
+
+        storage_url_paths[item_id] = url_path
 
         try:
             _register_panel(hass, url_path, MODE_STORAGE, item, update)
         except ValueError:
+            registered_panels.discard(item_id)
             _LOGGER.warning("Failed to %s panel %s from storage", change_type, url_path)
+            return
+        registered_panels.add(item_id)
+
+        # Only after the rename is complete, as this waits for storage.
+        if renamed_from is not None:
+            async with default_panel_lock:
+                await _async_update_default_panel(hass, renamed_from, url_path)
 
     # Process YAML dashboards
     for url_path, dashboard_conf in hass.data[LOVELACE_DATA].yaml_dashboards.items():
@@ -278,6 +319,36 @@ def _async_ensure_default_panel(hass: HomeAssistant) -> None:
     """Ensure a default lovelace panel is registered for backward compatibility."""
     if not frontend.async_panel_exists(hass, DOMAIN):
         frontend.async_register_built_in_panel(hass, DOMAIN)
+
+
+async def _async_update_default_panel(
+    hass: HomeAssistant, old_url_path: str, url_path: str
+) -> None:
+    """Point default panels to the new url path of a renamed dashboard."""
+
+    async def move(
+        store_load: Awaitable[frontend.SystemStore | frontend.UserStore],
+    ) -> None:
+        try:
+            store = await store_load
+            core_data = store.data.get("core")
+            # User data is free-form, so "core" isn't always a dict.
+            if (
+                isinstance(core_data, dict)
+                and core_data.get("default_panel") == old_url_path
+            ):
+                await store.async_set_item(
+                    "core", {**core_data, "default_panel": url_path}
+                )
+        except HomeAssistantError as err:
+            # The dashboard already moved, and the other stores still need updating.
+            _LOGGER.error("Failed to update the default panel: %s", err)
+
+    await move(frontend.async_system_store(hass))
+    # A user's own default panel goes before the system one.
+    for user in await hass.auth.async_get_users():
+        if not user.system_generated:
+            await move(frontend.async_user_store(hass, user.id))
 
 
 @callback
