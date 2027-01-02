@@ -55,6 +55,12 @@
     "account_communication_error": {
       "message": "Error communicating with the Control4 account API"
     },
+    "command_not_accepted": {
+      "message": "The Control4 controller did not accept the command for {entity_id}"
+    },
+    "communication_error": {
+      "message": "Error communicating with the Control4 controller"
+    },
     "controller_communication_error": {
       "message": "Error communicating with the Control4 controller at {host}"
     },
