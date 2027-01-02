@@ -1,27 +1,23 @@
 """Config flow for flume integration."""
 
 from collections.abc import Mapping
-import logging
-import os
 from typing import Any, override
 
 import probatio
-from pyflume import FlumeAuth, FlumeDeviceList
-from requests.exceptions import RequestException
+from pyflumeng import AsyncFlumeClient, FlumeAuthError
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
     CONF_PASSWORD,
+    CONF_TOKEN,
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 
-from .const import BASE_TOKEN_FILENAME, DOMAIN
-
-_LOGGER = logging.getLogger(__name__)
+from .const import DOMAIN, FLUME_ERRORS, LOGGER
+from .util import create_auth
 
 # If flume ever implements a login page for oauth
 # we can use the oauth2 support built into Home Assistant.
@@ -38,54 +34,31 @@ DATA_SCHEMA = probatio.Schema(
 )
 
 
-def _validate_input(
-    hass: HomeAssistant, data: dict[str, Any], clear_token_file: bool
-) -> FlumeDeviceList:
-    """Validate in the executor."""
-    flume_token_full_path = hass.config.path(
-        f"{BASE_TOKEN_FILENAME}-{data[CONF_USERNAME]}"
-    )
-    if clear_token_file and os.path.exists(flume_token_full_path):
-        os.unlink(flume_token_full_path)
-
-    return FlumeDeviceList(
-        FlumeAuth(
-            data[CONF_USERNAME],
-            data[CONF_PASSWORD],
-            data[CONF_CLIENT_ID],
-            data[CONF_CLIENT_SECRET],
-            flume_token_file=flume_token_full_path,
-        )
-    )
-
-
-async def validate_input(
-    hass: HomeAssistant, data: dict[str, Any], clear_token_file: bool = False
-) -> dict[str, Any]:
-    """Validate the user input allows us to connect.
-
-    Data has the keys from DATA_SCHEMA with values provided by the user.
-    """
+async def _async_validate_input(
+    hass: HomeAssistant, data: dict[str, Any]
+) -> dict[str, str]:
+    """Validate the supplied credentials without using a cached login."""
     try:
-        flume_devices = await hass.async_add_executor_job(
-            _validate_input, hass, data, clear_token_file
-        )
-    except RequestException as err:
-        raise CannotConnect from err
-    except Exception as err:
-        _LOGGER.exception("Auth exception")
-        raise InvalidAuth from err
-    if not flume_devices or not flume_devices.device_list:
-        raise CannotConnect
-
-    # Return info that you want to store in the config entry.
-    return {"title": data[CONF_USERNAME]}
+        auth = create_auth(hass, data)
+        devices = await AsyncFlumeClient(auth).list_devices()
+    except FlumeAuthError:
+        return {CONF_PASSWORD: "invalid_auth"}
+    except FLUME_ERRORS:
+        return {"base": "cannot_connect"}
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("Unexpected error validating Flume credentials")
+        return {"base": "unknown"}
+    if not devices:
+        return {"base": "cannot_connect"}
+    data[CONF_TOKEN] = auth.token
+    return {}
 
 
 class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for flume."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Init flume config flow."""
@@ -101,14 +74,11 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(user_input[CONF_USERNAME])
             self._abort_if_unique_id_configured()
 
-            try:
-                info = await validate_input(self.hass, user_input)
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors[CONF_PASSWORD] = "invalid_auth"
-            else:
-                return self.async_create_entry(title=info["title"], data=user_input)
+            errors = await _async_validate_input(self.hass, user_input)
+            if not errors:
+                return self.async_create_entry(
+                    title=user_input[CONF_USERNAME], data=user_input
+                )
 
         return self.async_show_form(
             step_id="user",
@@ -135,13 +105,8 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
         assert existing_entry
         if user_input is not None:
             new_data = {**existing_entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
-            try:
-                await validate_input(self.hass, new_data, clear_token_file=True)
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors[CONF_PASSWORD] = "invalid_auth"
-            else:
+            errors = await _async_validate_input(self.hass, new_data)
+            if not errors:
                 self.hass.config_entries.async_update_entry(
                     existing_entry, data=new_data
                 )
@@ -158,11 +123,3 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
-
-
-class CannotConnect(HomeAssistantError):
-    """Error to indicate we cannot connect."""
-
-
-class InvalidAuth(HomeAssistantError):
-    """Error to indicate there is invalid auth."""

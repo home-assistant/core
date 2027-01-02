@@ -1,12 +1,18 @@
 """Tests for Flume binary sensors."""
 
 from collections.abc import Generator
+from datetime import timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
+from pyflumeng import Device, FlumeRateLimitError, Notification
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
-from requests_mock.mocker import Mocker
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.flume.const import DOMAIN
@@ -14,7 +20,7 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import NOTIFICATIONS_URL, SENSOR_DEVICE, USER_ID
+from .conftest import SENSOR_DEVICE, USER_ID
 
 LOW_BATTERY_UNIQUE_ID = "low_battery_1234"
 
@@ -39,16 +45,13 @@ def platforms_fixture() -> Generator[None]:
         yield
 
 
-@pytest.mark.usefixtures("access_token", "device_list")
 async def test_binary_sensors(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    requests_mock: Mocker,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test binary sensors with no notification outstanding."""
-    requests_mock.get(NOTIFICATIONS_URL, json={"data": []})
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -56,7 +59,6 @@ async def test_binary_sensors(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
-@pytest.mark.usefixtures("access_token", "device_list")
 @pytest.mark.parametrize(
     ("event_rule_name", "unique_id"),
     [
@@ -68,7 +70,7 @@ async def test_notification_binary_sensors(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    requests_mock: Mocker,
+    mock_client: MagicMock,
     event_rule_name: str,
     unique_id: str,
 ) -> None:
@@ -76,11 +78,9 @@ async def test_notification_binary_sensors(
 
     A notification stays in the list until it is deleted in the Flume app.
     """
-    requests_mock.get(
-        NOTIFICATIONS_URL,
-        json={"data": [active_notification(event_rule_name)]},
-    )
-
+    mock_client.list_notifications.return_value = [
+        Notification(active_notification(event_rule_name))
+    ]
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -93,7 +93,6 @@ async def test_notification_binary_sensors(
     assert state.state == STATE_ON
 
 
-@pytest.mark.usefixtures("access_token", "device_list")
 @pytest.mark.parametrize(
     ("battery_level", "notifications", "expected_state"),
     [
@@ -118,12 +117,14 @@ async def test_low_battery(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    requests_mock: Mocker,
+    mock_client: MagicMock,
     notifications: list[dict[str, Any]],
     expected_state: str,
 ) -> None:
     """Test the battery state is derived from the reported battery level."""
-    requests_mock.get(NOTIFICATIONS_URL, json={"data": notifications})
+    mock_client.list_notifications.return_value = [
+        Notification(item) for item in notifications
+    ]
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -135,3 +136,60 @@ async def test_low_battery(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected_state
+
+
+async def test_device_disappears(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Handle a missing sensor during a scheduled poll."""
+    unassigned = {**SENSOR_DEVICE, "id": "9876", "location": None}
+    bridge, sensor = mock_client.list_devices.return_value
+    mock_client.list_devices.side_effect = [
+        [bridge, sensor, Device(unassigned)],
+        [bridge, sensor],
+        [bridge],
+    ]
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, "connected_1234"
+    )
+    assert entity_id is not None
+    assert hass.states.is_state(entity_id, STATE_ON)
+    assert mock_client.list_devices.await_count == 2
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, "connected_9876"
+        )
+        is None
+    )
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_client.list_devices.await_count == 3
+    assert hass.states.is_state(entity_id, STATE_UNKNOWN)
+
+
+async def test_notification_retry_after(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Respect the server delay instead of polling again after five minutes."""
+    error = FlumeRateLimitError(
+        "Rate limited", MagicMock(headers={"Retry-After": "600"})
+    )
+    mock_client.list_notifications.side_effect = [error, []]
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for expected in (1, 2):
+        freezer.tick(timedelta(minutes=5, seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert mock_client.list_notifications.await_count == expected
