@@ -154,6 +154,7 @@ FRYER = "CS158-AF Air Fryer Cooking"
 FRYER_CLASS = "pyvesync.devices.vesynckitchen.VeSyncAirFryer158"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_fryer_button_state(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -287,6 +288,7 @@ def mock_dual_fryer(aioclient_mock: AiohttpClientMocker, device_type: str) -> No
     mock_firmware(aioclient_mock)
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     "device_type",
     [
@@ -807,3 +809,50 @@ async def test_fryer_send_cook_shows_refreshed_state(
         )
 
     assert hass.states.get(status).state == "cooking"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_fryer_start_cook(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the start button starts the selected cook at once."""
+    mock_devices_response(aioclient_mock, "Dual Air Fryer")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(f"{DUAL_FRYER_CLASS}.set_mode_from_recipe", return_value=True) as start,
+        patch(UPDATE_ALL_DEVICES),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.dual_air_fryer_basket_2_start_cooking"},
+            blocking=True,
+        )
+
+    start.assert_called_once_with(ANY, chamber=2, ready_start=False)
+
+
+async def test_fryer_start_cook_disabled_by_default(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the start button must be enabled before the fryer can start from afar."""
+    mock_devices_response(aioclient_mock, "Dual Air Fryer")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for basket in (1, 2):
+        entry = entity_registry.async_get(
+            f"button.dual_air_fryer_basket_{basket}_start_cooking"
+        )
+        assert entry is not None
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(entry.entity_id) is None
