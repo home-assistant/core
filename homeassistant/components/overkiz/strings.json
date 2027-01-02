@@ -302,6 +302,15 @@
           "auto": "[%key:common::state::auto%]",
           "manual": "[%key:common::state::manual%]",
           "performance": "Boost"
+        },
+        "state_attributes": {
+          "operation_mode": {
+            "state": {
+              "auto": "[%key:common::state::auto%]",
+              "manual": "[%key:common::state::manual%]",
+              "performance": "[%key:component::overkiz::entity::water_heater::overkiz::state::performance%]"
+            }
+          }
         }
       }
     }

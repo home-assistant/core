@@ -17,6 +17,7 @@ from homeassistant.helpers.field_visibility import VISIBLE_SCHEMA
 from homeassistant.util.yaml import load_yaml_dict
 
 from .field_visibility import visible_field_validator
+from .icons import get_mapping
 
 
 def exists(value: Any) -> Any:
@@ -216,8 +217,37 @@ def grep_dir(path: pathlib.Path, glob_pattern: str, search_pattern: str) -> bool
     return False
 
 
+def check_unknown_service_icons(
+    integration: Integration,
+    services: dict[str, Any],
+    service_icons: dict[str, Any],
+) -> None:
+    """Check every service and section icon belongs to a service or section."""
+    for service_name, icon in service_icons.items():
+        if service_name not in services:
+            integration.add_error(
+                "services", f"Icon for unknown service {service_name} in icons.json"
+            )
+            continue
+        fields = (services[service_name] or {}).get("fields", {})
+        for section_name in get_mapping(icon, "sections"):
+            if "fields" not in fields.get(section_name, {}):
+                integration.add_error(
+                    "services",
+                    f"Service {service_name} has an icon for unknown"
+                    f" section {section_name} in icons.json",
+                )
+
+
 def validate_services(config: Config, integration: Integration) -> None:  # noqa: C901
     """Validate services."""
+    icons_file = integration.path / "icons.json"
+    icons = {}
+    if icons_file.is_file():
+        with contextlib.suppress(ValueError):
+            icons = json.loads(icons_file.read_text())
+    service_icons = get_mapping(icons, "services")
+
     try:
         data = load_yaml_dict(str(integration.path / "services.yaml"))
     except FileNotFoundError:
@@ -232,6 +262,8 @@ def validate_services(config: Config, integration: Integration) -> None:  # noqa
             integration.add_error(
                 "services", "Registers services but has no services.yaml"
             )
+        if integration.core:
+            check_unknown_service_icons(integration, {}, service_icons)
         return
     except HomeAssistantError:
         integration.add_error("services", "Invalid services.yaml")
@@ -251,12 +283,8 @@ def validate_services(config: Config, integration: Integration) -> None:  # noqa
         )
         return
 
-    icons_file = integration.path / "icons.json"
-    icons = {}
-    if icons_file.is_file():
-        with contextlib.suppress(ValueError):
-            icons = json.loads(icons_file.read_text())
-    service_icons = icons.get("services", {})
+    if integration.core:
+        check_unknown_service_icons(integration, services, service_icons)
 
     # Try loading translation strings
     if integration.core:
