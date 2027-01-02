@@ -21,6 +21,9 @@ CONF_TRACE = "trace"
 
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
 
+ATTR_ENTITY_ID = "entity_id"
+ATTR_NAME = "name"
+
 EVENT_SCRIPT_STARTED = "script_started"
 
 LOGGER = logging.getLogger(__package__)
