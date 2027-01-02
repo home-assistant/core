@@ -24,6 +24,7 @@ from homeassistant.components.cover import DOMAIN as COVER_DOMAIN
 from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
+from homeassistant.components.input_boolean import DOMAIN as INPUT_BOOLEAN_DOMAIN
 from homeassistant.components.input_number import DOMAIN as INPUT_NUMBER_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import (
@@ -70,16 +71,20 @@ from .const import (
     CONF_FEATURE_LIST,
     CONF_LINKED_BATTERY_CHARGING_SENSOR,
     CONF_LINKED_BATTERY_SENSOR,
+    CONF_LINKED_CHILD_LOCK_SWITCH,
     CONF_LINKED_DOORBELL_SENSOR,
+    CONF_LINKED_FAN_SPEED_NUMBER,
     CONF_LINKED_FILTER_CHANGE_INDICATION,
     CONF_LINKED_FILTER_LIFE_LEVEL,
     CONF_LINKED_HUMIDITY_SENSOR,
     CONF_LINKED_MOTION_SENSOR,
     CONF_LINKED_OBSTRUCTION_SENSOR,
     CONF_LINKED_PM25_SENSOR,
+    CONF_LINKED_SWING_MODE_SWITCH,
     CONF_LINKED_TEMPERATURE_SENSOR,
     CONF_LINKED_VALVE_DURATION,
     CONF_LINKED_VALVE_END_TIME,
+    CONF_LINKED_WATER_LEVEL_SENSOR,
     CONF_LOW_BATTERY_THRESHOLD,
     CONF_MAX_FPS,
     CONF_MAX_HEIGHT,
@@ -233,7 +238,21 @@ CAMERA_SCHEMA = BASIC_INFO_SCHEMA.extend(
 )
 
 HUMIDIFIER_SCHEMA = BASIC_INFO_SCHEMA.extend(
-    {probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN)}
+    {
+        probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN),
+        probatio.Optional(CONF_LINKED_WATER_LEVEL_SENSOR): cv.entity_domain(
+            SENSOR_DOMAIN
+        ),
+        probatio.Optional(CONF_LINKED_CHILD_LOCK_SWITCH): cv.entity_domain(
+            [INPUT_BOOLEAN_DOMAIN, SWITCH_DOMAIN]
+        ),
+        probatio.Optional(CONF_LINKED_SWING_MODE_SWITCH): cv.entity_domain(
+            [INPUT_BOOLEAN_DOMAIN, SWITCH_DOMAIN]
+        ),
+        probatio.Optional(CONF_LINKED_FAN_SPEED_NUMBER): cv.entity_domain(
+            [INPUT_NUMBER_DOMAIN, NUMBER_DOMAIN]
+        ),
+    }
 )
 
 FAN_SCHEMA = BASIC_INFO_SCHEMA.extend(
