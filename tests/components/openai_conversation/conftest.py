@@ -17,6 +17,7 @@ from openai.types.responses import (
     ResponseInProgressEvent,
     ResponseOutputItemDoneEvent,
     ResponseTextConfig,
+    ResponseUsage,
 )
 from openai.types.responses.response import IncompleteDetails
 import pytest
@@ -34,7 +35,7 @@ from homeassistant.components.openai_conversation.const import (
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
 )
-from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
@@ -76,32 +77,37 @@ def mock_config_entry(
         version=2,
         minor_version=10,
         subentries_data=[
-            ConfigSubentryData(
+            ConfigSubentryDataWithId(
                 data=mock_conversation_subentry_data,
+                subentry_id="ulid-conversation",
                 subentry_type="conversation",
                 title=DEFAULT_CONVERSATION_NAME,
                 unique_id=None,
             ),
-            ConfigSubentryData(
+            ConfigSubentryDataWithId(
                 data=RECOMMENDED_AI_TASK_OPTIONS,
+                subentry_id="ulid-ai-task",
                 subentry_type="ai_task_data",
                 title=DEFAULT_AI_TASK_NAME,
                 unique_id=None,
             ),
-            ConfigSubentryData(
+            ConfigSubentryDataWithId(
                 data=RECOMMENDED_EVALUATION_OPTIONS,
+                subentry_id="ulid-ai-task-evaluate",
                 subentry_type="ai_task_evaluate",
                 title=DEFAULT_EVALUATION_NAME,
                 unique_id=None,
             ),
-            ConfigSubentryData(
+            ConfigSubentryDataWithId(
                 data=mock_stt_subentry_data,
+                subentry_id="ulid-stt",
                 subentry_type="stt",
                 title=DEFAULT_STT_NAME,
                 unique_id=None,
             ),
-            ConfigSubentryData(
+            ConfigSubentryDataWithId(
                 data=mock_tts_subentry_data,
+                subentry_id="ulid-tts",
                 subentry_type="tts",
                 title=DEFAULT_TTS_NAME,
                 unique_id=None,
@@ -197,6 +203,9 @@ def mock_create_stream() -> Generator[AsyncMock]:
         response.status = "completed"
 
         for value in events:
+            if isinstance(value, ResponseUsage):
+                response.usage = value
+                continue
             if isinstance(value, ResponseOutputItemDoneEvent):
                 response.output.append(value.item)
             elif isinstance(value, IncompleteDetails):

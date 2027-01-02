@@ -1,0 +1,21 @@
+{
+  "entity": {
+    "sensor": {
+      "cache_write_input_tokens": {
+        "default": "mdi:database-arrow-up"
+      },
+      "cached_input_tokens": {
+        "default": "mdi:database-arrow-down"
+      },
+      "input_tokens": {
+        "default": "mdi:arrow-up-bold-box-outline"
+      },
+      "output_tokens": {
+        "default": "mdi:arrow-down-bold-box-outline"
+      },
+      "reasoning_tokens": {
+        "default": "mdi:head-cog-outline"
+      }
+    }
+  }
+}
