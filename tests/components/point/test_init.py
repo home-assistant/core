@@ -1,9 +1,11 @@
 """Tests for the Point component."""
 
+from http import HTTPStatus
 import time
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import ClientResponseError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -14,6 +16,7 @@ from homeassistant.components.application_credentials import (
 )
 from homeassistant.components.point import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.config_entry_oauth2_flow import (
@@ -23,6 +26,7 @@ from homeassistant.setup import async_setup_component
 
 HOME_ID = "home_1"
 DEVICE_ID = "device_1"
+SMOKE_DEVICE_ID = "device_2"
 
 DEVICE_RAW: dict[str, Any] = {
     "device_id": DEVICE_ID,
@@ -38,6 +42,13 @@ DEVICE_RAW: dict[str, Any] = {
     "ongoing_events": [],
 }
 
+SMOKE_DEVICE_RAW: dict[str, Any] = {
+    **DEVICE_RAW,
+    "device_id": SMOKE_DEVICE_ID,
+    "device_mac": "00:11:22:33:44:66",
+    "description": "Smoke detector",
+}
+
 HOME_RAW: dict[str, Any] = {
     "home_id": HOME_ID,
     "name": "My Home",
@@ -49,9 +60,14 @@ HOME_RAW: dict[str, Any] = {
 class FakeDevice:
     """Minimal fake of pypoint.Device."""
 
-    def __init__(self, raw: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        raw: dict[str, Any],
+        sensor_errors: dict[str, Exception] | None = None,
+    ) -> None:
         """Initialize."""
         self._raw = raw
+        self._sensor_errors = sensor_errors or {}
 
     @property
     def device_id(self) -> str:
@@ -95,16 +111,26 @@ class FakeDevice:
 
     async def sensor(self, sensor_type: str) -> float:
         """Return a sensor value."""
+        if error := self._sensor_errors.get(sensor_type):
+            raise error
         return 1.0
 
 
 class FakePointSession:
     """Minimal fake of pypoint.PointSession."""
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        devices: dict[str, dict[str, Any]] | None = None,
+        homes: dict[str, dict[str, Any]] | None = None,
+        sensor_errors: dict[str, dict[str, Exception]] | None = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize."""
-        self._devices = {DEVICE_ID: DEVICE_RAW}
-        self._homes = {HOME_ID: HOME_RAW}
+        self._devices = devices if devices is not None else {DEVICE_ID: DEVICE_RAW}
+        self._homes = homes if homes is not None else {HOME_ID: HOME_RAW}
+        self._sensor_errors = sensor_errors or {}
         self.webhook = "webhook"
 
     async def update(self) -> bool:
@@ -124,11 +150,14 @@ class FakePointSession:
     @property
     def devices(self) -> Any:
         """Return device representations."""
-        return (FakeDevice(raw) for raw in self._devices.values())
+        return (
+            FakeDevice(raw, self._sensor_errors.get(device_id))
+            for device_id, raw in self._devices.items()
+        )
 
     def device(self, device_id: str) -> FakeDevice:
         """Return a single device."""
-        return FakeDevice(self._devices[device_id])
+        return FakeDevice(self._devices[device_id], self._sensor_errors.get(device_id))
 
 
 @pytest.fixture
@@ -170,6 +199,24 @@ async def test_oauth_implementation_not_available(
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+def _create_config_entry() -> MockConfigEntry:
+    """Create a mock config entry with a valid token."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="abcd",
+        data={
+            "auth_implementation": DOMAIN,
+            "token": {
+                "refresh_token": "mock-refresh-token",
+                "access_token": "mock-access-token",
+                "type": "Bearer",
+                "expires_in": 60,
+                "expires_at": time.time() + 3600,
+            },
+        },
+    )
+
+
 @pytest.mark.usefixtures("setup_credentials")
 @pytest.mark.parametrize(
     ("hardware_version", "firmware", "expected_hw_version", "expected_sw_version"),
@@ -190,20 +237,7 @@ async def test_device_via_device_link(
     expected_sw_version: str | None,
 ) -> None:
     """Test that a Point device is registered with its home and valid versions."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="abcd",
-        data={
-            "auth_implementation": DOMAIN,
-            "token": {
-                "refresh_token": "mock-refresh-token",
-                "access_token": "mock-access-token",
-                "type": "Bearer",
-                "expires_in": 60,
-                "expires_at": time.time() + 3600,
-            },
-        },
-    )
+    config_entry = _create_config_entry()
     config_entry.add_to_hass(hass)
 
     with (
@@ -236,3 +270,87 @@ async def test_device_via_device_link(
     assert point_device.via_device_id == home_device.id
     assert point_device.hw_version == expected_hw_version
     assert point_device.sw_version == expected_sw_version
+
+
+@pytest.mark.usefixtures("setup_credentials")
+async def test_setup_device_without_sound_sensor(
+    hass: HomeAssistant,
+) -> None:
+    """Test setup succeeds when a device has no sound sensor."""
+    config_entry = _create_config_entry()
+    config_entry.add_to_hass(hass)
+    session = FakePointSession(
+        devices={DEVICE_ID: DEVICE_RAW, SMOKE_DEVICE_ID: SMOKE_DEVICE_RAW},
+        homes={HOME_ID: {**HOME_RAW, "devices": [DEVICE_ID, SMOKE_DEVICE_ID]}},
+        sensor_errors={
+            SMOKE_DEVICE_ID: {
+                "sound_pressure": ClientResponseError(
+                    None, None, status=HTTPStatus.NOT_FOUND
+                )
+            }
+        },
+    )
+
+    with (
+        patch("homeassistant.components.point.PointSession", return_value=session),
+        patch(
+            "homeassistant.components.point.async_setup_webhook",
+            new=AsyncMock(),
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert (state := hass.states.get("sensor.kitchen_temperature")) is not None
+    assert state.state == "1.0"
+    assert (state := hass.states.get("sensor.kitchen_humidity")) is not None
+    assert state.state == "1.0"
+    assert (state := hass.states.get("sensor.kitchen_sound_pressure")) is not None
+    assert state.state == "1.0"
+    assert (state := hass.states.get("sensor.smoke_detector_temperature")) is not None
+    assert state.state == "1.0"
+    assert (state := hass.states.get("sensor.smoke_detector_humidity")) is not None
+    assert state.state == "1.0"
+    assert (
+        state := hass.states.get("sensor.smoke_detector_sound_pressure")
+    ) is not None
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    "status",
+    [
+        pytest.param(HTTPStatus.UNAUTHORIZED, id="unauthorized"),
+        pytest.param(HTTPStatus.FORBIDDEN, id="forbidden"),
+        pytest.param(HTTPStatus.TOO_MANY_REQUESTS, id="rate-limited"),
+        pytest.param(HTTPStatus.INTERNAL_SERVER_ERROR, id="server-error"),
+    ],
+)
+async def test_setup_fails_on_sensor_error(
+    hass: HomeAssistant,
+    status: HTTPStatus,
+) -> None:
+    """Test setup retries when reading a sensor fails with a non-404 error."""
+    config_entry = _create_config_entry()
+    config_entry.add_to_hass(hass)
+    session = FakePointSession(
+        sensor_errors={
+            DEVICE_ID: {
+                "sound_pressure": ClientResponseError(None, None, status=status)
+            }
+        }
+    )
+
+    with (
+        patch("homeassistant.components.point.PointSession", return_value=session),
+        patch(
+            "homeassistant.components.point.async_setup_webhook",
+            new=AsyncMock(),
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
