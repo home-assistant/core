@@ -289,3 +289,57 @@ async def test_migrate_to_new_unique_id(
     entity_entry = entity_registry.async_get("image.mock_title_mywifi")
     assert entity_entry
     assert entity_entry.unique_id == new_unique_id
+
+
+async def test_migrate_skips_when_new_unique_id_already_exists(
+    hass: HomeAssistant,
+    fc_class_mock,
+    fh_class_mock,
+    entity_registry: EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test image migration skips without crashing if the target unique ID exists."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_USER_DATA,
+        unique_id="1234567890",
+    )
+    entry.add_to_hass(hass)
+
+    old_unique_id = slugify(f"{MOCK_SERIAL_NUMBER}-GuestWifi-qr-code")
+    new_unique_id = f"{MOCK_SERIAL_NUMBER}-guest_wifi_qr_code"
+
+    old_entity = entity_registry.async_get_or_create(
+        suggested_object_id="mock_title_mywifi_old",
+        disabled_by=None,
+        domain=Platform.IMAGE,
+        platform=DOMAIN,
+        unique_id=old_unique_id,
+        config_entry=entry,
+    )
+    existing_entity = entity_registry.async_get_or_create(
+        suggested_object_id="mock_title_mywifi",
+        disabled_by=None,
+        domain=Platform.IMAGE,
+        platform=DOMAIN,
+        unique_id=new_unique_id,
+        config_entry=entry,
+    )
+
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, MOCK_SERIAL_NUMBER)},
+        connections={(dr.CONNECTION_NETWORK_MAC, MOCK_MESH_MASTER_MAC)},
+    )
+    await hass.async_block_till_done()
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.IMAGE]):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (old_entry := entity_registry.async_get(old_entity.entity_id))
+    assert old_entry.unique_id == old_unique_id
+    assert (existing_entry := entity_registry.async_get(existing_entity.entity_id))
+    assert existing_entry.unique_id == new_unique_id
+    assert (state := hass.states.get(existing_entity.entity_id)) is not None
+    assert state.state != "unavailable"
