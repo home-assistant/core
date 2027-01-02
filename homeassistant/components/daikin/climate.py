@@ -2,7 +2,6 @@
 
 from collections.abc import Sequence
 from enum import StrEnum
-import logging
 from typing import Any, override
 
 from pydaikin.daikin_base import Appliance
@@ -26,8 +25,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import ATTR_STATE_OFF, ATTR_STATE_ON, DOMAIN, ZONE_NAME_UNCONFIGURED
 from .coordinator import DaikinConfigEntry, DaikinCoordinator
 from .entity import DaikinEntity, daikin_exception_handler
-
-_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 
@@ -188,12 +185,6 @@ class DaikinClimate(DaikinEntity, ClimateEntity):
         super().__init__(coordinator)
         self._attr_fan_modes = self.device.fan_rate
         self._attr_swing_modes = self.device.swing_modes
-        self._list: dict[str, list[Any]] = {
-            ClimateServiceArgument.HVAC_MODE: self._attr_hvac_modes,
-            ClimateServiceArgument.FAN_MODE: self._attr_fan_modes,
-            ClimateServiceArgument.SWING_MODE: self._attr_swing_modes,
-        }
-
         self._attr_supported_features = (
             ClimateEntityFeature.TURN_ON
             | ClimateEntityFeature.TURN_OFF
@@ -223,17 +214,14 @@ class DaikinClimate(DaikinEntity, ClimateEntity):
             if (value := settings.get(attr)) is None:
                 continue
 
+            # Home Assistant validates the temperature, fan mode and swing mode
+            # before the action reaches the entity
             if attr == ClimateServiceArgument.TEMPERATURE:
-                try:
-                    values[daikin_attr] = format_target_temperature(value)
-                except ValueError:
-                    _LOGGER.error("Invalid temperature %s", value)
+                values[daikin_attr] = format_target_temperature(value)
             elif attr == ClimateServiceArgument.HVAC_MODE:
                 values[daikin_attr] = HA_STATE_TO_DAIKIN[value]
-            elif value in self._list[attr]:
-                values[daikin_attr] = value.lower()
             else:
-                _LOGGER.error("Invalid value %s for %s", attr, value)
+                values[daikin_attr] = value.lower()
 
         if values:
             await self.device.set(values)
