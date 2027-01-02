@@ -627,10 +627,15 @@ def _search_words(text: str) -> set[str]:
     return words
 
 
+def _without_long_strings(code: str) -> str:
+    """Return the code with empty strings in place of strings with many lines."""
+    return re.sub(r"(\"{3}|'{3}).*?\1", '""', code, flags=re.DOTALL)
+
+
 def _last_assigned_name(code: str) -> str | None:
     """Return the variable when the last statement of the code assigns one."""
     # Lines that start a statement, so not the end of one with more lines.
-    lines = re.findall(r"^[^\s)\]}#].*", code, re.MULTILINE)
+    lines = re.findall(r"^[^\s)\]}#].*", _without_long_strings(code), re.MULTILINE)
     if lines and (match := re.match(r"(\w+) *(?::[^=]+)?= *[^=\s]", lines[-1])):
         return match[1]
     return None
@@ -689,7 +694,9 @@ class CodeTool(Tool):
         code = self.parameters(tool_input.tool_args)["code"]
         # The code would not wait for such a call and would hide its error.
         names = "|".join(function.name for function in self._functions)
-        if match := re.search(rf"^({names})\(", code, re.MULTILINE):
+        if match := re.search(
+            rf"^({names})\(", _without_long_strings(code), re.MULTILINE
+        ):
             return ToolResult(
                 data={
                     "error": f"Nothing ran, because the call of `{match[1]}` has no "
@@ -772,6 +779,7 @@ class CodeTool(Tool):
                 data={
                     "error": f"The result cannot be converted to JSON: {err}",
                     "output": output.output,
+                    **_calls_before_error(finished),
                 },
                 error=True,
             )
@@ -781,6 +789,7 @@ class CodeTool(Tool):
                     "error": "The code did not wait for a call. Use `await` for every "
                     "call. Check what the calls did before you run them again.",
                     "output": output.output,
+                    **_calls_before_error(finished),
                 },
                 error=True,
             )

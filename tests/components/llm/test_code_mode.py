@@ -794,6 +794,57 @@ async def test_calls_before_the_error(api_instance: llm.APIInstance) -> None:
 
 
 @pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        ("b'abc'", "The result cannot be converted to JSON"),
+        (
+            'state = test__get_state(entity_id="light.slow")\n1',
+            "The code did not wait for a call",
+        ),
+        (
+            'while True:\n    await test__get_state(entity_id="light.room_1")',
+            "suspension limit 3 exceeded",
+        ),
+    ],
+)
+async def test_finished_calls_stay_known(
+    api_instance: llm.APIInstance, code: str, error: str
+) -> None:
+    """Test the model hears about the calls that ran when the code is wrong."""
+    with patch.dict(code_mode_api.LIMITS, {"max_suspensions": 3}):
+        result = await _execute(
+            api_instance, f'await test__get_state(entity_id="light.room_0")\n{code}'
+        )
+
+    assert result.error is True
+    assert error in result.data["error"]
+    assert result.data["calls_before_the_error"][0] == {
+        "function": "test__get_state",
+        "result": {"entity_id": "light.room_0", "state": "on"},
+    }
+
+
+@pytest.mark.parametrize("quotes", ['"""', "'''"])
+async def test_function_name_in_string(
+    api_instance: llm.APIInstance, quotes: str
+) -> None:
+    """Test a string with many lines does not count as code."""
+    result = await _execute(
+        api_instance,
+        f"""
+await test__get_state(entity_id={quotes}light
+test__get_state(entity_id=1)
+text = 1
+  {quotes})
+None
+""",
+    )
+
+    assert result.error is False
+    assert result.data["result"] is None
+
+
+@pytest.mark.parametrize(
     ("value", "shape"),
     [
         ({"a": [1, 2], "b": None}, '{"a": [int, ...] (2 items), "b": None}'),
