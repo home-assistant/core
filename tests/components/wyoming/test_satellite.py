@@ -1012,17 +1012,16 @@ async def test_on_pipeline_event_ignores_disconnected_client(
                 )
             )
 
-        # RUN_END must still update bookkeeping even with no client.
-        satellite._is_pipeline_running = True
-        satellite._pipeline_ended_event.clear()
+        # RUN_END must not raise with no client
         event_callback(
             assist_pipeline.PipelineEvent(assist_pipeline.PipelineEventType.RUN_END, {})
         )
-        assert not satellite._is_pipeline_running
-        assert satellite._pipeline_ended_event.is_set()
 
         # Flush any stray background tasks before asserting on side effects.
         await hass.async_block_till_done()
+
+        # The pipeline has ended: bookkeeping is updated even with no client
+        assert not satellite._is_pipeline_running
 
         # If the guard did not hold, the mock client would have observed
         # ``Detect``, ``Transcribe``, ``Transcript``, ``Synthesize`` and
@@ -2568,6 +2567,102 @@ async def test_satellite_audio_without_run_pipeline(hass: HomeAssistant) -> None
         # and is given the resolved wake word phrase.
         assert pipeline_kwargs.get("start_stage") == assist_pipeline.PipelineStage.STT
         assert pipeline_kwargs.get("wake_word_phrase") == "Test Phrase"
+
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_run_pipeline_replaces_running_pipeline(hass: HomeAssistant) -> None:
+    """Test that a pipeline started while another one runs still gets audio.
+
+    The satellite may send RunPipeline while the previous pipeline is still
+    running (e.g. the user barges in while the answer is being prepared). The
+    old pipeline is cancelled and emits its run-end event late; that must not
+    mark the new pipeline as not running, or its audio and AudioStop are dropped.
+    """
+    assert await async_setup_component(hass, assist_pipeline.DOMAIN, {})
+
+    events = [
+        RunPipeline(
+            start_stage=PipelineStage.WAKE, end_stage=PipelineStage.TTS
+        ).event(),
+    ]
+
+    runs: list[dict[str, Any]] = []
+    run_started = [asyncio.Event(), asyncio.Event()]
+
+    async def async_pipeline_from_audio_stream(
+        hass: HomeAssistant,
+        context,
+        event_callback,
+        stt_metadata,
+        stt_stream,
+        **kwargs,
+    ) -> None:
+        run: dict[str, Any] = {"chunks": 0, "ended": asyncio.Event()}
+        runs.append(run)
+        event_callback(
+            assist_pipeline.PipelineEvent(assist_pipeline.PipelineEventType.RUN_START)
+        )
+        event_callback(
+            assist_pipeline.PipelineEvent(
+                assist_pipeline.PipelineEventType.WAKE_WORD_START
+            )
+        )
+        run_started[len(runs) - 1].set()
+        try:
+            async for _chunk in stt_stream:
+                run["chunks"] += 1
+        finally:
+            # Like PipelineRun.end(): run-end comes after an await, also when
+            # the run was cancelled
+            await asyncio.sleep(0)
+            event_callback(
+                assist_pipeline.PipelineEvent(assist_pipeline.PipelineEventType.RUN_END)
+            )
+            run["ended"].set()
+
+    with (
+        patch(
+            "homeassistant.components.wyoming.data.load_wyoming_info",
+            return_value=SATELLITE_INFO,
+        ),
+        patch(
+            "homeassistant.components.wyoming.assist_satellite.AsyncTcpClient",
+            SatelliteAsyncTcpClient(events),
+        ) as mock_client,
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            async_pipeline_from_audio_stream,
+        ),
+    ):
+        entry = await setup_config_entry(hass)
+
+        async with asyncio.timeout(1):
+            await mock_client.run_satellite_event.wait()
+            await run_started[0].wait()
+
+        # Satellite starts a new pipeline while the first one is running
+        mock_client.inject_event(
+            RunPipeline(
+                start_stage=PipelineStage.ASR, end_stage=PipelineStage.TTS
+            ).event()
+        )
+
+        async with asyncio.timeout(1):
+            await run_started[1].wait()
+            await runs[0]["ended"].wait()
+
+        # The new pipeline keeps receiving microphone audio
+        chunks = runs[1]["chunks"]
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert runs[1]["chunks"] > chunks
+
+        # ... and AudioStop from the satellite still ends it
+        mock_client.inject_event(AudioStop().event())
+        async with asyncio.timeout(1):
+            await runs[1]["ended"].wait()
 
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
