@@ -7,7 +7,12 @@ from pysma.helpers import DeviceInfo
 import pytest
 from pytest_homeassistant.plugins import MockConfigEntry
 
-from homeassistant.components.sma.const import CONF_GROUP, DOMAIN
+from homeassistant.components.sma.const import (
+    CONF_DEVICE_TYPE,
+    CONF_GROUP,
+    DEVICE_TYPE_WEBCONNECT,
+    DOMAIN,
+)
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.const import (
     CONF_HOST,
@@ -57,7 +62,14 @@ async def test_form(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "webconnect"}
+    )
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "webconnect"
     assert result["errors"] == {}
 
     result = await hass.config_entries.flow.async_configure(
@@ -68,7 +80,10 @@ async def test_form(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == MOCK_USER_INPUT["host"]
-    assert result["data"] == MOCK_USER_INPUT
+    assert result["data"] == {
+        **MOCK_USER_INPUT,
+        CONF_DEVICE_TYPE: DEVICE_TYPE_WEBCONNECT,
+    }
     assert result["result"].unique_id == str(MOCK_DEVICE.serial)
 
     assert len(mock_setup_entry.mock_calls) == 1
@@ -93,6 +108,9 @@ async def test_form_exceptions(
     """Test we handle cannot connect error."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "webconnect"}
     )
 
     mock_sma_client.new_session.side_effect = exception
@@ -119,6 +137,9 @@ async def test_form_device_info_error_closes_session(
     """Test the session is closed when reading the device info fails."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "webconnect"}
     )
 
     mock_sma_client.device_info.side_effect = SmaReadException
@@ -152,8 +173,11 @@ async def test_form_already_configured(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "webconnect"}
+    )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "webconnect"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -184,7 +208,10 @@ async def test_dhcp_discovery(hass: HomeAssistant, mock_sma_client: AsyncMock) -
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == MOCK_DHCP_DISCOVERY["host"]
-    assert result["data"] == MOCK_DHCP_DISCOVERY
+    assert result["data"] == {
+        **MOCK_DHCP_DISCOVERY,
+        CONF_DEVICE_TYPE: DEVICE_TYPE_WEBCONNECT,
+    }
     assert result["result"].unique_id == DHCP_DISCOVERY.hostname.replace("SMA", "")
 
 
@@ -374,7 +401,10 @@ async def test_dhcp_exceptions(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == MOCK_DHCP_DISCOVERY["host"]
-    assert result["data"] == MOCK_DHCP_DISCOVERY
+    assert result["data"] == {
+        **MOCK_DHCP_DISCOVERY,
+        CONF_DEVICE_TYPE: DEVICE_TYPE_WEBCONNECT,
+    }
     assert result["result"].unique_id == DHCP_DISCOVERY.hostname.replace("SMA", "")
 
 

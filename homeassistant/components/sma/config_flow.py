@@ -29,13 +29,26 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .const import CONF_GROUP, DOMAIN, GROUPS
+from .const import (
+    CONF_DEVICE_TYPE,
+    CONF_GROUP,
+    CONF_SERIAL,
+    DEVICE_TYPE_HOMEMANAGER,
+    DEVICE_TYPE_WEBCONNECT,
+    DOMAIN,
+    GROUPS,
+    HOMEMANAGER_DISCOVERY_TIMEOUT,
+)
+from .speedwire import async_discover_serials
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,6 +134,7 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_PASSWORD: probatio.UNDEFINED,
         }
         self._discovery_data: dict[str, Any] = {}
+        self._homemanager_serials: list[str] = []
 
     async def _handle_user_input(
         self, user_input: dict[str, Any], discovery: bool = False
@@ -157,7 +171,75 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """First step in config flow."""
+        """First step in config flow: choose the SMA device type."""
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=["webconnect", "homemanager"],
+        )
+
+    async def async_step_homemanager(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Discover SMA Home Manager 2.0 devices via Speedwire multicast."""
+        try:
+            serials = await async_discover_serials(
+                self.hass, HOMEMANAGER_DISCOVERY_TIMEOUT
+            )
+        except OSError as err:
+            # Expected when the port is busy; the abort explains it to the user.
+            _LOGGER.debug("Could not listen for Speedwire multicast telegrams: %s", err)
+            return self.async_abort(reason="cannot_bind")
+
+        if not serials:
+            return self.async_abort(reason="no_homemanager_found")
+
+        configured = {
+            entry.unique_id
+            for entry in self._async_current_entries(include_ignore=False)
+        }
+        self._homemanager_serials = sorted(
+            str(serial) for serial in serials if str(serial) not in configured
+        )
+        if not self._homemanager_serials:
+            return self.async_abort(reason="already_configured")
+        if len(self._homemanager_serials) == 1:
+            return await self._async_create_homemanager(self._homemanager_serials[0])
+        return await self.async_step_homemanager_select()
+
+    async def async_step_homemanager_select(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the user pick one of several discovered Home Manager 2.0 devices."""
+        if user_input is not None:
+            return await self._async_create_homemanager(user_input[CONF_SERIAL])
+
+        return self.async_show_form(
+            step_id="homemanager_select",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_SERIAL): SelectSelector(
+                        SelectSelectorConfig(
+                            options=self._homemanager_serials,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                }
+            ),
+        )
+
+    async def _async_create_homemanager(self, serial: str) -> ConfigFlowResult:
+        """Create the config entry for a Home Manager 2.0."""
+        await self.async_set_unique_id(serial, raise_on_progress=False)
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=f"SMA Home Manager 2.0 ({serial})",
+            data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: serial},
+        )
+
+    async def async_step_webconnect(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up a Sunny Boy / Webconnect device by host and password."""
         errors: dict[str, str] = {}
         if user_input is not None:
             errors, device_info = await self._handle_user_input(user_input=user_input)
@@ -169,11 +251,12 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured(updates=self._data)
 
                 return self.async_create_entry(
-                    title=self._data[CONF_HOST], data=self._data
+                    title=self._data[CONF_HOST],
+                    data={**self._data, CONF_DEVICE_TYPE: DEVICE_TYPE_WEBCONNECT},
                 )
 
         return self.async_show_form(
-            step_id="user",
+            step_id="webconnect",
             data_schema=self.add_suggested_values_to_schema(
                 data_schema=STEP_USER_DATA_SCHEMA,
                 suggested_values=user_input,
@@ -187,6 +270,9 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle reconfiguration of the integration."""
         errors: dict[str, str] = {}
         reconf_entry = self._get_reconfigure_entry()
+        if reconf_entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_HOMEMANAGER:
+            # A Home Manager is push-only and has no credentials to change.
+            return self.async_abort(reason="reconfigure_homemanager")
         if user_input is not None:
             errors, device_info = await self._handle_user_input(
                 user_input={
@@ -300,7 +386,8 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
 
             if not errors:
                 return self.async_create_entry(
-                    title=self._data[CONF_HOST], data=self._data
+                    title=self._data[CONF_HOST],
+                    data={**self._data, CONF_DEVICE_TYPE: DEVICE_TYPE_WEBCONNECT},
                 )
 
         return self.async_show_form(
