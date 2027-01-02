@@ -50,7 +50,7 @@ rules:
   entity-translations: todo
   entity-unavailable: done
   entity-unique-id: done
-  exception-translations: todo
+  exception-translations: done
   has-entity-name: done
   icon-translations: todo
   inject-websession: done

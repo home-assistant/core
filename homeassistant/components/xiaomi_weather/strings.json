@@ -34,5 +34,10 @@
         "title": "Choose a location"
       }
     }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Unable to update the weather data from Xiaomi."
+    }
   }
 }
