@@ -49,6 +49,9 @@
     },
     "router_dataset_invalid": {
       "message": "The OTBR returned a dataset that could not be parsed"
+    },
+    "unloading": {
+      "message": "The request was not sent because the integration is unloading. Try again in a moment."
     }
   },
   "issues": {
