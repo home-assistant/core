@@ -1,5 +1,6 @@
 """Constants used in the Mikrotik components."""
 
+from datetime import timedelta
 import logging
 from typing import Final
 
@@ -9,6 +10,7 @@ DOMAIN: Final = "mikrotik"
 DEFAULT_NAME: Final = "Mikrotik"
 DEFAULT_API_PORT: Final = 8728
 DEFAULT_DETECTION_TIME: Final = 300
+UPDATE_CHECK_INTERVAL: Final = timedelta(hours=6)
 
 ATTR_MANUFACTURER: Final = "Mikrotik"
 ATTR_SERIAL_NUMBER: Final = "serial-number"
@@ -41,6 +43,7 @@ ROUTERBOARD_UPDATE: Final = "routerboard-update"
 ROUTERBOARD: Final = "routerboard"
 SHUTDOWN: Final = "shutdown"
 UPDATE: Final = "update"
+UPDATE_CHECK: Final = "update-check"
 WIFI: Final = "wifi"
 WIFIWAVE2: Final = "wifiwave2"
 WIRELESS: Final = "wireless"
@@ -67,6 +70,7 @@ MIKROTIK_SERVICES: Final = {
     ROUTERBOARD: "/system/routerboard/getall",
     SHUTDOWN: "/system/shutdown",
     UPDATE: "/system/package/update/print",
+    UPDATE_CHECK: "/system/package/update/check-for-updates",
     WIFI: "/interface/wifi/registration-table/print",
     WIFIWAVE2: "/interface/wifiwave2/registration-table/print",
     WIRELESS: "/interface/wireless/registration-table/getall",
