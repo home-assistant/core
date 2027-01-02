@@ -11,10 +11,22 @@ from aiohttp.web import Request, Response
 import jwt
 
 from homeassistant.components import webhook
+from homeassistant.components.homeassistant.exposed_entities import (
+    async_get_locked_entity_ids,
+    async_listen_entity_updates,
+    async_set_entity_locked,
+    async_should_expose,
+)
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_NAME
-from homeassistant.core import HomeAssistant, callback, split_entity_id
+from homeassistant.const import CONF_NAME, EVENT_STATE_CHANGED
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+    split_entity_id,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, start
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -52,6 +64,8 @@ from .smart_home import async_handle_message
 type GoogleConfigEntry = ConfigEntry[GoogleConfig]
 
 _LOGGER = logging.getLogger(__name__)
+
+EXPOSURE_ATTRIBUTES = {"entity_category", "hidden_by"}
 
 
 def _get_homegraph_jwt(time, iss, key):
@@ -106,6 +120,27 @@ class GoogleConfig(AbstractConfig):
 
         await super().async_initialize()
 
+        self._on_deinitialize.append(
+            async_listen_entity_updates(
+                self.hass, DOMAIN, self.async_schedule_google_sync_all
+            )
+        )
+        self._on_deinitialize.append(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED,
+                self._async_entity_registry_updated,
+            )
+        )
+        self._on_deinitialize.append(
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED,
+                self._async_state_changed,
+                event_filter=self._async_filter_state_changed,
+            )
+        )
+
+        self._async_reconcile_all_exposure()
+
         if self._store.entity_settings_version < ENTITY_SETTINGS_VERSION:
             # Discovery needs the entity states
             start.async_at_started(self.hass, self._async_migrate_entity_settings)
@@ -122,6 +157,79 @@ class GoogleConfig(AbstractConfig):
             if self.should_expose(entity_id):
                 er.async_preserve_compat_name_as_alias(self.hass, entity_id)
         await self._store.async_set_entity_settings_version(ENTITY_SETTINGS_VERSION)
+
+    @callback
+    def _async_filter_state_changed(self, event_data: EventStateChangedData) -> bool:
+        """Return True for a non-registry entity's state being added or removed.
+
+        Registered entities are ignored; a registered entity's changes are
+        handled by _async_entity_registry_updated instead.
+        """
+        if event_data["old_state"] is not None and event_data["new_state"] is not None:
+            return False
+        entity_registry = er.async_get(self.hass)
+        return not entity_registry.async_get(event_data["entity_id"])
+
+    @callback
+    def _async_state_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Push or clear YAML exposure when a non-registry entity is added or removed."""
+        entity_id = event.data["entity_id"]
+
+        if event.data["new_state"] is None:
+            was_exposed = self.should_expose(entity_id)
+            self._async_reconcile_exposure(entity_id)
+            if was_exposed:
+                self.async_schedule_google_sync_all()
+            return
+
+        self._async_update_legacy_exposure(entity_id)
+        if self.should_expose(entity_id):
+            self.async_schedule_google_sync_all()
+
+    @callback
+    def _async_entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Schedule a sync for an updated or removed entity."""
+        entity_id = event.data["entity_id"]
+
+        if event.data["action"] == "remove":
+            self._async_reconcile_exposure(entity_id)
+            self.async_schedule_google_sync_all()
+            return
+
+        if event.data["action"] == "create":
+            self._async_update_legacy_exposure(entity_id)
+            if self.should_expose(entity_id):
+                self.async_schedule_google_sync_all()
+            return
+
+        if event.data["action"] != "update":
+            return
+
+        changes = set(event.data["changes"])
+        # Disabling removes the state right away; enabling waits for the
+        # config entry reload, so only the disable can be synced here.
+        entity_disabled = (
+            "disabled_by" in changes
+            and (entry := er.async_get(self.hass).async_get(entity_id)) is not None
+            and entry.disabled
+        )
+        if not entity_disabled and not changes & (
+            er.ENTITY_DESCRIBING_ATTRIBUTES | EXPOSURE_ATTRIBUTES
+        ):
+            return
+
+        exposure_changed = bool(changes & EXPOSURE_ATTRIBUTES)
+        if old_entity_id := event.data.get("old_entity_id"):
+            self._async_reconcile_exposure(old_entity_id)
+            exposure_changed = True
+
+        if exposure_changed:
+            self._async_update_legacy_exposure(entity_id)
+
+        if exposure_changed or self.should_expose(entity_id):
+            self.async_schedule_google_sync_all()
 
     @property
     @override
@@ -163,6 +271,7 @@ class GoogleConfig(AbstractConfig):
                     translation_placeholders={"option": key},
                 )
         self.hass.data[DATA_CONFIG] = self._config = config
+        self._async_reconcile_all_exposure()
         self.async_update_report_state()
         return True
 
@@ -220,8 +329,50 @@ class GoogleConfig(AbstractConfig):
     @override
     def should_expose(self, entity_id: str) -> bool:
         """Return if entity should be exposed."""
-        expose_by_default = self._config.get(CONF_EXPOSE_BY_DEFAULT)
-        exposed_domains = self._config.get(CONF_EXPOSED_DOMAINS)
+        return async_should_expose(self.hass, DOMAIN, entity_id)
+
+    def _should_expose_by_default(
+        self, entity_id: str, *, auxiliary_entity: bool
+    ) -> bool:
+        """Return if entity's domain is exposed by default per YAML configuration."""
+        if auxiliary_entity or not self._config.get(CONF_EXPOSE_BY_DEFAULT):
+            return False
+        return split_entity_id(entity_id)[0] in self._config[CONF_EXPOSED_DOMAINS]
+
+    @callback
+    def _async_reconcile_all_exposure(self) -> None:
+        """Set or release the YAML exposure of every known or locked entity."""
+        entity_ids = set(self.hass.states.async_entity_ids())
+        entity_ids.update(er.async_get(self.hass).entities)
+        entity_ids.update(self.entity_config)
+        entity_ids.update(async_get_locked_entity_ids(self.hass, DOMAIN))
+        for entity_id in entity_ids:
+            self._async_reconcile_exposure(entity_id)
+
+    @callback
+    def _async_reconcile_exposure(self, entity_id: str) -> None:
+        """Set the entity's YAML exposure, or release it if the entity is gone."""
+        if (
+            entity_id in self.entity_config
+            or self.hass.states.get(entity_id) is not None
+            or er.async_get(self.hass).async_get(entity_id) is not None
+        ):
+            self._async_update_legacy_exposure(entity_id)
+        else:
+            async_set_entity_locked(self.hass, DOMAIN, entity_id, None)
+
+    @callback
+    def _async_update_legacy_exposure(self, entity_id: str) -> None:
+        """Set the entity's YAML-configured exposure in the shared store.
+
+        Kept in memory only, so exposure reverts to the UI-driven store as
+        soon as YAML no longer has an opinion, including across a restart
+        with the domain, or the whole configuration, removed.
+        """
+        explicit_expose = self.entity_config.get(entity_id, {}).get(CONF_EXPOSE)
+        if explicit_expose is not None:
+            async_set_entity_locked(self.hass, DOMAIN, entity_id, explicit_expose)
+            return
 
         entity_registry = er.async_get(self.hass)
         registry_entry = entity_registry.async_get(entity_id)
@@ -233,22 +384,12 @@ class GoogleConfig(AbstractConfig):
         else:
             auxiliary_entity = False
 
-        explicit_expose = self.entity_config.get(entity_id, {}).get(CONF_EXPOSE)
-
-        domain_exposed_by_default = (
-            expose_by_default and split_entity_id(entity_id)[0] in exposed_domains
+        should_expose_by_default = self._should_expose_by_default(
+            entity_id, auxiliary_entity=auxiliary_entity
         )
-
-        # Expose an entity by default if the entity's domain is exposed by default
-        # and the entity is not a config or diagnostic entity
-        entity_exposed_by_default = domain_exposed_by_default and not auxiliary_entity
-
-        # Expose an entity if the entity's is exposed by default and
-        # the configuration doesn't explicitly exclude it from being
-        # exposed, or if the entity is explicitly exposed
-        is_default_exposed = entity_exposed_by_default and explicit_expose is not False
-
-        return is_default_exposed or explicit_expose
+        async_set_entity_locked(
+            self.hass, DOMAIN, entity_id, True if should_expose_by_default else None
+        )
 
     @override
     def should_2fa(self, state):
