@@ -29,6 +29,7 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
     llm,
 )
 from homeassistant.helpers.service import async_set_service_schema
@@ -639,6 +640,78 @@ async def test_get_exposed_entities_timestamp_conversion(hass: HomeAssistant) ->
         hass, "conversation", include_state=False
     )
     assert "state" not in exposed_no_state["sensor.test_timestamp"]
+
+
+async def test_get_exposed_entities_includes_floor(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    floor_registry: fr.FloorRegistry,
+) -> None:
+    """Test exposed entities include the floor of their area."""
+    upstairs = floor_registry.async_create("Upstairs", aliases={"Top Floor", "Attic"})
+    office = area_registry.async_create(
+        "Office", aliases={"Workspace"}, floor_id=upstairs.floor_id
+    )
+    garage = area_registry.async_create("Garage")
+
+    entry = MockConfigEntry(title=None)
+    entry.add_to_hass(hass)
+    office_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={("test", "office-floor-device")},
+        suggested_area="Office",
+    )
+    direct_light = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "direct_light",
+        original_name="Direct Light",
+        suggested_object_id="direct_light",
+    )
+    entity_registry.async_update_entity(direct_light.entity_id, area_id=office.id)
+    device_switch = entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "device_switch",
+        original_name="Device Switch",
+        device_id=office_device.id,
+        suggested_object_id="device_switch",
+    )
+    garage_light = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "garage_light",
+        original_name="Garage Light",
+        device_id=office_device.id,
+        suggested_object_id="garage_light",
+    )
+    # The entity's area takes precedence over the device's floor.
+    entity_registry.async_update_entity(garage_light.entity_id, area_id=garage.id)
+    for entity_entry, friendly_name in (
+        (direct_light, "Direct Light"),
+        (device_switch, "Device Switch"),
+        (garage_light, "Garage Light"),
+    ):
+        hass.states.async_set(
+            entity_entry.entity_id, "on", {"friendly_name": friendly_name}
+        )
+        async_expose_entity(hass, "conversation", entity_entry.entity_id, True)
+
+    exposed = async_get_exposed_entities(hass, "conversation", include_state=False)
+
+    assert exposed[direct_light.entity_id]["areas"] == "Office, Workspace"
+    assert exposed[direct_light.entity_id]["floors"] == "Upstairs, Attic, Top Floor"
+    assert exposed[device_switch.entity_id]["areas"] == "Office, Workspace"
+    assert exposed[device_switch.entity_id]["floors"] == "Upstairs, Attic, Top Floor"
+    assert exposed[garage_light.entity_id]["areas"] == "Garage"
+    assert "floors" not in exposed[garage_light.entity_id]
+
+    exposed_with_state = async_get_exposed_entities(hass, "conversation")
+    assert exposed_with_state[direct_light.entity_id]["floors"] == (
+        "Upstairs, Attic, Top Floor"
+    )
 
 
 async def test_get_live_context_tool_filter(

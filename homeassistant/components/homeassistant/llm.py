@@ -23,6 +23,7 @@ from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
     intent,
     translation,
 )
@@ -108,6 +109,7 @@ def async_get_exposed_entities(
     area_registry = ar.async_get(hass)
     entity_registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
+    floor_registry = fr.async_get(hass)
     interesting_attributes = {
         "temperature",
         "current_temperature",
@@ -145,25 +147,40 @@ def async_get_exposed_entities(
         )
         names = intent.async_get_entity_aliases(hass, entity_entry, state=state)
         area_names = []
+        floor_names = []
 
+        area_entry: ar.AreaEntry | None = None
         if entity_entry is not None:
             if (
                 entity_entry.area_id is not None
-                and (area_entry := area_registry.async_get_area(entity_entry.area_id))
+                and (
+                    entity_entry_area := area_registry.async_get_area(
+                        entity_entry.area_id
+                    )
+                )
                 is not None
             ):
                 # Entity is in area
-                area_names.append(area_entry.name)
-                area_names.extend(sorted(area_entry.aliases))
+                area_entry = entity_entry_area
             elif device_entry is not None:
                 # Check the device's effective area
                 if (
                     device_area_id := dr.async_get_effective_area_id(hass, device_entry)
                 ) is not None and (
-                    area_entry := area_registry.async_get_area(device_area_id)
+                    device_area := area_registry.async_get_area(device_area_id)
                 ) is not None:
-                    area_names.append(area_entry.name)
-                    area_names.extend(sorted(area_entry.aliases))
+                    area_entry = device_area
+
+        if area_entry is not None:
+            area_names.append(area_entry.name)
+            area_names.extend(sorted(area_entry.aliases))
+            if (
+                area_entry.floor_id is not None
+                and (floor_entry := floor_registry.async_get_floor(area_entry.floor_id))
+                is not None
+            ):
+                floor_names.append(floor_entry.name)
+                floor_names.extend(sorted(floor_entry.aliases))
 
         info: dict[str, Any] = {
             "names": ", ".join(names),
@@ -188,6 +205,9 @@ def async_get_exposed_entities(
 
         if area_names:
             info["areas"] = ", ".join(area_names)
+
+        if floor_names:
+            info["floors"] = ", ".join(floor_names)
 
         if include_state and (
             attributes := {
