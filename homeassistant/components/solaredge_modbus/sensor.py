@@ -82,6 +82,14 @@ class SolarEdgeModbusSensorEntityDescription[ComponentT](SensorEntityDescription
     value_fn: Callable[[ComponentT], StateType]
 
 
+def _single_phase_voltage(inverter: Inverter) -> float | None:
+    """Return the single-phase AC voltage, preferring AB."""
+    voltage = inverter.ac_voltage_ab
+    if voltage is not None:
+        return voltage
+    return inverter.ac_voltage_an
+
+
 INVERTER_SENSORS: tuple[SolarEdgeModbusSensorEntityDescription[Inverter], ...] = (
     SolarEdgeModbusSensorEntityDescription(
         key="ac_power",
@@ -148,7 +156,7 @@ INVERTER_SENSORS: tuple[SolarEdgeModbusSensorEntityDescription[Inverter], ...] =
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=1,
         exists_fn=lambda inverter: inverter.did is SunSpecDID.SINGLE_PHASE_INVERTER,
-        value_fn=lambda inverter: inverter.ac_voltage_an,
+        value_fn=_single_phase_voltage,
     ),
     SolarEdgeModbusSensorEntityDescription(
         key="ac_voltage_phase_ab",

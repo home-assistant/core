@@ -15,7 +15,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.solaredge_modbus.const import SCAN_INTERVAL
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
@@ -112,6 +112,36 @@ async def test_sensors_unavailable_on_update_failure(
     state = hass.states.get("sensor.solaredge_se10000h_power")
     assert state is not None
     assert state.state == "9490"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("voltage_ab", "voltage_an", "expected"),
+    [
+        pytest.param(2303, 0xFFFF, "230.3", id="ab-only"),
+        pytest.param(0xFFFF, 2312, "231.2", id="an-only"),
+        pytest.param(2303, 2312, "230.3", id="prefer-ab"),
+        pytest.param(0, 2312, "0.0", id="zero-ab"),
+        pytest.param(0xFFFF, 0xFFFF, STATE_UNKNOWN, id="both-missing"),
+    ],
+)
+async def test_single_phase_voltage(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+    voltage_ab: int,
+    voltage_an: int,
+    expected: str,
+) -> None:
+    """Single-phase inverters use AB voltage, falling back to AN when missing."""
+    mock_modbus_unit.holding[40076] = voltage_ab
+    mock_modbus_unit.holding[40079] = voltage_an
+
+    await _setup_sensor_platform(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.solaredge_se10000h_voltage")
+    assert state is not None
+    assert state.state == expected
 
 
 async def test_no_phase_currents_on_single_phase(
