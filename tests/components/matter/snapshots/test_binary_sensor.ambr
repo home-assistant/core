@@ -101,7 +101,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[aqara_door_window_p2][binary_sensor.aqara_door_and_window_sensor_p2_battery-entry]
+# name: test_binary_sensors[aqara_door_window_p2][binary_sensor.aqara_door_and_window_sensor_p2_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -115,7 +115,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.aqara_door_and_window_sensor_p2_battery',
+    'entity_id': 'binary_sensor.aqara_door_and_window_sensor_p2_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -123,36 +123,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000005B-MatterNodeDevice-2-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[aqara_door_window_p2][binary_sensor.aqara_door_and_window_sensor_p2_battery-state]
+# name: test_binary_sensors[aqara_door_window_p2][binary_sensor.aqara_door_and_window_sensor_p2_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Door and Window Sensor P2 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Door and Window Sensor P2 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.aqara_door_and_window_sensor_p2_battery',
+    'entity_id': 'binary_sensor.aqara_door_and_window_sensor_p2_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[aqara_motion_p2][binary_sensor.aqara_motion_and_light_sensor_p2_battery-entry]
+# name: test_binary_sensors[aqara_motion_p2][binary_sensor.aqara_motion_and_light_sensor_p2_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -166,7 +166,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.aqara_motion_and_light_sensor_p2_battery',
+    'entity_id': 'binary_sensor.aqara_motion_and_light_sensor_p2_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -174,29 +174,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000053-MatterNodeDevice-3-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[aqara_motion_p2][binary_sensor.aqara_motion_and_light_sensor_p2_battery-state]
+# name: test_binary_sensors[aqara_motion_p2][binary_sensor.aqara_motion_and_light_sensor_p2_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Motion and Light Sensor P2 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Motion and Light Sensor P2 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.aqara_motion_and_light_sensor_p2_battery',
+    'entity_id': 'binary_sensor.aqara_motion_and_light_sensor_p2_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -305,7 +305,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[aqara_multi_state_p100][binary_sensor.multi_state_sensor_p100_battery-entry]
+# name: test_binary_sensors[aqara_multi_state_p100][binary_sensor.multi_state_sensor_p100_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -319,7 +319,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.multi_state_sensor_p100_battery',
+    'entity_id': 'binary_sensor.multi_state_sensor_p100_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -327,36 +327,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000016C-MatterNodeDevice-2-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[aqara_multi_state_p100][binary_sensor.multi_state_sensor_p100_battery-state]
+# name: test_binary_sensors[aqara_multi_state_p100][binary_sensor.multi_state_sensor_p100_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multi-State Sensor P100 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multi-State Sensor P100 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.multi_state_sensor_p100_battery',
+    'entity_id': 'binary_sensor.multi_state_sensor_p100_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[aqara_presence_fp300][binary_sensor.presence_multi_sensor_fp300_1_battery-entry]
+# name: test_binary_sensors[aqara_presence_fp300][binary_sensor.presence_multi_sensor_fp300_1_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -370,7 +370,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.presence_multi_sensor_fp300_1_battery',
+    'entity_id': 'binary_sensor.presence_multi_sensor_fp300_1_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -378,29 +378,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-00000000000000CD-MatterNodeDevice-5-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[aqara_presence_fp300][binary_sensor.presence_multi_sensor_fp300_1_battery-state]
+# name: test_binary_sensors[aqara_presence_fp300][binary_sensor.presence_multi_sensor_fp300_1_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Presence Multi-Sensor FP300 1 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Presence Multi-Sensor FP300 1 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.presence_multi_sensor_fp300_1_battery',
+    'entity_id': 'binary_sensor.presence_multi_sensor_fp300_1_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -917,7 +917,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[aqara_sensor_w100][binary_sensor.climate_sensor_w100_battery-entry]
+# name: test_binary_sensors[aqara_sensor_w100][binary_sensor.climate_sensor_w100_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -931,7 +931,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.climate_sensor_w100_battery',
+    'entity_id': 'binary_sensor.climate_sensor_w100_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -939,29 +939,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000004B-MatterNodeDevice-6-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[aqara_sensor_w100][binary_sensor.climate_sensor_w100_battery-state]
+# name: test_binary_sensors[aqara_sensor_w100][binary_sensor.climate_sensor_w100_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Climate Sensor W100 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Climate Sensor W100 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.climate_sensor_w100_battery',
+    'entity_id': 'binary_sensor.climate_sensor_w100_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1120,7 +1120,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[aqara_u200][binary_sensor.aqara_smart_lock_u200_battery-entry]
+# name: test_binary_sensors[aqara_u200][binary_sensor.aqara_smart_lock_u200_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1134,7 +1134,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.aqara_smart_lock_u200_battery',
+    'entity_id': 'binary_sensor.aqara_smart_lock_u200_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1142,36 +1142,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000014-MatterNodeDevice-2-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[aqara_u200][binary_sensor.aqara_smart_lock_u200_battery-state]
+# name: test_binary_sensors[aqara_u200][binary_sensor.aqara_smart_lock_u200_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Smart Lock U200 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Smart Lock U200 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.aqara_smart_lock_u200_battery',
+    'entity_id': 'binary_sensor.aqara_smart_lock_u200_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_1-entry]
+# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_1-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1185,7 +1185,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_1',
+    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_1',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1193,36 +1193,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery (1)',
+    'object_id_base': 'Battery charge level (1)',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery (1)',
+    'original_name': 'Battery charge level (1)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000057-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_1-state]
+# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_1-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SmartWings Levitate with DUCTECH Battery (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SmartWings Levitate with DUCTECH Battery charge level (1)',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_1',
+    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_1',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_2-entry]
+# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_2-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1236,7 +1236,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_2',
+    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_2',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1244,29 +1244,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery (2)',
+    'object_id_base': 'Battery charge level (2)',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery (2)',
+    'original_name': 'Battery charge level (2)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000057-MatterNodeDevice-2-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_2-state]
+# name: test_binary_sensors[ductech_smartwings_levitate][binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SmartWings Levitate with DUCTECH Battery (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SmartWings Levitate with DUCTECH Battery charge level (2)',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_2',
+    'entity_id': 'binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_2',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1375,7 +1375,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[ecovacs_deebot][binary_sensor.ecodeebot_battery-entry]
+# name: test_binary_sensors[ecovacs_deebot][binary_sensor.ecodeebot_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1389,7 +1389,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.ecodeebot_battery',
+    'entity_id': 'binary_sensor.ecodeebot_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1397,36 +1397,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000002F-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[ecovacs_deebot][binary_sensor.ecodeebot_battery-state]
+# name: test_binary_sensors[ecovacs_deebot][binary_sensor.ecodeebot_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ecodeebot Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ecodeebot Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.ecodeebot_battery',
+    'entity_id': 'binary_sensor.ecodeebot_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[eufy_vacuum_omni_e28][binary_sensor.2bavs_ab6031x_44pe_battery-entry]
+# name: test_binary_sensors[eufy_vacuum_omni_e28][binary_sensor.2bavs_ab6031x_44pe_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1440,7 +1440,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.2bavs_ab6031x_44pe_battery',
+    'entity_id': 'binary_sensor.2bavs_ab6031x_44pe_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1448,29 +1448,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000028-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[eufy_vacuum_omni_e28][binary_sensor.2bavs_ab6031x_44pe_battery-state]
+# name: test_binary_sensors[eufy_vacuum_omni_e28][binary_sensor.2bavs_ab6031x_44pe_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2BAVS-AB6031X-44PE Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2BAVS-AB6031X-44PE Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.2bavs_ab6031x_44pe_battery',
+    'entity_id': 'binary_sensor.2bavs_ab6031x_44pe_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1528,7 +1528,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[eve_contact_sensor][binary_sensor.eve_door_battery-entry]
+# name: test_binary_sensors[eve_contact_sensor][binary_sensor.eve_door_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1542,7 +1542,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.eve_door_battery',
+    'entity_id': 'binary_sensor.eve_door_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1550,29 +1550,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000009-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[eve_contact_sensor][binary_sensor.eve_door_battery-state]
+# name: test_binary_sensors[eve_contact_sensor][binary_sensor.eve_door_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Door Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Door Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.eve_door_battery',
+    'entity_id': 'binary_sensor.eve_door_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1630,7 +1630,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[eve_thermo_v4][binary_sensor.eve_thermo_20ebp1701_battery-entry]
+# name: test_binary_sensors[eve_thermo_v4][binary_sensor.eve_thermo_20ebp1701_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1644,7 +1644,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.eve_thermo_20ebp1701_battery',
+    'entity_id': 'binary_sensor.eve_thermo_20ebp1701_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1652,29 +1652,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000021-MatterNodeDevice-0-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[eve_thermo_v4][binary_sensor.eve_thermo_20ebp1701_battery-state]
+# name: test_binary_sensors[eve_thermo_v4][binary_sensor.eve_thermo_20ebp1701_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Thermo 20EBP1701 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Thermo 20EBP1701 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.eve_thermo_20ebp1701_battery',
+    'entity_id': 'binary_sensor.eve_thermo_20ebp1701_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1731,7 +1731,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[eve_thermo_v5][binary_sensor.eve_thermo_20ecd1701_battery-entry]
+# name: test_binary_sensors[eve_thermo_v5][binary_sensor.eve_thermo_20ecd1701_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1745,7 +1745,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.eve_thermo_20ecd1701_battery',
+    'entity_id': 'binary_sensor.eve_thermo_20ecd1701_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1753,29 +1753,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000000C-MatterNodeDevice-0-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[eve_thermo_v5][binary_sensor.eve_thermo_20ecd1701_battery-state]
+# name: test_binary_sensors[eve_thermo_v5][binary_sensor.eve_thermo_20ecd1701_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Thermo 20ECD1701 Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Thermo 20ECD1701 Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.eve_thermo_20ecd1701_battery',
+    'entity_id': 'binary_sensor.eve_thermo_20ecd1701_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1832,7 +1832,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[eve_weather_sensor][binary_sensor.eve_weather_battery-entry]
+# name: test_binary_sensors[eve_weather_sensor][binary_sensor.eve_weather_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1846,7 +1846,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.eve_weather_battery',
+    'entity_id': 'binary_sensor.eve_weather_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1854,80 +1854,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000001D-MatterNodeDevice-0-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[eve_weather_sensor][binary_sensor.eve_weather_battery-state]
+# name: test_binary_sensors[eve_weather_sensor][binary_sensor.eve_weather_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Weather Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Eve Weather Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.eve_weather_battery',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_binary_sensors[heiman_co_sensor][binary_sensor.smart_co_sensor_battery-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000006-MatterNodeDevice'), ('matter', 'serial_serial_6')]>,
-    'disabled_by': None,
-    'domain': 'binary_sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.smart_co_sensor_battery',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Battery',
-    'options': dict({
-    }),
-    'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
-    'original_icon': None,
-    'original_name': 'Battery',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000006-MatterNodeDevice-1-BatteryChargeLevel-47-14',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_binary_sensors[heiman_co_sensor][binary_sensor.smart_co_sensor_battery-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart CO sensor Battery',
-    }),
-    'context': <ANY>,
-    'entity_id': 'binary_sensor.smart_co_sensor_battery',
+    'entity_id': 'binary_sensor.eve_weather_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1979,6 +1928,57 @@
     }),
     'context': <ANY>,
     'entity_id': 'binary_sensor.smart_co_sensor_battery_alert',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_binary_sensors[heiman_co_sensor][binary_sensor.smart_co_sensor_battery_charge_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000006-MatterNodeDevice'), ('matter', 'serial_serial_6')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.smart_co_sensor_battery_charge_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Battery charge level',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
+    'original_icon': None,
+    'original_name': 'Battery charge level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'battery_charge_level',
+    'unique_id': '00000000000004D2-0000000000000006-MatterNodeDevice-1-BatteryChargeLevel-47-14',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_binary_sensors[heiman_co_sensor][binary_sensor.smart_co_sensor_battery_charge_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart CO sensor Battery charge level',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.smart_co_sensor_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2239,7 +2239,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[heiman_motion_sensor_m1][binary_sensor.smart_motion_sensor_battery-entry]
+# name: test_binary_sensors[heiman_motion_sensor_m1][binary_sensor.smart_motion_sensor_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2253,7 +2253,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.smart_motion_sensor_battery',
+    'entity_id': 'binary_sensor.smart_motion_sensor_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2261,29 +2261,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000058-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[heiman_motion_sensor_m1][binary_sensor.smart_motion_sensor_battery-state]
+# name: test_binary_sensors[heiman_motion_sensor_m1][binary_sensor.smart_motion_sensor_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart motion sensor Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart motion sensor Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.smart_motion_sensor_battery',
+    'entity_id': 'binary_sensor.smart_motion_sensor_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2341,7 +2341,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[heiman_motion_sensor_m1_m][binary_sensor.smart_motion_sensor_battery_2-entry]
+# name: test_binary_sensors[heiman_motion_sensor_m1_m][binary_sensor.smart_motion_sensor_battery_charge_level_2-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2355,7 +2355,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.smart_motion_sensor_battery_2',
+    'entity_id': 'binary_sensor.smart_motion_sensor_battery_charge_level_2',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2363,29 +2363,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000044-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[heiman_motion_sensor_m1_m][binary_sensor.smart_motion_sensor_battery_2-state]
+# name: test_binary_sensors[heiman_motion_sensor_m1_m][binary_sensor.smart_motion_sensor_battery_charge_level_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart motion sensor Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart motion sensor Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.smart_motion_sensor_battery_2',
+    'entity_id': 'binary_sensor.smart_motion_sensor_battery_charge_level_2',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2443,57 +2443,6 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[heiman_smoke_detector][binary_sensor.smoke_sensor_battery-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000000B-MatterNodeDevice'), ('matter', 'serial_serial_11')]>,
-    'disabled_by': None,
-    'domain': 'binary_sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.smoke_sensor_battery',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Battery',
-    'options': dict({
-    }),
-    'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
-    'original_icon': None,
-    'original_name': 'Battery',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': None,
-    'unique_id': '00000000000004D2-000000000000000B-MatterNodeDevice-1-BatteryChargeLevel-47-14',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_binary_sensors[heiman_smoke_detector][binary_sensor.smoke_sensor_battery-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smoke sensor Battery',
-    }),
-    'context': <ANY>,
-    'entity_id': 'binary_sensor.smoke_sensor_battery',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
 # name: test_binary_sensors[heiman_smoke_detector][binary_sensor.smoke_sensor_battery_alert-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -2539,6 +2488,57 @@
     }),
     'context': <ANY>,
     'entity_id': 'binary_sensor.smoke_sensor_battery_alert',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_binary_sensors[heiman_smoke_detector][binary_sensor.smoke_sensor_battery_charge_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000000B-MatterNodeDevice'), ('matter', 'serial_serial_11')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.smoke_sensor_battery_charge_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Battery charge level',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
+    'original_icon': None,
+    'original_name': 'Battery charge level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'battery_charge_level',
+    'unique_id': '00000000000004D2-000000000000000B-MatterNodeDevice-1-BatteryChargeLevel-47-14',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_binary_sensors[heiman_smoke_detector][binary_sensor.smoke_sensor_battery_charge_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smoke sensor Battery charge level',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.smoke_sensor_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2799,7 +2799,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[ikea_bilresa_dual_button][binary_sensor.bilresa_dual_button_battery-entry]
+# name: test_binary_sensors[ikea_bilresa_dual_button][binary_sensor.bilresa_dual_button_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2813,7 +2813,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.bilresa_dual_button_battery',
+    'entity_id': 'binary_sensor.bilresa_dual_button_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2821,36 +2821,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000089-MatterNodeDevice-0-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[ikea_bilresa_dual_button][binary_sensor.bilresa_dual_button_battery-state]
+# name: test_binary_sensors[ikea_bilresa_dual_button][binary_sensor.bilresa_dual_button_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'BILRESA dual button Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'BILRESA dual button Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.bilresa_dual_button_battery',
+    'entity_id': 'binary_sensor.bilresa_dual_button_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[ikea_liljebagge_radiator_thermostat][binary_sensor.liljebagge_radiator_thermostat_battery-entry]
+# name: test_binary_sensors[ikea_liljebagge_radiator_thermostat][binary_sensor.liljebagge_radiator_thermostat_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2864,7 +2864,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.liljebagge_radiator_thermostat_battery',
+    'entity_id': 'binary_sensor.liljebagge_radiator_thermostat_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2872,36 +2872,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-00000000000000D1-MatterNodeDevice-0-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[ikea_liljebagge_radiator_thermostat][binary_sensor.liljebagge_radiator_thermostat_battery-state]
+# name: test_binary_sensors[ikea_liljebagge_radiator_thermostat][binary_sensor.liljebagge_radiator_thermostat_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LILJEBAGGE radiator thermostat Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LILJEBAGGE radiator thermostat Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.liljebagge_radiator_thermostat_battery',
+    'entity_id': 'binary_sensor.liljebagge_radiator_thermostat_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[ikea_scroll_wheel][binary_sensor.bilresa_scroll_wheel_battery-entry]
+# name: test_binary_sensors[ikea_scroll_wheel][binary_sensor.bilresa_scroll_wheel_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2915,7 +2915,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.bilresa_scroll_wheel_battery',
+    'entity_id': 'binary_sensor.bilresa_scroll_wheel_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2923,29 +2923,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000002-MatterNodeDevice-0-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[ikea_scroll_wheel][binary_sensor.bilresa_scroll_wheel_battery-state]
+# name: test_binary_sensors[ikea_scroll_wheel][binary_sensor.bilresa_scroll_wheel_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'BILRESA scroll wheel Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'BILRESA scroll wheel Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.bilresa_scroll_wheel_battery',
+    'entity_id': 'binary_sensor.bilresa_scroll_wheel_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3003,7 +3003,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_2-entry]
+# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_2-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3017,7 +3017,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_2',
+    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_2',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3025,36 +3025,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery (2)',
+    'object_id_base': 'Battery charge level (2)',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery (2)',
+    'original_name': 'Battery charge level (2)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-00000000000004B0-MatterNodeDevice-2-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_2-state]
+# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Battery and Solar Bridge Battery (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Battery and Solar Bridge Battery charge level (2)',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_2',
+    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_2',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_3-entry]
+# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_3-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3068,7 +3068,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_3',
+    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_3',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3076,29 +3076,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery (3)',
+    'object_id_base': 'Battery charge level (3)',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery (3)',
+    'original_name': 'Battery charge level (3)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-00000000000004B0-MatterNodeDevice-3-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_3-state]
+# name: test_binary_sensors[mock_battery_solar_bridge][binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_3-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Battery and Solar Bridge Battery (3)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Battery and Solar Bridge Battery charge level (3)',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_3',
+    'entity_id': 'binary_sensor.mock_battery_and_solar_bridge_battery_charge_level_3',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3155,7 +3155,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[mock_door_lock][binary_sensor.mock_door_lock_battery-entry]
+# name: test_binary_sensors[mock_door_lock][binary_sensor.mock_door_lock_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3169,7 +3169,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.mock_door_lock_battery',
+    'entity_id': 'binary_sensor.mock_door_lock_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3177,29 +3177,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000010-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[mock_door_lock][binary_sensor.mock_door_lock_battery-state]
+# name: test_binary_sensors[mock_door_lock][binary_sensor.mock_door_lock_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Door Lock Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Door Lock Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.mock_door_lock_battery',
+    'entity_id': 'binary_sensor.mock_door_lock_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3256,7 +3256,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[mock_door_lock_with_schedules][binary_sensor.mock_door_lock_with_schedules_battery-entry]
+# name: test_binary_sensors[mock_door_lock_with_schedules][binary_sensor.mock_door_lock_with_schedules_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3270,7 +3270,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.mock_door_lock_with_schedules_battery',
+    'entity_id': 'binary_sensor.mock_door_lock_with_schedules_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3278,29 +3278,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[mock_door_lock_with_schedules][binary_sensor.mock_door_lock_with_schedules_battery-state]
+# name: test_binary_sensors[mock_door_lock_with_schedules][binary_sensor.mock_door_lock_with_schedules_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Door Lock with Schedules Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Door Lock with Schedules Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.mock_door_lock_with_schedules_battery',
+    'entity_id': 'binary_sensor.mock_door_lock_with_schedules_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3408,7 +3408,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[mock_door_lock_with_unbolt][binary_sensor.mock_door_lock_with_unbolt_battery-entry]
+# name: test_binary_sensors[mock_door_lock_with_unbolt][binary_sensor.mock_door_lock_with_unbolt_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3422,7 +3422,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.mock_door_lock_with_unbolt_battery',
+    'entity_id': 'binary_sensor.mock_door_lock_with_unbolt_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3430,29 +3430,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000000F-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[mock_door_lock_with_unbolt][binary_sensor.mock_door_lock_with_unbolt_battery-state]
+# name: test_binary_sensors[mock_door_lock_with_unbolt][binary_sensor.mock_door_lock_with_unbolt_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Door Lock with unbolt Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Door Lock with unbolt Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.mock_door_lock_with_unbolt_battery',
+    'entity_id': 'binary_sensor.mock_door_lock_with_unbolt_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3611,7 +3611,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[mock_lock][binary_sensor.mock_lock_battery-entry]
+# name: test_binary_sensors[mock_lock][binary_sensor.mock_lock_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3625,7 +3625,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.mock_lock_battery',
+    'entity_id': 'binary_sensor.mock_lock_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3633,29 +3633,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-0000000000000097-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[mock_lock][binary_sensor.mock_lock_battery-state]
+# name: test_binary_sensors[mock_lock][binary_sensor.mock_lock_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Lock Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Lock Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.mock_lock_battery',
+    'entity_id': 'binary_sensor.mock_lock_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -4628,7 +4628,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[roborock_saros_10][binary_sensor.robotic_vacuum_cleaner_battery-entry]
+# name: test_binary_sensors[roborock_saros_10][binary_sensor.robotic_vacuum_cleaner_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4642,7 +4642,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.robotic_vacuum_cleaner_battery',
+    'entity_id': 'binary_sensor.robotic_vacuum_cleaner_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4650,29 +4650,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-00000000000000CA-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[roborock_saros_10][binary_sensor.robotic_vacuum_cleaner_battery-state]
+# name: test_binary_sensors[roborock_saros_10][binary_sensor.robotic_vacuum_cleaner_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Robotic Vacuum Cleaner Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Robotic Vacuum Cleaner Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.robotic_vacuum_cleaner_battery',
+    'entity_id': 'binary_sensor.robotic_vacuum_cleaner_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -5136,7 +5136,7 @@
     'state': 'off',
   })
 # ---
-# name: test_binary_sensors[zemismart_mt25b][binary_sensor.zemismart_mt25b_roller_motor_battery-entry]
+# name: test_binary_sensors[zemismart_mt25b][binary_sensor.zemismart_mt25b_roller_motor_battery_charge_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -5150,7 +5150,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.zemismart_mt25b_roller_motor_battery',
+    'entity_id': 'binary_sensor.zemismart_mt25b_roller_motor_battery_charge_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -5158,29 +5158,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Battery',
+    'object_id_base': 'Battery charge level',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
-    'original_name': 'Battery',
+    'original_name': 'Battery charge level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'battery_charge_level',
     'unique_id': '00000000000004D2-000000000000007A-MatterNodeDevice-1-BatteryChargeLevel-47-14',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[zemismart_mt25b][binary_sensor.zemismart_mt25b_roller_motor_battery-state]
+# name: test_binary_sensors[zemismart_mt25b][binary_sensor.zemismart_mt25b_roller_motor_battery_charge_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Zemismart MT25B Roller Motor Battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Zemismart MT25B Roller Motor Battery charge level',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.zemismart_mt25b_roller_motor_battery',
+    'entity_id': 'binary_sensor.zemismart_mt25b_roller_motor_battery_charge_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

@@ -256,8 +256,8 @@
       'children': dict({
       }),
       'entities': dict({
-        'binary_sensor.smartwings_levitate_with_ductech_battery_1': 'Battery (1)',
-        'binary_sensor.smartwings_levitate_with_ductech_battery_2': 'Battery (2)',
+        'binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_1': 'Battery charge level (1)',
+        'binary_sensor.smartwings_levitate_with_ductech_battery_charge_level_2': 'Battery charge level (2)',
         'binary_sensor.smartwings_levitate_with_ductech_configuration_status_1': 'Configuration status (1)',
         'binary_sensor.smartwings_levitate_with_ductech_configuration_status_2': 'Configuration status (2)',
         'button.smartwings_levitate_with_ductech_identify_1': 'Identify (1)',

@@ -122,7 +122,7 @@ async def test_battery_sensor(
     matter_node: MatterNode,
 ) -> None:
     """Test battery sensor."""
-    entity_id = "binary_sensor.mock_door_lock_battery"
+    entity_id = "binary_sensor.mock_door_lock_battery_charge_level"
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "off"
@@ -842,7 +842,7 @@ async def test_battery_binary_sensor_with_percent_attribute(
     # Now they should coexist.
 
     # Verify the binary sensor from BatChargeLevel exists
-    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery")
+    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery_charge_level")
     assert binary_state
     assert binary_state.state == "off"  # BatChargeLevel = 0 (Ok state)
 
@@ -858,7 +858,7 @@ async def test_battery_binary_sensor_with_percent_attribute(
     )
     await trigger_subscription_callback(hass, matter_client)
 
-    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery")
+    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery_charge_level")
     assert binary_state
     assert binary_state.state == "on"  # BatChargeLevel != Ok
 
@@ -872,7 +872,7 @@ async def test_battery_binary_sensor_with_percent_attribute(
     )
     await trigger_subscription_callback(hass, matter_client)
 
-    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery")
+    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery_charge_level")
     assert binary_state
     assert binary_state.state == "off"  # BatChargeLevel = Ok
 
