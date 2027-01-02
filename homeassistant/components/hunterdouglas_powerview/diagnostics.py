@@ -64,9 +64,25 @@ def _async_get_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     pv_entry = entry.runtime_data
-    shade_data = pv_entry.coordinator.data.get_all_raw_data()
+    shade_data = pv_entry.shade_coordinator.data.get_all_raw_data()
+    automation_data = (
+        {
+            schedule_id: automation.raw_data
+            for schedule_id, automation in pv_entry.schedule_coordinator.data.items()
+        }
+        if pv_entry.schedule_coordinator is not None
+        else {}
+    )
+    scene_data = {
+        scene_id: scene.raw_data for scene_id, scene in pv_entry.scene_data.items()
+    }
     hub_info = async_redact_data(asdict(pv_entry.device_info), REDACT_CONFIG)
-    return {"hub_info": hub_info, "shade_data": shade_data}
+    return {
+        "hub_info": hub_info,
+        "shade_data": shade_data,
+        "scene_data": scene_data,
+        "automation_data": automation_data,
+    }
 
 
 @callback

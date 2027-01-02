@@ -15,7 +15,10 @@ from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN, HUB_EXCEPTIONS, MANUFACTURER
-from .coordinator import PowerviewShadeUpdateCoordinator
+from .coordinator import (
+    PowerviewScheduleUpdateCoordinator,
+    PowerviewShadeUpdateCoordinator,
+)
 from .model import PowerviewConfigEntry, PowerviewEntryData
 from .util import async_connect_hub
 
@@ -29,6 +32,7 @@ PLATFORMS = [
     Platform.SCENE,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,6 +91,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: PowerviewConfigEntry) ->
 
         shades = Shades(pv_request)
         shade_data: PowerviewData = await shades.get_shades()
+
+        schedule_coordinator = None
+        if hub.api_version < 3:
+            schedule_coordinator = PowerviewScheduleUpdateCoordinator(
+                hass, entry, pv_request, hub, scene_data.processed
+            )
+            await schedule_coordinator.async_config_entry_first_refresh()
+
     except HUB_EXCEPTIONS as err:
         raise ConfigEntryNotReady(
             f"Connection error to PowerView hub {hub_address}: {err}"
@@ -102,13 +114,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: PowerviewConfigEntry) ->
             entry, unique_id=device_info.serial_number
         )
 
-    coordinator = PowerviewShadeUpdateCoordinator(hass, entry, shades, hub)
-    coordinator.async_set_updated_data(PowerviewShadeData())
+    shade_coordinator = PowerviewShadeUpdateCoordinator(hass, entry, shades, hub)
+    shade_coordinator.async_set_updated_data(PowerviewShadeData())
     # populate raw shade data into the coordinator for diagnostics
-    coordinator.data.store_group_data(shade_data)
+    shade_coordinator.data.store_group_data(shade_data)
     # remove registry devices for shades no longer on the hub, without
     # depending on the coordinator ever polling
-    coordinator.async_remove_stale_devices(
+    shade_coordinator.async_remove_stale_devices(
         {str(shade_id) for shade_id in shade_data.processed}
     )
 
@@ -117,7 +129,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: PowerviewConfigEntry) ->
         room_data=room_data.processed,
         scene_data=scene_data.processed,
         shade_data=shade_data.processed,
-        coordinator=coordinator,
+        schedule_coordinator=schedule_coordinator,
+        shade_coordinator=shade_coordinator,
         device_info=device_info,
     )
 

@@ -51,7 +51,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the hunter douglas shades."""
     pv_entry = entry.runtime_data
-    coordinator = pv_entry.coordinator
+    coordinator = pv_entry.shade_coordinator
 
     async def _async_initial_refresh() -> None:
         """Force position refresh shortly after adding.
