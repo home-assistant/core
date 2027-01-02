@@ -1,12 +1,16 @@
 """Tests for the Smappee component init module."""
 
+from datetime import timedelta
 from http import HTTPStatus
 import re
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from requests import Response
+from requests.exceptions import HTTPError, ReadTimeout
 import requests_mock
 
 from homeassistant.components.smappee.const import DOMAIN, TOKEN_URL
@@ -18,7 +22,10 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import OAuth2TokenRequestReauthError
+from homeassistant.exceptions import (
+    OAuth2TokenRequestConnectionError,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -189,3 +196,164 @@ async def test_token_refresh_auth_failure_after_setup(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == cloud_entry.entry_id
+
+
+async def test_update_request_error_retries(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test entities update again on the next poll after a failed cloud update."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    service_location = MagicMock(
+        service_location_id=1,
+        service_location_name="Home",
+        device_serial_number="1006000212",
+        device_model="Smappee 1",
+        firmware_version="1.0",
+        local_polling=False,
+        has_reactive_value=False,
+        has_solar_production=False,
+        has_voltage_values=False,
+        is_present=True,
+        total_power=100,
+        alwayson=50,
+        aggregated_values={"power_today": 1000},
+        measurements={},
+        sensors={},
+        actuators={},
+        appliances={},
+    )
+    smappee = MagicMock(local_polling=False, service_locations={1: service_location})
+    with patch("homeassistant.components.smappee.Smappee", return_value=smappee):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+    assert cloud_entry.state is ConfigEntryState.LOADED
+
+    entity_id = "sensor.home_total_consumption_today"
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "1000"
+
+    mock_update = smappee.update_trends_and_appliance_states
+    mock_update.reset_mock()
+    mock_update.side_effect = ReadTimeout("read timed out")
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_update.assert_called_once_with()
+    assert "Error while updating Smappee data" in caplog.text
+
+    def _update() -> None:
+        service_location.aggregated_values["power_today"] = 1100
+
+    mock_update.reset_mock()
+    mock_update.side_effect = _update
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_update.assert_called_once_with()
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "1100"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_state"),
+    [
+        (ReadTimeout("read timed out"), ConfigEntryState.SETUP_RETRY),
+        (
+            ConnectionRefusedError("MQTT connection refused"),
+            ConfigEntryState.SETUP_RETRY,
+        ),
+        (
+            OAuth2TokenRequestConnectionError(domain=DOMAIN),
+            ConfigEntryState.SETUP_RETRY,
+        ),
+        (TypeError("unexpected response"), ConfigEntryState.SETUP_ERROR),
+    ],
+)
+async def test_setup_error_closes_connections(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    error: Exception,
+    expected_state: ConfigEntryState,
+) -> None:
+    """Test an error during setup closes the MQTT connections."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    with (
+        patch("pysmappee.Smappee.load_service_locations", side_effect=error),
+        patch("pysmappee.Smappee.close") as mock_close,
+    ):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is expected_state
+    mock_close.assert_called_once_with()
+
+
+async def test_setup_rejected_token_starts_reauth(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a token rejected by the Smappee API starts a reauth flow."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    response = Response()
+    response.status_code = HTTPStatus.UNAUTHORIZED
+    with patch(
+        "pysmappee.Smappee.load_service_locations",
+        side_effect=HTTPError(response=response),
+    ):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == cloud_entry.entry_id
+
+
+async def test_platform_setup_error_closes_connections(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test an error while forwarding the platforms closes the MQTT connections."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    with (
+        patch("pysmappee.Smappee.load_service_locations"),
+        patch("pysmappee.Smappee.close") as mock_close,
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=RuntimeError("platform error"),
+        ),
+    ):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_close.assert_called_once_with()
+
+
+async def test_unload_closes_connections(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test unloading a cloud entry closes its MQTT connections."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    with patch("pysmappee.Smappee.load_service_locations"):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+    assert cloud_entry.state is ConfigEntryState.LOADED
+
+    with patch("pysmappee.Smappee.close") as mock_close:
+        await hass.config_entries.async_unload(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is ConfigEntryState.NOT_LOADED
+    mock_close.assert_called_once_with()
