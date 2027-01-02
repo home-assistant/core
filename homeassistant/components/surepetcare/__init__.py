@@ -14,7 +14,7 @@ from .const import DOMAIN
 from .coordinator import SurePetcareConfigEntry, SurePetcareDataCoordinator
 from .services import async_setup_services
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.LOCK, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.LOCK, Platform.SENSOR, Platform.SWITCH]
 SCAN_INTERVAL = timedelta(minutes=3)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
