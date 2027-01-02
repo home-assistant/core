@@ -293,7 +293,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "ebox",
     "ebusd",
     "ecoal_boiler",
-    "ecobee",
     "ecoforest",
     "econet",
     "ecovacs",
