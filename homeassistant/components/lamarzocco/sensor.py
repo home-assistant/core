@@ -28,7 +28,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .coordinator import LaMarzoccoConfigEntry
-from .entity import LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .entity import (
+    LaMarzoccoEntity,
+    LaMarzoccoEntityDescription,
+    async_add_supported_entities,
+)
 
 # Coordinator is used to centralize the data updates
 PARALLEL_UPDATES = 0
@@ -214,17 +218,17 @@ async def async_setup_entry(
     config_coordinator = entry.runtime_data.config_coordinator
     statistic_coordinators = entry.runtime_data.statistics_coordinator
 
-    entities = [
-        LaMarzoccoSensorEntity(config_coordinator, description)
-        for description in ENTITIES
-        if description.supported_fn(config_coordinator)
-    ]
-    entities.extend(
+    async_add_supported_entities(
+        config_coordinator,
+        async_add_entities,
+        ENTITIES,
+        lambda description: LaMarzoccoSensorEntity(config_coordinator, description),
+    )
+    async_add_entities(
         LaMarzoccoStatisticSensorEntity(statistic_coordinators, description)
         for description in STATISTIC_ENTITIES
         if description.supported_fn(statistic_coordinators)
     )
-    async_add_entities(entities)
 
 
 class LaMarzoccoSensorEntity(LaMarzoccoEntity, SensorEntity):
