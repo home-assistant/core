@@ -5,6 +5,7 @@ from collections import deque
 from collections.abc import AsyncGenerator, Coroutine
 from dataclasses import asdict
 from datetime import datetime, timedelta
+from itertools import pairwise
 import logging
 import math
 import re
@@ -203,23 +204,58 @@ def _video_filters(
     padding: str | None = None,
 ) -> str:
     """Build the output filter chain and its required input device options."""
-    if video_codec == VIDEO_CODEC_H264_VAAPI and not filters and padding is None:
-        # Keep decoded frames on the GPU through scaling and encoding.
-        input_args[:0] = ["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]
-        filters.append(f"scale_vaapi={scale}:format=nv12")
-    else:
-        filters.append(f"scale={scale}")
-        if padding:
-            filters.append(padding)
-        if video_codec == VIDEO_CODEC_H264_VAAPI:
-            # Run source filters and recording padding before uploading the frames.
+    if video_codec == VIDEO_CODEC_H264_VAAPI:
+        # Decode options are per input, not per mapped stream. Use software
+        # frames when the source cannot safely use our automatic VAAPI decoder.
+        decode_options = [
+            (option, value)
+            for option, value in pairwise(input_args)
+            if option.split(":", 1)[0]
+            in ("-hwaccel", "-hwaccel_device", "-hwaccel_output_format")
+        ]
+        if decode_options and decode_options != [("-hwaccel", "none")]:
+            raise ValueError(
+                "h264_vaapi manages hardware decoding; remove explicit hardware "
+                "decode options from stream_source or use '-hwaccel none'"
+            )
+        has_filter_device = any(
+            option in input_args for option in ("-filter_hw_device", "-vaapi_device")
+        )
+        software_source = any(
+            option == "-f" and value in ("lavfi", "rawvideo")
+            for option, value in pairwise(input_args)
+        )
+        if (
+            not filters
+            and padding is None
+            and input_args.count("-i") == 1
+            and not decode_options
+            and not has_filter_device
+            and "-init_hw_device" not in input_args
+            and not software_source
+        ):
+            # Keep decoded frames on the GPU through scaling and encoding.
+            input_args[:0] = ["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]
+            filters.append(f"scale_vaapi={scale}:format=nv12")
+            return f"-pix_fmt vaapi -vf {shlex.quote(','.join(filters))}"
+        if not has_filter_device:
+            if "-init_hw_device" in input_args:
+                raise ValueError(
+                    "h264_vaapi requires -filter_hw_device when stream_source "
+                    "provides -init_hw_device"
+                )
             input_args[:0] = [
                 "-init_hw_device",
                 "vaapi=homekit",
                 "-filter_hw_device",
                 "homekit",
             ]
-            filters.extend(("format=nv12", "hwupload"))
+    filters.append(f"scale={scale}")
+    if padding:
+        filters.append(padding)
+    if video_codec == VIDEO_CODEC_H264_VAAPI:
+        # Upload after software decoding, source filters and recording padding.
+        filters.extend(("format=nv12", "hwupload"))
     pixel_format = "vaapi" if video_codec == VIDEO_CODEC_H264_VAAPI else "yuv420p"
     return f"-pix_fmt {pixel_format} -vf {shlex.quote(','.join(filters))}"
 
@@ -240,7 +276,7 @@ def _stream_video_args(
     encoder_args = ""
     if video_codec == VIDEO_CODEC_LIBX264:
         level = H264_LEVELS[int.from_bytes(stream_config["v_level"], byteorder="big")]
-        # Hardware encoders take no level string or x264 preset/tune.
+        # Only libx264 gets these encoder-specific arguments.
         encoder_args = f"-level:v {level} -preset veryfast -tune zerolatency "
     input_args, filters = _extract_video_filters(input_args)
     width = stream_config["width"]
@@ -282,7 +318,7 @@ def recording_ffmpeg_args(
         iframe_seconds = video.iframe_interval_ms / 1000
         encoder_args = ""
         if video_codec == VIDEO_CODEC_LIBX264:
-            # Hardware encoders take no level string.
+            # Only libx264 gets these encoder-specific arguments.
             encoder_args = (
                 f"-level:v {H264_LEVELS[int(video.level)]} "
                 "-preset veryfast -tune zerolatency "
