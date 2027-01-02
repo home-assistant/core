@@ -40754,7 +40754,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -40777,7 +40777,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'boot_reason',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-0-GeneralDiagnosticsBootReason-51-4',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-0-GeneralDiagnosticsBootReason-51-4',
     'unit_of_measurement': None,
   })
 # ---
@@ -40814,7 +40814,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -40837,7 +40837,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'pi_heating_demand',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatPIHeatingDemand-513-8',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatPIHeatingDemand-513-8',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
@@ -40865,7 +40865,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -40888,7 +40888,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'setpoint_change_timestamp',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatSetpointChangeSourceTimestamp-513-50',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatSetpointChangeSourceTimestamp-513-50',
     'unit_of_measurement': None,
   })
 # ---
@@ -40918,7 +40918,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -40944,7 +40944,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'outdoor_temperature',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatOutdoorTemperature-513-1',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatOutdoorTemperature-513-1',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
@@ -40976,7 +40976,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -40999,7 +40999,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'reboot_count',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-0-GeneralDiagnosticsRebootCount-51-1',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-0-GeneralDiagnosticsRebootCount-51-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -41029,7 +41029,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -41055,7 +41055,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'setpoint_change_amount',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatSetpointChangeAmount-513-49',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatSetpointChangeAmount-513-49',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
@@ -41091,7 +41091,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -41114,7 +41114,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'setpoint_change_source',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatSetpointChangeSource-513-48',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatSetpointChangeSource-513-48',
     'unit_of_measurement': None,
   })
 # ---
@@ -41147,7 +41147,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -41170,7 +41170,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'thermostat_suggestion_effective_time',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatSuggestionEffectiveTime-513-85',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatSuggestionEffectiveTime-513-85',
     'unit_of_measurement': None,
   })
 # ---
@@ -41198,7 +41198,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -41221,7 +41221,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'thermostat_suggestion_expiration_time',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatSuggestionExpirationTime-513-85',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatSuggestionExpirationTime-513-85',
     'unit_of_measurement': None,
   })
 # ---
@@ -41263,7 +41263,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -41286,7 +41286,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'thermostat_suggestion_status',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatSuggestionStatus-513-86',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatSuggestionStatus-513-86',
     'unit_of_measurement': None,
   })
 # ---
@@ -41329,7 +41329,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -41355,7 +41355,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatLocalTemperature-513-0',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatLocalTemperature-513-0',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
@@ -41385,7 +41385,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -41408,7 +41408,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'uptime',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-0-GeneralDiagnosticsUpTime-51-2',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-0-GeneralDiagnosticsUpTime-51-2',
     'unit_of_measurement': None,
   })
 # ---

@@ -882,7 +882,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'climate',
     'entity_category': None,
@@ -905,7 +905,7 @@
     'suggested_object_id': None,
     'supported_features': <ClimateEntityFeature: 403>,
     'translation_key': 'thermostat',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-MatterThermostat-513-0',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-MatterThermostat-513-0',
     'unit_of_measurement': None,
   })
 # ---

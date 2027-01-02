@@ -4179,7 +4179,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -4202,7 +4202,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'thermostat_remote_sensing_local_temperature',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatRemoteSensing_LocalTemperature-513-26',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatRemoteSensing_LocalTemperature-513-26',
     'unit_of_measurement': None,
   })
 # ---
@@ -4229,7 +4229,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -4252,7 +4252,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'thermostat_remote_sensing_occupancy',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatRemoteSensing_Occupancy-513-26',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatRemoteSensing_Occupancy-513-26',
     'unit_of_measurement': None,
   })
 # ---
@@ -4279,7 +4279,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000004B5-MatterNodeDevice'), ('matter', 'serial_serial_1205')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000579-MatterNodeDevice'), ('matter', 'serial_serial_1401')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -4302,7 +4302,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'thermostat_remote_sensing_outdoor_temperature',
-    'unique_id': '00000000000004D2-00000000000004B5-MatterNodeDevice-1-ThermostatRemoteSensing_OutdoorTemperature-513-26',
+    'unique_id': '00000000000004D2-0000000000000579-MatterNodeDevice-1-ThermostatRemoteSensing_OutdoorTemperature-513-26',
     'unit_of_measurement': None,
   })
 # ---
