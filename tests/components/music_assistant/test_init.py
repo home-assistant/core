@@ -25,8 +25,8 @@ from homeassistant.components.music_assistant.const import (
     DASHBOARD_DEVICE_MODEL,
     DOMAIN,
 )
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_URL, STATE_UNAVAILABLE
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntryState
+from homeassistant.const import CONF_TOKEN, CONF_URL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -34,6 +34,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.entity_component import async_update_entity
+from homeassistant.helpers.service_info.mcp import MCPServerDiscoveryInfo
 from homeassistant.setup import async_setup_component
 
 from .common import (
@@ -909,3 +910,48 @@ async def test_invalid_server_version_issue_per_entry(
     assert not issue_registry.async_get_issue(
         DOMAIN, f"invalid_server_version_{entries[1].entry_id}"
     )
+
+
+@pytest.mark.parametrize("url", ["http://mass:8095", "http://mass:8095/"])
+async def test_hands_over_mcp_server(
+    hass: HomeAssistant, music_assistant_client: MagicMock, url: str
+) -> None:
+    """Test the MCP server of Music Assistant is handed over."""
+    music_assistant_client.get_provider.return_value = MagicMock()
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_URL: url, CONF_TOKEN: "test-token"}, unique_id="1234"
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.music_assistant.discovery_flow.async_create_flow"
+    ) as mock_create_flow:
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    music_assistant_client.get_provider.assert_called_once_with("mcp_server")
+    mock_create_flow.assert_called_once_with(
+        hass,
+        "mcp",
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data=MCPServerDiscoveryInfo(
+            domain=DOMAIN,
+            name="Music Assistant",
+            unique_id="1234",
+            url="http://mass:8095/mcp",
+            token="test-token",
+            requires_admin=False,
+            forward_user_id=True,
+        ),
+    )
+
+
+async def test_disabled_mcp_server_not_handed_over(
+    hass: HomeAssistant, music_assistant_client: MagicMock
+) -> None:
+    """Test nothing is handed over while the MCP server of Music Assistant is off."""
+    with patch(
+        "homeassistant.components.music_assistant.discovery_flow.async_create_flow"
+    ) as mock_create_flow:
+        await setup_integration_from_fixtures(hass, music_assistant_client)
+
+    mock_create_flow.assert_not_called()
