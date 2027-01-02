@@ -19,7 +19,7 @@ from openai.types.chat import (
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.chat.chat_completion_message_function_tool_call_param import Function
 from openai.types.shared_params import FunctionDefinition
-from probatio import to_openapi
+import probatio
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
@@ -28,6 +28,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.json import json_dumps
+from homeassistant.util import slugify
+from homeassistant.util.json import json_loads
 
 from . import OVHcloudAIEndpointsConfigEntry
 from .const import DOMAIN, LOGGER
@@ -45,7 +47,7 @@ def _format_tool(
     """Format tool specification."""
     tool_spec = FunctionDefinition(
         name=tool.name,
-        parameters=to_openapi(
+        parameters=probatio.to_openapi(
             tool.parameters,
             custom_serializer=custom_serializer,
             openapi_version="3.1.0",
@@ -102,7 +104,7 @@ def _convert_content_to_chat_message(
 def _decode_tool_arguments(arguments: str) -> Any:
     """Decode tool call arguments."""
     try:
-        return json.loads(arguments)
+        return json_loads(arguments)
     except json.JSONDecodeError as err:
         raise HomeAssistantError(f"Unexpected tool argument response: {err}") from err
 
@@ -282,7 +284,12 @@ class OVHcloudAIEndpointsEntity(Entity):
             entry_type=dr.DeviceEntryType.SERVICE,
         )
 
-    async def _async_handle_chat_log(self, chat_log: conversation.ChatLog) -> None:
+    async def _async_handle_chat_log(
+        self,
+        chat_log: conversation.ChatLog,
+        structure_name: str | None = None,
+        structure: probatio.Schema | None = None,
+    ) -> None:
         """Generate an answer for the chat log."""
         model_args: dict[str, Any] = {
             "model": self.model,
@@ -303,6 +310,23 @@ class OVHcloudAIEndpointsEntity(Entity):
             for content in chat_log.content
             if (m := _convert_content_to_chat_message(content))
         ]
+
+        if structure is not None:
+            model_args["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": slugify(structure_name or "response")[:64] or "response",
+                    "schema": probatio.to_openapi(
+                        structure,
+                        custom_serializer=(
+                            chat_log.llm_api.custom_serializer
+                            if chat_log.llm_api
+                            else llm.selector_serializer
+                        ),
+                        openapi_version="3.1.0",
+                    ),
+                },
+            }
 
         client = self.entry.runtime_data
 

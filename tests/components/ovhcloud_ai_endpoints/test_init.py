@@ -181,13 +181,22 @@ async def test_setup_errors(
     assert mock_config_entry.state is state
 
 
+@pytest.mark.parametrize(
+    ("subentry_type", "domain"),
+    [
+        pytest.param("conversation", "conversation", id="conversation"),
+        pytest.param("ai_task_data", "ai_task", id="ai-task"),
+    ],
+)
 async def test_new_subentry_creates_entity_and_device(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    subentry_type: str,
+    domain: str,
 ) -> None:
-    """A subentry added after setup must spawn its conversation entity and device."""
+    """A subentry added after setup creates its own entity and device."""
     entry = MockConfigEntry(
         title="OVHcloud AI Endpoints",
         domain=DOMAIN,
@@ -202,7 +211,7 @@ async def test_new_subentry_creates_entity_and_device(
             CONF_MODEL: "Meta-Llama-3_3-70B-Instruct",
             CONF_PROMPT: "You are a helpful assistant.",
         },
-        subentry_type="conversation",
+        subentry_type=subentry_type,
         title="Meta-Llama-3_3-70B-Instruct",
         unique_id=None,
     )
@@ -210,9 +219,9 @@ async def test_new_subentry_creates_entity_and_device(
     await hass.async_block_till_done()
 
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-    assert len(entities) == 1
-    assert entities[0].domain == "conversation"
-    assert entities[0].unique_id == subentry.subentry_id
+    assert {(entity.domain, entity.unique_id) for entity in entities} == {
+        (domain, subentry.subentry_id),
+    }
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, subentry.subentry_id), entry.entry_id

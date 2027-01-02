@@ -48,7 +48,10 @@ class OVHcloudAIEndpointsConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: OVHcloudAIEndpointsConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this handler."""
-        return {"conversation": ConversationFlowHandler}
+        return {
+            "conversation": ConversationFlowHandler,
+            "ai_task_data": AITaskFlowHandler,
+        }
 
     @override
     async def async_step_user(
@@ -147,13 +150,12 @@ class OVHcloudAIEndpointsConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-class ConversationFlowHandler(ConfigSubentryFlow):
-    """Handle conversation subentry flow."""
+class OVHcloudAIEndpointsSubentryFlowHandler(ConfigSubentryFlow):
+    """Handle the subentry flows of OVHcloud AI Endpoints."""
 
     def __init__(self) -> None:
         """Initialize the subentry flow."""
         self.models: list[str] = []
-        self.options: dict[str, Any] = {}
 
     async def _get_models(self) -> None:
         """Fetch models from OVHcloud AI Endpoints."""
@@ -161,6 +163,15 @@ class ConversationFlowHandler(ConfigSubentryFlow):
         self.models = [
             model.id async for model in client.with_options(timeout=10.0).models.list()
         ]
+
+
+class ConversationFlowHandler(OVHcloudAIEndpointsSubentryFlowHandler):
+    """Handle conversation subentry flow."""
+
+    def __init__(self) -> None:
+        """Initialize the subentry flow."""
+        super().__init__()
+        self.options: dict[str, Any] = {}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -290,6 +301,54 @@ class ConversationFlowHandler(ConfigSubentryFlow):
                             mode=SelectSelectorMode.LIST,
                         )
                     ),
+                }
+            ),
+        )
+
+
+class AITaskFlowHandler(OVHcloudAIEndpointsSubentryFlowHandler):
+    """Handle AI task subentry flow."""
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Create an AI task subentry."""
+        return await self.async_step_init(user_input)
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Select an AI task model."""
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        if user_input is not None:
+            return self.async_create_entry(
+                title=user_input[CONF_MODEL], data=user_input
+            )
+
+        try:
+            await self._get_models()
+        except OpenAIError:
+            return self.async_abort(reason="cannot_connect")
+        except Exception:
+            _LOGGER.exception("Unexpected exception")
+            return self.async_abort(reason="unknown")
+
+        options = [
+            SelectOptionDict(value=model_id, label=model_id) for model_id in self.models
+        ]
+        return self.async_show_form(
+            step_id="init",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_MODEL): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            sort=True,
+                        )
+                    )
                 }
             ),
         )

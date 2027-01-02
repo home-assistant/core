@@ -22,7 +22,7 @@ from homeassistant.helpers.httpx_client import get_async_client
 
 from .const import BASE_URL
 
-PLATFORMS = [Platform.CONVERSATION]
+PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION]
 
 type OVHcloudAIEndpointsConfigEntry = ConfigEntry[AsyncOpenAI]
 

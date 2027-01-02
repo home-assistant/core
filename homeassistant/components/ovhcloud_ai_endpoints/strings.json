@@ -38,6 +38,28 @@
     }
   },
   "config_subentries": {
+    "ai_task_data": {
+      "abort": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "entry_not_loaded": "[%key:component::ovhcloud_ai_endpoints::config_subentries::conversation::abort::entry_not_loaded%]",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
+      },
+      "entry_type": "AI task",
+      "initiate_flow": {
+        "user": "Add AI task"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "model": "[%key:common::generic::model%]"
+          },
+          "data_description": {
+            "model": "The model to use for the AI task"
+          },
+          "description": "Configure the AI task"
+        }
+      }
+    },
     "conversation": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -46,6 +68,7 @@
       },
       "entry_type": "Conversation agent",
       "initiate_flow": {
+        "reconfigure": "Reconfigure conversation agent",
         "user": "Add conversation agent"
       },
       "step": {
@@ -74,6 +97,14 @@
           "description": "Update the instructions and the tools for this conversation agent. Create a new conversation agent to use a different model."
         }
       }
+    }
+  },
+  "exceptions": {
+    "json_parse_error": {
+      "message": "OVHcloud AI Endpoints returned invalid JSON"
+    },
+    "response_not_found": {
+      "message": "OVHcloud AI Endpoints returned no response"
     }
   }
 }

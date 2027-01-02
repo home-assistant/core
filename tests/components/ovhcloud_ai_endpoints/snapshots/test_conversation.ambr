@@ -1,4 +1,58 @@
 # serializer version: 1
+# name: test_all_entities[assist][ai_task.mistral_nemo_instruct_2407-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='ai_task_data' title='Mistral-Nemo-Instruct-2407'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('ovhcloud_ai_endpoints', 'AI_TASK')]>,
+    'disabled_by': None,
+    'domain': 'ai_task',
+    'entity_category': None,
+    'entity_id': 'ai_task.mistral_nemo_instruct_2407',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+      'conversation': dict({
+        'should_expose': False,
+      }),
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'ovhcloud_ai_endpoints',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <AITaskEntityFeature: 1>,
+    'translation_key': None,
+    'unique_id': 'AI_TASK',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[assist][ai_task.mistral_nemo_instruct_2407-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mistral-Nemo-Instruct-2407',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <AITaskEntityFeature: 1>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'ai_task.mistral_nemo_instruct_2407',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_all_entities[assist][conversation.meta_llama_3_3_70b_instruct-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -9,7 +63,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': <ConfigSubentry subentry_type='conversation' title='Meta-Llama-3_3-70B-Instruct'>,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('ovhcloud_ai_endpoints', 'ABCDEF')]>,
+    'device_id': <DeviceEntry identifiers=[('ovhcloud_ai_endpoints', 'AI_COMPLETION')]>,
     'disabled_by': None,
     'domain': 'conversation',
     'entity_category': None,
@@ -35,7 +89,7 @@
     'suggested_object_id': None,
     'supported_features': <ConversationEntityFeature: 1>,
     'translation_key': None,
-    'unique_id': 'ABCDEF',
+    'unique_id': 'AI_COMPLETION',
     'unit_of_measurement': None,
   })
 # ---
@@ -53,6 +107,60 @@
     'state': 'unknown',
   })
 # ---
+# name: test_all_entities[no_assist][ai_task.mistral_nemo_instruct_2407-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='ai_task_data' title='Mistral-Nemo-Instruct-2407'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('ovhcloud_ai_endpoints', 'AI_TASK')]>,
+    'disabled_by': None,
+    'domain': 'ai_task',
+    'entity_category': None,
+    'entity_id': 'ai_task.mistral_nemo_instruct_2407',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+      'conversation': dict({
+        'should_expose': False,
+      }),
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'ovhcloud_ai_endpoints',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <AITaskEntityFeature: 1>,
+    'translation_key': None,
+    'unique_id': 'AI_TASK',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[no_assist][ai_task.mistral_nemo_instruct_2407-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mistral-Nemo-Instruct-2407',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <AITaskEntityFeature: 1>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'ai_task.mistral_nemo_instruct_2407',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_all_entities[no_assist][conversation.meta_llama_3_3_70b_instruct-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -63,7 +171,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': <ConfigSubentry subentry_type='conversation' title='Meta-Llama-3_3-70B-Instruct'>,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('ovhcloud_ai_endpoints', 'ABCDEF')]>,
+    'device_id': <DeviceEntry identifiers=[('ovhcloud_ai_endpoints', 'AI_COMPLETION')]>,
     'disabled_by': None,
     'domain': 'conversation',
     'entity_category': None,
@@ -89,7 +197,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': 'ABCDEF',
+    'unique_id': 'AI_COMPLETION',
     'unit_of_measurement': None,
   })
 # ---
