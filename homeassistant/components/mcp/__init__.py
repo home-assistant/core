@@ -10,8 +10,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_entry_oauth2_flow, llm
 from homeassistant.util import slugify
 
-from .application_credentials import authorization_server_context
+from .application_credentials import (
+    McpClientMetadataImplementation,
+    authorization_server_context,
+)
 from .const import (
+    CIMD_AUTH_IMPLEMENTATION,
     CONF_AUTHORIZATION_URL,
     CONF_SERVER_NAME,
     CONF_SLUG,
@@ -39,6 +43,13 @@ async def async_get_config_entry_implementation(
     """OAuth implementation for the config entry."""
     if "auth_implementation" not in entry.data:
         return None
+    if entry.data["auth_implementation"] == CIMD_AUTH_IMPLEMENTATION:
+        return McpClientMetadataImplementation(
+            hass,
+            entry.data[CONF_AUTHORIZATION_URL],
+            entry.data[CONF_TOKEN_URL],
+            entry.data[CONF_URL],
+        )
     with authorization_server_context(
         AuthorizationServer(
             authorize_url=entry.data[CONF_AUTHORIZATION_URL],

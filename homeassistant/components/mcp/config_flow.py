@@ -28,9 +28,19 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from . import async_get_config_entry_implementation
-from .application_credentials import authorization_server_context
+from .application_credentials import (
+    McpClientMetadataImplementation,
+    authorization_server_context,
+)
 from .auth import AuthenticateHeader, canonical_resource_uri
-from .const import CONF_AUTHORIZATION_URL, CONF_SCOPE, CONF_SLUG, CONF_TOKEN_URL, DOMAIN
+from .const import (
+    CIMD_AUTH_IMPLEMENTATION,
+    CONF_AUTHORIZATION_URL,
+    CONF_SCOPE,
+    CONF_SLUG,
+    CONF_TOKEN_URL,
+    DOMAIN,
+)
 from .coordinator import (
     TIMEOUT,
     TokenManager,
@@ -76,6 +86,7 @@ class OAuthConfig:
 
     authorization_server: AuthorizationServer
     scopes: list[str] | None = None
+    client_id_metadata_document_supported: bool = False
 
 
 async def async_discover_authorization_server(
@@ -110,12 +121,16 @@ async def async_discover_authorization_server(
     # We have no way to know the minimum set of scopes needed, so request
     # all of them and let the user limit during the authorization step.
     scopes = data.get("scopes_supported")
+    client_id_metadata_document_supported = (
+        data.get("client_id_metadata_document_supported") is True
+    )
     return OAuthConfig(
         authorization_server=AuthorizationServer(
             authorize_url=authorize_url,
             token_url=token_url,
         ),
         scopes=scopes,
+        client_id_metadata_document_supported=client_id_metadata_document_supported,
     )
 
 
@@ -378,12 +393,39 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         with authorization_server_context(
             self.authorization_server(), self.data[CONF_URL]
         ):
-            if not await async_get_implementations(self.hass, self.DOMAIN):
-                return await self.async_step_new_credentials()
-            return self.async_show_menu(
-                step_id="credentials_choice",
-                menu_options=["pick_implementation", "new_credentials"],
-            )
+            implementations = await async_get_implementations(self.hass, self.DOMAIN)
+        # The published client metadata document lists the My Home Assistant
+        # redirect URL, so this path is only available when that integration
+        # is loaded.
+        client_metadata_supported = (
+            self.oauth_config is not None
+            and self.oauth_config.client_id_metadata_document_supported
+            and "my" in self.hass.config.components
+        )
+        menu_options: list[str] = []
+        if client_metadata_supported:
+            menu_options.append("client_metadata")
+        if implementations:
+            menu_options.append("pick_implementation")
+        if not menu_options:
+            return await self.async_step_new_credentials()
+        menu_options.append("new_credentials")
+        return self.async_show_menu(
+            step_id="credentials_choice",
+            menu_options=menu_options,
+        )
+
+    async def async_step_client_metadata(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Sign in with the Home Assistant client ID metadata document."""
+        self.flow_impl = McpClientMetadataImplementation(
+            self.hass,
+            self.data[CONF_AUTHORIZATION_URL],
+            self.data[CONF_TOKEN_URL],
+            self.data[CONF_URL],
+        )
+        return await self.async_step_auth()
 
     async def async_step_new_credentials(
         self, user_input: dict[str, Any] | None = None
@@ -461,6 +503,18 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
             # failure (from a tool call or coordinator update) requires upgrading to OAuth.
             # We bypass validate_input connection handshake (which might succeed if the server
             # doesn't restrict the connection handshake itself) and proceed directly to OAuth discovery.
+            return await self.async_step_auth_discovery()
+
+        if (
+            self.data["auth_implementation"] == CIMD_AUTH_IMPLEMENTATION
+            and "my" not in self.hass.config.components
+        ):
+            # The metadata client uses the My Home Assistant redirect.
+            # Token refresh reauth has no WWW-Authenticate header, so keep the
+            # saved authorization server instead of rediscovering from the
+            # MCP resource URL.
+            if self.auth_header is None:
+                return await self.async_step_credentials_choice()
             return await self.async_step_auth_discovery()
 
         try:

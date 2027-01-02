@@ -18,8 +18,19 @@ import respx
 from yarl import URL
 
 from homeassistant import config_entries
+from homeassistant.components.application_credentials import (
+    DOMAIN as APPLICATION_CREDENTIALS_DOMAIN,
+    ClientCredential,
+    async_import_client_credential,
+)
+from homeassistant.components.mcp import async_get_config_entry_implementation
+from homeassistant.components.mcp.application_credentials import (
+    McpClientMetadataImplementation,
+)
 from homeassistant.components.mcp.auth import AuthenticateHeader
 from homeassistant.components.mcp.const import (
+    CIMD_AUTH_IMPLEMENTATION,
+    CIMD_CLIENT_ID,
     CONF_AUTHORIZATION_URL,
     CONF_SCOPE,
     CONF_SLUG,
@@ -32,6 +43,8 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.setup import async_setup_component
+from homeassistant.util import slugify
 
 from .conftest import (
     AUTH_DOMAIN,
@@ -407,6 +420,8 @@ async def perform_oauth_flow(
     token_url: str = OAUTH_TOKEN_URL,
     scopes: list[str] | None = None,
     resource: str = MCP_SERVER_URL,
+    client_id: str = CLIENT_ID,
+    redirect_uri: str = OAUTH_CALLBACK_URL,
 ) -> config_entries.ConfigFlowResult:
     """Perform the common steps of the OAuth flow.
 
@@ -416,7 +431,7 @@ async def perform_oauth_flow(
         hass,
         {
             "flow_id": result["flow_id"],
-            "redirect_uri": OAUTH_CALLBACK_URL,
+            "redirect_uri": redirect_uri,
         },
     )
     parsed_url = URL(result["url"])
@@ -426,8 +441,8 @@ async def perform_oauth_flow(
     assert code_challenge
     expected_query = {
         "response_type": "code",
-        "client_id": CLIENT_ID,
-        "redirect_uri": OAUTH_CALLBACK_URL,
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
         "state": state,
         "code_challenge_method": "S256",
         "resource": resource,
@@ -2093,3 +2108,448 @@ async def test_authentication_flow_canonicalizes_resource_uri(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert len(aioclient_mock.mock_calls) == 1
     assert aioclient_mock.mock_calls[0][2]["resource"] == canonical_url
+
+
+def _enable_my_home_assistant(hass: HomeAssistant) -> None:
+    """Mark My Home Assistant as loaded.
+
+    The published client metadata document uses the My Home Assistant redirect
+    URL, so the config flow only offers that path when the integration is loaded.
+    """
+    hass.config.components.add("my")
+
+
+def _oauth_server_metadata(**extra: Any) -> httpx2.Response:
+    """Return authorization server metadata, optionally with extra fields."""
+    payload: dict[str, Any] = {
+        "authorization_endpoint": OAUTH_AUTHORIZE_URL,
+        "token_endpoint": OAUTH_TOKEN_URL,
+        "scopes_supported": ["read", "write"],
+    }
+    payload.update(extra)
+    return httpx2.Response(200, json=payload)
+
+
+async def _start_oauth_discovery(
+    hass: HomeAssistant, mock_mcp_client: Mock, metadata: httpx2.Response
+) -> config_entries.ConfigFlowResult:
+    """Run user setup until OAuth discovery finishes."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required", request=None, response=httpx2.Response(401)
+    )
+    respx.get(OAUTH_DISCOVERY_ENDPOINT).mock(return_value=metadata)
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: MCP_SERVER_URL}
+    )
+
+
+def _mcp_server_ready(mock_mcp_client: Mock) -> None:
+    """Make the mocked MCP server accept the next connection."""
+    mock_mcp_client.side_effect = None
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+
+def _client_metadata_entry() -> MockConfigEntry:
+    """Return a config entry that authenticates with the metadata client."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "auth_implementation": CIMD_AUTH_IMPLEMENTATION,
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+            CONF_SCOPE: SCOPES,
+            CONF_TOKEN: {
+                "access_token": "test-access-token",
+                "refresh_token": "test-refresh-token",
+                "expires_in": 60,
+            },
+        },
+        title=TEST_API_NAME,
+    )
+
+
+def test_client_metadata_constants() -> None:
+    """The published client id is the URL that serves the metadata document."""
+    assert CIMD_CLIENT_ID == "https://www.home-assistant.io/mcp/oauth-client.json"
+    assert CIMD_AUTH_IMPLEMENTATION == "mcp.client_metadata"
+
+
+@respx.mock
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_client_metadata_document_creates_an_entry(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """A server that supports client id metadata can use the Home Assistant client."""
+    _enable_my_home_assistant(hass)
+    result = await _start_oauth_discovery(
+        hass,
+        mock_mcp_client,
+        _oauth_server_metadata(client_id_metadata_document_supported=True),
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+    assert result["menu_options"] == ["client_metadata", "new_credentials"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "client_metadata"}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    query = URL(result["url"]).query
+    assert query["client_id"] == CIMD_CLIENT_ID
+    assert query["redirect_uri"] == config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
+    assert query["code_challenge_method"] == "S256"
+    assert query["code_challenge"]
+    assert query["resource"] == MCP_SERVER_URL
+    assert query["scope"] == "read write"
+    assert "POST" not in [call.request.method for call in respx.calls]
+
+    result = await perform_oauth_flow(
+        hass,
+        aioclient_mock,
+        hass_client_no_auth,
+        result,
+        scopes=SCOPES,
+        client_id=CIMD_CLIENT_ID,
+        redirect_uri=config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH,
+    )
+    _mcp_server_ready(mock_mcp_client)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TEST_API_NAME
+    assert result["result"].unique_id is None
+    assert result["data"]["auth_implementation"] == CIMD_AUTH_IMPLEMENTATION
+    assert result["data"][CONF_URL] == MCP_SERVER_URL
+    assert result["data"][CONF_SCOPE] == ["read", "write"]
+    result["data"].pop(CONF_TOKEN)
+
+    _method, _url, body, _headers = aioclient_mock.mock_calls[0]
+    assert body["client_id"] == CIMD_CLIENT_ID
+    assert body["resource"] == MCP_SERVER_URL
+    assert "code_verifier" in body
+    assert "client_secret" not in body
+
+
+@pytest.mark.parametrize(
+    "supported",
+    [False, "true", 1, None],
+)
+@respx.mock
+async def test_client_metadata_is_not_used_unless_explicitly_supported(
+    hass: HomeAssistant, mock_mcp_client: Mock, supported: Any
+) -> None:
+    """Only a JSON true enables the published client id."""
+    _enable_my_home_assistant(hass)
+    result = await _start_oauth_discovery(
+        hass,
+        mock_mcp_client,
+        _oauth_server_metadata(client_id_metadata_document_supported=supported),
+    )
+    assert result["reason"] == "missing_credentials"
+
+
+@respx.mock
+async def test_client_metadata_requires_my_home_assistant(
+    hass: HomeAssistant, mock_mcp_client: Mock
+) -> None:
+    """Client metadata is not used when My Home Assistant is disabled."""
+    result = await _start_oauth_discovery(
+        hass,
+        mock_mcp_client,
+        _oauth_server_metadata(client_id_metadata_document_supported=True),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "missing_credentials"
+
+
+@respx.mock
+async def test_credentials_choice_offers_client_metadata(
+    hass: HomeAssistant, mock_mcp_client: Mock, credential: None
+) -> None:
+    """A credential stored for another server does not hide the metadata client."""
+    _enable_my_home_assistant(hass)
+    result = await _start_oauth_discovery(
+        hass,
+        mock_mcp_client,
+        _oauth_server_metadata(client_id_metadata_document_supported=True),
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+    assert result["menu_options"] == [
+        "client_metadata",
+        "pick_implementation",
+        "new_credentials",
+    ]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "client_metadata"}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    query = URL(result["url"]).query
+    assert query["client_id"] == CIMD_CLIENT_ID
+    assert query["redirect_uri"] == config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
+    assert query["resource"] == MCP_SERVER_URL
+
+
+@respx.mock
+async def test_credentials_choice_hides_client_metadata_without_my(
+    hass: HomeAssistant, mock_mcp_client: Mock, credential: None
+) -> None:
+    """My Home Assistant must be loaded to offer the metadata client."""
+    result = await _start_oauth_discovery(
+        hass,
+        mock_mcp_client,
+        _oauth_server_metadata(client_id_metadata_document_supported=True),
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+    assert result["menu_options"] == ["pick_implementation", "new_credentials"]
+
+
+@respx.mock
+async def test_credentials_choice_without_client_metadata(
+    hass: HomeAssistant, mock_mcp_client: Mock, credential: None
+) -> None:
+    """The metadata client is only offered when the server supports it."""
+    _enable_my_home_assistant(hass)
+    result = await _start_oauth_discovery(
+        hass, mock_mcp_client, _oauth_server_metadata()
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+    assert result["menu_options"] == ["pick_implementation", "new_credentials"]
+
+
+async def test_client_metadata_entry_reuses_the_published_client(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Token refresh for a metadata entry uses the same public client."""
+    entry = _client_metadata_entry()
+    entry.add_to_hass(hass)
+    implementation = await async_get_config_entry_implementation(hass, entry)
+    assert isinstance(implementation, McpClientMetadataImplementation)
+    assert implementation.client_id == CIMD_CLIENT_ID
+    assert implementation.client_secret == ""
+    assert implementation.redirect_uri == config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
+    assert implementation.name == "Home Assistant"
+    assert implementation.service_domain == DOMAIN
+
+    aioclient_mock.post(
+        OAUTH_TOKEN_URL,
+        json={
+            "access_token": "refreshed",
+            "refresh_token": "next",
+            "expires_in": 60,
+        },
+    )
+    token = await implementation.async_refresh_token(
+        {"access_token": "old", "refresh_token": "refresh", "expires_in": 1}
+    )
+    assert token["access_token"] == "refreshed"
+    _method, _url, body, _headers = aioclient_mock.mock_calls[0]
+    assert body["client_id"] == CIMD_CLIENT_ID
+    assert body["resource"] == MCP_SERVER_URL
+    assert body["grant_type"] == "refresh_token"
+    assert "client_secret" not in body
+
+
+@pytest.mark.parametrize(
+    "client_id",
+    [
+        pytest.param("client_metadata", id="underscore_slug"),
+        pytest.param("client-metadata", id="hyphen_slug"),
+    ],
+)
+async def test_manual_credential_does_not_collide_with_client_metadata(
+    hass: HomeAssistant, client_id: str
+) -> None:
+    """A manual client id that slugifies near the metadata id stays separate."""
+    assert await async_setup_component(hass, APPLICATION_CREDENTIALS_DOMAIN, {})
+    await async_import_client_credential(
+        hass,
+        DOMAIN,
+        ClientCredential(client_id, "manual-secret"),
+    )
+    assert slugify(f"{DOMAIN}.{client_id}") == "mcp_client_metadata"
+    assert CIMD_AUTH_IMPLEMENTATION != "mcp_client_metadata"
+
+    entry = _client_metadata_entry()
+    entry.add_to_hass(hass)
+    implementation = await async_get_config_entry_implementation(hass, entry)
+    assert isinstance(implementation, McpClientMetadataImplementation)
+    assert implementation.client_id == CIMD_CLIENT_ID
+
+
+@pytest.mark.parametrize(
+    "client_id",
+    [
+        pytest.param("client_metadata", id="underscore_slug"),
+        pytest.param("client-metadata", id="hyphen_slug"),
+    ],
+)
+async def test_manual_entry_does_not_use_the_client_metadata_implementation(
+    hass: HomeAssistant, client_id: str
+) -> None:
+    """A manual entry keeps its own client when the slug is close to the metadata id."""
+    assert await async_setup_component(hass, APPLICATION_CREDENTIALS_DOMAIN, {})
+    implementation_id = slugify(f"{DOMAIN}.{client_id}")
+    assert implementation_id == "mcp_client_metadata"
+    await async_import_client_credential(
+        hass,
+        DOMAIN,
+        ClientCredential(client_id, "manual-secret"),
+        implementation_id,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "auth_implementation": implementation_id,
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+        },
+    )
+    entry.add_to_hass(hass)
+    implementation = await async_get_config_entry_implementation(hass, entry)
+    assert not isinstance(implementation, McpClientMetadataImplementation)
+    assert implementation is not None
+    assert implementation.client_id == client_id
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@respx.mock
+async def test_reauth_client_metadata_entry_with_my(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Reauth for a metadata entry continues with the published client."""
+    _enable_my_home_assistant(hass)
+    config_entry = _client_metadata_entry()
+    config_entry.add_to_hass(hass)
+
+    config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    result = flows[0]
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    query = URL(result["url"]).query
+    assert query["client_id"] == CIMD_CLIENT_ID
+    assert query["redirect_uri"] == config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
+
+    result = await perform_oauth_flow(
+        hass,
+        aioclient_mock,
+        hass_client_no_auth,
+        result,
+        scopes=SCOPES,
+        client_id=CIMD_CLIENT_ID,
+        redirect_uri=config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH,
+    )
+    _mcp_server_ready(mock_mcp_client)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.data["auth_implementation"] == CIMD_AUTH_IMPLEMENTATION
+    assert config_entry.data[CONF_TOKEN]
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+@respx.mock
+async def test_reauth_client_metadata_entry_without_my(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    credential: None,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Reauth uses saved endpoints when My Home Assistant is not loaded."""
+    config_entry = _client_metadata_entry()
+    config_entry.add_to_hass(hass)
+
+    config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    result = flows[0]
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+    assert result["menu_options"] == ["pick_implementation", "new_credentials"]
+    assert not respx.calls
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "pick_implementation"}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    result = await perform_oauth_flow(
+        hass,
+        aioclient_mock,
+        hass_client_no_auth,
+        result,
+        scopes=SCOPES,
+    )
+    _mcp_server_ready(mock_mcp_client)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.data["auth_implementation"] == AUTH_DOMAIN
+    assert config_entry.data[CONF_TOKEN]
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+@respx.mock
+async def test_reauth_client_metadata_entry_without_my_uses_auth_header(
+    hass: HomeAssistant,
+    credential: None,
+) -> None:
+    """Reauth still discovers from the WWW-Authenticate header when my is off."""
+    config_entry = _client_metadata_entry()
+    config_entry.add_to_hass(hass)
+
+    auth_header = AuthenticateHeader(
+        resource_metadata_url="https://example.com/custom-discovery",
+        scopes=SCOPES,
+    )
+    config_entry.async_start_reauth(hass, data={"auth_header": auth_header})
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    result = flows[0]
+    assert result["step_id"] == "reauth_confirm"
+
+    respx.get("https://example.com/custom-discovery").mock(
+        return_value=OAUTH_PROTECTED_RESOURCE_METADATA_RESPONSE
+    )
+    respx.get(OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT).mock(
+        return_value=_oauth_server_metadata(client_id_metadata_document_supported=True)
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+    assert result["menu_options"] == ["pick_implementation", "new_credentials"]
+    fetched = [str(call.request.url) for call in respx.calls]
+    assert "https://example.com/custom-discovery" in fetched
+    assert OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT in fetched
+    assert OAUTH_DISCOVERY_ENDPOINT not in fetched
