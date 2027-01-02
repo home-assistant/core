@@ -54,7 +54,6 @@ from .const import (
     DOMAIN,
     FORMAT_CONTENT_TYPE,
     HLS_PROVIDER,
-    MAX_SEGMENTS,
     OUTPUT_FORMATS,
     OUTPUT_IDLE_TIMEOUT,
     OUTPUT_STARTUP_TIMEOUT,
@@ -669,10 +668,15 @@ class Stream:
         # Take advantage of lookback
         hls = cast(HlsStreamOutput | None, self.outputs().get(HLS_PROVIDER))
         if hls:
-            num_segments = min(int(lookback / hls.target_duration) + 1, MAX_SEGMENTS)
             # Wait for latest segment, then add the lookback
             await hls.recv()
-            recorder.prepend(list(hls.get_segments())[-num_segments - 1 : -1])
+            segments = list(hls.get_segments())[:-1]
+            start = len(segments)
+            duration_covered = 0.0
+            while start and duration_covered <= lookback:
+                start -= 1
+                duration_covered += segments[start].duration
+            recorder.prepend(segments[start:])
 
         await recorder.async_record()
 

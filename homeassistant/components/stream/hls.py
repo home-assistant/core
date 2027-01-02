@@ -59,7 +59,6 @@ class HlsStreamOutput(StreamOutput):
             idle_timer,
             stream_settings,
             dynamic_stream_settings,
-            deque_maxlen=MAX_SEGMENTS,
         )
         self._target_duration = stream_settings.min_segment_duration
 
@@ -85,16 +84,50 @@ class HlsStreamOutput(StreamOutput):
     def _async_put(self, segment: Segment) -> None:
         """Async put and also update the target duration.
 
-        The target duration is calculated as the max duration of any given segment.
-        Technically it should not change per the hls spec, but some cameras adjust
-        their GOPs periodically so we need to account for this change.
+        The target duration is calculated as the max duration of any given segment,
+        at least the minimum segment duration: a segment cut at a parameter set
+        change can be shorter. Technically it should not change per the hls spec,
+        but some cameras adjust their GOPs periodically so we need to account for
+        this change.
         """
+        if (last_segment := self.last_segment) and self._joins_next(last_segment):
+            segment.joined_duration = (
+                last_segment.joined_duration + last_segment.duration
+            )
         super()._async_put(segment)
         if not self._segments:
             return
-        self._target_duration = (
-            max(s.duration for s in self._segments)
-            or self.stream_settings.min_segment_duration
+        for _ in range(len(self._segments) - len(self.latest_segments(MAX_SEGMENTS))):
+            self._segments.popleft()
+        self._target_duration = max(
+            self.stream_settings.min_segment_duration,
+            *(s.duration for s in self._segments),
+        )
+
+    def _joins_next(self, segment: Segment) -> bool:
+        """Return True if a segment counts as one with the segment after it.
+
+        Segments cut short do until together they reach the minimum duration.
+        """
+        return (
+            segment.cut_short
+            and segment.joined_duration + segment.duration
+            < self.stream_settings.min_segment_duration
+        )
+
+    def latest_segments(self, count: int) -> list[Segment]:
+        """Return the latest segments, counting joined segments as one."""
+        segments = list(self._segments)
+        starts = [i for i, s in enumerate(segments) if not s.joined_duration]
+        return segments[starts[-count] :] if len(starts) > count else segments
+
+    def playlist_segments(self) -> list[Segment]:
+        """Return the segments the playlist lists."""
+        last_segment = self._segments[-1]
+        # One more while the most recent is in progress or joins the next one
+        return self.latest_segments(
+            NUM_PLAYLIST_SEGMENTS
+            + (not last_segment.complete or self._joins_next(last_segment))
         )
 
     def discontinuity(self) -> None:
@@ -114,6 +147,28 @@ class HlsStreamOutput(StreamOutput):
                 self._segments.pop()
 
 
+def peak_bit_rate(segments: list[Segment], target_duration: float) -> float:
+    """Return the peak segment bit rate of complete segments (RFC 8216 4.1).
+
+    The peak is the highest bit rate of contiguous segments lasting 0.5 to 1.5
+    target durations; without such segments, the bit rate over all of them.
+    """
+    peak = 0.0
+    for start in range(len(segments)):
+        size = 0
+        duration = 0.0
+        for segment in segments[start:]:
+            size += segment.data_size
+            duration += segment.duration
+            if duration > 1.5 * target_duration:
+                break
+            if duration >= 0.5 * target_duration:
+                peak = max(peak, size * 8 / duration)
+    if peak:
+        return peak
+    return sum(s.data_size for s in segments) * 8 / sum(s.duration for s in segments)
+
+
 class HlsMasterPlaylistView(StreamView):
     """Stream view used only for Chromecast compatibility."""
 
@@ -122,17 +177,24 @@ class HlsMasterPlaylistView(StreamView):
     cors_allowed = True
 
     @staticmethod
-    def render(track: StreamOutput) -> str:
+    def render(track: HlsStreamOutput) -> str:
         """Render M3U8 file."""
         # Need to calculate max bandwidth as
         # input_container.bit_rate doesn't seem to work.
         # Calculate file size / duration and use a small
         # multiplier to account for variation
         # hls spec already allows for 25% variation
-        if not (segment := track.get_segment(track.sequences[-2])):
+        if not (complete := [s for s in track.get_segments() if s.complete]):
             return ""
-        bandwidth = round(segment.data_size_with_init * 8 / segment.duration * 1.2)
-        codecs = get_codec_string(segment.init)
+        # The peak is defined for the target duration the playlist declares
+        bandwidth = round(peak_bit_rate(complete, round(track.target_duration)) * 1.2)
+        codecs = ",".join(
+            dict.fromkeys(
+                codec
+                for segment in track.playlist_segments()
+                for codec in get_codec_string(segment.init).split(",")
+            )
+        )
         lines = [
             "#EXTM3U",
             f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},CODECS="{codecs}"',
@@ -145,7 +207,9 @@ class HlsMasterPlaylistView(StreamView):
         self, request: web.Request, stream: Stream, sequence: str, part_num: str
     ) -> web.Response:
         """Return m3u8 playlist."""
-        track = stream.add_provider(HLS_PROVIDER)
+        track: HlsStreamOutput = cast(
+            HlsStreamOutput, stream.add_provider(HLS_PROVIDER)
+        )
         await stream.start()
         # Make sure at least two segments are ready (last one may not be complete)
         if not track.sequences and not await track.recv():
@@ -172,20 +236,13 @@ class HlsPlaylistView(StreamView):
     @classmethod
     def render(cls, track: HlsStreamOutput) -> str:
         """Render HLS playlist file."""
-        # NUM_PLAYLIST_SEGMENTS+1 because most recent is probably not yet complete
-        segments = list(track.get_segments())[-(NUM_PLAYLIST_SEGMENTS + 1) :]
-
-        # To cap the number of complete segments at NUM_PLAYLIST_SEGMENTS,
-        # remove the first segment if the last segment is actually complete
-        if segments[-1].complete:
-            segments = segments[-NUM_PLAYLIST_SEGMENTS:]
-
+        segments = track.playlist_segments()
         first_segment = segments[0]
         playlist = [
             "#EXTM3U",
             "#EXT-X-VERSION:6",
             "#EXT-X-INDEPENDENT-SEGMENTS",
-            '#EXT-X-MAP:URI="init.mp4"',
+            first_segment.render_hls_map(),
             f"#EXT-X-TARGETDURATION:{track.target_duration:.0f}",
             f"#EXT-X-MEDIA-SEQUENCE:{first_segment.sequence}",
             f"#EXT-X-DISCONTINUITY-SEQUENCE:{first_segment.stream_id}",
@@ -224,11 +281,13 @@ class HlsPlaylistView(StreamView):
         # Enumeration used to only include EXT-X-PART data for last 3 segments.
         # The RFC seems to suggest removing parts after 3 full segments, but Apple's
         # own example shows removing after 2 full segments and 1 part one.
-        for i, segment in enumerate(segments[:-1], 3 - len(segments)):
+        first_with_parts = track.latest_segments(3)[0].sequence
+        for segment in segments[:-1]:
             playlist.append(
                 segment.render_hls(
                     last_stream_id=last_stream_id,
-                    render_parts=i >= 0 and track.stream_settings.ll_hls,
+                    render_parts=segment.sequence >= first_with_parts
+                    and track.stream_settings.ll_hls,
                     add_hint=False,
                 )
             )
@@ -353,6 +412,7 @@ class HlsInitView(StreamView):
     """Stream view to serve HLS init.mp4."""
 
     url = r"/api/hls/{token:[a-f0-9]+}/init.mp4"
+    extra_urls = [r"/api/hls/{token:[a-f0-9]+}/init/{sequence:\d+}.mp4"]
     name = "api:stream:hls:init"
     cors_allowed = True
 
@@ -360,10 +420,15 @@ class HlsInitView(StreamView):
     async def handle(
         self, request: web.Request, stream: Stream, sequence: str, part_num: str
     ) -> web.Response:
-        """Return init.mp4."""
+        """Return init.mp4, or the init of a discontinuity sequence number."""
         track = stream.add_provider(HLS_PROVIDER)
-        if not (segments := track.get_segments()) or not (body := segments[0].init):
-            return web.HTTPNotFound()
+        segments = track.get_segments()
+        segment = next(
+            (s for s in segments if not sequence or s.stream_id == int(sequence)),
+            None,
+        )
+        if not segment or not (body := segment.init):
+            return web.Response(status=HTTPStatus.NOT_FOUND)
         return web.Response(
             body=transform_init(body, stream.dynamic_stream_settings.orientation),
             headers={"Content-Type": "video/mp4"},
