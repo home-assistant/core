@@ -8,10 +8,12 @@ entity-specific updates within the entity class itself.
 """
 
 from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
 from pyheos import (
+    CommandAuthenticationError,
     Credentials,
     Heos,
     HeosError,
@@ -23,18 +25,24 @@ from pyheos import (
     PlayerUpdateResult,
     const,
 )
+from pyheos.const import ERROR_INVALID_CREDNETIALS
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+_SIGN_IN_RETRY_DELAY = timedelta(seconds=30)
+_SIGN_IN_RETRY_LIMIT = 3
 
 type HeosConfigEntry = ConfigEntry[HeosCoordinator]
 
@@ -63,6 +71,9 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
             )
         )
         self._platform_callbacks: list[Callable[[Sequence[HeosPlayer]], None]] = []
+        self._suppress_stored_credential_recovery = False
+        self._sign_in_retries = 0
+        self._sign_in_retry_unsub: Callable[[], None] | None = None
         self._update_sources_debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -93,7 +104,9 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
     async def async_setup(self) -> None:
         """Set up the coordinator; connect to the host; and retrieve initial data."""
         # Add before connect as it may occur during initial connection
-        self.heos.add_on_user_credentials_invalid(self._async_on_auth_failure)
+        self.heos.add_on_user_credentials_invalid(
+            self._async_on_user_credentials_invalid
+        )
         # Connect to the device
         try:
             await self.heos.connect()
@@ -119,6 +132,8 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
                 " in the integration options to access favorites"
                 " and streaming services"
             )
+        else:
+            self._async_abort_reauth()
         # Retrieve initial data
         await self._async_update_groups()
         await self._async_update_sources()
@@ -130,6 +145,7 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
     @override
     async def async_shutdown(self) -> None:
         """Disconnect all callbacks and disconnect from the device."""
+        self.suppress_stored_credential_recovery()
         # Removes all connected through heos.add_on_*
         # and player.add_on_*
         self.heos.dispatcher.disconnect_all()
@@ -168,10 +184,115 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
         if update_result.updated_player_ids:
             self._async_update_player_ids(update_result.updated_player_ids)
 
-    async def _async_on_auth_failure(self) -> None:
-        """Handle when the user credentials are no longer valid."""
+    def suppress_stored_credential_recovery(self) -> None:
+        """Stop restoring the HEOS Account until resumed."""
+        self._suppress_stored_credential_recovery = True
+        self._async_cancel_sign_in_retry()
+
+    def resume_stored_credential_recovery(self) -> None:
+        """Allow restoring the HEOS Account after suppression."""
+        self._suppress_stored_credential_recovery = False
+        self._async_reset_sign_in_retries()
+        if self.heos.is_signed_in or not self._has_stored_credentials():
+            return
+        self._async_schedule_sign_in_retry()
+
+    def _async_cancel_sign_in_retry(self) -> None:
+        if self._sign_in_retry_unsub is not None:
+            self._sign_in_retry_unsub()
+            self._sign_in_retry_unsub = None
+
+    def _async_reset_sign_in_retries(self) -> None:
+        self._sign_in_retries = 0
+        self._async_cancel_sign_in_retry()
+
+    def _async_schedule_sign_in_retry(self) -> None:
+        if (
+            self._suppress_stored_credential_recovery
+            or self._sign_in_retry_unsub is not None
+            or self._sign_in_retries >= _SIGN_IN_RETRY_LIMIT
+        ):
+            return
+        self._sign_in_retries += 1
+        self._sign_in_retry_unsub = async_call_later(
+            self.hass, _SIGN_IN_RETRY_DELAY, self._async_retry_sign_in
+        )
+
+    async def _async_retry_sign_in(self, _now: datetime) -> None:
+        self._sign_in_retry_unsub = None
+        if self.heos.is_signed_in:
+            self._async_reset_sign_in_retries()
+            self._async_abort_reauth()
+            return
+        await self._async_sign_in_with_stored_credentials()
+
+    def _async_abort_reauth(self) -> None:
         assert self.config_entry is not None
-        self.config_entry.async_start_reauth(self.hass)
+        for flow in self.config_entry.async_get_active_flows(
+            self.hass, sources={SOURCE_REAUTH}
+        ):
+            try:
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
+            except UnknownFlow:
+                continue
+
+    def _has_stored_credentials(self) -> bool:
+        assert self.config_entry is not None
+        return (
+            CONF_USERNAME in self.config_entry.options
+            and CONF_PASSWORD in self.config_entry.options
+        )
+
+    def _is_stored_credential_recovery_suppressed(self) -> bool:
+        return self._suppress_stored_credential_recovery
+
+    async def _async_on_user_credentials_invalid(self) -> None:
+        self._async_reset_sign_in_retries()
+        await self._async_sign_in_with_stored_credentials()
+
+    async def _async_sign_in_with_stored_credentials(self) -> None:
+        assert self.config_entry is not None
+        if self._is_stored_credential_recovery_suppressed():
+            return
+        if not self._has_stored_credentials():
+            self._async_reset_sign_in_retries()
+            self.config_entry.async_start_reauth(self.hass)
+            return
+
+        username = self.config_entry.options[CONF_USERNAME]
+        password = self.config_entry.options[CONF_PASSWORD]
+        try:
+            await self.heos.sign_in(username, password)
+        except CommandAuthenticationError as error:
+            if error.error_id == ERROR_INVALID_CREDNETIALS:
+                _LOGGER.warning(
+                    "The HEOS Account rejected the stored credentials,"
+                    " reauthentication required"
+                )
+                self._async_reset_sign_in_retries()
+                if not self._is_stored_credential_recovery_suppressed():
+                    self.config_entry.async_start_reauth(self.hass)
+                return
+            _LOGGER.warning("Unable to sign in to the HEOS Account: %s", error)
+            self._async_schedule_sign_in_retry()
+            return
+        except HeosError as error:
+            _LOGGER.warning("Unable to sign in to the HEOS Account: %s", error)
+            self._async_schedule_sign_in_retry()
+            return
+
+        if self._is_stored_credential_recovery_suppressed():
+            try:
+                await self.heos.sign_out()
+            except HeosError:
+                _LOGGER.debug(
+                    "Unable to undo recovery sign-in while suppressed",
+                    exc_info=True,
+                )
+            return
+
+        self._async_reset_sign_in_retries()
+        self._async_abort_reauth()
 
     async def _async_on_disconnected(self) -> None:
         """Handle when disconnected so entities are marked unavailable."""
@@ -188,6 +309,12 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
             _LOGGER.warning("Successfully failed over to HEOS host %s", self.host)
         else:
             _LOGGER.warning("Successfully reconnected to HEOS host %s", self.host)
+        if not self.heos.is_signed_in and self._has_stored_credentials():
+            self._async_reset_sign_in_retries()
+            await self._async_sign_in_with_stored_credentials()
+        elif self.heos.is_signed_in:
+            self._async_reset_sign_in_retries()
+            self._async_abort_reauth()
         await self._async_update_sources()
         self.async_update_listeners()
 
@@ -199,6 +326,16 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
             assert data is not None
             self._async_handle_player_update_result(data)
         elif event in (const.EVENT_SOURCES_CHANGED, const.EVENT_USER_CHANGED):
+            if event == const.EVENT_USER_CHANGED and self.heos.is_signed_in:
+                self._async_reset_sign_in_retries()
+                self._async_abort_reauth()
+            elif (
+                event == const.EVENT_USER_CHANGED
+                and not self._suppress_stored_credential_recovery
+                and self._has_stored_credentials()
+            ):
+                self._async_reset_sign_in_retries()
+                await self._async_sign_in_with_stored_credentials()
             # Debounce because we may have received multiple
             # qualifying events in rapid succession.
             await self._update_sources_debouncer.async_call()
