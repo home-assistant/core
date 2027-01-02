@@ -1,6 +1,6 @@
 """Support for Sure Petcare per-pet indoor mode switches."""
 
-from asyncio import sleep
+from asyncio import sleep, wait
 from time import monotonic
 from typing import Any, override
 
@@ -145,8 +145,17 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
         deadline = monotonic() + CONFIRM_TIMEOUT
         while monotonic() < deadline:
             await sleep(CONFIRM_INTERVAL)
-            await self.coordinator.async_refresh()
-            if self.available and self._tag_id == tag_id and self._profile == profile:
+            # A cancelled refresh counts as failed, so a slow one is left running.
+            refresh = self.coordinator.config_entry.async_create_background_task(
+                self.hass, self.coordinator.async_refresh(), "surepetcare refresh"
+            )
+            await wait([refresh], timeout=deadline - monotonic())
+            if (
+                refresh.done()
+                and self.available
+                and self._tag_id == tag_id
+                and self._profile == profile
+            ):
                 return
         raise HomeAssistantError(
             translation_domain=DOMAIN,

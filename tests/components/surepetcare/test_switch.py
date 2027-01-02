@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Generator, Iterable
 from copy import deepcopy
 from itertools import repeat
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -282,6 +283,39 @@ async def test_new_tag_does_not_confirm(
     with pytest.raises(HomeAssistantError) as exc_info:
         await _call_switch(hass, SwitchService.TURN_ON)
     assert exc_info.value.translation_key == "indoor_mode_not_confirmed"
+
+
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
+async def test_slow_update_does_not_extend_the_wait(
+    hass: HomeAssistant,
+    surepetcare: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    api_data: dict,
+    flap_reports: Callable[[Iterable[int]], None],
+    service: SwitchService,
+) -> None:
+    """The action fails on time during a slow update, which still finishes."""
+    flap_reports(repeat(2))
+    answer = asyncio.Event()
+    fetch = surepetcare.call
+
+    async def _slow_fetch(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(0)
+        freezer.tick(CONFIRM_TIMEOUT)
+        await answer.wait()
+        return await fetch(*args, **kwargs)
+
+    surepetcare.call = _slow_fetch
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call_switch(hass, service)
+    assert exc_info.value.translation_key == "indoor_mode_not_confirmed"
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+    _cat_flap_tags(api_data)[0]["profile"] = 3
+    answer.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
 
 
 async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> None:
