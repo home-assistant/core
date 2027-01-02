@@ -5,6 +5,12 @@ on:
   workflow_run:
     workflows: ["Check requirements (deterministic)"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: "Pull request number to (re-)check"
+        required: true
+        type: number
   # On workflow_run the actor is the PR author, so the default role gate
   # (admin/maintainer/write) skips every PR from an outside contributor — which is
   # exactly who this review is for. The job is read-only and its single safe-output
@@ -15,6 +21,12 @@ permissions:
   actions: read
   pull-requests: read
   copilot-requests: write
+engine:
+  id: copilot
+  # gh-aw's default for workflows without a manual trigger: one agent job at a time.
+  concurrency:
+    group: "gh-aw-copilot-${{ github.workflow }}"
+    queue: max
 network:
   allowed:
     - python
@@ -47,22 +59,60 @@ jobs:
     # true when no tracked requirement file changed since the last comment,
     # which is our cue to skip the (token-spending) agent. Recover the PR number
     # to comment on either way.
-    if: github.event.workflow_run.conclusion == 'success'
+    # A manual run has no deterministic run to read from, so it runs that stage here.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
       skip: ${{ steps.prepare.outputs.skip }}
       pr_number: ${{ steps.prepare.outputs.pr_number }}
     steps:
+      - name: Check out code from GitHub
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: ".python-version"
+          check-latest: true
+      - name: Run deterministic checks
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pull_request_number }}
+        # Without GITHUB_TOKEN the script does not skip pull requests whose
+        # requirements are unchanged since the last comment.
+        run: |
+          pip install -r script/check_requirements/requirements.txt
+          mkdir -p deterministic
+          gh pr diff "${PR_NUMBER}" > deterministic/pr.diff
+          HEAD_SHA=$(gh pr view "${PR_NUMBER}" --json headRefOid --jq '.headRefOid')
+          python -m script.check_requirements \
+            --pr-number "${PR_NUMBER}" \
+            --head-sha "${HEAD_SHA}" \
+            --diff deterministic/pr.diff \
+            --output deterministic/results.json
+      - name: Upload deterministic-results artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-requirements-deterministic
+          path: deterministic/results.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Download deterministic-results artifact
         id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: check-requirements-deterministic
           path: /tmp/deterministic
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Resolve skip and PR number from the artifact
         id: prepare
@@ -71,7 +121,7 @@ jobs:
           echo "pr_number=$(jq -r '.pr_number' /tmp/deterministic/results.json)" >> "${GITHUB_OUTPUT}"
   verify_comment:
     needs: [prepare, safe_outputs]
-    if: always() && github.event.workflow_run.conclusion == 'success' && needs.prepare.outputs.skip != 'true'
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Verify the agent posted a review comment
@@ -83,21 +133,23 @@ jobs:
             exit 1
           fi
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+  group: ${{ github.workflow }}-${{ inputs.pull_request_number || github.event.workflow_run.id }}
   cancel-in-progress: true
+  job-discriminator: ${{ github.run_id }}
 steps:
   - name: Download deterministic-results artifact
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
     with:
       name: check-requirements-deterministic
       path: /tmp/gh-aw/deterministic
-      run-id: ${{ github.event.workflow_run.id }}
+      run-id: ${{ github.event.workflow_run.id || github.run_id }}
       github-token: ${{ secrets.GITHUB_TOKEN }}
 description: >
   Resolves the deterministic-stage artifact's NEEDS_AGENT checks for changed
   Python package requirements on PRs targeting the core repo, then posts the
-  final review comment. Triggered by completion of the deterministic workflow.
+  final review comment. Triggered by completion of the deterministic workflow,
+  or manually for a pull request number.
   Reads the uploaded artifact from disk, replaces placeholders for any check
   whose status is `needs_agent`, and posts the merged comment using the PR
   number recorded inside the artifact itself. Each check kind has a dedicated
