@@ -42,7 +42,9 @@ rules:
     status: todo
     comment: Lights and rooms raise an error when the controller stops reporting them.
   integration-owner: done
-  log-when-unavailable: done
+  log-when-unavailable:
+    status: todo
+    comment: One outage is logged as an error by each of the five coordinators.
   parallel-updates: todo
   reauthentication-flow: done
   test-coverage: todo
