@@ -9,6 +9,6 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "quality_scale": "platinum",
-  "requirements": ["pylondonair==0.1.1"],
+  "requirements": ["pylondonair==0.4.0"],
   "single_config_entry": true
 }
