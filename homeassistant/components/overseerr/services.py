@@ -130,6 +130,9 @@ async def _async_get_requests(call: ServiceCall) -> ServiceResponse:
             client, request.media.media_type, request.media.tmdb_id
         )
         for user in (req["modified_by"], req["requested_by"]):
+            # modified_by is None until someone approves or declines the request
+            if user is None:
+                continue
             del user["avatar_e_tag"]
             del user["avatar_version"]
             del user["permissions"]
