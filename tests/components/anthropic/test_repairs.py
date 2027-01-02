@@ -381,7 +381,7 @@ async def test_repair_flow_during_reload(
     """Continue repairing subentries while the first replacement reloads the entry."""
     for subentry in mock_config_entry.subentries.values():
         hass.config_entries.async_update_subentry(
-            mock_config_entry, subentry, data={CONF_CHAT_MODEL: "claude-sonnet-4-5"}
+            mock_config_entry, subentry, data={CONF_CHAT_MODEL: "claude-opus-4-5"}
         )
     issue_id = f"model_deprecated_{mock_config_entry.entry_id}"
     assert await async_setup_component(hass, "repairs", {})
@@ -520,7 +520,7 @@ async def test_repair_flow_entry_removed_during_repair(
     hass.config_entries.async_update_subentry(
         mock_config_entry,
         _get_subentry(mock_config_entry, "conversation"),
-        data={CONF_CHAT_MODEL: "claude-sonnet-4-5"},
+        data={CONF_CHAT_MODEL: "claude-opus-4-5"},
     )
     assert await async_setup_component(hass, "repairs", {})
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -1161,6 +1161,9 @@ async def test_repair_flow_model_options(
                 "unique_id": None,
             }
         ],
+    )
+    model_info = model_info.model_copy(
+        update={"lifecycle": "active", "deprecated_at": None, "retires_at": None}
     )
     entry.runtime_data.client.models.list.return_value = AsyncPage(
         data=[model_info], has_more=False

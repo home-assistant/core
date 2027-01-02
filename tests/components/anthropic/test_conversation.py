@@ -1958,6 +1958,7 @@ async def test_unsupported_server_tools_preserve_saved_options(
     mock_model_list.return_value = AsyncPage(data=[model], has_more=False)
     subentry = next(iter(mock_config_entry.subentries.values()))
     subentry_data = {
+        CONF_CHAT_MODEL: model.id,
         CONF_CODE_EXECUTION: True,
         CONF_WEB_SEARCH: True,
         CONF_WEB_FETCH: True,
