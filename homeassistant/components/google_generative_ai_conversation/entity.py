@@ -230,6 +230,29 @@ def _is_gemma_4_model(model: str) -> bool:
     return name.startswith("gemma-4")
 
 
+def resolve_thinking_level(model: str, thinking_level: str | None) -> str | None:
+    """Resolve the effective thinking level string for a model, or None."""
+    if not thinking_level or thinking_level == "auto":
+        return None
+    if _is_gemma_4_model(model):
+        # Gemma 4 only supports the minimal and high thinking levels
+        return thinking_level if thinking_level in {"minimal", "high"} else None
+    if not _is_thinking_model(model) or not _is_gemini_3_model(model):
+        return None
+    allowed = {"low", "medium", "high"}
+    if _supports_minimal_thinking(model.removeprefix("models/")):
+        allowed.add("minimal")
+    return thinking_level if thinking_level in allowed else None
+
+
+_THINKING_LEVEL_MAP: dict[str, ThinkingLevel] = {
+    "minimal": ThinkingLevel.MINIMAL,
+    "low": ThinkingLevel.LOW,
+    "medium": ThinkingLevel.MEDIUM,
+    "high": ThinkingLevel.HIGH,
+}
+
+
 def _create_thinking_config(
     model: str,
     thinking_budget: int,
@@ -248,33 +271,21 @@ def _create_thinking_config(
             "minimal", "low", "medium", "high".
 
     """
+    resolved_level = resolve_thinking_level(model, thinking_level)
+
     if _is_gemma_4_model(model):
-        # Gemma 4 only supports the minimal and high thinking levels
-        gemma_level_map: dict[str, ThinkingLevel] = {
-            "minimal": ThinkingLevel.MINIMAL,
-            "high": ThinkingLevel.HIGH,
-        }
-        if thinking_level and thinking_level in gemma_level_map:
-            return ThinkingConfig(thinking_level=gemma_level_map[thinking_level])
+        if resolved_level is not None:
+            return ThinkingConfig(thinking_level=_THINKING_LEVEL_MAP[resolved_level])
         return None
 
     if not _is_thinking_model(model):
         return None
 
     if _is_gemini_3_model(model):
-        name = model.removeprefix("models/")
-        level_map: dict[str, ThinkingLevel] = {
-            "minimal": ThinkingLevel.MINIMAL,
-            "low": ThinkingLevel.LOW,
-            "medium": ThinkingLevel.MEDIUM,
-            "high": ThinkingLevel.HIGH,
-        }
-        if not _supports_minimal_thinking(name):
-            level_map.pop("minimal")
-        if thinking_level and thinking_level in level_map:
+        if resolved_level is not None:
             return ThinkingConfig(
                 include_thoughts=True,
-                thinking_level=level_map[thinking_level],
+                thinking_level=_THINKING_LEVEL_MAP[resolved_level],
             )
         return ThinkingConfig(include_thoughts=True)
 
