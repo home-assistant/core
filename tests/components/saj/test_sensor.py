@@ -1,5 +1,7 @@
 """Test the saj sensor platform."""
 
+from datetime import timedelta
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -11,7 +13,10 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.saj.coordinator import SCAN_INTERVAL
+from homeassistant.components.saj.coordinator import (
+    SCAN_INTERVAL,
+    UNREACHABLE_SCAN_INTERVAL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -60,6 +65,45 @@ async def test_sensor_update_failure(
     state = hass.states.get("sensor.saj_current_power")
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param({"return_value": False}, id="read_failed"),
+        pytest.param({"side_effect": TimeoutError}, id="timeout"),
+    ],
+)
+async def test_polling_slows_down_while_unreachable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_aiosaj_saj: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    failure: dict[str, Any],
+) -> None:
+    """Test an unreachable inverter is polled less often until it recovers."""
+    await setup_integration(hass, mock_config_entry)
+
+    async def tick(interval: timedelta) -> None:
+        freezer.tick(interval)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_aiosaj_saj.read = AsyncMock(**failure)
+    await tick(SCAN_INTERVAL)
+    assert mock_aiosaj_saj.read.call_count == 1
+
+    await tick(SCAN_INTERVAL)
+    assert mock_aiosaj_saj.read.call_count == 1
+
+    mock_aiosaj_saj.read = AsyncMock(return_value=True)
+    await tick(UNREACHABLE_SCAN_INTERVAL - SCAN_INTERVAL)
+    assert mock_aiosaj_saj.read.call_count == 1
+    assert (state := hass.states.get("sensor.saj_current_power"))
+    assert state.state == "5000.0"
+
+    await tick(SCAN_INTERVAL)
+    assert mock_aiosaj_saj.read.call_count == 2
 
 
 @pytest.mark.usefixtures("mock_aiosaj_saj")
