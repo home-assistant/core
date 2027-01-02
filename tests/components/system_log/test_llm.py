@@ -653,6 +653,30 @@ async def test_get_logs_records_fill_line_limit(
     }
 
 
+@pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_lines_without_record_fill_line_limit(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an error says records can be missing when no record was read."""
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 3),
+    ):
+        result = await _async_call_with_logs(
+            hass,
+            llm_context,
+            {"core": ["  File one", "  File two", "  File three"]},
+            {},
+        )
+
+    assert result.data == {
+        "records": [],
+        "errors": {
+            "core": "Too many log lines around this time, records can be missing"
+        },
+    }
+
+
 _BURST = [
     f"2026-10-20 13:50:30.0{index}0+02:00 INFO (MainThread) [core] Burst"
     for index in range(5)

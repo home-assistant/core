@@ -540,6 +540,8 @@ class SystemLogGetLogsTool(Tool):
                 raise result
             lines, has_more = result
             records = _parse_log_records(lines)
+            if has_more and not records:
+                errors[name] = _TOO_MANY_LINES
             if has_more and records:
                 times = [record.time for record in records]
                 source_end = _complete_until(times, start_time, end_time, newest_first)
