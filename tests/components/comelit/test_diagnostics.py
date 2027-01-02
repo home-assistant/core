@@ -15,7 +15,6 @@ from homeassistant.const import CONF_PIN
 from homeassistant.core import HomeAssistant
 
 from . import setup_integration
-from .const import BRIDGE_VEDO_PIN
 
 
 async def test_entry_diagnostics_bridge(
@@ -43,19 +42,15 @@ async def test_entry_diagnostics_bridge(
 async def test_entry_diagnostics_redacted(
     hass: HomeAssistant,
     mock_serial_bridge: AsyncMock,
-    mock_serial_bridge_config_entry: MockConfigEntry,
+    mock_serial_bridge_vedo_config_entry: MockConfigEntry,
     hass_client: ClientSessionGenerator,
     field: str,
 ) -> None:
     """Test sensitive data is redacted in diagnostics."""
-    await setup_integration(hass, mock_serial_bridge_config_entry)
-    hass.config_entries.async_update_entry(
-        mock_serial_bridge_config_entry,
-        data={**mock_serial_bridge_config_entry.data, CONF_VEDO_PIN: BRIDGE_VEDO_PIN},
-    )
+    await setup_integration(hass, mock_serial_bridge_vedo_config_entry)
 
     diagnostics = await get_diagnostics_for_config_entry(
-        hass, hass_client, mock_serial_bridge_config_entry
+        hass, hass_client, mock_serial_bridge_vedo_config_entry
     )
 
     assert diagnostics["entry"]["data"][field] == REDACTED
