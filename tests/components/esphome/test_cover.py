@@ -4,6 +4,7 @@ from unittest.mock import call
 
 from aioesphomeapi import (
     APIClient,
+    APIVersion,
     CoverInfo,
     CoverOperation,
     CoverState as ESPHomeCoverState,
@@ -11,15 +12,16 @@ from aioesphomeapi import (
 
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
+    CoverEntityFeature,
     CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import TargetKey
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, TargetKey
 from homeassistant.core import HomeAssistant
 
-from .conftest import MockESPHomeDeviceType
+from .conftest import MockESPHomeDeviceType, reconnect_with_updated_entity_info
 
 
 async def test_cover_entity(
@@ -272,3 +274,29 @@ async def test_cover_entity_without_position(
     assert state.state == CoverState.OPENING
     assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
     assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
+
+
+async def test_cover_features_follow_api_version_on_reconnect(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test a reconnect with a new API version recalculates the cover features."""
+    entity_info = [
+        CoverInfo(object_id="mycover", key=1, name="my cover", supports_stop=False)
+    ]
+    states = [ESPHomeCoverState(key=1, position=1.0)]
+    mock_client.api_version = APIVersion(1, 7)
+    device = await mock_esphome_device(
+        mock_client=mock_client, entity_info=entity_info, states=states
+    )
+    state = hass.states.get("cover.test_my_cover")
+    assert state is not None
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.STOP
+
+    mock_client.api_version = APIVersion(1, 8)
+    await reconnect_with_updated_entity_info(hass, device, entity_info, states)
+
+    state = hass.states.get("cover.test_my_cover")
+    assert state is not None
+    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.STOP
