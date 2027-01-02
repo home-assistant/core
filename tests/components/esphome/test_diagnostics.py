@@ -1,5 +1,6 @@
 """Tests for the diagnostics data provided by the ESPHome integration."""
 
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import ANY
 
@@ -12,7 +13,11 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
 from homeassistant.components import bluetooth
+from homeassistant.components.diagnostics import DOMAIN as DIAGNOSTICS_DOMAIN
+from homeassistant.components.esphome.const import DOMAIN
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
 from .common import MockDashboardRefresh
 from .conftest import MockESPHomeDevice, MockESPHomeDeviceType
@@ -169,3 +174,49 @@ async def test_diagnostics_with_bluetooth(
             "services": [],
         },
     }
+
+
+async def test_diagnostics_issues_without_mac_address(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_esphome_device: MockESPHomeDeviceType,
+    mock_client: APIClient,
+) -> None:
+    """Test the issues of a device are exported without its MAC address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "test.local", CONF_PORT: 6053, CONF_PASSWORD: "has"},
+    )
+    entry.add_to_hass(hass)
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"bluetooth_proxy_feature_flags": 1, "esphome_version": "2023.3.0"},
+        entry=entry,
+    )
+    assert await async_setup_component(hass, DIAGNOSTICS_DOMAIN, {})
+
+    client = await hass_client()
+    response = await client.get(f"/api/diagnostics/config_entry/{entry.entry_id}")
+    assert response.status == HTTPStatus.OK
+    issues = (await response.json())["issues"]
+
+    assert issues == [
+        {
+            "config_entry_id": entry.entry_id,
+            "config_subentry_id": None,
+            "created": ANY,
+            "dismissed_version": None,
+            "domain": DOMAIN,
+            "is_persistent": False,
+            "issue_id": f"ble_firmware_outdated-{entry.entry_id}",
+        },
+        {
+            "config_entry_id": entry.entry_id,
+            "config_subentry_id": None,
+            "created": ANY,
+            "dismissed_version": None,
+            "domain": DOMAIN,
+            "is_persistent": False,
+            "issue_id": f"api_password_deprecated-{entry.entry_id}",
+        },
+    ]

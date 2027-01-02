@@ -203,8 +203,7 @@ def _async_check_firmware_version(
     api_version: APIVersion,
 ) -> None:
     """Create or delete an the ble_firmware_outdated issue."""
-    # ESPHome device_info.mac_address is the unique_id
-    issue = f"ble_firmware_outdated-{device_info.mac_address}"
+    issue = f"ble_firmware_outdated-{entry.entry_id}"
     if (
         not device_info.bluetooth_proxy_feature_flags_compat(api_version)
         # If the device has a project name its up to that project
@@ -238,8 +237,7 @@ def _async_check_using_api_password(
     has_password: bool,
 ) -> None:
     """Create or delete an the api_password_deprecated issue."""
-    # ESPHome device_info.mac_address is the unique_id
-    issue = f"api_password_deprecated-{device_info.mac_address}"
+    issue = f"api_password_deprecated-{entry.entry_id}"
     if not has_password:
         async_delete_issue(hass, DOMAIN, issue)
         return
@@ -256,6 +254,16 @@ def _async_check_using_api_password(
         },
         config_entry_id=entry.entry_id,
     )
+
+
+@callback
+def _async_delete_legacy_issues(
+    hass: HomeAssistant, entry: ESPHomeConfigEntry, mac_address: str
+) -> None:
+    """Delete the issues of older versions whose issue id contains the MAC address."""
+    async_delete_issue(hass, DOMAIN, f"ble_firmware_outdated-{mac_address}")
+    async_delete_issue(hass, DOMAIN, f"api_password_deprecated-{mac_address}")
+    async_delete_issue(hass, DOMAIN, f"service_calls_not_enabled-{entry.unique_id}")
 
 
 @callback
@@ -323,7 +331,7 @@ class ESPHomeManager:
     @property
     def services_issue(self) -> str:
         """Return the services issue name for this entry."""
-        return f"service_calls_not_enabled-{self.entry.unique_id}"
+        return f"service_calls_not_enabled-{self.entry.entry_id}"
 
     @callback
     def async_on_service_call(self, service: HomeassistantServiceCall) -> None:
@@ -894,6 +902,7 @@ class ESPHomeManager:
         )
 
         entry_data.async_save_to_store()
+        _async_delete_legacy_issues(hass, entry, device_info.mac_address)
         _async_check_firmware_version(hass, entry, device_info, api_version)
         _async_check_using_api_password(hass, entry, device_info, bool(self.password))
 
@@ -1356,6 +1365,7 @@ class ESPHomeManager:
         _setup_services(hass, entry_data, services)
 
         if (device_info := entry_data.device_info) is not None:
+            _async_delete_legacy_issues(hass, entry, device_info.mac_address)
             self._async_cleanup()
             if device_info.name:
                 reconnect_logic.name = device_info.name
