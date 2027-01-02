@@ -1158,6 +1158,15 @@ async def test_camera_stream_video_filters(
             "Cannot build the stream: h264_vaapi manages hardware decoding",
             id="vaapi_explicit_decode_output_format",
         ),
+        pytest.param(
+            {
+                CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI,
+                CONF_STREAM_SOURCE: "-init_hw_device vaapi=custom -i rtsp://cam",
+            },
+            "Cannot build the stream: h264_vaapi requires -filter_hw_device "
+            "when stream_source provides -init_hw_device",
+            id="vaapi_init_device_without_filter_device",
+        ),
     ],
 )
 async def test_camera_start_stream_cannot_build(
