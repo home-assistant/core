@@ -192,6 +192,9 @@
       "contamination_state": {
         "default": "mdi:air-filter"
       },
+      "current_area": {
+        "default": "mdi:floor-plan"
+      },
       "current_phase": {
         "default": "mdi:state-machine"
       },

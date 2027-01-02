@@ -994,6 +994,34 @@ class MatterListSensor(MatterSensor):
             self._attr_native_value = None
 
 
+class MatterCurrentAreaSensor(MatterSensor):
+    """Representation of a sensor for the current area of the ServiceArea cluster."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        supported_areas: list[clusters.ServiceArea.Structs.AreaStruct] = (
+            self.get_matter_attribute_value(
+                clusters.ServiceArea.Attributes.SupportedAreas
+            )
+            or []
+        )
+        area_names: dict[int, str] = {
+            area.areaID: location_info.locationName
+            for area in supported_areas
+            if (location_info := area.areaInfo.locationInfo) not in (None, NullValue)
+            and location_info.locationName
+        }
+        # Areas on different maps can share a name
+        self._attr_options = list(dict.fromkeys(area_names.values()))
+        self._attr_native_value = area_names.get(
+            self.get_matter_attribute_value(self._entity_info.primary_attribute)
+        )
+
+
 # Discovery schema(s) to map Matter Attributes to HA entities
 DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
@@ -2473,6 +2501,20 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         required_attributes=(clusters.ServiceArea.Attributes.EstimatedEndTime,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ServiceAreaCurrentArea",
+            translation_key="current_area",
+        ),
+        entity_class=MatterCurrentAreaSensor,
+        required_attributes=(
+            clusters.ServiceArea.Attributes.CurrentArea,
+            clusters.ServiceArea.Attributes.SupportedAreas,
+        ),
+        # CurrentArea is null while the device is not operating
+        allow_none_value=True,
     ),
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
