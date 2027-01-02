@@ -18,6 +18,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import ChessConfigEntry, ChessCoordinator, ChessData
 from .entity import ChessEntity
 
+PARALLEL_UPDATES = 0
+
 
 @dataclass(kw_only=True, frozen=True)
 class ChessEntityDescription(SensorEntityDescription):
