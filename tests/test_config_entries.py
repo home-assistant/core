@@ -66,6 +66,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     frame,
     issue_registry as ir,
+    system_state,
 )
 from homeassistant.helpers.discovery_flow import DiscoveryKey
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -1593,6 +1594,7 @@ async def test_saving_and_loading(
             ],
         },
         "key": "core.config_entries",
+        "owner": {"domain": "homeassistant"},
         "minor_version": 5,
         "version": 1,
     }
@@ -4194,6 +4196,20 @@ async def test_entry_unload_raises(
     assert entry.error_reason_translation_placeholders == translation_placeholders
     assert entry.error_reason_translation_domain == translation_domain
     assert "Error unloading entry" in caplog.text
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"comp"}
+
+
+async def test_entry_unload_not_supported_requires_restart(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Test removing an entry that can not unload asks for a restart."""
+    entry = MockConfigEntry(domain="comp", state=config_entries.ConfigEntryState.LOADED)
+    entry.add_to_hass(hass)
+    mock_integration(hass, MockModule("comp"))
+
+    assert await manager.async_remove(entry.entry_id) == {"require_restart": True}
+
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"comp"}
 
 
 @pytest.mark.parametrize(
@@ -4220,6 +4236,7 @@ async def test_entry_unload_failed_to_load(
     assert await manager.async_unload(entry.entry_id)
     assert len(async_unload_entry.mock_calls) == 0
     assert entry.state is config_entries.ConfigEntryState.NOT_LOADED
+    assert not system_state.async_get(hass).home_assistant_restart_required
 
 
 @pytest.mark.parametrize(
@@ -5032,6 +5049,64 @@ async def test_reload_entry_entity_registry_works(
     await hass.async_block_till_done()
 
     assert len(mock_unload_entry.mock_calls) == 1
+    assert not system_state.async_get(hass).home_assistant_restart_required
+
+
+@pytest.mark.parametrize(
+    ("state", "sources"),
+    [
+        pytest.param(config_entries.ConfigEntryState.LOADED, {"comp"}, id="loaded"),
+        pytest.param(
+            config_entries.ConfigEntryState.NOT_LOADED, set(), id="not_loaded"
+        ),
+    ],
+)
+async def test_enable_entity_without_unload_support(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    state: config_entries.ConfigEntryState,
+    sources: set[str],
+) -> None:
+    """Test enabling an entity asks for a restart when its entry can not reload."""
+    handler = config_entries.EntityRegistryDisabledHandler(hass)
+    handler.async_setup()
+    config_entry = MockConfigEntry(domain="comp", state=state)
+    config_entry.supports_unload = False
+    config_entry.add_to_hass(hass)
+    entity_entry = entity_registry.async_get_or_create(
+        "light",
+        "comp",
+        "123",
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    entity_registry.async_update_entity(entity_entry.entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+
+    assert not handler.changed
+    assert system_state.async_get(hass).home_assistant_restart_sources == sources
+
+
+async def test_enable_entity_without_config_entry(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test enabling an entity without a config entry asks for a restart."""
+    handler = config_entries.EntityRegistryDisabledHandler(hass)
+    handler.async_setup()
+    entity_entry = entity_registry.async_get_or_create("light", "comp", "123")
+
+    entity_registry.async_update_entity(
+        entity_entry.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert not system_state.async_get(hass).home_assistant_restart_required
+
+    entity_registry.async_update_entity(entity_entry.entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+
+    assert not handler.changed
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"comp"}
 
 
 async def test_reload_entry_entity_registry_removed_entry(
@@ -10572,6 +10647,7 @@ async def test_migration_from_1_2(
         "version": config_entries.STORAGE_VERSION,
         "minor_version": config_entries.STORAGE_VERSION_MINOR,
         "key": config_entries.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entries": [
                 {
@@ -12403,6 +12479,47 @@ async def test_add_description_placeholder_automatically_not_overwrites(
     result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"], None)
     assert result["type"] is FlowResultType.FORM
     assert result["description_placeholders"] == {"name": "Custom title"}
+
+
+@pytest.mark.parametrize(
+    ("description_placeholders", "expected"),
+    [
+        pytest.param(None, {"name": "test_title"}, id="entry_title"),
+        pytest.param(
+            {"name": "Custom title"}, {"name": "Custom title"}, id="custom_name"
+        ),
+    ],
+)
+async def test_add_description_placeholder_to_reauth_menu(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    description_placeholders: dict[str, str] | None,
+    expected: dict[str, str],
+) -> None:
+    """Test entry title is added to reauth menu placeholders."""
+    entry = MockConfigEntry(title="test_title", domain="test_menu")
+    entry.add_to_hass(hass)
+    mock_integration(hass, MockModule("test_menu"))
+    mock_platform(hass, "test_menu.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        async def async_step_reauth(
+            self, entry_data: Mapping[str, Any]
+        ) -> config_entries.ConfigFlowResult:
+            """Show a reauth menu."""
+            return self.async_show_menu(
+                step_id="reauth",
+                menu_options=["user"],
+                description_placeholders=description_placeholders,
+            )
+
+    with mock_config_flow("test_menu", TestFlow):
+        result = await entry.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["description_placeholders"] == expected
 
 
 @pytest.mark.parametrize(

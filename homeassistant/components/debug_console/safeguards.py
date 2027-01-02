@@ -46,7 +46,7 @@ async def async_setup_safeguards(hass: HomeAssistant) -> None:
 
     Also users removed while the debug console was not loaded.
     """
-    store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY)
+    store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
     data = await store.async_load() or {}
     acceptances = hass.data[DATA_WARNING_ACCEPTANCES] = WarningAcceptances(
         store, data.get(CONF_WARNING_ACCEPTED, {})

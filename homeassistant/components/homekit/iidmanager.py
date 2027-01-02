@@ -6,7 +6,7 @@ be stable between reboots and upgrades.
 This module generates and stores them in a HA storage.
 """
 
-from typing import override
+from typing import TYPE_CHECKING, override
 from uuid import UUID
 
 from pyhap.util import uuid_to_hap_type
@@ -15,6 +15,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from .util import get_iid_storage_filename_for_entry_id
+
+if TYPE_CHECKING:
+    from .models import HomeKitConfigEntry
 
 IID_MANAGER_STORAGE_VERSION = 2
 IID_MANAGER_SAVE_DELAY = 2
@@ -67,18 +70,20 @@ class AccessoryIIDStorage:
     persist over reboots.
     """
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
         """Create a new iid store."""
         self.hass = hass
         self.allocations: dict[str, dict[str, int]] = {}
         self.allocated_iids: dict[str, list[int]] = {}
-        self.entry_id = entry_id
+        self._entry = entry
         self.store: IIDStorage | None = None
 
     async def async_initialize(self) -> None:
         """Load the latest IID data."""
-        iid_store = get_iid_storage_filename_for_entry_id(self.entry_id)
-        self.store = IIDStorage(self.hass, IID_MANAGER_STORAGE_VERSION, iid_store)
+        iid_store = get_iid_storage_filename_for_entry_id(self._entry.entry_id)
+        self.store = IIDStorage(
+            self.hass, IID_MANAGER_STORAGE_VERSION, iid_store, owner=self._entry
+        )
 
         if not (raw_storage := await self.store.async_load()):
             # There is no data about iid allocations yet

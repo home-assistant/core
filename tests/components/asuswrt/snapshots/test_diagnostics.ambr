@@ -233,7 +233,7 @@
           'original_device_class': None,
           'original_icon': None,
           'original_name': 'Devices connected',
-          'original_unit_of_measurement': 'Devices',
+          'original_unit_of_measurement': 'devices',
           'platform': 'asuswrt',
           'previous_unique_id': None,
           'state': dict({
@@ -241,7 +241,7 @@
               'friendly_name': 'myrouter.asuswrt.com Devices connected',
               'hostname': 'myrouter.asuswrt.com',
               'state_class': 'measurement',
-              'unit_of_measurement': 'Devices',
+              'unit_of_measurement': 'devices',
             }),
             'last_changed': '2024-01-01T00:00:00+00:00',
             'last_reported': '2024-01-01T00:00:00+00:00',
@@ -252,7 +252,7 @@
           'supported_features': 0,
           'translation_key': 'devices_connected',
           'unique_id': '**REDACTED**',
-          'unit_of_measurement': 'Devices',
+          'unit_of_measurement': 'devices',
         }),
         'sensor.myrouter_asuswrt_com_download': dict({
           'aliases': list([
@@ -452,7 +452,7 @@
       'discovery_keys': dict({
       }),
       'domain': 'asuswrt',
-      'minor_version': 2,
+      'minor_version': 3,
       'modified_at': '2024-01-01T00:00:00+00:00',
       'options': dict({
         'consider_home': 60,

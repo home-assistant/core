@@ -26,16 +26,17 @@ READ_VALUES: dict[str, float | bool] = {
 }
 
 
-def _command(command: ReadCommand | UpdateCommand) -> float | bool:
-    """Answer a read with its canned value and a write with its read-back state."""
-    if isinstance(command, ReadCommand):
-        return READ_VALUES[command.name]
-    return not command.name.endswith("deactivate")
-
-
 @pytest.fixture
-def mock_danfoss_client() -> Generator[MagicMock]:
+def mock_danfoss_client(request: pytest.FixtureRequest) -> Generator[MagicMock]:
     """Mock the pydanfossair client."""
+    read_values = READ_VALUES | getattr(request, "param", {})
+
+    def _command(command: ReadCommand | UpdateCommand) -> float | bool:
+        """Answer a read with its canned value and a write with its read-back state."""
+        if isinstance(command, ReadCommand):
+            return read_values[command.name]
+        return not command.name.endswith("deactivate")
+
     with patch(
         "homeassistant.components.danfoss_air.DanfossClient", autospec=True
     ) as mock_client:

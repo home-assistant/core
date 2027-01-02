@@ -6,6 +6,7 @@ from typing import Any, override
 
 import probatio
 from pykodi import CannotConnectError, InvalidAuthError, Kodi, get_kodi_connection
+from yarl import URL
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
@@ -22,6 +23,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
+from .connection import KodiConfigEntry
 from .const import (
     CONF_WS_PORT,
     DEFAULT_PORT,
@@ -108,6 +110,7 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         self._password: str | None = None
         self._ssl: bool | None = DEFAULT_SSL
         self._discovery_name: str | None = None
+        self._discovery_hosts: set[str] = set()
 
     @override
     async def async_step_zeroconf(
@@ -121,6 +124,11 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_uuid")
 
         self._discovery_name = discovery_info.name
+        # An entry added by hand can have any advertised IP or the host name
+        self._discovery_hosts = {
+            _host_key(host, self._port)
+            for host in (discovery_info.hostname, *discovery_info.addresses)
+        }
 
         await self.async_set_unique_id(uuid)
         self._abort_if_unique_id_configured(
@@ -130,6 +138,9 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_NAME: self._name,
             }
         )
+        # An entry added by hand has no UUID, so only its address can match
+        if self._async_entry_added_by_hand_at_address():
+            return self.async_abort(reason="already_configured")
 
         self.context.update({"title_placeholders": {"name": self._name}})
 
@@ -169,6 +180,10 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
+            if self._async_address_configured(
+                user_input[CONF_HOST], user_input[CONF_PORT]
+            ):
+                return self.async_abort(reason="already_configured")
             self._host = user_input[CONF_HOST]
             self._port = user_input[CONF_PORT]
             self._ssl = user_input[CONF_SSL]
@@ -304,17 +319,24 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
             if not data_updates.get(CONF_PASSWORD):
                 data_updates.pop(CONF_PASSWORD, None)
             data = {**reconfigure_entry.data, **data_updates}
+            if self._async_address_used_by_other_entry(reconfigure_entry, data):
+                return self.async_abort(reason="already_configured")
             try:
                 await validate_http(self.hass, data)
                 await validate_ws(self.hass, data)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
-            except CannotConnect, WSCannotConnect:
+            except WSCannotConnect:
+                errors["base"] = "ws_cannot_connect"
+            except CannotConnect:
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
+                # Another flow can add or move an entry to this address meanwhile
+                if self._async_address_used_by_other_entry(reconfigure_entry, data):
+                    return self.async_abort(reason="already_configured")
                 return self.async_update_reload_and_abort(
                     reconfigure_entry, data_updates=data_updates
                 )
@@ -391,7 +413,46 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     @callback
+    def _async_address_used_by_other_entry(
+        self, entry: KodiConfigEntry, data: Mapping[str, Any]
+    ) -> bool:
+        """Return whether another entry has the new host and port of the data."""
+        # An entry that keeps its address stays editable next to an entry there
+        if (_host_key(data[CONF_HOST], data[CONF_PORT]), data[CONF_PORT]) == (
+            _host_key(entry.data[CONF_HOST], entry.data[CONF_PORT]),
+            entry.data[CONF_PORT],
+        ):
+            return False
+        return self._async_address_configured(data[CONF_HOST], data[CONF_PORT])
+
+    @callback
+    def _async_address_configured(self, host: str, port: int) -> bool:
+        """Return whether an entry has the host and port."""
+        return any(
+            entry.data[CONF_PORT] == port
+            and _host_key(entry.data[CONF_HOST], port) == _host_key(host, port)
+            for entry in self._async_current_entries(include_ignore=False)
+        )
+
+    @callback
+    def _async_entry_added_by_hand_at_address(self) -> bool:
+        """Return whether an entry without UUID has an advertised host and the port."""
+        return any(
+            entry.unique_id is None
+            and entry.data[CONF_PORT] == self._port
+            and _host_key(entry.data[CONF_HOST], entry.data[CONF_PORT])
+            in self._discovery_hosts
+            for entry in self._async_current_entries(include_ignore=False)
+        )
+
+    @callback
     def _create_entry(self):
+        # Another flow can add this Kodi while this one waits for the user
+        if self.unique_id is None:
+            if self._async_address_configured(self._host, self._port):
+                return self.async_abort(reason="already_configured")
+        elif self._async_entry_added_by_hand_at_address():
+            return self.async_abort(reason="already_configured")
         return self.async_create_entry(
             title=self._name or self._host,
             data=self._get_data(),
@@ -409,6 +470,22 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_SSL: self._ssl,
             CONF_TIMEOUT: DEFAULT_TIMEOUT,
         }
+
+
+def _host_key(host: str, port: int) -> str:
+    """Return a normalized host for the address comparisons."""
+    # PyKodi puts a bare IPv6 address in brackets in the same way
+    url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    # yarl raises IndexError for some malformed hosts
+    try:
+        url = URL(f"http://{url_host}:{port}/")
+        key = url.raw_host
+    except IndexError, ValueError:
+        return host
+    # A path, query or fragment in the host swallows the port
+    if key is None or url.raw_path_qs != "/" or url.raw_fragment:
+        return host
+    return key if ":" in key else key.rstrip(".")
 
 
 class CannotConnect(HomeAssistantError):

@@ -1,6 +1,5 @@
 """Test add-on panel."""
 
-from datetime import timedelta
 from http import HTTPStatus
 import os
 from unittest.mock import AsyncMock, patch
@@ -8,18 +7,14 @@ from unittest.mock import AsyncMock, patch
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import IngressPanel
 import pytest
-from pytest_homeassistant.common import MockUser, async_fire_time_changed
+from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.hassio import DOMAIN
-from homeassistant.components.hassio.const import (
-    MAIN_COORDINATOR,
-    REQUEST_REFRESH_DELAY,
-)
+from homeassistant.components.hassio.const import MAIN_COORDINATOR
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-from homeassistant.util import dt as dt_util
 
 MOCK_ENVIRON = {"SUPERVISOR": "127.0.0.1", "SUPERVISOR_TOKEN": "abcdefgh"}
 
@@ -139,13 +134,7 @@ async def test_hassio_addon_panel_recovers_after_supervisor_restart(
     hass_supervisor_ws_client: WebSocketGenerator,
     ingress_panels: AsyncMock,
 ) -> None:
-    """Test panels are refreshed when Supervisor reports it has restarted.
-
-    Regression test for the "Supervisor restarts while Core keeps running"
-    scenario: Supervisor fires a supervisor_update/startup:complete event on
-    every one of its own (re)starts, which the main coordinator already listens
-    for and uses to trigger a refresh.
-    """
+    """Refresh panels as soon as Supervisor reports startup is complete."""
     ingress_panels.return_value = {}
 
     with (
@@ -179,9 +168,6 @@ async def test_hassio_addon_panel_recovers_after_supervisor_restart(
         )
         await client.receive_json()
 
-        async_fire_time_changed(
-            hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DELAY + 1)
-        )
         await hass.async_block_till_done()
 
         mock_panel.assert_called_once_with(

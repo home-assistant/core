@@ -13,7 +13,7 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.const import STATE_IDLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar, intent
+from homeassistant.helpers import area_registry as ar, entity_registry as er, intent
 
 
 async def test_start(hass: HomeAssistant) -> None:
@@ -120,6 +120,116 @@ async def test_return_to_base_without_name(hass: HomeAssistant) -> None:
     assert call.domain == DOMAIN
     assert call.service == VacuumService.RETURN_TO_BASE
     assert call.data == {"entity_id": entity_id}
+
+
+SINGLE_DEFAULT_TARGET_INTENTS = [
+    (
+        vacuum_intent.INTENT_VACUUM_START,
+        VacuumEntityFeature.START,
+        VacuumService.START,
+    ),
+    (
+        vacuum_intent.INTENT_VACUUM_RETURN_TO_BASE,
+        VacuumEntityFeature.RETURN_HOME,
+        VacuumService.RETURN_TO_BASE,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("intent_type", "feature", "service"), SINGLE_DEFAULT_TARGET_INTENTS
+)
+async def test_without_name_refuses_several_vacuums(
+    hass: HomeAssistant,
+    intent_type: str,
+    feature: VacuumEntityFeature,
+    service: str,
+) -> None:
+    """Test that a call without a target does not start all vacuums."""
+    await vacuum_intent.async_setup_intents(hass)
+
+    for name in ("upstairs", "downstairs"):
+        hass.states.async_set(
+            f"{DOMAIN}.{name}",
+            STATE_IDLE,
+            {EntityStateAttribute.SUPPORTED_FEATURES: feature},
+        )
+    calls = async_mock_service(hass, DOMAIN, service)
+
+    with pytest.raises(intent.MatchFailedError) as err:
+        await intent.async_handle(hass, "test", intent_type, {})
+    await hass.async_block_till_done()
+
+    assert err.value.result.no_match_reason is intent.MatchFailedReason.MULTIPLE_TARGETS
+    assert len(calls) == 0
+
+
+@pytest.mark.parametrize(
+    ("intent_type", "feature", "service"), SINGLE_DEFAULT_TARGET_INTENTS
+)
+async def test_without_name_uses_vacuum_in_preferred_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    intent_type: str,
+    feature: VacuumEntityFeature,
+    service: str,
+) -> None:
+    """Test that the area of the caller selects one of several vacuums."""
+    await vacuum_intent.async_setup_intents(hass)
+
+    entity_ids = {}
+    for name in ("upstairs", "downstairs"):
+        area = area_registry.async_create(name)
+        entry = entity_registry.async_get_or_create(DOMAIN, "test", name)
+        entity_registry.async_update_entity(entry.entity_id, area_id=area.id)
+        hass.states.async_set(
+            entry.entity_id,
+            STATE_IDLE,
+            {EntityStateAttribute.SUPPORTED_FEATURES: feature},
+        )
+        entity_ids[area.id] = entry.entity_id
+    calls = async_mock_service(hass, DOMAIN, service)
+
+    area_id = next(iter(entity_ids))
+    response = await intent.async_handle(
+        hass, "test", intent_type, {"preferred_area_id": {"value": area_id}}
+    )
+    await hass.async_block_till_done()
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(calls) == 1
+    assert calls[0].data == {"entity_id": entity_ids[area_id]}
+
+
+@pytest.mark.parametrize(
+    ("intent_type", "feature", "service"), SINGLE_DEFAULT_TARGET_INTENTS
+)
+async def test_name_all_targets_all_vacuums(
+    hass: HomeAssistant,
+    intent_type: str,
+    feature: VacuumEntityFeature,
+    service: str,
+) -> None:
+    """Test that the name "all" still targets all vacuums."""
+    await vacuum_intent.async_setup_intents(hass)
+
+    entity_ids = {f"{DOMAIN}.upstairs", f"{DOMAIN}.downstairs"}
+    for entity_id in entity_ids:
+        hass.states.async_set(
+            entity_id,
+            STATE_IDLE,
+            {EntityStateAttribute.SUPPORTED_FEATURES: feature},
+        )
+    calls = async_mock_service(hass, DOMAIN, service)
+
+    response = await intent.async_handle(
+        hass, "test", intent_type, {"name": {"value": "all"}}
+    )
+    await hass.async_block_till_done()
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert {call.data["entity_id"] for call in calls} == entity_ids
 
 
 async def test_clean_area(hass: HomeAssistant, area_registry: ar.AreaRegistry) -> None:

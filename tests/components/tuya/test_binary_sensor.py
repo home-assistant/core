@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from tuya_sharing import CustomerDevice, Manager
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -127,6 +127,39 @@ async def test_bitmap(
     assert hass.states.get("binary_sensor.dehumidifier_wet").state == wet
 
 
+@pytest.mark.parametrize("mock_device_code", ["zndb_t88mk4nfhu7ejp4k"])
+async def test_meter_channel_overpower(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Test independent channel and total overpower alarms on the same bitmap."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    first = "binary_sensor.multi_circuit_energy_meter_channel_1_overpower"
+    last = "binary_sensor.multi_circuit_energy_meter_channel_16_overpower"
+    total = "binary_sensor.multi_circuit_energy_meter_total_overpower"
+
+    await notification_helper.async_send_device_update(mock_device, {"fault": 1 << 4})
+    assert hass.states.is_state(first, STATE_ON)
+    assert hass.states.is_state(last, STATE_OFF)
+    assert hass.states.is_state(total, STATE_OFF)
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"fault": (1 << 19) | (1 << 4) | 1}
+    )
+    assert hass.states.is_state(first, STATE_ON)
+    assert hass.states.is_state(last, STATE_ON)
+    assert hass.states.is_state(total, STATE_ON)
+
+    await notification_helper.async_send_device_update(mock_device, {"fault": 0})
+    assert hass.states.is_state(first, STATE_OFF)
+    assert hass.states.is_state(last, STATE_OFF)
+    assert hass.states.is_state(total, STATE_OFF)
+
+
 @pytest.mark.parametrize(
     "mock_device_code",
     ["hps_gyrbdy2q"],
@@ -185,3 +218,33 @@ async def test_camera_pet_feeder(
     await notification_helper.async_send_device_update(mock_device, {dpcode: True})
 
     assert hass.states.get(entity_id).state == "on"
+
+
+@pytest.mark.parametrize("mock_device_code", ["jg_z3srxdwcicg3bla4"])
+async def test_wine_cooler_door_heater(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the door heater of a wine cooler re-categorized as kt."""
+    # The door heater datapoint is only provided by a quirk
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+    # The door heater datapoint is only known once the device reports it
+    entity_id = "binary_sensor.evol_beer_wine_jc_115_door_heater"
+    mock_device.status["heating_door"] = None
+    await notification_helper.async_send_device_update(
+        mock_device, {"heating_door": True}
+    )
+    assert hass.states.get(entity_id).state == "on"
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"heating_door": False}
+    )
+    assert hass.states.get(entity_id).state == "off"

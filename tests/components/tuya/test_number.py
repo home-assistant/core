@@ -7,8 +7,9 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import CustomerDevice, DeviceFunction, Manager
 
+from homeassistant.components.climate import ClimateEntityStateAttribute
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
@@ -299,3 +300,124 @@ async def test_hwsb_number_with_quirk(
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id, [{"code": "speed_set", "value": 75}]
     )
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_IAYz2WK1th0cMLmL"])
+@pytest.mark.parametrize(
+    ("units", "expected"), [(METRIC_SYSTEM, 22.5), (US_CUSTOMARY_SYSTEM, 72)]
+)
+async def test_current_temperature_is_not_a_limit(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    units: UnitSystem,
+    expected: float,
+) -> None:
+    """Do not expose a writable limit for the climate temperature source."""
+    hass.config.units = units
+    with patch(
+        "homeassistant.components.tuya.PLATFORMS", [Platform.NUMBER, Platform.CLIMATE]
+    ):
+        await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    climate = hass.states.get("climate.el_termostato_de_la_cocina")
+    assert climate is not None
+    assert (
+        climate.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == expected
+    )
+    assert (
+        hass.states.get("number.el_termostato_de_la_cocina_upper_temperature_limit")
+        is None
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
+@pytest.mark.parametrize("invalid_type", [False, True])
+async def test_thermostat_read_only_settings(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    invalid_type: bool,
+) -> None:
+    """A status alone must not create a control."""
+    for code in (
+        "brightness",
+        "eco_cool_temp",
+        "eco_heat_temp",
+        "lower_temp",
+        "upper_temp",
+        "eco",
+    ):
+        if invalid_type:
+            mock_device.function[code] = DeviceFunction(
+                code=code, type="Enum", values='{"range":["low","high"]}'
+            )
+        else:
+            del mock_device.function[code]
+    with patch(
+        "homeassistant.components.tuya.PLATFORMS", [Platform.NUMBER, Platform.SWITCH]
+    ):
+        await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert (
+        hass.states.get("number.fu_zhi_thermostat_temperature_correction") is not None
+    )
+    assert hass.states.get("switch.fu_zhi_thermostat_eco_mode") is None
+    for suffix in (
+        "brightness",
+        "eco_cooling_temperature",
+        "eco_heating_temperature",
+        "lower_temperature_limit",
+        "upper_temperature_limit",
+    ):
+        assert hass.states.get(f"number.fu_zhi_thermostat_{suffix}") is None
+    mock_manager.send_commands.assert_not_called()
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
+async def test_thermostat_missing_current_temperature(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Only the upper limit conflicts with the room temperature fallback."""
+    del mock_device.status_range["temp_current"]
+    del mock_device.status["temp_current"]
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    prefix = "number.fu_zhi_thermostat_"
+    assert hass.states.get(f"{prefix}upper_temperature_limit") is None
+    assert hass.states.get(f"{prefix}lower_temperature_limit") is not None
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
+async def test_thermostat_invalid_setpoint(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Only setpoint limits depend on a numeric temperature command."""
+    mock_device.function["temp_set"] = DeviceFunction(
+        code="temp_set", type="Enum", values='{"range":["low","high"]}'
+    )
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    prefix = "number.fu_zhi_thermostat_"
+    assert hass.states.get(f"{prefix}lower_temperature_limit") is None
+    assert hass.states.get(f"{prefix}upper_temperature_limit") is None
+    assert hass.states.get(f"{prefix}eco_heating_temperature") is not None
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_ccpwojhalfxryigz"])
+async def test_thermostat_without_setpoint(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Keep calibration without creating setpoint limits on a boiler controller."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    prefix = "number.boiler_temperature_controller_"
+    assert hass.states.get(f"{prefix}temperature_correction") is not None
+    assert hass.states.get(f"{prefix}lower_temperature_limit") is None
+    assert hass.states.get(f"{prefix}upper_temperature_limit") is None

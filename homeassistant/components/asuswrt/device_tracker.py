@@ -9,7 +9,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AsusWrtConfigEntry
-from .router import AsusWrtDevInfo, AsusWrtRouter, unnamed_client_name
+from .router import (
+    AsusWrtDevInfo,
+    AsusWrtRouter,
+    get_device_identifier,
+    unnamed_client_name,
+)
 
 
 async def async_setup_entry(
@@ -84,7 +89,14 @@ class AsusWrtDevice(ScannerEntity):
             connection, self.platform.config_entry.entry_id
         ):
             name = self._device.mac
-        self._attr_device_info = dr.DeviceInfo(connections={connection})
+        self._attr_device_info = dr.DeviceInfo(
+            connections={connection},
+            via_device_id=dr.async_get_device_id_by_identifier(
+                self.hass,
+                get_device_identifier(self.platform.config_entry),
+                config_entry_id=self.platform.config_entry.entry_id,
+            ),
+        )
         if name:
             self._attr_device_info.name = name
         await super().async_prepare_to_add_to_hass()

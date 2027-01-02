@@ -7,7 +7,7 @@ from typing import Any, override
 import probatio
 
 from homeassistant.config_entries import ConfigFlowResult
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.schema_config_entry_flow import (
     SchemaCommonFlowHandler,
     SchemaConfigFlowHandler,
@@ -29,17 +29,21 @@ async def validate_setup(
 ) -> dict[str, Any]:
     """Check path is a folder."""
     value: str = user_input[CONF_FOLDER]
-    dir_in = os.path.expanduser(str(value))
     handler.parent_handler._async_abort_entries_match({CONF_FOLDER: value})  # noqa: SLF001
+    hass = handler.parent_handler.hass
+    await hass.async_add_executor_job(_validate_folder, hass, value)
+    return user_input
 
+
+def _validate_folder(hass: HomeAssistant, path: str) -> None:
+    """Check that the folder is readable and allowed."""
+    dir_in = os.path.expanduser(path)
     if not os.path.isdir(dir_in):
         raise SchemaFlowError("not_dir")
     if not os.access(dir_in, os.R_OK):
         raise SchemaFlowError("not_readable_dir")
-    if not handler.parent_handler.hass.config.is_allowed_path(value):
+    if not hass.config.is_allowed_path(path):
         raise SchemaFlowError("not_allowed_dir")
-
-    return user_input
 
 
 OPTIONS_SCHEMA = probatio.Schema(

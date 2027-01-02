@@ -1,0 +1,262 @@
+# serializer version: 1
+# name: test_get_device[child_device_id][plug]
+  dict({
+    'area_id': None,
+    'available': True,
+    'coordinator': False,
+    'device_type': 'Router',
+    'endpoint_names': list([
+      'ON_OFF_SWITCH',
+    ]),
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'lqi': None,
+    'manufacturer': 'Example',
+    'model': 'Plug',
+    'name': 'Coffee machine',
+    'neighbors': list([
+      dict({
+        'depth': '1',
+        'device_type': 'EndDevice',
+        'extended_pan_id': '2f:73:58:bd:fe:78:91:11',
+        'ieee': '01:2d:6f:00:0a:90:69:e8',
+        'lqi': '180',
+        'nwk': '0x1234',
+        'permit_joining': 'Unknown',
+        'relationship': 'Child',
+        'rx_on_when_idle': 'Off',
+      }),
+    ]),
+    'nwk': '0xB79C',
+    'power_source': 'Mains',
+    'quirk_applied': False,
+    'quirk_class': 'zigpy.device.ZigbeeDevice',
+    'routes': list([
+      dict({
+        'dest_nwk': '0x1234',
+        'many_to_one': False,
+        'memory_constrained': False,
+        'next_hop': '0x1234',
+        'route_record_required': False,
+        'route_status': 'Active',
+      }),
+    ]),
+    'rssi': None,
+  })
+# ---
+# name: test_get_device[device_id][plug]
+  dict({
+    'area_id': None,
+    'available': True,
+    'coordinator': False,
+    'device_type': 'Router',
+    'endpoint_names': list([
+      'ON_OFF_SWITCH',
+    ]),
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'lqi': None,
+    'manufacturer': 'Example',
+    'model': 'Plug',
+    'name': 'Coffee machine',
+    'neighbors': list([
+      dict({
+        'depth': '1',
+        'device_type': 'EndDevice',
+        'extended_pan_id': '2f:73:58:bd:fe:78:91:11',
+        'ieee': '01:2d:6f:00:0a:90:69:e8',
+        'lqi': '180',
+        'nwk': '0x1234',
+        'permit_joining': 'Unknown',
+        'relationship': 'Child',
+        'rx_on_when_idle': 'Off',
+      }),
+    ]),
+    'nwk': '0xB79C',
+    'power_source': 'Mains',
+    'quirk_applied': False,
+    'quirk_class': 'zigpy.device.ZigbeeDevice',
+    'routes': list([
+      dict({
+        'dest_nwk': '0x1234',
+        'many_to_one': False,
+        'memory_constrained': False,
+        'next_hop': '0x1234',
+        'route_record_required': False,
+        'route_status': 'Active',
+      }),
+    ]),
+    'rssi': None,
+  })
+# ---
+# name: test_get_device[ieee][plug]
+  dict({
+    'area_id': None,
+    'available': True,
+    'coordinator': False,
+    'device_type': 'Router',
+    'endpoint_names': list([
+      'ON_OFF_SWITCH',
+    ]),
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'lqi': None,
+    'manufacturer': 'Example',
+    'model': 'Plug',
+    'name': 'Coffee machine',
+    'neighbors': list([
+      dict({
+        'depth': '1',
+        'device_type': 'EndDevice',
+        'extended_pan_id': '2f:73:58:bd:fe:78:91:11',
+        'ieee': '01:2d:6f:00:0a:90:69:e8',
+        'lqi': '180',
+        'nwk': '0x1234',
+        'permit_joining': 'Unknown',
+        'relationship': 'Child',
+        'rx_on_when_idle': 'Off',
+      }),
+    ]),
+    'nwk': '0xB79C',
+    'power_source': 'Mains',
+    'quirk_applied': False,
+    'quirk_class': 'zigpy.device.ZigbeeDevice',
+    'routes': list([
+      dict({
+        'dest_nwk': '0x1234',
+        'many_to_one': False,
+        'memory_constrained': False,
+        'next_hop': '0x1234',
+        'route_record_required': False,
+        'route_status': 'Active',
+      }),
+    ]),
+    'rssi': None,
+  })
+# ---
+# name: test_get_device[ieee_upper_case][plug]
+  dict({
+    'area_id': None,
+    'available': True,
+    'coordinator': False,
+    'device_type': 'Router',
+    'endpoint_names': list([
+      'ON_OFF_SWITCH',
+    ]),
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'lqi': None,
+    'manufacturer': 'Example',
+    'model': 'Plug',
+    'name': 'Coffee machine',
+    'neighbors': list([
+      dict({
+        'depth': '1',
+        'device_type': 'EndDevice',
+        'extended_pan_id': '2f:73:58:bd:fe:78:91:11',
+        'ieee': '01:2d:6f:00:0a:90:69:e8',
+        'lqi': '180',
+        'nwk': '0x1234',
+        'permit_joining': 'Unknown',
+        'relationship': 'Child',
+        'rx_on_when_idle': 'Off',
+      }),
+    ]),
+    'nwk': '0xB79C',
+    'power_source': 'Mains',
+    'quirk_applied': False,
+    'quirk_class': 'zigpy.device.ZigbeeDevice',
+    'routes': list([
+      dict({
+        'dest_nwk': '0x1234',
+        'many_to_one': False,
+        'memory_constrained': False,
+        'next_hop': '0x1234',
+        'route_record_required': False,
+        'route_status': 'Active',
+      }),
+    ]),
+    'rssi': None,
+  })
+# ---
+# name: test_get_network
+  dict({
+    'channel': 15,
+    'coordinator': dict({
+      'ieee': '00:15:8d:00:02:32:4f:32',
+      'manufacturer': 'Coordinator Manufacturer',
+      'model': 'Coordinator Model',
+      'version': '7.1.4.0 build 389',
+    }),
+    'devices': dict({
+      'available': 1,
+      'by_type': dict({
+        'EndDevice': 1,
+        'Router': 1,
+      }),
+      'total': 2,
+      'unavailable': 1,
+    }),
+    'extended_pan_id': '00:15:8d:00:02:32:4f:32',
+    'pan_id': '0x1234',
+    'radio_type': 'ezsp',
+  })
+# ---
+# name: test_list_devices_fields
+  dict({
+    'area_id': None,
+    'available': True,
+    'coordinator': False,
+    'device_type': 'Router',
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'lqi': None,
+    'manufacturer': 'Example',
+    'model': 'Plug',
+    'name': 'Coffee machine',
+    'nwk': '0xB79C',
+    'power_source': 'Mains',
+    'rssi': None,
+  })
+# ---
+# name: test_reconfigure_device[device_id][reconfigured]
+  dict({
+    'bindings': list([
+      dict({
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+        'success': True,
+      }),
+    ]),
+    'completed': True,
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'reinterviewed': True,
+    'reporting': list([
+      dict({
+        'attributes': dict({
+          'on_off': 'SUCCESS',
+        }),
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+      }),
+    ]),
+  })
+# ---
+# name: test_reconfigure_device[ieee][reconfigured]
+  dict({
+    'bindings': list([
+      dict({
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+        'success': True,
+      }),
+    ]),
+    'completed': True,
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'reinterviewed': True,
+    'reporting': list([
+      dict({
+        'attributes': dict({
+          'on_off': 'SUCCESS',
+        }),
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+      }),
+    ]),
+  })
+# ---

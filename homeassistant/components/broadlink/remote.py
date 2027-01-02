@@ -109,8 +109,18 @@ async def async_setup_entry(
     device = hass.data[BROADLINK_DATA].devices[config_entry.entry_id]
     remote = BroadlinkRemote(
         device,
-        Store(hass, CODE_STORAGE_VERSION, f"broadlink_remote_{device.unique_id}_codes"),
-        Store(hass, FLAG_STORAGE_VERSION, f"broadlink_remote_{device.unique_id}_flags"),
+        Store(
+            hass,
+            CODE_STORAGE_VERSION,
+            f"broadlink_remote_{device.unique_id}_codes",
+            owner=DOMAIN,
+        ),
+        Store(
+            hass,
+            FLAG_STORAGE_VERSION,
+            f"broadlink_remote_{device.unique_id}_flags",
+            owner=DOMAIN,
+        ),
     )
     async_add_entities([remote], False)
 

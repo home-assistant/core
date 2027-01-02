@@ -5,9 +5,26 @@ from meteoalarmapi import ServerError, UnexpectedError
 from homeassistant.const import CONF_LATITUDE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_GEOCODES, CONF_PROVINCE, CONF_PROVINCE_CONFIRMED, PLATFORMS
+from .const import (
+    CONF_GEOCODES,
+    CONF_PROVINCE,
+    CONF_PROVINCE_CONFIRMED,
+    DOMAIN,
+    PLATFORMS,
+)
 from .coordinator import MeteoAlarmConfigEntry, MeteoAlarmCoordinator, create_client
+from .services import async_setup_services
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the MeteoAlarm integration."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -> None:
@@ -31,7 +48,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -
             await coordinator.async_update_geocodes()
         except (ServerError, UnexpectedError) as err:
             raise ConfigEntryNotReady(
-                f"Error fetching the MeteoAlarm areas: {err}"
+                translation_domain=DOMAIN,
+                translation_key="fetch_areas_failed",
             ) from err
 
     await coordinator.async_config_entry_first_refresh()

@@ -22,23 +22,32 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _calendar_event(schedule: Schedule, program_event: ProgramEvent) -> CalendarEvent:
-    """Convert a program event to a calendar event listing the zone run times."""
-    durations: list[ZoneDuration] = next(
-        (
-            program.durations
-            for program in schedule.programs
-            if program.program == program_event.program_id.program
-        ),
-        [],
-    )
+    """Convert a program or zone event to a calendar event listing run times."""
+    if (zone := program_event.program_id.zone) is not None:
+        zone_schedule = schedule.zone_schedules.get(zone)
+        description = (
+            f"Zone {zone_schedule.zone}: {int(zone_schedule.duration.total_seconds() // 60)} min"
+            if zone_schedule is not None
+            else ""
+        )
+    else:
+        durations: list[ZoneDuration] = next(
+            (
+                program.durations
+                for program in schedule.programs
+                if program.program == program_event.program_id.program
+            ),
+            [],
+        )
+        description = "\n".join(
+            f"{zone_duration.name}: {int(zone_duration.duration.total_seconds() // 60)} min"
+            for zone_duration in durations
+        )
     return CalendarEvent(
         summary=program_event.program_id.name,
         start=dt_util.as_local(program_event.start),
         end=dt_util.as_local(program_event.end),
-        description="\n".join(
-            f"{zone.name}: {int(zone.duration.total_seconds() // 60)} min"
-            for zone in durations
-        ),
+        description=description,
         rrule=program_event.rrule_str,
     )
 
@@ -50,7 +59,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up entry for a Rain Bird irrigation calendar."""
     data = config_entry.runtime_data
-    if not data.model_info.model_info.max_programs:
+    if not data.model_info.model_info.max_run_times:
         return
 
     async_add_entities(

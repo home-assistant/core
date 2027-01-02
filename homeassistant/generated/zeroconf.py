@@ -444,6 +444,14 @@ ZEROCONF = {
             "domain": "blebox",
         },
     ],
+    "_bluetti._tcp.local.": [
+        {
+            "domain": "bluetti_modbus",
+            "properties": {
+                "model": "balco260",
+            },
+        },
+    ],
     "_bond._tcp.local.": [
         {
             "domain": "bond",
@@ -888,6 +896,11 @@ ZEROCONF = {
         {
             "domain": "yeelight",
             "name": "yeelink-*",
+        },
+    ],
+    "_mill._tcp.local.": [
+        {
+            "domain": "mill",
         },
     ],
     "_musc._tcp.local.": [

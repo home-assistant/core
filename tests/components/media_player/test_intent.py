@@ -58,6 +58,7 @@ async def test_pause_media_player_intent(hass: HomeAssistant) -> None:
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_PAUSE,
+        {"name": {"value": "test media player"}},
     )
     await hass.async_block_till_done()
 
@@ -76,6 +77,7 @@ async def test_pause_media_player_intent(hass: HomeAssistant) -> None:
             hass,
             "test",
             media_player_intent.INTENT_MEDIA_PAUSE,
+            {"name": {"value": "test media player"}},
         )
 
     # Test feature not supported
@@ -92,6 +94,7 @@ async def test_pause_media_player_intent(hass: HomeAssistant) -> None:
             hass,
             "test",
             media_player_intent.INTENT_MEDIA_PAUSE,
+            {"name": {"value": "test media player"}},
         )
 
 
@@ -107,6 +110,7 @@ async def test_unpause_media_player_intent(hass: HomeAssistant) -> None:
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_UNPAUSE,
+        {"name": {"value": "test media player"}},
     )
     await hass.async_block_till_done()
 
@@ -135,6 +139,7 @@ async def test_next_media_player_intent(hass: HomeAssistant) -> None:
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_NEXT,
+        {"name": {"value": "test media player"}},
     )
     await hass.async_block_till_done()
 
@@ -153,6 +158,7 @@ async def test_next_media_player_intent(hass: HomeAssistant) -> None:
             hass,
             "test",
             media_player_intent.INTENT_MEDIA_NEXT,
+            {"name": {"value": "test media player"}},
         )
 
     # Test feature not supported
@@ -190,6 +196,7 @@ async def test_previous_media_player_intent(hass: HomeAssistant) -> None:
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_PREVIOUS,
+        {"name": {"value": "test media player"}},
     )
     await hass.async_block_till_done()
 
@@ -208,6 +215,7 @@ async def test_previous_media_player_intent(hass: HomeAssistant) -> None:
             hass,
             "test",
             media_player_intent.INTENT_MEDIA_PREVIOUS,
+            {"name": {"value": "test media player"}},
         )
 
     # Test feature not supported
@@ -244,7 +252,7 @@ async def test_volume_media_player_intent(hass: HomeAssistant) -> None:
         hass,
         "test",
         media_player_intent.INTENT_SET_VOLUME,
-        {"volume_level": {"value": 50}},
+        {"name": {"value": "test media player"}, "volume_level": {"value": 50}},
     )
     await hass.async_block_till_done()
 
@@ -269,7 +277,7 @@ async def test_volume_media_player_intent(hass: HomeAssistant) -> None:
             hass,
             "test",
             media_player_intent.INTENT_SET_VOLUME,
-            {"volume_level": {"value": 50}},
+            {"name": {"value": "test media player"}, "volume_level": {"value": 50}},
         )
 
 
@@ -289,7 +297,7 @@ async def test_media_player_mute_intent(hass: HomeAssistant) -> None:
         hass,
         "test",
         media_player_intent.INTENT_PLAYER_MUTE,
-        {},
+        {"name": {"value": "test media player"}},
     )
     await hass.async_block_till_done()
 
@@ -314,7 +322,7 @@ async def test_media_player_mute_intent(hass: HomeAssistant) -> None:
             hass,
             "test",
             media_player_intent.INTENT_PLAYER_MUTE,
-            {},
+            {"name": {"value": "test media player"}},
         )
 
 
@@ -334,7 +342,7 @@ async def test_media_player_unmute_intent(hass: HomeAssistant) -> None:
         hass,
         "test",
         media_player_intent.INTENT_PLAYER_UNMUTE,
-        {},
+        {"name": {"value": "test media player"}},
     )
     await hass.async_block_till_done()
 
@@ -359,8 +367,67 @@ async def test_media_player_unmute_intent(hass: HomeAssistant) -> None:
             hass,
             "test",
             media_player_intent.INTENT_PLAYER_UNMUTE,
-            {},
+            {"name": {"value": "test media player"}},
         )
+
+
+@pytest.mark.parametrize(
+    ("intent_type", "slots"),
+    [
+        (media_player_intent.INTENT_MEDIA_PAUSE, {}),
+        (media_player_intent.INTENT_MEDIA_UNPAUSE, {}),
+        (media_player_intent.INTENT_MEDIA_NEXT, {}),
+        (media_player_intent.INTENT_MEDIA_PREVIOUS, {}),
+        (media_player_intent.INTENT_SET_VOLUME, {"volume_level": {"value": 50}}),
+        (
+            media_player_intent.INTENT_SET_VOLUME_RELATIVE,
+            {"volume_step": {"value": "up"}},
+        ),
+        (media_player_intent.INTENT_PLAYER_MUTE, {}),
+        (media_player_intent.INTENT_PLAYER_UNMUTE, {}),
+    ],
+)
+@pytest.mark.parametrize(
+    "context_slots", [{}, {"preferred_area_id": {"value": "kitchen"}}]
+)
+async def test_intent_requires_target(
+    hass: HomeAssistant,
+    intent_type: str,
+    slots: dict[str, dict[str, str | int]],
+    context_slots: dict[str, dict[str, str]],
+) -> None:
+    """Test that a call without a target does not control all media players."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    await media_player_intent.async_setup_intents(hass)
+
+    hass.states.async_set(
+        f"{DOMAIN}.test_media_player",
+        STATE_PLAYING,
+        attributes={
+            EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PAUSE
+            | MediaPlayerEntityFeature.NEXT_TRACK
+            | MediaPlayerEntityFeature.PREVIOUS_TRACK
+            | MediaPlayerEntityFeature.VOLUME_SET
+            | MediaPlayerEntityFeature.VOLUME_MUTE
+        },
+    )
+    calls = [
+        async_mock_service(hass, DOMAIN, service)
+        for service in (
+            MediaPlayerService.MEDIA_PAUSE,
+            MediaPlayerService.MEDIA_PLAY,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.VOLUME_SET,
+            MediaPlayerService.VOLUME_MUTE,
+        )
+    ]
+
+    with pytest.raises(intent.IntentHandleError, match="Cannot target all devices"):
+        await intent.async_handle(hass, "test", intent_type, slots | context_slots)
+    await hass.async_block_till_done()
+
+    assert not any(calls)
 
 
 async def test_multiple_media_players(
@@ -635,12 +702,13 @@ async def test_multiple_media_players(
         kitchen_smart_speaker.entity_id, STATE_PAUSED, attributes=attributes
     )
 
-    # Unpause with no context (only kitchen should be resumed)
+    # Unpause on the ground floor (only kitchen should be resumed)
     calls = async_mock_service(hass, DOMAIN, MediaPlayerService.MEDIA_PLAY)
     response = await intent.async_handle(
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_UNPAUSE,
+        {"floor": {"value": "ground"}},
     )
     await hass.async_block_till_done()
     assert response.response_type is intent.IntentResponseType.ACTION_DONE
@@ -664,13 +732,20 @@ async def test_manual_pause_unpause(
         EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PAUSE
     }
 
-    # Create two playing devices
+    # Create two playing devices in the same area
+    area = area_registry.async_get_or_create("living room")
+    area_slots = {"area": {"value": area.name}}
+
     device_1 = entity_registry.async_get_or_create("media_player", "test", "device-1")
-    device_1 = entity_registry.async_update_entity(device_1.entity_id, name="device 1")
+    device_1 = entity_registry.async_update_entity(
+        device_1.entity_id, name="device 1", area_id=area.id
+    )
     hass.states.async_set(device_1.entity_id, STATE_PLAYING, attributes=attributes)
 
     device_2 = entity_registry.async_get_or_create("media_player", "test", "device-2")
-    device_2 = entity_registry.async_update_entity(device_2.entity_id, name="device 2")
+    device_2 = entity_registry.async_update_entity(
+        device_2.entity_id, name="device 2", area_id=area.id
+    )
     hass.states.async_set(device_2.entity_id, STATE_PLAYING, attributes=attributes)
 
     # Pause both devices by voice
@@ -680,6 +755,7 @@ async def test_manual_pause_unpause(
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_PAUSE,
+        area_slots,
         context=context,
     )
     await hass.async_block_till_done()
@@ -700,6 +776,7 @@ async def test_manual_pause_unpause(
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_UNPAUSE,
+        area_slots,
         context=context,
     )
     await hass.async_block_till_done()
@@ -738,7 +815,7 @@ async def test_manual_pause_unpause(
         device_2.entity_id, STATE_PAUSED, attributes=attributes, context=context
     )
 
-    # Unpause with no constraints.
+    # Unpause without a name.
     # Should resume the more recently (manually) paused device.
     context = Context()
     calls = async_mock_service(hass, DOMAIN, MediaPlayerService.MEDIA_PLAY)
@@ -746,6 +823,7 @@ async def test_manual_pause_unpause(
         hass,
         "test",
         media_player_intent.INTENT_MEDIA_UNPAUSE,
+        area_slots,
         context=context,
     )
     await hass.async_block_till_done()
@@ -990,13 +1068,19 @@ async def test_search_and_play_media_player_intent_with_media_class(
     [("up", 0.1, 20), ("down", -0.1, -20)],
 )
 async def test_volume_relative_media_player_intent(
-    hass: HomeAssistant, direction: str, volume_change: float, volume_change_int: int
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    direction: str,
+    volume_change: float,
+    volume_change_int: int,
 ) -> None:
     """Test relative volume intents for media players."""
     assert await async_setup_component(hass, DOMAIN, {})
     await media_player_intent.async_setup_intents(hass)
 
     component: EntityComponent[MediaPlayerEntity] = hass.data[DOMAIN]
+    area = area_registry.async_get_or_create("kitchen")
 
     default_volume = 0.5
 
@@ -1013,7 +1097,11 @@ async def test_volume_relative_media_player_intent(
     idle_entity.hass = hass
     idle_entity.platform = MockEntityPlatform(hass)
     idle_entity.entity_id = f"{DOMAIN}.idle_media_player"
+    idle_entity._attr_unique_id = "idle"
     await component.async_add_entities([idle_entity])
+    entity_registry.async_update_entity(
+        idle_entity.entity_id, name="Idle Media Player", area_id=area.id
+    )
 
     hass.states.async_set(
         idle_entity.entity_id,
@@ -1026,14 +1114,14 @@ async def test_volume_relative_media_player_intent(
 
     idle_expected_volume = default_volume
 
-    # Only 1 media player is present, so it's targeted even though its idle
+    # Only 1 media player is in the area, so it's targeted even though its idle
     assert idle_entity.volume_level is not None
     assert math.isclose(idle_entity.volume_level, idle_expected_volume)
     response = await intent.async_handle(
         hass,
         "test",
         media_player_intent.INTENT_SET_VOLUME_RELATIVE,
-        {"volume_step": {"value": direction}},
+        {"volume_step": {"value": direction}, "area": {"value": "kitchen"}},
     )
     await hass.async_block_till_done()
 
@@ -1050,7 +1138,11 @@ async def test_volume_relative_media_player_intent(
     playing_entity.hass = hass
     playing_entity.platform = MockEntityPlatform(hass)
     playing_entity.entity_id = f"{DOMAIN}.playing_media_player"
+    playing_entity._attr_unique_id = "playing"
     await component.async_add_entities([playing_entity])
+    entity_registry.async_update_entity(
+        playing_entity.entity_id, name="Playing Media Player", area_id=area.id
+    )
 
     hass.states.async_set(
         playing_entity.entity_id,
@@ -1068,7 +1160,7 @@ async def test_volume_relative_media_player_intent(
         hass,
         "test",
         media_player_intent.INTENT_SET_VOLUME_RELATIVE,
-        {"volume_step": {"value": direction}},
+        {"volume_step": {"value": direction}, "area": {"value": "kitchen"}},
     )
     await hass.async_block_till_done()
 
@@ -1104,7 +1196,7 @@ async def test_volume_relative_media_player_intent(
         hass,
         "test",
         media_player_intent.INTENT_SET_VOLUME_RELATIVE,
-        {"volume_step": {"value": volume_change_int}},
+        {"volume_step": {"value": volume_change_int}, "area": {"value": "kitchen"}},
     )
     await hass.async_block_till_done()
 
@@ -1128,7 +1220,7 @@ async def test_volume_relative_media_player_intent(
             hass,
             "test",
             media_player_intent.INTENT_SET_VOLUME_RELATIVE,
-            {"volume_step": {"value": "up"}},
+            {"volume_step": {"value": "up"}, "area": {"value": "kitchen"}},
         )
 
     # Multiple idle media players should not match
@@ -1145,25 +1237,21 @@ async def test_volume_relative_media_player_intent(
             hass,
             "test",
             media_player_intent.INTENT_SET_VOLUME_RELATIVE,
-            {"volume_step": {"value": direction}},
+            {"volume_step": {"value": direction}, "area": {"value": "kitchen"}},
         )
 
     # Test feature not supported
-    for entity_id in (idle_entity.entity_id, playing_entity.entity_id):
-        hass.states.async_set(
-            entity_id,
-            STATE_PLAYING,
-            attributes={
-                EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature(0)
-            },
-        )
+    for entity in (idle_entity, playing_entity):
+        entity._attr_supported_features = MediaPlayerEntityFeature(0)
+        entity._attr_state = MediaPlayerState.PLAYING
+        entity.async_write_ha_state()
 
     with pytest.raises(intent.MatchFailedError):
         await intent.async_handle(
             hass,
             "test",
             media_player_intent.INTENT_SET_VOLUME_RELATIVE,
-            {"volume_step": {"value": direction}},
+            {"volume_step": {"value": direction}, "area": {"value": "kitchen"}},
         )
 
 
@@ -1204,12 +1292,15 @@ async def test_volume_relative_step_only_player(
 
 async def test_volume_relative_multiple_media_players_report_all_success(
     hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test relative volume reports every successfully targeted media player."""
     assert await async_setup_component(hass, DOMAIN, {})
     await media_player_intent.async_setup_intents(hass)
 
     component: EntityComponent[MediaPlayerEntity] = hass.data[DOMAIN]
+    area = area_registry.async_get_or_create("kitchen")
 
     class VolumeTestMediaPlayer(MediaPlayerEntity):
         _attr_supported_features = MediaPlayerEntityFeature.VOLUME_SET
@@ -1226,11 +1317,13 @@ async def test_volume_relative_multiple_media_players_report_all_success(
         entity.hass = hass
         entity.platform = MockEntityPlatform(hass)
         entity.entity_id = f"{DOMAIN}.playing_media_player_{index}"
+        entity._attr_unique_id = f"playing_{index}"
         entities.append(entity)
 
     await component.async_add_entities(entities)
 
     for index, entity in enumerate(entities):
+        entity_registry.async_update_entity(entity.entity_id, area_id=area.id)
         hass.states.async_set(
             entity.entity_id,
             STATE_PLAYING,
@@ -1244,7 +1337,7 @@ async def test_volume_relative_multiple_media_players_report_all_success(
         hass,
         "test",
         media_player_intent.INTENT_SET_VOLUME_RELATIVE,
-        {"volume_step": {"value": "up"}},
+        {"volume_step": {"value": "up"}, "area": {"value": "kitchen"}},
     )
     await hass.async_block_till_done()
 

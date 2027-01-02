@@ -25,5 +25,16 @@
         "title": "Set up your TV"
       }
     }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "The TV did not confirm the command. Check the TV and its network connection."
+    },
+    "encryption_required": {
+      "message": "The TV requires an encrypted connection. Reconfigure the TV in Home Assistant."
+    },
+    "invalid_source": {
+      "message": "The TV does not recognize the input {source}."
+    }
   }
 }

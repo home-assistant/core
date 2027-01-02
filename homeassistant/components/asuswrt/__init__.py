@@ -2,13 +2,13 @@
 
 from homeassistant.components.device_tracker import DOMAIN as TRACKER_DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.const import CONF_MODE, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.util import slugify
 
-from .const import DOMAIN
+from .const import CONF_DNSMASQ, DOMAIN, MODE_AP
 from .router import AsusWrtRouter, get_device_identifier
 
 PLATFORMS = [Platform.DEVICE_TRACKER, Platform.SENSOR]
@@ -59,6 +59,14 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AsusWrtConfigEntry) ->
         await er.async_migrate_entries(hass, entry.entry_id, _migrate_unique_id)
         hass.config_entries.async_update_entry(entry, minor_version=2)
 
+    if entry.minor_version < 3:
+        # Remove the options without effect
+        options = dict(entry.options)
+        options.pop("interface", None)
+        if entry.data.get(CONF_MODE) == MODE_AP:
+            options.pop(CONF_DNSMASQ, None)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: AsusWrtConfigEntry) -> None:
     """Set up AsusWrt platform."""
@@ -77,6 +85,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AsusWrtConfigEntry) -> N
     )
 
     entry.runtime_data = router
+
+    # Clients link to the router as their via device, so it must exist first
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=router.device_info
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

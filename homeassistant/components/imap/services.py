@@ -22,7 +22,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN, INVALID_COMMAND_CHARS, MAX_ERRORS
-from .coordinator import ImapMessage, connect_to_server, get_parts
+from .coordinator import ImapMessage, connect_to_server, get_message, get_parts
 from .errors import InvalidAuth, InvalidFolder
 
 _LOGGER = logging.getLogger(__name__)
@@ -111,6 +111,10 @@ async def async_get_imap_client(hass: HomeAssistant, entry_id: str) -> IMAP4_SSL
         ) from exc
 
     try:
+        if client.uid_validity != entry.runtime_data.uid_validity:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="uid_validity_changed"
+            )
         yield client
     finally:
         if client:
@@ -130,6 +134,27 @@ def raise_on_error(response: Response, translation_key: str) -> None:
             translation_key=translation_key,
             translation_placeholders={"error": error},
         )
+
+
+async def _async_uid_command(
+    client: IMAP4_SSL, command: str, uid: str, argument: str
+) -> Response:
+    """Run a command on a message with a timeout."""
+    # Limitation of aioimaplib: it only applies its timeout to a UID FETCH
+    return await asyncio.wait_for(client.uid(command, uid, argument), client.timeout)
+
+
+@callback
+def _get_fetched_message(response: Response, uid: str) -> ImapMessage:
+    """Return the fetched message, a server does not report an unknown UID as error."""
+    raise_on_error(response, "fetch_failed")
+    if (message := get_message(response)) is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="message_not_found",
+            translation_placeholders={"uid": uid},
+        )
+    return message
 
 
 @callback
@@ -160,7 +185,7 @@ async def _async_seen(call: ServiceCall) -> None:
     )
     async with async_get_imap_client(call.hass, entry_id) as client:
         try:
-            response = await client.store(uid, "+FLAGS (\\Seen)")
+            response = await _async_uid_command(client, "STORE", uid, "+FLAGS (\\Seen)")
         except (TimeoutError, AioImapException) as exc:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -186,11 +211,15 @@ async def _async_move(call: ServiceCall) -> None:
     async with async_get_imap_client(call.hass, entry_id) as client:
         try:
             if seen:
-                response = await client.store(uid, "+FLAGS (\\Seen)")
+                response = await _async_uid_command(
+                    client, "STORE", uid, "+FLAGS (\\Seen)"
+                )
                 raise_on_error(response, "seen_failed")
-            response = await client.copy(uid, target_folder)
+            response = await _async_uid_command(client, "COPY", uid, target_folder)
             raise_on_error(response, "copy_failed")
-            response = await client.store(uid, "+FLAGS (\\Deleted)")
+            response = await _async_uid_command(
+                client, "STORE", uid, "+FLAGS (\\Deleted)"
+            )
             raise_on_error(response, "delete_failed")
             response = await asyncio.wait_for(
                 client.protocol.expunge(uid, by_uid=True), client.timeout
@@ -215,7 +244,9 @@ async def _async_delete(call: ServiceCall) -> None:
     )
     async with async_get_imap_client(call.hass, entry_id) as client:
         try:
-            response = await client.store(uid, "+FLAGS (\\Deleted)")
+            response = await _async_uid_command(
+                client, "STORE", uid, "+FLAGS (\\Deleted)"
+            )
             raise_on_error(response, "delete_failed")
             response = await asyncio.wait_for(
                 client.protocol.expunge(uid, by_uid=True), client.timeout
@@ -240,16 +271,14 @@ async def _async_fetch(call: ServiceCall) -> ServiceResponse:
     )
     async with async_get_imap_client(call.hass, entry_id) as client:
         try:
-            response = await client.fetch(uid, "BODY.PEEK[]")
+            response = await client.uid("FETCH", uid, "BODY.PEEK[]")
         except (TimeoutError, AioImapException) as exc:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="imap_server_fail",
                 translation_placeholders={"error": str(exc)},
             ) from exc
-        raise_on_error(response, "fetch_failed")
-        # Index 1 of of the response lines contains the bytearray with the message data
-        message = ImapMessage(response.lines[1])
+        message = _get_fetched_message(response, uid)
     return {
         "text": message.text,
         "sender": message.sender,
@@ -273,16 +302,14 @@ async def _async_fetch_part(call: ServiceCall) -> ServiceResponse:
     )
     async with async_get_imap_client(call.hass, entry_id) as client:
         try:
-            response = await client.fetch(uid, "BODY.PEEK[]")
+            response = await client.uid("FETCH", uid, "BODY.PEEK[]")
         except (TimeoutError, AioImapException) as exc:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="imap_server_fail",
                 translation_placeholders={"error": str(exc)},
             ) from exc
-        raise_on_error(response, "fetch_failed")
-        # Index 1 of of the response lines contains the bytearray with the message data
-        message = ImapMessage(response.lines[1])
+        message = _get_fetched_message(response, uid)
     part_data = _get_message_part(message.email_message, part_key)
     part_data_content = part_data.get_payload(decode=False)
     try:

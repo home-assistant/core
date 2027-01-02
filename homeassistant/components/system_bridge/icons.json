@@ -28,6 +28,19 @@
     "event": {
       "notification": {
         "default": "mdi:message-badge"
+      },
+      "power": {
+        "default": "mdi:power",
+        "state_attributes": {
+          "event_type": {
+            "default": "mdi:power",
+            "state": {
+              "resumed": "mdi:power-on",
+              "shutting_down": "mdi:power-off",
+              "sleeping": "mdi:power-sleep"
+            }
+          }
+        }
       }
     },
     "media_player": {
@@ -179,6 +192,20 @@
       },
       "processes_load_cpu": {
         "default": "mdi:percent"
+      },
+      "service_health": {
+        "default": "mdi:heart-pulse",
+        "state": {
+          "degraded": "mdi:alert",
+          "failed": "mdi:alert-circle",
+          "inactive": "mdi:stop-circle",
+          "missing": "mdi:help-circle",
+          "ok": "mdi:check-circle",
+          "paused": "mdi:pause-circle",
+          "running": "mdi:play-circle",
+          "stale": "mdi:clock-alert",
+          "warning": "mdi:alert-outline"
+        }
       },
       "space_used": {
         "default": "mdi:harddisk"

@@ -36,11 +36,9 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
     CONF_DNSMASQ,
-    CONF_INTERFACE,
     CONF_REQUIRE_IP,
     CONF_SSH_KEY,
     DEFAULT_DNSMASQ,
-    DEFAULT_INTERFACE,
     KEY_METHOD,
     KEY_SENSORS,
     PROTOCOL_HTTP,
@@ -243,7 +241,6 @@ class AsusWrtLegacyBridge(AsusWrtBridge):
             conf.get(CONF_SSH_KEY, ""),
             conf[CONF_MODE],
             opt.get(CONF_REQUIRE_IP, True),
-            interface=opt.get(CONF_INTERFACE, DEFAULT_INTERFACE),
             dnsmasq=opt.get(CONF_DNSMASQ, DEFAULT_DNSMASQ),
         )
 

@@ -46,7 +46,6 @@ from homeassistant.components.zwave_js.helpers import (
     get_endpoint_device_id_ext,
     get_unique_id,
 )
-from homeassistant.components.zwave_js.sensor import NewZWaveNumericSensor
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
@@ -712,6 +711,195 @@ async def test_check_pre_provisioned_device_remove_device(
         assert len(device_registry.devices) == 2
 
 
+async def _async_set_up_with_event_during_setup(
+    hass: HomeAssistant, client: MagicMock, event: Event, node: Node
+) -> MockConfigEntry:
+    """Set up a Z-Wave JS config entry and send a controller event once setup reaches the node."""
+
+    async def send_event_and_report_unchanged() -> bool:
+        # The node setup checks the device config last. The event arrives once the setup loop yields after the node
+        hass.loop.call_soon(client.driver.controller.receive_event, event)
+        return False
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    with patch.object(
+        node,
+        "async_has_device_config_changed",
+        side_effect=send_event_and_report_unchanged,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return entry
+
+
+async def test_setup_sets_up_all_nodes_when_node_added_while_iterating_nodes(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    hank_binary_switch: Node,
+    climate_radio_thermostat_ct100_plus: Node,
+    zp3111_not_ready_state: NodeDataType,
+) -> None:
+    """Test setup sets up every existing node when a node is added while setup iterates over the nodes."""
+    # Add a node while the binary switch and the thermostat wait for their setup
+    event = Event(
+        "node added",
+        {
+            "source": "controller",
+            "event": "node added",
+            "node": {**deepcopy(zp3111_not_ready_state), "isSecure": False},
+            "result": {},
+        },
+    )
+    entry = await _async_set_up_with_event_during_setup(
+        hass, client, event, multisensor_6
+    )
+
+    assert zp3111_not_ready_state["nodeId"] in client.driver.controller.nodes
+
+    # Check the nodes that existed before setup
+    assert entry.state is ConfigEntryState.LOADED
+    for node in (
+        multisensor_6,
+        hank_binary_switch,
+        climate_radio_thermostat_ct100_plus,
+    ):
+        assert device_registry.async_get_device_by_identifier(
+            get_device_id(client.driver, node), entry.entry_id
+        )
+
+    # A device config check shows that the setup of a waiting node ran to its end
+    for node in (hank_binary_switch, climate_radio_thermostat_ct100_plus):
+        assert (
+            call(
+                {
+                    "command": "node.has_device_config_changed",
+                    "nodeId": node.node_id,
+                },
+                require_schema=31,
+            )
+            in client.async_send_command.call_args_list
+        )
+
+
+async def test_setup_skips_node_removed_before_its_setup_started(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    hank_binary_switch: Node,
+    climate_radio_thermostat_ct100_plus: Node,
+) -> None:
+    """Test setup skips a node that is removed while it still waits for its setup to start."""
+    # Remove the thermostat while it waits for its setup
+    removed_node = climate_radio_thermostat_ct100_plus
+    event = Event(
+        "node removed",
+        {
+            "source": "controller",
+            "event": "node removed",
+            "reason": 0,
+            "node": {"nodeId": removed_node.node_id},
+        },
+    )
+    entry = await _async_set_up_with_event_during_setup(
+        hass, client, event, multisensor_6
+    )
+
+    # Check the nodes that stay
+    assert entry.state is ConfigEntryState.LOADED
+    for node in (multisensor_6, hank_binary_switch):
+        assert device_registry.async_get_device_by_identifier(
+            get_device_id(client.driver, node), entry.entry_id
+        )
+    assert (
+        call(
+            {
+                "command": "node.has_device_config_changed",
+                "nodeId": hank_binary_switch.node_id,
+            },
+            require_schema=31,
+        )
+        in client.async_send_command.call_args_list
+    )
+
+    # Check the removed node
+    assert not device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, removed_node), entry.entry_id
+    )
+    assert (
+        call(
+            {
+                "command": "node.has_device_config_changed",
+                "nodeId": removed_node.node_id,
+            },
+            require_schema=31,
+        )
+        not in client.async_send_command.call_args_list
+    )
+
+
+async def test_setup_cancels_started_node_setups_when_cancelled(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    hank_binary_switch: Node,
+    climate_radio_thermostat_ct100_plus: Node,
+) -> None:
+    """Test cancelling the entry setup also cancels the node setups that already started."""
+    # Hold every device config check until the test releases it. A released check reports a changed config
+    node_setup_started = asyncio.Event()
+    release_node_setups = asyncio.Event()
+
+    async def hold_device_config_check(node: Node) -> bool:
+        node_setup_started.set()
+        await release_node_setups.wait()
+        return True
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+
+    with patch(
+        "zwave_js_server.model.node.Node.async_has_device_config_changed",
+        autospec=True,
+        side_effect=hold_device_config_check,
+    ) as mock_has_device_config_changed:
+        # Start setup and wait until the first node setup is held
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(entry.entry_id)
+        )
+        await node_setup_started.wait()
+
+        # Cancel setup while its loop still starts node setups. Release the held node setups so a setup that was not cancelled creates a repair issue
+        setup_task.cancel()
+        release_node_setups.set()
+        with pytest.raises(asyncio.CancelledError):
+            await setup_task
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_has_device_config_changed.call_args_list == [call(multisensor_6)]
+
+    # A repair issue for the changed device config shows a node setup that was not cancelled
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), entry.entry_id
+    )
+    assert device
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"device_config_file_changed.{device.id}"
+    )
+
+    # Check the nodes that waited for their setup
+    for node in (hank_binary_switch, climate_radio_thermostat_ct100_plus):
+        assert not device_registry.async_get_device_by_identifier(
+            get_device_id(client.driver, node), entry.entry_id
+        )
+
+
 async def test_setup_links_pre_provisioned_device_with_one_provisioning_call(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -801,9 +989,12 @@ async def test_on_node_added_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(entity_registry, device.id)
-    # the only entities are the node status sensor, and ping button
-    assert len(entities) == 2
+    entities = er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    )
+    # the only entities are the node status sensor, the ping button and the
+    # eight statistics sensors, which are disabled by default
+    assert len(entities) == 10
 
 
 async def test_existing_node_ready(
@@ -922,9 +1113,12 @@ async def test_existing_node_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(entity_registry, device.id)
-    # the only entities are the node status sensor, and ping button
-    assert len(entities) == 2
+    entities = er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    )
+    # the only entities are the node status sensor, the ping button and the
+    # eight statistics sensors, which are disabled by default
+    assert len(entities) == 10
 
 
 async def test_existing_node_not_replaced_when_not_ready(
@@ -1264,7 +1458,11 @@ async def test_addon_info_failure(
     assert start_addon.call_count == 0
 
 
-@pytest.mark.usefixtures("addon_running", "addon_info", "client")
+@pytest.mark.usefixtures("addon_running", "client")
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("started", id="started"), pytest.param("startup", id="startup")],
+)
 @pytest.mark.parametrize(
     (
         "old_device",
@@ -1303,9 +1501,11 @@ async def test_addon_info_failure(
 )
 async def test_addon_options_changed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     install_addon: AsyncMock,
     addon_options: dict[str, Any],
     start_addon: AsyncMock,
+    addon_state: str,
     old_device: str,
     new_device: str,
     old_s0_legacy_key: str,
@@ -1322,6 +1522,7 @@ async def test_addon_options_changed(
     new_lr_s2_authenticated_key: str,
 ) -> None:
     """Test update config entry data on entry setup if add-on options changed."""
+    addon_info.return_value.state = addon_state
     addon_options["device"] = new_device
     addon_options["s0_legacy_key"] = new_s0_legacy_key
     addon_options["s2_access_control_key"] = new_s2_access_control_key
@@ -3050,8 +3251,8 @@ async def test_child_device_entity_metadata_rediscovery(
 ) -> None:
     """Test that entities on endpoint child devices are re-created after rediscovery.
 
-    A metadata update that triggers rediscovery must remove the entity and re-add it on
-    the same endpoint child device, rather than leaving it gone until the next reload.
+    A scale change must remove the entity and re-add it on the same endpoint child
+    device, rather than leaving it gone until the next reload.
     """
     node = climate_heatit_z_trm3
 
@@ -3067,45 +3268,63 @@ async def test_child_device_entity_metadata_rediscovery(
     assert sensor_entry.device_id == room_sensor_device.id
     assert hass.states.get(entity_id) is not None
 
-    # Trigger metadata-based rediscovery for the endpoint 2 air temperature sensor.
-    # should_rediscover_on_metadata_update normally returns False; patch it to True so
-    # the rediscovery path is exercised without a real qualifying metadata change.
-    with patch.object(
-        NewZWaveNumericSensor, "should_rediscover_on_metadata_update", return_value=True
-    ):
-        node.receive_event(
-            Event(
-                "metadata updated",
-                {
-                    "source": "node",
-                    "event": "metadata updated",
-                    "nodeId": node.node_id,
-                    "args": {
-                        "commandClassName": "Multilevel Sensor",
-                        "commandClass": 49,
-                        "endpoint": 2,
-                        "property": "Air temperature",
-                        "propertyName": "Air temperature",
-                        "metadata": {
-                            "type": "number",
-                            "readable": True,
-                            "writeable": False,
-                            "label": "Air temperature",
-                            "ccSpecific": {"sensorType": 1, "scale": 0},
-                            "unit": "°C",
-                            "stateful": True,
-                            "secret": False,
-                        },
+    # A scale change triggers rediscovery at the value update that follows it.
+    node.receive_event(
+        Event(
+            "metadata updated",
+            {
+                "source": "node",
+                "event": "metadata updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Multilevel Sensor",
+                    "commandClass": 49,
+                    "endpoint": 2,
+                    "property": "Air temperature",
+                    "propertyName": "Air temperature",
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": False,
+                        "label": "Air temperature",
+                        "ccSpecific": {"sensorType": 1, "scale": 1},
+                        "unit": "°F",
+                        "stateful": True,
+                        "secret": False,
                     },
                 },
-            )
+            },
         )
-        await hass.async_block_till_done()
+    )
+    node.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Multilevel Sensor",
+                    "commandClass": 49,
+                    "endpoint": 2,
+                    "property": "Air temperature",
+                    "propertyName": "Air temperature",
+                    "newValue": 68,
+                    "prevValue": 18.8,
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
 
     # The entity must be re-created on the same child device (not gone until reload).
-    assert hass.states.get(entity_id) is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    # Only a re-created entity uses the new scale: 68 °F is 20 °C.
+    assert state.state == "20.0"
     new_entry = entity_registry.async_get(entity_id)
     assert new_entry is not None
+    assert new_entry.id == sensor_entry.id
     assert new_entry.device_id == room_sensor_device.id
 
 

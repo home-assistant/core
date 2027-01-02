@@ -1,0 +1,89 @@
+# serializer version: 1
+# name: test_get_config[default]
+  dict({
+    'active_config_type': <ActiveConfigType.STABLE: 'stable'>,
+    'default': dict({
+      'cors_allowed_origins': list([
+        'https://cast.home-assistant.io',
+      ]),
+      'error': None,
+      'error_message': None,
+      'ip_ban_enabled': True,
+      'login_attempts_threshold': -1,
+      'server_port': 8123,
+      'ssl_peer_certificate_remote': False,
+      'ssl_profile': <SSLProfile.INTERMEDIATE_V6: 'intermediate_v6'>,
+      'use_x_frame_options': True,
+    }),
+    'pending': None,
+    'server': dict({
+      'port': 8123,
+      'ssl': False,
+    }),
+    'stable': dict({
+      'cors_allowed_origins': list([
+        'https://cast.home-assistant.io',
+      ]),
+      'error': None,
+      'error_message': None,
+      'ip_ban_enabled': True,
+      'login_attempts_threshold': -1,
+      'server_port': 8123,
+      'ssl_peer_certificate_remote': False,
+      'ssl_profile': <SSLProfile.INTERMEDIATE_V6: 'intermediate_v6'>,
+      'use_x_frame_options': True,
+    }),
+  })
+# ---
+# name: test_get_config[pending]
+  dict({
+    'active_config_type': <ActiveConfigType.PENDING: 'pending'>,
+    'default': dict({
+      'cors_allowed_origins': list([
+        'https://cast.home-assistant.io',
+      ]),
+      'error': None,
+      'error_message': None,
+      'ip_ban_enabled': True,
+      'login_attempts_threshold': -1,
+      'server_port': 8123,
+      'ssl_peer_certificate_remote': False,
+      'ssl_profile': <SSLProfile.INTERMEDIATE_V6: 'intermediate_v6'>,
+      'use_x_frame_options': True,
+    }),
+    'pending': dict({
+      'cors_allowed_origins': list([
+        'https://cast.home-assistant.io',
+      ]),
+      'error': None,
+      'error_message': None,
+      'ip_ban_enabled': True,
+      'login_attempts_threshold': 5,
+      'server_port': 8123,
+      'ssl_peer_certificate_remote': False,
+      'ssl_profile': <SSLProfile.INTERMEDIATE_V6: 'intermediate_v6'>,
+      'trusted_proxies': list([
+        '172.30.33.0/24',
+      ]),
+      'use_x_forwarded_for': True,
+      'use_x_frame_options': True,
+    }),
+    'server': dict({
+      'port': 8123,
+      'ssl': False,
+    }),
+    'stable': dict({
+      'cors_allowed_origins': list([
+        'https://cast.home-assistant.io',
+      ]),
+      'error': None,
+      'error_message': None,
+      'ip_ban_enabled': True,
+      'login_attempts_threshold': -1,
+      'server_port': 8123,
+      'ssl_peer_certificate_remote': False,
+      'ssl_profile': <SSLProfile.INTERMEDIATE_V6: 'intermediate_v6'>,
+      'use_x_frame_options': True,
+    }),
+  })
+# ---

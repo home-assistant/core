@@ -132,7 +132,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'oven_stop',
-    'unique_id': 'said_oven_single-stop',
+    'unique_id': 'said_oven_single-stop_upper',
     'unit_of_measurement': None,
   })
 # ---

@@ -6,6 +6,7 @@ import logging
 
 from aiohttp import ClientError
 from thinqconnect import ThinQApi, ThinQAPIException
+from thinqconnect.devices.const import Location
 from thinqconnect.integration import async_get_ha_bridge_list
 
 from homeassistant.config_entries import ConfigEntry
@@ -20,6 +21,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import CONF_CONNECT_CLIENT_ID, DOMAIN, MQTT_SUBSCRIPTION_INTERVAL
 from .coordinator import DeviceDataUpdateCoordinator, async_setup_device_coordinator
@@ -31,6 +33,7 @@ class ThinqData:
     """A class that holds runtime data."""
 
     coordinators: dict[str, DeviceDataUpdateCoordinator] = field(default_factory=dict)
+    location_names: dict[str, str] = field(default_factory=dict)
     mqtt_client: ThinQMQTT | None = None
 
 
@@ -56,6 +59,18 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> None:
     """Set up an entry."""
     entry.runtime_data = ThinqData()
+    # Translate location labels before creating entities with location placeholders.
+    translations = await async_get_translations(
+        hass, hass.config.language, "common", {DOMAIN}
+    )
+    location_names = {
+        location.value: translations.get(
+            f"component.{DOMAIN}.common.location_{location.value}",
+            location.value.replace("_", " ").capitalize(),
+        )
+        for location in Location
+    }
+    entry.runtime_data.location_names = location_names
 
     access_token = entry.data[CONF_ACCESS_TOKEN]
     client_id = entry.data[CONF_CONNECT_CLIENT_ID]
@@ -127,7 +142,15 @@ def async_cleanup_device_registry(hass: HomeAssistant, entry: ThinqConfigEntry) 
 
     # Remove devices that are no longer exist.
     for old_entry in existing_entries:
-        old_unique_id = next(iter(old_entry.identifiers))[1]
+        # A device can carry identifiers from other integrations, so only
+        # match the identifier registered by this integration.
+        old_unique_id = next(
+            (value for domain, value in old_entry.identifiers if domain == DOMAIN),
+            None,
+        )
+        # Not one of our devices, leave it alone.
+        if old_unique_id is None:
+            continue
         if old_unique_id not in new_device_unique_ids:
             device_registry.async_remove_device(old_entry.id)
             _LOGGER.debug("Remove device_registry: device_id=%s", old_entry.id)

@@ -46,9 +46,7 @@ async def test_room_perfect_select_option(
     mock_receiver: MagicMock,
 ) -> None:
     """Test selecting a RoomPerfect position."""
-    mock_receiver.room_perfect_position_selector = _selector(
-        "focus", ["focus", "global"]
-    )
+    mock_receiver.room_perfect_position = _selector("focus", ["focus", "global"])
 
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
@@ -63,9 +61,7 @@ async def test_room_perfect_select_option(
         blocking=True,
     )
 
-    mock_receiver.room_perfect_position_selector.select.assert_called_once_with(
-        "global"
-    )
+    mock_receiver.room_perfect_position.select.assert_called_once_with("global")
 
 
 async def test_select_option_awaits_an_awaitable_setter(
@@ -74,7 +70,7 @@ async def test_select_option_awaits_an_awaitable_setter(
     mock_receiver: MagicMock,
 ) -> None:
     """Test a setter that returns a coroutine is awaited rather than dropped."""
-    mock_receiver.voicing_selector = _selector("Neutral", ["Neutral", "Music", "Movie"])
+    mock_receiver.voicing = _selector("Neutral", ["Neutral", "Music", "Movie"])
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
@@ -88,7 +84,7 @@ async def test_select_option_awaits_an_awaitable_setter(
         blocking=True,
     )
 
-    mock_receiver.voicing_selector.select.assert_awaited_once_with("Music")
+    mock_receiver.voicing.select.assert_awaited_once_with("Music")
 
 
 async def test_voicing_select_option(
@@ -97,7 +93,7 @@ async def test_voicing_select_option(
     mock_receiver: MagicMock,
 ) -> None:
     """Test selecting a voicing."""
-    mock_receiver.voicing_selector = _selector("Neutral", ["Neutral", "Music", "Movie"])
+    mock_receiver.voicing = _selector("Neutral", ["Neutral", "Music", "Movie"])
 
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
@@ -112,7 +108,7 @@ async def test_voicing_select_option(
         blocking=True,
     )
 
-    mock_receiver.voicing_selector.select.assert_called_once_with("Movie")
+    mock_receiver.voicing.select.assert_called_once_with("Movie")
 
 
 async def test_select_invalid_option(
@@ -121,9 +117,7 @@ async def test_select_invalid_option(
     mock_receiver: MagicMock,
 ) -> None:
     """Test an option the device no longer offers is reported to the user."""
-    mock_receiver.voicing_selector.select.side_effect = LyngdorfInvalidValueError(
-        "not valid"
-    )
+    mock_receiver.voicing.select.side_effect = LyngdorfInvalidValueError("not valid")
 
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
@@ -147,13 +141,13 @@ async def test_select_invalid_option(
     ("selector_attr", "entity_id", "surviving_entity_id"),
     [
         pytest.param(
-            "room_perfect_position_selector",
+            "room_perfect_position",
             ROOM_PERFECT_ENTITY_ID,
             VOICING_ENTITY_ID,
             id="position",
         ),
         pytest.param(
-            "voicing_selector",
+            "voicing",
             VOICING_ENTITY_ID,
             ROOM_PERFECT_ENTITY_ID,
             id="voicing",

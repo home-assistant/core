@@ -251,6 +251,9 @@
           "analysing_input_voltage": "Analyzing input voltage",
           "bms": "Battery management system",
           "engine_shutdown": "Engine shutdown",
+          "engine_shutdown_and_no_input_power": "Engine shutdown and no input power",
+          "engine_shutdown_and_remote_input": "Engine shutdown and remote input",
+          "engine_shutdown_remote_input_and_no_input_power": "Engine shutdown, remote input and no input power",
           "load_output_disabled": "Load output disabled",
           "no_input_power": "No input power",
           "no_reason": "No reason",
@@ -258,7 +261,8 @@
           "protection_active": "Protection active",
           "remote_input": "Remote input",
           "switched_off_register": "Switched off by register",
-          "switched_off_switch": "Switched off by switch"
+          "switched_off_switch": "Switched off by switch",
+          "switched_off_user": "Switched off by user"
         }
       },
       "output_current": {

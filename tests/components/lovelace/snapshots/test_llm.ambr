@@ -1,0 +1,314 @@
+# serializer version: 1
+# name: test_get_dashboard_config_overview
+  dict({
+    'configured': True,
+    'mode': 'storage',
+    'strategy': None,
+    'title': 'Home',
+    'url_path': 'home-panel',
+    'views': list([
+      dict({
+        'badges': 1,
+        'cards': 0,
+        'config_version': '0abb3ed4f34d',
+        'icon': 'mdi:sofa',
+        'index': 0,
+        'path': 'living-room',
+        'sections': 1,
+        'strategy': None,
+        'subview': False,
+        'title': 'Living room',
+        'type': 'sections',
+      }),
+      dict({
+        'badges': 0,
+        'cards': 2,
+        'config_version': '677819ce0f43',
+        'icon': None,
+        'index': 1,
+        'path': None,
+        'sections': 0,
+        'strategy': None,
+        'subview': False,
+        'title': 'Old view',
+        'type': None,
+      }),
+      dict({
+        'badges': 0,
+        'cards': 0,
+        'config_version': 'f2020db4d78e',
+        'icon': None,
+        'index': 2,
+        'path': None,
+        'sections': 0,
+        'strategy': 'areas',
+        'subview': True,
+        'title': 'Areas',
+        'type': None,
+      }),
+    ]),
+  })
+# ---
+# name: test_list_dashboards
+  dict({
+    'dashboards': list([
+      dict({
+        'icon': None,
+        'id': 'empty_panel',
+        'mode': 'storage',
+        'require_admin': False,
+        'show_in_sidebar': True,
+        'title': 'Empty',
+        'url_path': 'empty-panel',
+      }),
+      dict({
+        'icon': 'mdi:home',
+        'id': 'home_panel',
+        'mode': 'storage',
+        'require_admin': False,
+        'show_in_sidebar': True,
+        'title': 'Home',
+        'url_path': 'home-panel',
+      }),
+      dict({
+        'icon': None,
+        'id': None,
+        'mode': 'storage',
+        'require_admin': False,
+        'show_in_sidebar': True,
+        'title': None,
+        'url_path': 'lovelace',
+      }),
+      dict({
+        'icon': 'mdi:file',
+        'id': None,
+        'mode': 'yaml',
+        'require_admin': True,
+        'show_in_sidebar': False,
+        'title': 'From a file',
+        'url_path': 'yaml-panel',
+      }),
+    ]),
+  })
+# ---
+# name: test_tool_exposure
+  dict({
+    'lovelace__create_dashboard': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'icon': dict({
+            'description': "The icon in the sidebar, for example 'mdi:flash'",
+            'type': 'string',
+          }),
+          'require_admin': dict({
+            'description': 'Only administrators can open the dashboard. Default: false',
+            'type': 'boolean',
+          }),
+          'show_in_sidebar': dict({
+            'description': 'Show the dashboard in the sidebar. Default: true',
+            'type': 'boolean',
+          }),
+          'title': dict({
+            'description': 'The name of the dashboard in the sidebar',
+            'type': 'string',
+          }),
+          'url_path': dict({
+            'description': 'The URL path of the new dashboard',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+          'title',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__delete_dashboard': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__delete_dashboard_view': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'config_version': dict({
+            'description': 'The config_version of the view, from lovelace__get_dashboard_config',
+            'type': 'string',
+          }),
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+          'view': dict({
+            'description': 'The index of the view to delete',
+            'minimum': 0,
+            'type': 'integer',
+          }),
+        }),
+        'required': list([
+          'url_path',
+          'view',
+          'config_version',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__get_dashboard_config': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+          'view': dict({
+            'description': 'The index of the view to return the full configuration of',
+            'minimum': 0,
+            'type': 'integer',
+          }),
+        }),
+        'required': list([
+          'url_path',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__list_dashboards': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__list_resources': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__save_dashboard_view': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'config_version': dict({
+            'description': "The config_version of the view to replace, from lovelace__get_dashboard_config. Required with 'view'",
+            'type': 'string',
+          }),
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+          'view': dict({
+            'description': 'The index of the view to replace. Leave it out to add a view',
+            'minimum': 0,
+            'type': 'integer',
+          }),
+          'view_config': dict({
+            'description': 'The configuration of the view, as a JSON object in a string',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+          'view_config',
+        ]),
+        'type': 'object',
+      }),
+    }),
+    'lovelace__update_dashboard': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'icon': dict({
+            'description': "The new icon, for example 'mdi:flash'. An empty string removes the icon",
+            'type': 'string',
+          }),
+          'require_admin': dict({
+            'description': 'Only administrators can open the dashboard',
+            'type': 'boolean',
+          }),
+          'show_in_sidebar': dict({
+            'description': 'Show the dashboard in the sidebar',
+            'type': 'boolean',
+          }),
+          'title': dict({
+            'description': 'The new name of the dashboard',
+            'type': 'string',
+          }),
+          'url_path': dict({
+            'description': 'The URL path of the dashboard',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'url_path',
+        ]),
+        'type': 'object',
+      }),
+    }),
+  })
+# ---

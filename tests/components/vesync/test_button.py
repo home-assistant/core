@@ -295,14 +295,15 @@ async def test_dual_fryer_button_state(
 
 
 @pytest.mark.parametrize(
-    ("entity_id", "method", "chamber"),
+    ("entity_id", "method", "args"),
     [
-        ("button.dual_fryer_basket_1_stop_cooking", "end", 1),
-        ("button.dual_fryer_basket_2_stop_cooking", "end", 2),
-        ("button.dual_fryer_basket_1_pause_cooking", "stop", 1),
-        ("button.dual_fryer_basket_2_pause_cooking", "stop", 2),
-        ("button.dual_fryer_basket_1_resume_cooking", "resume", 1),
-        ("button.dual_fryer_basket_2_resume_cooking", "resume", 2),
+        ("button.dual_fryer_basket_1_stop_cooking", "end", (1,)),
+        ("button.dual_fryer_basket_2_stop_cooking", "end", (2,)),
+        ("button.dual_fryer_basket_1_pause_cooking", "stop", (1,)),
+        ("button.dual_fryer_basket_2_pause_cooking", "stop", (2,)),
+        ("button.dual_fryer_basket_1_resume_cooking", "resume", (1,)),
+        ("button.dual_fryer_basket_2_resume_cooking", "resume", (2,)),
+        ("button.dual_fryer_end_basket_sync", "quit_sync", ()),
     ],
 )
 async def test_dual_fryer_button_press(
@@ -311,9 +312,9 @@ async def test_dual_fryer_button_press(
     aioclient_mock: AiohttpClientMocker,
     entity_id: str,
     method: str,
-    chamber: int,
+    args: tuple[int, ...],
 ) -> None:
-    """Test each basket button sends the command for its own basket."""
+    """Test each button sends its command, basket buttons for their own basket."""
 
     mock_dual_fryer(aioclient_mock, "CAF-DC111S-AEU")
 
@@ -331,4 +332,4 @@ async def test_dual_fryer_button_press(
             blocking=True,
         )
 
-    method_mock.assert_called_once_with(chamber)
+    method_mock.assert_called_once_with(*args)

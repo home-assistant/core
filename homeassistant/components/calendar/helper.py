@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable
 import datetime as dt
 from itertools import groupby
+import re
 from typing import Any
 
 from dateutil.rrule import rrulestr
@@ -15,6 +16,8 @@ from .const import LIST_EVENT_FIELDS
 
 # Don't support rrules more often than daily
 VALID_FREQS = {"DAILY", "WEEKLY", "MONTHLY", "YEARLY"}
+
+_LOCAL_UNTIL = re.compile(r"(?<=UNTIL=)\d{8}T\d{6}(?=;|$)")
 
 
 # Ensure events created in Home Assistant have a positive duration
@@ -69,6 +72,27 @@ def as_local_timezone(*keys: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
         for k in keys:
             if (value := obj.get(k)) and isinstance(value, dt.datetime):
                 obj[k] = dt_util.as_local(value)
+        return obj
+
+    return validate
+
+
+def rrule_until_as_utc(
+    start_key: str, rrule_key: str
+) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Convert a local UNTIL time in the recurrence rule to UTC.
+
+    RFC 5545 requires UNTIL to be in UTC when the event start has a timezone.
+    """
+
+    def until_as_utc(match: re.Match[str]) -> str:
+        until = dt.datetime.strptime(match[0], "%Y%m%dT%H%M%S")
+        return dt_util.as_utc(until).strftime("%Y%m%dT%H%M%SZ")
+
+    def validate(obj: dict[str, Any]) -> dict[str, Any]:
+        """Convert the recurrence rule of events that start at a specific time."""
+        if (rrule := obj.get(rrule_key)) and isinstance(obj[start_key], dt.datetime):
+            obj[rrule_key] = _LOCAL_UNTIL.sub(until_as_utc, rrule)
         return obj
 
     return validate

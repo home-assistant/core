@@ -13,6 +13,8 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.growatt_server.const import DOMAIN
+from homeassistant.components.growatt_server.sensor.max import MAX_SENSOR_TYPES
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -91,6 +93,53 @@ async def test_min_sensors_v1_api(
         await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.freeze_time("2024-01-15 12:30:00")
+async def test_max_sensors_v1_api(
+    hass: HomeAssistant,
+    mock_growatt_v1_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test MAX sensor entities with V1 API."""
+    # V1 API type 4 is a MAX (including reclassified MOD) device
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [{"device_sn": "MOD123456", "type": 4}]
+    }
+
+    with patch("homeassistant.components.growatt_server.PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    assert len(MAX_SENSOR_TYPES) == 24
+    for description in MAX_SENSOR_TYPES:
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"MOD123456-{description.key}"
+        )
+        assert entity_id is not None, description.key
+        assert hass.states.get(entity_id) is not None, description.key
+
+    expected_values = {
+        "tlx_energy_today": 1.0,
+        "tlx_energy_total": 686.5,
+        "tlx_solar_generation_today": 1.0,
+        "tlx_solar_generation_total": 661.5,
+        "tlx_current_wattage": 14.7,
+        "tlx_internal_wattage": 14.9,
+        "tlx_voltage_input_1": 132.8,
+        "tlx_voltage_input_2": 65.9,
+        "tlx_frequency": 50.04,
+        "tlx_temperature_1": 43.9,
+    }
+    for key, expected in expected_values.items():
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"MOD123456-{key}"
+        )
+        assert entity_id is not None, key
+        state = hass.states.get(entity_id)
+        assert state is not None, key
+        assert float(state.state) == expected, key
 
 
 @pytest.mark.parametrize(

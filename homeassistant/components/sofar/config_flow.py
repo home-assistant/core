@@ -4,9 +4,9 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-from modbus_connection import ModbusError
+from modbus_connection import GatewayTargetError, ModbusError
 import probatio
-from sofar_modbus import InverterSilentError, SofarInverter
+from sofar_modbus import InverterSilentError, SofarInverter, SofarLegacyInverter
 
 from homeassistant.components.modbus import (
     ModbusDeviceInUseError,
@@ -25,6 +25,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_BAUDRATE,
+    CONF_LEGACY,
     CONF_UNIT_ID,
     DEFAULT_BAUDRATE,
     DEFAULT_NAME,
@@ -73,12 +74,31 @@ STEP_SERIAL_DATA_SCHEMA = probatio.Schema(
 )
 
 
-async def _async_probe(hass: HomeAssistant, data: Mapping[str, Any]) -> SofarInverter:
+async def _async_probe(
+    hass: HomeAssistant, data: Mapping[str, Any]
+) -> SofarInverter | SofarLegacyInverter:
     """Connect to the inverter and identify it, or raise."""
     async with async_get_temporary_unit(
         hass, create_modbus_params(data), data[CONF_UNIT_ID]
     ) as unit:
-        return await SofarInverter.async_detect(unit)
+        try:
+            return await SofarInverter.async_detect(unit)
+        except (GatewayTargetError, InverterSilentError) as err:
+            # An older inverter times out on the current map, not refuses it.
+            _LOGGER.debug("No answer on the current map, trying the older one")
+            try:
+                return await SofarLegacyInverter.async_detect(unit)
+            except ModbusError:
+                raise err from None
+
+
+def _with_generation(
+    data: dict[str, Any], device: SofarInverter | SofarLegacyInverter
+) -> dict[str, Any]:
+    """Return the entry data, marked when the inverter reads the older map."""
+    if isinstance(device, SofarLegacyInverter):
+        return {**data, CONF_LEGACY: True}
+    return data
 
 
 class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -126,7 +146,8 @@ class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(device.serial_number)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=device.model or DEFAULT_NAME, data=data
+                    title=device.model or DEFAULT_NAME,
+                    data=_with_generation(data, device),
                 )
 
         return self.async_show_form(
@@ -186,17 +207,22 @@ class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
 
             device, errors, description_placeholders = await self._async_validate(data)
             probed = device.serial_number if device is not None else None
+            other_generation = device is not None and isinstance(
+                device, SofarLegacyInverter
+            ) != bool(entry.data.get(CONF_LEGACY))
 
-            if relinking and probed != entry.unique_id:
+            if relinking and (probed != entry.unique_id or other_generation):
                 await self.hass.config_entries.async_setup(entry.entry_id)
 
             if device is not None:
                 await self.async_set_unique_id(probed)
                 self._abort_if_unique_id_mismatch()
+                if other_generation:
+                    return self.async_abort(reason="generation_mismatch")
                 return self.async_update_reload_and_abort(
                     entry,
                     data={
-                        **data,
+                        **_with_generation(data, device),
                         **{
                             key: entry.data[key]
                             for key in (LAST_HANDLED_FAULT, SERVED_COMPONENTS)
@@ -222,7 +248,9 @@ class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_validate(
         self, data: dict[str, Any]
-    ) -> tuple[SofarInverter | None, dict[str, str], dict[str, str]]:
+    ) -> tuple[
+        SofarInverter | SofarLegacyInverter | None, dict[str, str], dict[str, str]
+    ]:
         """Probe the inverter, returning it or the errors to show instead."""
         try:
             device = await _async_probe(self.hass, data)

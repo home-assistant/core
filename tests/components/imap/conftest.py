@@ -40,6 +40,12 @@ def imap_select_state() -> str:
 
 
 @pytest.fixture
+def imap_select_lines() -> list[bytes]:
+    """Fixture to set the lines of the imap select response."""
+    return [b"1 EXISTS", b"OK [UIDVALIDITY 1] UIDs valid", b"Select completed"]
+
+
+@pytest.fixture
 def imap_search() -> tuple[str, list[bytes]]:
     """Fixture to set the imap search response."""
     return EMPTY_SEARCH_RESPONSE
@@ -65,11 +71,12 @@ async def mock_imap_protocol(
     imap_pending_idle: bool,
     imap_login_state: str,
     imap_select_state: str,
+    imap_select_lines: list[bytes],
 ) -> AsyncGenerator[MagicMock]:
     """Mock the aioimaplib IMAP protocol handler."""
 
     with patch(
-        "homeassistant.components.imap.coordinator.IMAP4_SSL", autospec=True
+        "homeassistant.components.imap.coordinator.ImapClient", autospec=True
     ) as imap_mock:
         imap_mock = imap_mock.return_value
 
@@ -100,9 +107,13 @@ async def mock_imap_protocol(
         async def select(mailbox: str = "INBOX") -> Response:
             """Mock imap folder select."""
             imap_mock.protocol.state = imap_select_state
-            if imap_login_state != SELECTED:
+            if imap_select_state != SELECTED:
                 return Response("BAD", [])
-            return Response("OK", [])
+            return Response("OK", imap_select_lines)
+
+        async def uid(command: str, *args: str) -> Response:
+            """Mock an imap command that uses UIDs."""
+            return await getattr(imap_mock, command.lower())(*args)
 
         async def wait_hello_from_server() -> None:
             """Mock wait for hello."""
@@ -110,6 +121,7 @@ async def mock_imap_protocol(
 
         imap_mock.has_pending_idle.return_value = imap_pending_idle
         imap_mock.protocol = MagicMock()
+        imap_mock.uid_validity = None
         imap_mock.protocol.state = STARTED
         imap_mock.protocol.expunge = AsyncMock()
         imap_mock.protocol.expunge.return_value = Response("OK", [])
@@ -119,7 +131,10 @@ async def mock_imap_protocol(
         imap_mock.copy.side_effect = copy
         imap_mock.logout.side_effect = logout
         imap_mock.select.side_effect = select
+        imap_mock.uid.side_effect = uid
+        # The config flow validates the search without UIDs
         imap_mock.search.return_value = Response(*imap_search)
+        imap_mock.uid_search.return_value = Response(*imap_search)
         imap_mock.store.side_effect = store
         imap_mock.fetch.return_value = Response(*imap_fetch)
         imap_mock.wait_hello_from_server.side_effect = wait_hello_from_server

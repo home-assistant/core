@@ -410,6 +410,68 @@ class ConfigureFixFlowTool(Tool):
         )
 
 
+class IgnoreIssueTool(Tool):
+    """LLM Tool to ignore a repair issue or to stop ignoring it."""
+
+    name = "repairs__ignore_issue"
+    title = "Ignore repair issue"
+    description = (
+        "Ignore a Home Assistant repair issue, or stop ignoring it. Home "
+        "Assistant hides an ignored issue from the user, unless the user chooses "
+        "to show ignored repairs. Ignoring does not fix the issue. Use "
+        "repairs__get_issues first to find the issue's 'domain' and 'issue_id'. "
+        "Only ignore an issue when the user asks for it."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "domain",
+                description=(
+                    "The owning integration domain of the repair issue "
+                    "(e.g. 'automation', 'homeassistant')."
+                ),
+            ): _NON_EMPTY_STRING,
+            probatio.Required(
+                "issue_id",
+                description="The issue_id of the repair issue.",
+            ): _NON_EMPTY_STRING,
+            probatio.Required(
+                "ignore",
+                description="True to ignore the issue, false to stop ignoring it.",
+            ): bool,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Ignore the specified repair issue, or stop ignoring it."""
+        args = self.parameters(tool_input.tool_args)
+        domain: str = args["domain"].lower()
+        issue_id: str = args["issue_id"]
+
+        issue_registry = ir.async_get(hass)
+        issue = issue_registry.async_get_issue(domain, issue_id)
+        if issue is None or not issue.active or issue_registry.async_is_hidden(issue):
+            return _error_result(
+                f"Repair issue '{issue_id}' for domain '{domain}' not found."
+            )
+
+        issue = issue_registry.async_ignore(domain, issue_id, args["ignore"])
+        return ToolResult(
+            data={
+                "domain": domain,
+                "issue_id": issue_id,
+                "ignored": issue.dismissed_version is not None,
+            }
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -423,5 +485,6 @@ def async_get_tools(
             GetIssuesTool(),
             StartFixFlowTool(),
             ConfigureFixFlowTool(),
+            IgnoreIssueTool(),
         ]
     )

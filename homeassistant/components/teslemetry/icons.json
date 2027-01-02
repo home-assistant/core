@@ -337,6 +337,9 @@
       "ac_charging_energy_in": {
         "default": "mdi:ev-station"
       },
+      "ac_charging_power": {
+        "default": "mdi:lightning-bolt"
+      },
       "battery_energy_exported": {
         "default": "mdi:battery-arrow-down"
       },
@@ -859,6 +862,9 @@
     },
     "dispatch_battery_power": {
       "service": "mdi:home-battery"
+    },
+    "get_charging_history": {
+      "service": "mdi:ev-station"
     },
     "navigation_gps_request": {
       "service": "mdi:crosshairs-gps"

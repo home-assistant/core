@@ -76,7 +76,11 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the mobile app component."""
     store = _MobileAppStore(
-        hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+        hass,
+        STORAGE_VERSION,
+        STORAGE_KEY,
+        minor_version=STORAGE_VERSION_MINOR,
+        owner=DOMAIN,
     )
     if (app_config := await store.async_load()) is None or not isinstance(
         app_config, dict

@@ -3,7 +3,7 @@
 import logging
 import uuid
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 
 from . import singleton, storage
 
@@ -18,7 +18,9 @@ _LOGGER = logging.getLogger(__name__)
 @singleton.singleton(DATA_KEY)
 async def async_get(hass: HomeAssistant) -> str:
     """Get unique ID for the hass instance."""
-    store = storage.Store[dict[str, str]](hass, DATA_VERSION, DATA_KEY, True)
+    store = storage.Store[dict[str, str]](
+        hass, DATA_VERSION, DATA_KEY, True, owner=HOMEASSISTANT_DOMAIN
+    )
 
     data: dict[str, str] | None = None
     try:
@@ -49,7 +51,9 @@ async def async_get(hass: HomeAssistant) -> str:
 
 async def async_recreate(hass: HomeAssistant) -> str:
     """Recreate a new unique ID for the hass instance."""
-    store = storage.Store[dict[str, str]](hass, DATA_VERSION, DATA_KEY, True)
+    store = storage.Store[dict[str, str]](
+        hass, DATA_VERSION, DATA_KEY, True, owner=HOMEASSISTANT_DOMAIN
+    )
 
     data = {"uuid": uuid.uuid4().hex}
 

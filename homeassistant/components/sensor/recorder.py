@@ -315,10 +315,36 @@ def _get_unit_class(
 def _get_unit_converter(
     unit_class: str | None,
 ) -> type[BaseUnitConverter] | None:
-    """Return the unit converter for the given unit class."""
+    """Return the unit converter for the given unit class.
+
+    Returns None if the unit class is unknown, as metadata may have been stored by a
+    version of Home Assistant which supports more unit classes.
+    """
     if not unit_class:
         return None
-    return statistics.UNIT_CLASS_TO_UNIT_CONVERTER[unit_class]
+    return statistics.UNIT_CLASS_TO_UNIT_CONVERTER.get(unit_class)
+
+
+def _get_statistics_unit_converter(
+    metadata_unit_class: str | None,
+    metadata_unit: str | None,
+    state_unit_class: str | None,
+) -> type[BaseUnitConverter] | None:
+    """Return the unit converter for a sensor which already has statistics.
+
+    Used both when compiling and when validating statistics, to ensure an issue is
+    reported only if the unit of the state can't be converted.
+
+    The unit class of the state takes precedence, as its converter always supports
+    the unit of the state. If it also supports the unit in metadata, conversion is
+    possible.
+    """
+    for unit_class in (state_unit_class, metadata_unit_class):
+        if (
+            converter := _get_unit_converter(unit_class)
+        ) and metadata_unit in converter.VALID_UNITS:
+            return converter
+    return statistics.STATISTIC_UNIT_TO_UNIT_CONVERTER.get(metadata_unit)
 
 
 def _collect_equivalent_units_for_entity(
@@ -349,23 +375,17 @@ def _normalize_states(
         # We've not seen this sensor before, the first valid state determines the unit
         # used for statistics
         statistics_unit = state_unit
-        unit_class = _get_unit_class(device_class, state_unit)
+        converter = _get_unit_converter(_get_unit_class(device_class, state_unit))
     else:
         # We have seen this sensor before, use the unit from metadata
         statistics_unit = old_metadata["unit_of_measurement"]
-        unit_class = old_metadata["unit_class"]
-        # Check if the unit class has changed
-        if (
-            (new_unit_class := _get_unit_class(device_class, state_unit)) != unit_class
-            and (new_converter := _get_unit_converter(new_unit_class))
-            and state_unit in new_converter.VALID_UNITS
-            and statistics_unit in new_converter.VALID_UNITS
-        ):
-            # The new unit class supports conversion between the units in metadata
-            # and the unit in the state, so we can use the new unit class
-            unit_class = new_unit_class
+        converter = _get_statistics_unit_converter(
+            old_metadata["unit_class"],
+            statistics_unit,
+            _get_unit_class(device_class, state_unit),
+        )
 
-    if not (converter := _get_unit_converter(unit_class)):
+    if not converter:
         # The unit used by this sensor doesn't support unit conversion
 
         all_units = _get_units(fstates)
@@ -393,12 +413,7 @@ def _normalize_states(
                 )
             return None, None, []
 
-        if state_unit != statistics_unit:
-            unit_class = _get_unit_class(
-                fstates[0][1].attributes.get(EntityStateAttribute.DEVICE_CLASS),
-                state_unit,
-            )
-        return unit_class, state_unit, fstates
+        return _get_unit_class(device_class, state_unit), state_unit, fstates
 
     valid_fstates: list[tuple[float, State]] = []
     convert: Callable[[float | None], float | None] | None = None
@@ -448,7 +463,7 @@ def _normalize_states(
 
         valid_fstates.append((fstate, state))
 
-    return unit_class, statistics_unit, valid_fstates
+    return converter.UNIT_CLASS, statistics_unit, valid_fstates
 
 
 def _suggest_report_issue(hass: HomeAssistant, entity_id: str) -> str:
@@ -958,7 +973,9 @@ def _update_issues(
                 )
 
             metadata_unit = metadata[1]["unit_of_measurement"]
-            converter = statistics.STATISTIC_UNIT_TO_UNIT_CONVERTER.get(metadata_unit)
+            converter = _get_statistics_unit_converter(
+                metadata[1]["unit_class"], metadata_unit, state_unit_class
+            )
             if not converter:
                 equivalent_units_for_entity = _collect_equivalent_units_for_entity(
                     custom_units_for_entities.get(entity_id)

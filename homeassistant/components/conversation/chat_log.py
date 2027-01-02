@@ -899,14 +899,17 @@ class ChatLog:
             and llm_api_key == self._llm_api_key
             and user_extra_system_prompt in (None, self.extra_system_prompt)
         ):
-            # Keep the system prompt and tools static between turns, so LLM
-            # providers can cache them. Tool calls use the context of this turn.
-            self.llm_api.llm_context = llm_context
-            self.llm_input_provided_index = len(self.content)
-            self.async_trace(
-                {"messages": list(self.content), "tools": self.llm_api.tools}
-            )
-            return
+            if await llm.async_is_api_authorized(self.llm_api.api, llm_context):
+                # Keep the system prompt and tools static between turns, so LLM
+                # providers can cache them. Tool calls use the context of this turn.
+                self.llm_api.llm_context = llm_context
+                self.llm_input_provided_index = len(self.content)
+                self.async_trace(
+                    {"messages": list(self.content), "tools": self.llm_api.tools}
+                )
+                return
+            # The user lost the rights for the API since the last turn
+            self.llm_api = None
 
         if not user_llm_hass_api:
             pass
@@ -969,7 +972,14 @@ class ChatLog:
         # Append current date and time to the prompt if the
         # corresponding tool is not provided
         llm_tools: list[llm.Tool] = llm_api.tools if llm_api else []
-        if not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
+        if time_tool_name := next(
+            (tool.name for tool in llm_tools if tool.name.endswith("GetDateTime")),
+            None,
+        ):
+            prompt_parts.append(
+                llm.GET_DATE_TIME_PROMPT.format(tool_name=time_tool_name)
+            )
+        else:
             prompt_parts.append(
                 await self._async_expand_prompt_template(
                     llm_context,

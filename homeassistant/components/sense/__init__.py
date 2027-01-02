@@ -170,4 +170,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> No
 
 async def async_remove_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> None:
     """Remove the statistics state of a config entry."""
-    await statistics_store(hass, entry.entry_id).async_remove()
+    await statistics_store(hass, entry).async_remove()

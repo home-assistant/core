@@ -1,0 +1,15 @@
+[
+  {
+    "company": { "id": 3, "company": "Test Charging" },
+    "station": {
+      "id": 5678,
+      "name": "Aarhus Charging",
+      "address": "Aarhus",
+      "station_category": "charging"
+    },
+    "prices": { "DC": "3.49", "Start fee": "5.00" },
+    "price_units": { "DC": "DKK/kWh", "Start fee": "DKK" },
+    "price_kinds": { "DC": "station", "Start fee": "station" },
+    "inactive": false
+  }
+]

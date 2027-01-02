@@ -20,7 +20,7 @@ from . import mock_director_variables
 MOCK_HOST = "192.168.1.100"
 MOCK_USERNAME = "test-username"
 MOCK_PASSWORD = "test-password"
-MOCK_CONTROLLER_UNIQUE_ID = "control4_test_123"
+MOCK_CONTROLLER_UNIQUE_ID = "control4_model_00AA00AA00AA"
 
 
 @pytest.fixture
@@ -57,6 +57,10 @@ def mock_c4_account() -> Generator[MagicMock]:
         ) as mock_account_class,
         patch(
             "homeassistant.components.control4.config_flow.C4Account",
+            new=mock_account_class,
+        ),
+        patch(
+            "homeassistant.components.control4.director_utils.C4Account",
             new=mock_account_class,
         ),
     ):

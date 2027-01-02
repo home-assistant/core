@@ -38,6 +38,9 @@
       'last_used_at': '2026-08-21T01:42:02.443745+00:00',
       'prices_are': 'Wholesale energy prices at the grid exit point. Not a retail price: lines charges, metering, levies and retailer margin are not included.',
       'rate_limit_per_minute': 60,
+      'scopes': list([
+        'prices',
+      ]),
     }),
     'spot': dict({
       'BOB1101': dict({

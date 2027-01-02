@@ -84,6 +84,7 @@ ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD = 3
 ENERGY_CONFIG_INTERVAL = timedelta(seconds=30)
 LOCAL_STATUS_INTERVAL = timedelta(seconds=10)
 LOCAL_COMPONENTS_INTERVAL = timedelta(seconds=30)
+LOCAL_CONFIG_INTERVAL = timedelta(minutes=10)
 # Teslemetry streams live_status after each 30s poll of the site, so this long
 # without one on a connected stream means Tesla stopped answering for it.
 ENERGY_LIVE_STREAM_TIMEOUT = timedelta(minutes=5)
@@ -840,3 +841,28 @@ class TeslemetryLocalComponentsCoordinator(TeslemetryLocalCoordinator[dict[str, 
     async def _async_fetch(self) -> dict[str, Any]:
         """Fetch the gateway components."""
         return await self.client.get_components()
+
+
+class TeslemetryLocalConfigCoordinator(TeslemetryLocalCoordinator[dict[str, Any]]):
+    """Class to poll the configuration of a locally paired Powerwall gateway."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: TeslemetryConfigEntry,
+        client: PowerwallClient,
+        site_id: int,
+    ) -> None:
+        """Initialize the local Powerwall configuration coordinator."""
+        super().__init__(
+            hass,
+            config_entry,
+            client,
+            f"Teslemetry Powerwall Config {site_id}",
+            LOCAL_CONFIG_INTERVAL,
+        )
+
+    @override
+    async def _async_fetch(self) -> dict[str, Any]:
+        """Fetch the gateway configuration."""
+        return await self.client.get_config()

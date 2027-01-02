@@ -13,6 +13,7 @@ from google.genai.types import (
     GenerateContentResponse,
     ThinkingConfig,
     ThinkingLevel,
+    Type,
 )
 import probatio
 import pytest
@@ -429,17 +430,20 @@ async def test_google_search_tool_is_sent(
 
 
 @pytest.mark.usefixtures("mock_config_entry_with_assist", "mock_init_component")
-async def test_nullable_enum_tool_parameter(
+async def test_tool_parameters(
     hass: HomeAssistant,
     mock_chat_create: AsyncMock,
     mock_send_message_stream: AsyncMock,
 ) -> None:
-    """Test a tool parameter that is null or one of some values is sent to the model."""
+    """Test nullable and undefined object tool parameters are sent to the model."""
     mock_tool = AsyncMock()
     mock_tool.name = "test_tool"
     mock_tool.description = "Test function"
     mock_tool.parameters = probatio.Schema(
-        {probatio.Optional("hidden_by"): probatio.Any(None, "user")}
+        {
+            probatio.Optional("hidden_by"): probatio.Any(None, "user"),
+            probatio.Optional("data"): dict,
+        }
     )
     mock_send_message_stream.return_value = [
         [
@@ -476,6 +480,9 @@ async def test_nullable_enum_tool_parameter(
     parameter = declaration.parameters.properties["hidden_by"]
     assert parameter.enum == ["user"]
     assert parameter.nullable
+    parameter = declaration.parameters.properties["data"]
+    assert parameter.type is Type.OBJECT
+    assert parameter.properties is None
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -778,6 +785,29 @@ async def test_conversation_agent(
 async def test_format_schema(openapi, genai_schema) -> None:
     """Test _format_schema."""
     assert _format_schema(openapi) == genai_schema
+
+
+async def test_format_schema_allow_undefined_objects() -> None:
+    """Test _format_schema keeps objects with undefined properties."""
+    undefined_object = {"type": "object", "additionalProperties": True}
+    assert _format_schema(
+        {
+            "type": "object",
+            "properties": {
+                "direct": undefined_object,
+                "in_list": {"type": "array", "items": undefined_object},
+                "in_all_of": {"allOf": [undefined_object]},
+            },
+        },
+        allow_undefined_objects=True,
+    ) == {
+        "type": "OBJECT",
+        "properties": {
+            "direct": {"type": "OBJECT"},
+            "in_list": {"type": "ARRAY", "items": {"type": "OBJECT"}},
+            "in_all_of": {"type": "OBJECT"},
+        },
+    }
 
 
 @pytest.mark.usefixtures("mock_init_component")

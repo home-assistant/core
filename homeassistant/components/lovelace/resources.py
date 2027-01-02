@@ -60,7 +60,9 @@ class ResourceStorageCollection(collection.DictStorageCollection):
     def __init__(self, hass: HomeAssistant, ll_config: LovelaceConfig) -> None:
         """Initialize the storage collection."""
         super().__init__(
-            storage.Store(hass, RESOURCES_STORAGE_VERSION, RESOURCE_STORAGE_KEY),
+            storage.Store(
+                hass, RESOURCES_STORAGE_VERSION, RESOURCE_STORAGE_KEY, owner=DOMAIN
+            ),
         )
         self.ll_config = ll_config
 

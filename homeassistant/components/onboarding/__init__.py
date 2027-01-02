@@ -103,7 +103,9 @@ def async_add_listener(hass: HomeAssistant, listener: Callable[[], None]) -> Non
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the onboarding component."""
-    store = OnboardingStorage(hass, STORAGE_VERSION, STORAGE_KEY, private=True)
+    store = OnboardingStorage(
+        hass, STORAGE_VERSION, STORAGE_KEY, private=True, owner=DOMAIN
+    )
     data: OnboardingStoreData | None
     if (data := await store.async_load()) is None:
         data = {"done": []}

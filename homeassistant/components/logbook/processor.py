@@ -25,11 +25,6 @@ from homeassistant.components.recorder.models import (
 from homeassistant.components.recorder.util import execute_stmt_lambda_element
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_DOMAIN,
-    ATTR_ENTITY_ID,
-    ATTR_NAME,
-    ATTR_SERVICE,
-    ATTR_SERVICE_DATA,
     EVENT_CALL_SERVICE,
     EVENT_LOGBOOK_ENTRY,
     EntityStateAttribute,
@@ -42,7 +37,6 @@ from homeassistant.util.collection import chunked_or_all
 from homeassistant.util.event_type import EventType
 
 from .const import (
-    ATTR_MESSAGE,
     CONTEXT_DOMAIN,
     CONTEXT_ENTITY_ID,
     CONTEXT_ENTITY_ID_NAME,
@@ -360,9 +354,9 @@ def _humanify(  # noqa: C901
                 continue
             event_data = event_cache_get(row).data
             data = {
-                LOGBOOK_ENTRY_DOMAIN: event_data.get(ATTR_DOMAIN),
-                LOGBOOK_ENTRY_SERVICE: event_data.get(ATTR_SERVICE),
-                LOGBOOK_ENTRY_SERVICE_DATA: event_data.get(ATTR_SERVICE_DATA, {}),
+                LOGBOOK_ENTRY_DOMAIN: event_data.get("domain"),
+                LOGBOOK_ENTRY_SERVICE: event_data.get("service"),
+                LOGBOOK_ENTRY_SERVICE_DATA: event_data.get("service_data", {}),
                 LOGBOOK_ENTRY_CONTEXT_ID: bytes_to_ulid_or_none(context_id_bin),
             }
 
@@ -405,13 +399,13 @@ def _humanify(  # noqa: C901
             event = event_cache_get(row)
             if not (event_data := event.data):
                 continue
-            entry_domain = event_data.get(ATTR_DOMAIN)
-            entry_entity_id = event_data.get(ATTR_ENTITY_ID)
+            entry_domain = event_data.get(LOGBOOK_ENTRY_DOMAIN)
+            entry_entity_id = event_data.get(LOGBOOK_ENTRY_ENTITY_ID)
             if entry_domain is None and entry_entity_id is not None:
                 entry_domain = split_entity_id(str(entry_entity_id))[0]
             data = {
-                LOGBOOK_ENTRY_NAME: event_data.get(ATTR_NAME),
-                LOGBOOK_ENTRY_MESSAGE: event_data.get(ATTR_MESSAGE),
+                LOGBOOK_ENTRY_NAME: event_data.get(LOGBOOK_ENTRY_NAME),
+                LOGBOOK_ENTRY_MESSAGE: event_data.get(LOGBOOK_ENTRY_MESSAGE),
                 LOGBOOK_ENTRY_DOMAIN: entry_domain,
                 LOGBOOK_ENTRY_ENTITY_ID: entry_entity_id,
             }
@@ -517,8 +511,8 @@ class ContextAugmenter:
         if event_type == EVENT_CALL_SERVICE:
             event = self.event_cache.get(context_row)
             event_data = event.data
-            data[CONTEXT_DOMAIN] = event_data.get(ATTR_DOMAIN)
-            data[CONTEXT_SERVICE] = event_data.get(ATTR_SERVICE)
+            data[CONTEXT_DOMAIN] = event_data.get("domain")
+            data[CONTEXT_SERVICE] = event_data.get("service")
             data[CONTEXT_EVENT_TYPE] = event_type
             return
 

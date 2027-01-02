@@ -23,13 +23,17 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.foreca.const import (
+    CONF_STATION,
     DOMAIN,
+    STATION_CHOICES,
     UPDATE_INTERVAL,
     symbol_to_condition,
 )
 from homeassistant.components.sensor import SensorEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    CONF_LATITUDE,
+    CONF_LONGITUDE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -40,7 +44,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
-from . import init_integration, load_observation
+from . import init_integration, load_observation, load_observations
 
 AIR_QUALITY_INDEX = "sensor.helsinki_air_quality_index"
 HOURLY_PRECIPITATION = "sensor.helsinki_observed_hourly_precipitation"
@@ -51,6 +55,12 @@ PRECIPITATION_6_HOURS = "sensor.helsinki_observed_6_hour_precipitation"
 PRECIPITATION_12_HOURS = "sensor.helsinki_observed_12_hour_precipitation"
 PRECIPITATION_24_HOURS = "sensor.helsinki_observed_24_hour_precipitation"
 STATION_DISTANCE = "sensor.helsinki_distance_to_observation_station"
+STATION = "sensor.helsinki_observation_station"
+KUMPULA = {
+    CONF_LATITUDE: 60.17,
+    CONF_LONGITUDE: 24.94,
+    CONF_STATION: "Helsinki Kumpula",
+}
 
 
 def _totals_at(city: str, time: str) -> Observation:
@@ -571,3 +581,95 @@ async def test_observed_precipitation_totals(
         for entity_id, state in states.items()
         if state is not None
     } == expected
+
+
+@pytest.mark.parametrize("location_data", [KUMPULA])
+async def test_chosen_station(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test the sensors read the station chosen for the location.
+
+    Both station requests ask for every station the API offers and take the
+    chosen one, at the same request count as without a choice.
+    """
+    with patch("homeassistant.components.foreca.PLATFORMS", [Platform.SENSOR]):
+        await init_integration(hass, mock_config_entry)
+
+    assert hass.states.get(STATION).state == "Helsinki Kumpula"
+    assert hass.states.get(STATION_DISTANCE).state == "4"
+    assert hass.states.get(OBSERVED_TEMPERATURE).state == "5.2"
+    assert hass.states.get("sensor.helsinki_observed_humidity").state == "66"
+    assert hass.states.get(PRECIPITATION_24_HOURS).state == "0"
+    assert [
+        call.kwargs for call in mock_foreca_client.observations_latest.await_args_list
+    ] == [
+        {"stations": STATION_CHOICES, "precipitation": "hourly", "rounding": 0},
+        {"stations": STATION_CHOICES, "precipitation": "latest", "rounding": 0},
+    ]
+    mock_foreca_client.observation_latest.assert_not_awaited()
+
+
+@pytest.mark.parametrize("location_data", [KUMPULA])
+async def test_chosen_station_not_reporting(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a chosen station missing from the API's answer is never replaced.
+
+    Its sensors turn unavailable instead of showing another station, and come
+    back once the station reports again.
+    """
+    respond = mock_foreca_client.observations_latest.side_effect
+
+    async def without_kumpula(location: str, **kwargs: Any) -> list[Observation]:
+        return [
+            observation
+            for observation in load_observations(
+                "observation_hourly_precipitation_helsinki.json"
+            )
+            if observation.station != "Helsinki Kumpula"
+        ]
+
+    mock_foreca_client.observations_latest.side_effect = without_kumpula
+    await init_integration(hass, mock_config_entry)
+
+    assert hass.states.get(STATION).state == STATE_UNAVAILABLE
+    assert hass.states.get(STATION_DISTANCE).state == STATE_UNAVAILABLE
+    assert hass.states.get(OBSERVED_TEMPERATURE).state == STATE_UNAVAILABLE
+    assert hass.states.get(PRECIPITATION_24_HOURS).state == STATE_UNAVAILABLE
+    assert hass.states.get("weather.helsinki").state == "partlycloudy"
+    assert (
+        "The observation station Helsinki Kumpula is not among the stations "
+        "reporting near the location"
+    ) in caplog.text
+
+    mock_foreca_client.observations_latest.side_effect = respond
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(STATION).state == "Helsinki Kumpula"
+    assert hass.states.get(STATION_DISTANCE).state == "4"
+    assert hass.states.get(OBSERVED_TEMPERATURE).state == "5.2"
+
+
+@pytest.mark.parametrize("location_data", [KUMPULA])
+async def test_chosen_station_request_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test a failing request for the chosen station leaves the forecast running."""
+    mock_foreca_client.observations_latest.side_effect = ForecaConnectionError(
+        "Timeout"
+    )
+    await init_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(STATION).state == STATE_UNAVAILABLE
+    assert hass.states.get("weather.helsinki").state == "partlycloudy"

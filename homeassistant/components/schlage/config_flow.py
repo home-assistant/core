@@ -4,13 +4,13 @@ from collections.abc import Mapping
 from typing import Any, override
 
 import probatio
-import pyschlage
-from pyschlage.exceptions import NotAuthorizedError
+from pyschlage.aio import Schlage
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN, LOGGER
+from .const import API_ERRORS, AUTH_ERRORS, DOMAIN, LOGGER
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -37,9 +37,7 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._show_user_form({})
         username = user_input[CONF_USERNAME].lower()
         password = user_input[CONF_PASSWORD]
-        user_id, errors = await self.hass.async_add_executor_job(
-            _authenticate, username, password
-        )
+        user_id, errors = await self._async_authenticate(username, password)
         if user_id is None:
             return self._show_user_form(errors)
 
@@ -75,9 +73,7 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
         reauth_entry = self._get_reauth_entry()
         username = reauth_entry.data[CONF_USERNAME]
         password = user_input[CONF_PASSWORD]
-        user_id, errors = await self.hass.async_add_executor_job(
-            _authenticate, username, password
-        )
+        user_id, errors = await self._async_authenticate(username, password)
         if user_id is None:
             return self._show_reauth_form(errors)
 
@@ -108,9 +104,7 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             username = user_input[CONF_USERNAME].lower()
             password = user_input[CONF_PASSWORD]
-            user_id, errors = await self.hass.async_add_executor_job(
-                _authenticate, username, password
-            )
+            user_id, errors = await self._async_authenticate(username, password)
             if user_id is not None:
                 await self.async_set_unique_id(user_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
@@ -127,21 +121,23 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-
-def _authenticate(username: str, password: str) -> tuple[str | None, dict[str, str]]:
-    """Authenticate with the Schlage API."""
-    user_id = None
-    errors: dict[str, str] = {}
-    try:
-        auth = pyschlage.Auth(username, password)
-        auth.authenticate()
-    except NotAuthorizedError:
-        errors["base"] = "invalid_auth"
-    except Exception:  # noqa: BLE001
-        LOGGER.exception("Unknown error")
-        errors["base"] = "unknown"
-    else:
-        # The user_id property will make a blocking call if it's not already
-        # cached. To avoid blocking the event loop, we read it here.
-        user_id = auth.user_id
-    return user_id, errors
+    async def _async_authenticate(
+        self, username: str, password: str
+    ) -> tuple[str | None, dict[str, str]]:
+        """Authenticate with the Schlage API."""
+        user_id = None
+        errors: dict[str, str] = {}
+        try:
+            api = await Schlage.authenticate(
+                username, password, session=async_get_clientsession(self.hass)
+            )
+        except AUTH_ERRORS:
+            errors["base"] = "invalid_auth"
+        except API_ERRORS:
+            errors["base"] = "cannot_connect"
+        except Exception:  # noqa: BLE001
+            LOGGER.exception("Unknown error")
+            errors["base"] = "unknown"
+        else:
+            user_id = api.user_id
+        return user_id, errors

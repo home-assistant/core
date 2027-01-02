@@ -633,6 +633,7 @@
         }),
         'entities': dict({
           'binary_sensor.test_charge_cable': 'polling',
+          'binary_sensor.test_charging': 'polling',
           'binary_sensor.test_front_driver_door': 'polling',
           'binary_sensor.test_front_driver_window': 'polling',
           'binary_sensor.test_front_passenger_door': 'polling',

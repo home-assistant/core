@@ -1,0 +1,38 @@
+# serializer version: 1
+# name: test_get_notifications
+  dict({
+    'notifications': list([
+      dict({
+        'created_at': '2026-12-29T10:10:00+00:00',
+        'message': 'New message',
+        'notification_id': 'new',
+        'title': 'New',
+      }),
+      dict({
+        'created_at': '2026-12-29T10:00:00+00:00',
+        'message': 'Old message',
+        'notification_id': 'old',
+      }),
+    ]),
+  })
+# ---
+# name: test_tool_exposure_and_schema
+  dict({
+    'persistent_notification__get_notifications': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': 'Get the notifications that are shown in the Home Assistant UI and are not dismissed, newest first. Use the persistent_notification.dismiss action with the notification_id to dismiss one.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+      'title': 'Get notifications',
+    }),
+  })
+# ---

@@ -3,10 +3,35 @@
 import asyncio
 from pathlib import Path
 
+from ical.calendar import Calendar
+from ical.calendar_stream import IcsCalendarStream
+from ical.compat import CompatOptions, with_compat_options
+
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.os_error import os_write_error
 
 STORAGE_PATH = ".storage/{key}.ics"
+
+PRODID = "-//homeassistant.io//local_calendar 1.0//EN"
+
+_ICS_COMPAT_OPTIONS = CompatOptions(
+    inverted_dtend=True,
+    allow_nonstandard_attendees=True,
+)
+
+
+def parse_calendar(ics: str) -> Calendar:
+    """Parse ICS content with legacy compatibility enabled."""
+    with with_compat_options(_ICS_COMPAT_OPTIONS):
+        calendar = IcsCalendarStream.calendar_from_ics(ics)
+        calendar.prodid = PRODID
+        return calendar
+
+
+def serialize_calendar(calendar: Calendar) -> str:
+    """Serialize a Calendar to ICS with legacy compatibility enabled."""
+    with with_compat_options(_ICS_COMPAT_OPTIONS):
+        return IcsCalendarStream.calendar_to_ics(calendar)
 
 
 class LocalCalendarStore:

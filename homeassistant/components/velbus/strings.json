@@ -93,7 +93,13 @@
     },
     "select": {
       "select_program": {
-        "name": "Program"
+        "name": "Program",
+        "state": {
+          "holiday": "Holiday",
+          "none": "None",
+          "summer": "Summer",
+          "winter": "Winter"
+        }
       }
     },
     "sensor": {

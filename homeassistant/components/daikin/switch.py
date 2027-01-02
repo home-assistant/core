@@ -10,6 +10,8 @@ from .const import ZONE_NAME_UNCONFIGURED
 from .coordinator import DaikinConfigEntry, DaikinCoordinator
 from .entity import DaikinEntity, daikin_exception_handler
 
+PARALLEL_UPDATES = 0
+
 DAIKIN_ATTR_ADVANCED = "adv"
 DAIKIN_ATTR_STREAMER = "streamer"
 DAIKIN_ATTR_MODE = "mode"
@@ -79,7 +81,6 @@ class DaikinZoneSwitch(DaikinEntity, SwitchEntity):
 class DaikinStreamerSwitch(DaikinEntity, SwitchEntity):
     """Streamer state."""
 
-    _attr_name = "Streamer"
     _attr_translation_key = "streamer"
 
     def __init__(self, coordinator: DaikinCoordinator) -> None:

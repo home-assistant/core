@@ -104,6 +104,12 @@
       "duty_cycle": {
         "name": "Duty cycle"
       },
+      "gas_flow": {
+        "name": "Gas flow"
+      },
+      "gas_volume": {
+        "name": "Gas volume"
+      },
       "heating": {
         "name": "Heating"
       },
@@ -154,6 +160,9 @@
       },
       "water_flow": {
         "name": "Water flow"
+      },
+      "water_volume": {
+        "name": "Water volume"
       },
       "window_state": {
         "name": "Window state",

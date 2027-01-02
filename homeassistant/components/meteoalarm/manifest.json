@@ -9,6 +9,6 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "loggers": ["meteoalarmapi"],
-  "quality_scale": "silver",
-  "requirements": ["meteoalarmapi==0.12.0"]
+  "quality_scale": "platinum",
+  "requirements": ["meteoalarmapi==0.13.0"]
 }

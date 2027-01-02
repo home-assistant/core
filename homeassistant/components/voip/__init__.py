@@ -69,7 +69,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipConfigEntry) -> None
         )
 
     sip_port = entry.options.get(CONF_SIP_PORT, SIP_PORT)
-    store = VoipStore(hass, entry.entry_id)
+    store = VoipStore(hass, entry)
     devices = VoIPDevices(hass, entry, store)
     await devices.async_setup()
     transport, protocol = await _create_sip_server(
