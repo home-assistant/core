@@ -351,6 +351,68 @@ async def test_ll_hls_playlist_view(
     await stream.stop()
 
 
+@pytest.mark.parametrize(
+    ("segments", "cuts", "first_with_parts"),
+    [
+        # Number of parts of each segment, the last one in progress
+        pytest.param([8, 8, 8, 8, 1], set(), 2, id="no-cuts"),
+        pytest.param([7, 7, 7, 7, 1], set(), 2, id="short-without-cut"),
+        pytest.param([8, 8, 8, 1, 1, 1], {3, 4}, 1, id="cuts-in-a-row"),
+        pytest.param([8, 8, 8, 2, 6, 2, 6, 1], {3, 5}, 3, id="two-cuts"),
+    ],
+)
+async def test_ll_hls_playlist_parts_cut_segments(
+    hass: HomeAssistant,
+    hls_stream: HlsStreamFactory,
+    stream_worker_sync: WorkerSync,
+    segments: list[int],
+    cuts: set[int],
+    first_with_parts: int,
+) -> None:
+    """Test segments cut short do not push parts out of the playlist."""
+    await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            "stream": {
+                CONF_LL_HLS: True,
+                CONF_SEGMENT_DURATION: SEGMENT_DURATION,
+                CONF_PART_DURATION: TEST_PART_DURATION,
+            }
+        },
+    )
+
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    stream_worker_sync.pause()
+    hls = stream.add_provider(HLS_PROVIDER)
+    try:
+        for sequence, num_parts in enumerate(segments):
+            # Complete the segment before this one
+            for previous in list(hls.get_segments())[-1:]:
+                complete_segment(previous)
+            segment = create_segment(sequence=sequence)
+            segment.cut_short = sequence in cuts
+            hls.put(segment)
+            await hass.async_block_till_done()
+            for part in create_parts(SEQUENCE_BYTES)[:num_parts]:
+                segment.async_add_part(part, 0)
+
+        hls_client = await hls_stream(stream)
+        resp = await hls_client.get("/playlist.m3u8")
+        assert resp.status == HTTPStatus.OK
+        playlist = await resp.text()
+    finally:
+        stream_worker_sync.resume()
+        await stream.stop()
+
+    parts = re.findall(r'#EXT-X-PART:.*URI="\./segment/(\d+)\.(\d+)\.m4s"', playlist)
+    assert parts == [
+        (str(sequence), str(part))
+        for sequence in range(first_with_parts, len(segments))
+        for part in range(segments[sequence])
+    ]
+
+
 async def test_ll_hls_playlist_view_discontinuity(
     hass: HomeAssistant, hls_stream: HlsStreamFactory, stream_worker_sync: WorkerSync
 ) -> None:

@@ -96,6 +96,11 @@ class Segment:
     # Video decode times read back from the segment are later by this much:
     # the mp4 muxer starts them at the first frame's PTS (its PTS - DTS)
     video_dts_shift: int = 0
+    # Set when a new init ended the segment before the minimum segment duration
+    cut_short: bool = False
+    # Duration of the cut segments just before this one that the HLS output counts
+    # as one with it
+    joined_duration: float = 0
     parts: list[Part] = field(default_factory=list)
     # Store text of this segment's hls playlist for reuse
     # Use list[str] for easy appends
@@ -115,11 +120,6 @@ class Segment:
     def complete(self) -> bool:
         """Return whether the Segment is complete."""
         return self.duration > 0
-
-    @property
-    def data_size_with_init(self) -> int:
-        """Return the size of all part data + init in bytes."""
-        return len(self.init) + self.data_size
 
     @property
     def data_size(self) -> int:

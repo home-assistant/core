@@ -1192,6 +1192,39 @@ async def test_h265_video_is_hvc1(hass: HomeAssistant, worker_finished_stream) -
     }
 
 
+@pytest.mark.parametrize(
+    ("change", "cut_short"),
+    [
+        # A segment ends at the first keyframe after 1.9 s, or at the change
+        pytest.param(5, [False, False, True, False, False], id="within-segment"),
+        pytest.param(4, [False, False, False], id="at-segment-end"),
+    ],
+)
+async def test_h265_size_change_cuts_segment(
+    hass: HomeAssistant,
+    worker_finished_stream: tuple[asyncio.Event, type[Stream]],
+    change: int,
+    cut_short: list[bool],
+) -> None:
+    """Test only a segment that a size change ends early is marked as cut short."""
+    await async_setup_component(hass, DOMAIN, {"stream": {CONF_LL_HLS: False}})
+    source = generate_video_with_size_change(
+        "libx265", [(480, 320), (640, 480)], duration=change
+    )
+
+    worker_finished, mock_stream = worker_finished_stream
+    with patch("homeassistant.components.stream.Stream", wraps=mock_stream):
+        stream = create_stream(hass, source, {}, dynamic_stream_settings())
+        recorder_output = stream.add_provider(RECORDER_PROVIDER, timeout=30)
+        await stream.start()
+        await worker_finished.wait()
+
+    segments = recorder_output.get_segments()
+    assert [segment.cut_short for segment in segments] == cut_short
+    assert {segment.stream_id for segment in segments} == {0, 1}
+    await stream.stop()
+
+
 async def test_h265_repeated_parameter_sets(
     hass: HomeAssistant,
     worker_finished_stream: tuple[asyncio.Event, type[Stream]],

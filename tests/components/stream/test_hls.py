@@ -725,36 +725,36 @@ async def test_hls_playlist_target_duration_short_segment(
     [
         # A segment cut at a parameter set change holds little more than a
         # keyframe; it counts together with the segment before it
-        pytest.param([(2.0, 2000), (0.05, 500)], 2516 * 8 / 2.05, id="short-segment"),
+        pytest.param([(2.0, 2000), (0.05, 500)], 2500 * 8 / 2.05, id="short-segment"),
         # The peak, not the average over the buffer
         pytest.param(
             [(2.0, 250_000), (2.0, 250_000), (2.0, 250_000), (2.0, 2_000_000)],
-            2_000_008 * 8 / 2.0,
+            2_000_000 * 8 / 2.0,
             id="bit-rate-increase",
         ),
         # An earlier peak after the bit rate drops
         pytest.param(
             [(2.0, 2_000_000), (2.0, 250_000)],
-            2_000_008 * 8 / 2.0,
+            2_000_000 * 8 / 2.0,
             id="bit-rate-decrease",
         ),
         # Contiguous segments lasting more than 1.5 target durations do not count
         pytest.param(
             [(0.8, 1_000_000), (2.0, 1000), (0.8, 1_000_000)],
-            1_001_016 * 8 / 2.8,
+            1_001_000 * 8 / 2.8,
             id="window-too-long",
         ),
         # A segment of half the target duration counts on its own
-        pytest.param([(2.0, 1000), (1.0, 1000)], 1008 * 8 / 1.0, id="half-target"),
+        pytest.param([(2.0, 1000), (1.0, 1000)], 1000 * 8 / 1.0, id="half-target"),
         # The playlist rounds a target duration of 2.4 to 2
         pytest.param(
             [(2.4, 300_000), (1.1, 1_100_000)],
-            1_100_008 * 8 / 1.1,
+            1_100_000 * 8 / 1.1,
             id="rounded-target",
         ),
         # No segments as long as half the target duration: all of them count
         pytest.param(
-            [(0.05, 500), (0.05, 1500)], 2016 * 8 / 0.1, id="only-short-segments"
+            [(0.05, 500), (0.05, 1500)], 2000 * 8 / 0.1, id="only-short-segments"
         ),
     ],
 )
@@ -829,33 +829,51 @@ async def test_hls_master_playlist_codecs(
 
 
 @pytest.mark.parametrize(
-    ("durations", "first_sequence", "buffered"),
+    ("durations", "cuts", "first_sequence", "buffered"),
     [
-        pytest.param([2.0] * 6, 3, 5, id="full-segments"),
-        pytest.param([2.0, 2.0, 2.0, 0.05], 0, 5, id="short-segment"),
-        pytest.param([6.0, 6.0, 6.0, 6.0, 0.05], 1, 6, id="long-target"),
-        pytest.param([2.0] * 5 + [0.05] * 6, 2, 11, id="many-short-segments"),
-        # 23 segments of 0.25 s last as long as 3 of the minimum duration, 1.9 s
-        pytest.param([0.25] * 60, 37, 32, id="only-short-segments"),
+        # Complete segments, then one in progress
+        pytest.param([*[2.0] * 6, 0], set(), 3, 5, id="no-cuts"),
+        # LL-HLS can report less than the minimum duration, 1.9 s
+        pytest.param([*[1.5] * 6, 0], set(), 3, 5, id="short-without-cut"),
+        pytest.param([2.0, 2.0, 2.0, 0.05, 0], {3}, 0, 5, id="one-frame"),
+        pytest.param([6.0, 6.0, 6.0, 6.0, 0.05, 0], {4}, 1, 6, id="long-target"),
+        pytest.param(
+            [*[2.0] * 5, *[0.05] * 6, 0], set(range(5, 11)), 2, 11, id="many-cuts"
+        ),
+        # Two 4 s segments, each cut after 1.5 s
+        pytest.param([4.0, 4.0, 1.5, 2.5, 1.5, 2.5, 0], {2, 4}, 1, 7, id="two-cuts"),
+        pytest.param([4.0, 4.0, 1.5, 2.5, 4.0, 4.0, 0], {2}, 2, 6, id="old-cut"),
+        # 8 segments of 0.25 s reach the minimum duration
+        pytest.param([*[0.25] * 60, 0], set(range(60)), 32, 37, id="only-cuts"),
+        pytest.param([*[0.95] * 8, 0], set(range(8)), 2, 9, id="minimum-duration"),
+        # No segment in progress
+        pytest.param([2.0] * 5, set(), 2, 5, id="complete-last"),
+        pytest.param([*[2.0] * 4, 1.5], set(), 2, 5, id="short-last"),
+        pytest.param([*[2.0] * 4, 1.5], {4}, 1, 5, id="cut-last"),
+        pytest.param([*[2.0] * 4, 1.5, 1.5], {4, 5}, 2, 6, id="full-cut-last"),
     ],
 )
 @pytest.mark.usefixtures("setup_component")
-async def test_hls_playlist_window_short_segments(
+async def test_hls_playlist_window_cut_segments(
     hass: HomeAssistant,
     hls_stream: HlsStreamFactory,
     stream_worker_sync: WorkerSync,
     durations: list[float],
+    cuts: set[int],
     first_sequence: int,
     buffered: int,
 ) -> None:
-    """Test segments cut short do not push full segments out of the playlist."""
+    """Test a segment cut short counts as one with the segment after it."""
     stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
     stream_worker_sync.pause()
     hls = stream.add_provider(HLS_PROVIDER)
     try:
-        # Complete segments, then one in progress
-        for sequence, duration in enumerate([*durations, 0]):
-            hls.put(Segment(sequence=sequence, duration=duration))
+        for sequence, duration in enumerate(durations):
+            hls.put(
+                Segment(
+                    sequence=sequence, duration=duration, cut_short=sequence in cuts
+                )
+            )
         await hass.async_block_till_done()
 
         hls_client = await hls_stream(stream)
@@ -870,7 +888,8 @@ async def test_hls_playlist_window_short_segments(
     assert f"#EXT-X-MEDIA-SEQUENCE:{first_sequence}" in playlist
     assert [line for line in playlist if line.startswith("./segment/")] == [
         f"./segment/{sequence}.m4s"
-        for sequence in range(first_sequence, len(durations))
+        for sequence, duration in enumerate(durations)
+        if sequence >= first_sequence and duration
     ]
     assert len(segments) == buffered
 

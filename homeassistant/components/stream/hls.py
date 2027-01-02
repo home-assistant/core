@@ -90,33 +90,45 @@ class HlsStreamOutput(StreamOutput):
         but some cameras adjust their GOPs periodically so we need to account for
         this change.
         """
+        if (last_segment := self.last_segment) and self._joins_next(last_segment):
+            segment.joined_duration = (
+                last_segment.joined_duration + last_segment.duration
+            )
         super()._async_put(segment)
         if not self._segments:
             return
-        # The latest segment is probably not yet complete
-        while self._full_segments(list(self._segments)[1:-1]) >= MAX_SEGMENTS - 1:
+        for _ in range(len(self._segments) - len(self.latest_segments(MAX_SEGMENTS))):
             self._segments.popleft()
         self._target_duration = max(
             self.stream_settings.min_segment_duration,
             *(s.duration for s in self._segments),
         )
 
-    def _full_segments(self, segments: list[Segment]) -> float:
-        """Return how many segments of the minimum duration the segments make up.
+    def _joins_next(self, segment: Segment) -> bool:
+        """Return True if a segment counts as one with the segment after it.
 
-        A longer segment counts as one, a segment cut short as a part of one.
+        Segments cut short do until together they reach the minimum duration.
         """
-        return sum(
-            min(s.duration / self.stream_settings.min_segment_duration, 1)
-            for s in segments
+        return (
+            segment.cut_short
+            and segment.joined_duration + segment.duration
+            < self.stream_settings.min_segment_duration
         )
 
-    def playlist_segments(self) -> list[Segment]:
-        """Return the latest segments, as many as the playlist lists."""
+    def latest_segments(self, count: int) -> list[Segment]:
+        """Return the latest segments, counting joined segments as one."""
         segments = list(self._segments)
-        while self._full_segments(segments[1:]) >= NUM_PLAYLIST_SEGMENTS:
-            del segments[0]
-        return segments
+        starts = [i for i, s in enumerate(segments) if not s.joined_duration]
+        return segments[starts[-count] :] if len(starts) > count else segments
+
+    def playlist_segments(self) -> list[Segment]:
+        """Return the segments the playlist lists."""
+        last_segment = self._segments[-1]
+        # One more while the most recent is in progress or joins the next one
+        return self.latest_segments(
+            NUM_PLAYLIST_SEGMENTS
+            + (not last_segment.complete or self._joins_next(last_segment))
+        )
 
     def discontinuity(self) -> None:
         """Fix incomplete segment at end of deque."""
@@ -146,7 +158,7 @@ def peak_bit_rate(segments: list[Segment], target_duration: float) -> float:
         size = 0
         duration = 0.0
         for segment in segments[start:]:
-            size += segment.data_size_with_init
+            size += segment.data_size
             duration += segment.duration
             if duration > 1.5 * target_duration:
                 break
@@ -154,11 +166,7 @@ def peak_bit_rate(segments: list[Segment], target_duration: float) -> float:
                 peak = max(peak, size * 8 / duration)
     if peak:
         return peak
-    return (
-        sum(s.data_size_with_init for s in segments)
-        * 8
-        / sum(s.duration for s in segments)
-    )
+    return sum(s.data_size for s in segments) * 8 / sum(s.duration for s in segments)
 
 
 class HlsMasterPlaylistView(StreamView):
@@ -273,11 +281,13 @@ class HlsPlaylistView(StreamView):
         # Enumeration used to only include EXT-X-PART data for last 3 segments.
         # The RFC seems to suggest removing parts after 3 full segments, but Apple's
         # own example shows removing after 2 full segments and 1 part one.
-        for i, segment in enumerate(segments[:-1], 3 - len(segments)):
+        first_with_parts = track.latest_segments(3)[0].sequence
+        for segment in segments[:-1]:
             playlist.append(
                 segment.render_hls(
                     last_stream_id=last_stream_id,
-                    render_parts=i >= 0 and track.stream_settings.ll_hls,
+                    render_parts=segment.sequence >= first_with_parts
+                    and track.stream_settings.ll_hls,
                     add_hint=False,
                 )
             )

@@ -621,6 +621,10 @@ class StreamMuxer:
         if not self._stream_settings.ll_hls:
             adjusted_dts = packet.dts
         assert self._segment
+        if last_part:
+            self._segment.cut_short = (
+                packet.dts - self._segment_start_dts
+            ) * packet.time_base < self._stream_settings.min_segment_duration
         self._memory_file.seek(self._memory_file_pos)
         self._hass.loop.call_soon_threadsafe(
             self._segment.async_add_part,
