@@ -64,6 +64,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
     selector,
 )
+from homeassistant.helpers.config_editor import ACTION_DELETE
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.script import (
     SCRIPT_MODE_CHOICES,
@@ -1049,6 +1050,9 @@ async def test_reload_unchanged_does_not_stop(
     config = {
         script.DOMAIN: {
             "test": {
+                "alias": "hello",
+                "description": "world",
+                "fields": {"variables": {"name": "field", "description": "text"}},
                 "sequence": [
                     {"event": "running"},
                     {"wait_template": "{{ is_state('test.entity', 'goodbye') }}"},
@@ -1077,10 +1081,17 @@ async def test_reload_unchanged_does_not_stop(
     await running.wait()
     assert len(calls) == 0
 
+    # A change of key order which can't affect execution is not a change
+    reordered = {
+        script.DOMAIN: {"test": dict(reversed(config[script.DOMAIN]["test"].items()))}
+    }
+    reordered[script.DOMAIN]["test"]["fields"] = {
+        "variables": {"description": "text", "name": "field"}
+    }
     with patch(
         "homeassistant.config.load_yaml_config_file",
         autospec=True,
-        return_value=config,
+        return_value=reordered,
     ):
         await hass.services.async_call(
             script.DOMAIN, ScriptService.RELOAD, blocking=True
@@ -1169,6 +1180,66 @@ async def test_reload_unchanged_script(
         await hass.services.async_call(DOMAIN, object_id)
         await hass.async_block_till_done()
         assert len(calls) == 2
+
+
+async def test_reload_script_after_removing_empty_fields(hass: HomeAssistant) -> None:
+    """Test a script which is invalid because of empty fields can be fixed."""
+    sequence = [{"action": "test.script"}]
+    assert await async_setup_component(
+        hass,
+        script.DOMAIN,
+        {script.DOMAIN: {"test": {"fields": None, "sequence": sequence}}},
+    )
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={script.DOMAIN: {"test": {"sequence": sequence}}},
+    ):
+        await hass.services.async_call(
+            script.DOMAIN, ScriptService.RELOAD, blocking=True
+        )
+
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+async def test_reload_script_with_reordered_variables(
+    hass: HomeAssistant, calls: list[ServiceCall]
+) -> None:
+    """Test a script is reloaded when only the order of its variables changes."""
+
+    def _config(variables: dict[str, Any]) -> dict[str, Any]:
+        return {
+            script.DOMAIN: {
+                "test": {
+                    "variables": variables,
+                    "sequence": [
+                        {"action": "test.script", "data": {"value": "{{ second }}"}}
+                    ],
+                }
+            }
+        }
+
+    first = {"first": 1}
+    second = {"second": "{{ first | default('undefined') }}"}
+    assert await async_setup_component(
+        hass, script.DOMAIN, _config({**second, **first})
+    )
+    await hass.services.async_call(DOMAIN, "test", blocking=True)
+    assert calls[-1].data == {"value": "undefined"}
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=_config({**first, **second}),
+    ):
+        await hass.services.async_call(
+            script.DOMAIN, ScriptService.RELOAD, blocking=True
+        )
+
+    await hass.services.async_call(DOMAIN, "test", blocking=True)
+    assert calls[-1].data == {"value": 1}
 
 
 @pytest.mark.parametrize(
@@ -3188,3 +3259,14 @@ def test_deprecated_constants(
         "ATTR_",
         "2028.2.0",
     )
+
+
+async def test_config_editor_delete_without_integration(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the delete hook removes the entity when script is not set up."""
+    entry = entity_registry.async_get_or_create(DOMAIN, DOMAIN, "moon")
+
+    await script.async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "moon")
+
+    assert entity_registry.async_get(entry.entity_id) is None

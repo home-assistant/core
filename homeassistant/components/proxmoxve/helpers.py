@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 
+from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import NodeAptUpdateProperty
+from aioproxmox.privileges import Check
 
 
 @dataclass(frozen=True)
@@ -14,6 +16,23 @@ class ProxmoxUpdateInfo:
     total_updates: int = 0
     proxmox_updates: int = 0
     other_updates: int = 0
+
+
+def has_privileges(
+    permissions: PVEPermissions, check: Check | None, **values: str | int
+) -> bool:
+    """Return if the permissions satisfy what Proxmox VE checks for a route.
+
+    `values` fill in the `{node}` and `{vmid}` of the check. Without a check
+    known to the library it is allowed, and Proxmox VE refuses the call itself.
+    """
+    return check is None or any(
+        (any if alternative.any_of else all)(
+            permissions.has_permission(alternative.path, privilege)
+            for privilege in alternative.privileges
+        )
+        for alternative in check.substitute(**values)
+    )
 
 
 def is_proxmox_package(update: NodeAptUpdateProperty) -> bool:

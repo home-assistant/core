@@ -147,7 +147,7 @@ async def test_update_login_error(
     mock_qbittorrent.sync_maindata.side_effect = error
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert "A login error occurred. Please check your credentials" in caplog.text
 

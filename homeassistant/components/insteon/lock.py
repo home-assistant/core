@@ -50,9 +50,11 @@ class InsteonLockEntity(InsteonEntity, LockEntity):
     @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the device."""
-        await self._insteon_device.async_lock()
+        result = await self._insteon_device.async_lock()
+        self._check_command_result(result)
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
-        await self._insteon_device.async_unlock()
+        result = await self._insteon_device.async_unlock()
+        self._check_command_result(result)

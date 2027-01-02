@@ -9,6 +9,7 @@ from hass_nabucasa.remote import CertificateStatus
 import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.alexa import errors as alexa_errors
@@ -142,13 +143,30 @@ async def test_get_status_remote_access(
 
 
 @pytest.mark.usefixtures("setup_cloud")
+async def test_get_status_remote_backend_not_loaded(
+    hass: HomeAssistant, hass_admin_user: MockUser, cloud: MagicMock
+) -> None:
+    """Test the status has the saved URL while the remote backend is not loaded."""
+    await cloud.login("test-user", "test-pass")
+    prefs: CloudPreferences = cloud.client.prefs
+    await prefs.async_update(remote_domain="home.ui.example.com")
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+
+    tool_result = await llm_api.async_call_tool(llm.ToolInput(GET_STATUS_TOOL, {}))
+
+    assert tool_result.data["remote"]["url"] == "https://home.ui.example.com"
+
+
 async def test_update_preferences(
     hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    setup_cloud: None,
     hass_admin_user: MockUser,
     cloud: MagicMock,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test only the given preferences change."""
+    aioclient_mock.post("http://example.com/alexa_endpoint")
     await cloud.login("test-user", "test-pass")
     llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
 
@@ -283,3 +301,35 @@ async def test_update_preferences_refused(
         await llm_api.async_call_tool(llm.ToolInput(UPDATE_PREFERENCES_TOOL, tool_args))
 
     assert prefs.as_dict() == before
+
+
+@pytest.mark.usefixtures("setup_cloud")
+@pytest.mark.parametrize(
+    ("preference", "config_class"),
+    [
+        ("google_enabled", "google_config.CloudGoogleConfig"),
+        ("alexa_enabled", "alexa_config.CloudAlexaConfig"),
+    ],
+)
+async def test_update_preferences_enables_assistant(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    cloud: MagicMock,
+    preference: str,
+    config_class: str,
+) -> None:
+    """Test an assistant that was off at start gets the change that enables it."""
+    await cloud.login("test-user", "test-pass")
+    await cloud.client.prefs.async_update(**{preference: False})
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+
+    with patch(
+        f"homeassistant.components.cloud.{config_class}._async_prefs_updated"
+    ) as prefs_updated:
+        tool_result = await llm_api.async_call_tool(
+            llm.ToolInput(UPDATE_PREFERENCES_TOOL, {preference: True})
+        )
+        await hass.async_block_till_done()
+
+    assert tool_result.error is False
+    prefs_updated.assert_awaited_once()

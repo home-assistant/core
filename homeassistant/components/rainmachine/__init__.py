@@ -38,6 +38,7 @@ from .const import (
     DATA_PROVISION_SETTINGS,
     DATA_RESTRICTIONS_CURRENT,
     DATA_RESTRICTIONS_UNIVERSAL,
+    DATA_WATERING_QUEUE,
     DATA_ZONES,
     DEFAULT_ZONE_RUN,
     DOMAIN,
@@ -45,7 +46,7 @@ from .const import (
 )
 from .coordinator import RainMachineDataUpdateCoordinator
 from .services import async_setup_services
-from .util import get_client_controller
+from .util import RUN_STATE_MAP, RunStates, get_client_controller, queue_entry_timing
 
 DEFAULT_SSL = True
 
@@ -68,10 +69,22 @@ COORDINATOR_UPDATE_INTERVAL_MAP = {
     DATA_RESTRICTIONS_CURRENT: timedelta(minutes=1),
     DATA_RESTRICTIONS_UNIVERSAL: timedelta(minutes=1),
     DATA_ZONES: timedelta(seconds=15),
+    DATA_WATERING_QUEUE: timedelta(seconds=15),
 }
 
 
 type RainMachineConfigEntry = ConfigEntry[RainMachineData]
+
+
+@dataclass(frozen=True)
+class ZoneRun:
+    """A zone's current run, including any matching queue entry."""
+
+    status: RunStates
+    machine_duration: int | None
+    remaining: int | None
+    entry: dict[str, Any]
+    queue_position: int | None
 
 
 @dataclass
@@ -80,6 +93,55 @@ class RainMachineData:
 
     controller: Controller
     coordinators: dict[str, RainMachineDataUpdateCoordinator]
+
+    def zone_run(self, uid: int) -> ZoneRun:
+        """Prefer a running or queued entry over a stale zone state."""
+        data = self.coordinators[DATA_ZONES].data[uid]
+        status = RUN_STATE_MAP[data["state"]]
+        machine_duration = data.get("machineDuration")
+        remaining = data.get("remaining")
+        queue_coordinator = self.coordinators[DATA_WATERING_QUEUE]
+        queue = (
+            queue_coordinator.data.get("queue")
+            if queue_coordinator.last_update_success
+            else None
+        )
+        queue_position = None
+        entry: dict[str, Any] = {}
+        has_stopped_entry = False
+        for position, candidate in enumerate(queue or (), start=1):
+            if candidate["zid"] != uid:
+                continue
+
+            seconds, stopped = queue_entry_timing(candidate)
+            if stopped:
+                has_stopped_entry = True
+            if seconds is None:
+                continue
+
+            running = candidate.get("running")
+            if not entry or running:
+                entry = candidate
+                queue_position = position
+                machine_duration = candidate.get("machineDuration")
+                remaining = seconds
+            if running:
+                break
+
+        if entry:
+            if (running := entry.get("running")) is not None:
+                status = RunStates.RUNNING if running else RunStates.QUEUED
+        elif has_stopped_entry:
+            status = RunStates.NOT_RUNNING
+
+        return ZoneRun(status, machine_duration, remaining, entry, queue_position)
+
+    def zone_duration(self, uid: int) -> int | None:
+        """Look up the app duration in the controller's zone order."""
+        settings = self.coordinators[DATA_PROVISION_SETTINGS].data
+        durations: list[int] = settings.get("system", {}).get("zoneDuration") or []
+        zones = self.coordinators[DATA_ZONES].data
+        return dict(zip(zones, durations, strict=False)).get(uid)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -143,8 +205,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: RainMachineConfigEntry) 
             f"found {controller.mac}"
         )
 
+    queue_supported = True
+
     async def async_update(api_category: str) -> dict:
         """Update the appropriate API data based on a category."""
+        nonlocal queue_supported
         data: dict = {}
 
         try:
@@ -160,6 +225,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: RainMachineConfigEntry) 
                 data = await controller.restrictions.current()
             elif api_category == DATA_RESTRICTIONS_UNIVERSAL:
                 data = await controller.restrictions.universal()
+            elif api_category == DATA_WATERING_QUEUE:
+                if queue_supported:
+                    try:
+                        data = {"queue": await controller.watering.queue()}
+                    except UnknownAPICallError:
+                        queue_supported = False
+                    except KeyError, RainMachineError, TimeoutError:
+                        LOGGER.debug(
+                            "Unable to read watering queue from %s", controller.name
+                        )
+                        data = {"queue": None}
             else:
                 data = await controller.zones.all(details=True, include_inactive=True)
         except UnknownAPICallError:

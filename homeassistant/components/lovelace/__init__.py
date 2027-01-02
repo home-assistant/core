@@ -120,6 +120,8 @@ class LovelaceData:
     dashboards: dict[str | None, dashboard.LovelaceConfig]
     resources: resources.ResourceYAMLCollection | resources.ResourceStorageCollection
     yaml_dashboards: dict[str | None, ConfigType]
+    # None in recovery mode, where the stored dashboards are not loaded
+    dashboards_collection: dashboard.DashboardsCollection | None = None
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -241,6 +243,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     # Process storage dashboards
     dashboards_collection = dashboard.DashboardsCollection(hass)
+    hass.data[LOVELACE_DATA].dashboards_collection = dashboards_collection
 
     dashboards_collection.async_add_listener(storage_dashboard_changed)
     await dashboards_collection.async_load()

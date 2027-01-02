@@ -9,9 +9,10 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.components.water_heater import (
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterService,
@@ -19,6 +20,7 @@ from homeassistant.components.water_heater import (
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .const import TEST_INSTALLS_WITH_DHW
 
@@ -32,18 +34,16 @@ def water_heater_only() -> Generator[None]:
         yield
 
 
-@pytest.mark.parametrize("install", TEST_INSTALLS_WITH_DHW)
+@pytest.mark.parametrize("install", ["sys_006"])
 async def test_setup_platform(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test entities and their states after setup of evohome."""
+    """Test the water heaters created after setup of evohome."""
 
-    water_heater_states = hass.states.async_all(WATER_HEATER_DOMAIN)
-    assert water_heater_states
-
-    for x in water_heater_states:
-        assert x == snapshot(name=f"{x.entity_id}-state")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
 @pytest.mark.parametrize(

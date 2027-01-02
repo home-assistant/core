@@ -230,10 +230,11 @@ async def test_existing_gas_registry_entries(
 
 
 @pytest.mark.parametrize(
-    ("moment", "current", "next_hour", "all_in", "all_in_next_hour"),
+    ("moment", "gas_dates", "current", "next_hour", "all_in", "all_in_next_hour"),
     [
         pytest.param(
             "2026-04-10T00:00:00+02:00",
+            ["09-04-2026"],
             "0.54345990633176",
             "0.54345990633176",
             "1.27025850633176",
@@ -242,6 +243,7 @@ async def test_existing_gas_registry_entries(
         ),
         pytest.param(
             "2026-04-10T05:00:00+02:00",
+            ["09-04-2026", "10-04-2026"],
             "0.54345990633176",
             "0.5468407201224",
             "1.27025850633176",
@@ -250,6 +252,7 @@ async def test_existing_gas_registry_entries(
         ),
         pytest.param(
             "2026-04-10T05:59:59+02:00",
+            ["09-04-2026", "10-04-2026"],
             "0.54345990633176",
             "0.5468407201224",
             "1.27025850633176",
@@ -258,6 +261,7 @@ async def test_existing_gas_registry_entries(
         ),
         pytest.param(
             "2026-04-10T06:00:00+02:00",
+            ["10-04-2026"],
             "0.5468407201224",
             "0.5468407201224",
             "1.2736393201224",
@@ -271,6 +275,7 @@ async def test_gas_prices_after_fresh_start(
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     moment: str,
+    gas_dates: list[str],
     current: str,
     next_hour: str,
     all_in: str,
@@ -283,14 +288,28 @@ async def test_gas_prices_after_fresh_start(
         hass, "today_energy.json", DOMAIN
     )
     gas = await async_load_json_object_fixture(hass, "today_gas.json", DOMAIN)
+
+    def response(uri: str, *, params: dict[str, str]) -> dict[str, object]:
+        if params["energyType"] == "ENERGY_TYPE_ELECTRICITY":
+            return electricity
+        index = {"09-04-2026": 0, "10-04-2026": 1}[params["date"]]
+        return {
+            stream: [gas[stream][index]]
+            for stream in ("base", "base_with_vat", "all_in", "all_in_with_vat")
+        }
+
     mock_config_entry.add_to_hass(hass)
     with patch(
-        "energyzero.api.rest.RESTClient._request",
-        side_effect=[electricity, gas, electricity],
-    ):
+        "energyzero.api.rest.RESTClient._request", side_effect=response
+    ) as request:
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
+    assert [
+        call.kwargs["params"]["date"]
+        for call in request.await_args_list
+        if call.kwargs["params"]["energyType"] == "ENERGY_TYPE_GAS"
+    ] == gas_dates
     assert (state := hass.states.get("sensor.gas_price_current_hour_market_price"))
     assert state.state == current
     assert (state := hass.states.get("sensor.gas_price_next_hour_market_price"))
@@ -332,7 +351,8 @@ async def test_gas_price_expires_at_boundary(
     }
     mock_config_entry.add_to_hass(hass)
     with patch(
-        "energyzero.api.rest.RESTClient._request", side_effect=[electricity, gas] * 2
+        "energyzero.api.rest.RESTClient._request",
+        side_effect=[electricity, gas, gas, electricity, gas],
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
@@ -376,7 +396,7 @@ async def test_gas_price_survives_calendar_rollover(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert request.await_args_list[1].kwargs["params"]["date"] == "09-04-2026"
-    assert request.await_args_list[4].kwargs["params"]["date"] == "10-04-2026"
+    assert request.await_args_list[4].kwargs["params"]["date"] == "09-04-2026"
     assert (state := hass.states.get("sensor.gas_price_current_hour_market_price"))
     assert state.state == "0.54345990633176"
     assert (state := hass.states.get("sensor.gas_price_current_hour_all_in_price"))

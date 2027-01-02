@@ -164,6 +164,14 @@
           "manual": "[%key:common::state::manual%]"
         }
       }
+    },
+    "sensor": {
+      "signal_format": {
+        "name": "Audio format"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      }
     }
   },
   "options": {

@@ -35,13 +35,11 @@ from . import AsusWrtConfigEntry
 from .bridge import AsusWrtBridge
 from .const import (
     CONF_DNSMASQ,
-    CONF_INTERFACE,
     CONF_MORE_OPTIONS,
     CONF_REQUIRE_IP,
     CONF_SSH_KEY,
     CONF_TRACK_UNKNOWN,
     DEFAULT_DNSMASQ,
-    DEFAULT_INTERFACE,
     DEFAULT_TRACK_UNKNOWN,
     DOMAIN,
     MODE_AP,
@@ -106,19 +104,18 @@ async def get_options_schema(handler: SchemaCommonFlowHandler) -> probatio.Schem
     options_flow = cast(SchemaOptionsFlowHandler, handler.parent_handler)
     used_protocol = options_flow.config_entry.data[CONF_PROTOCOL]
     if used_protocol in [PROTOCOL_SSH, PROTOCOL_TELNET]:
-        data_schema = OPTIONS_SCHEMA.extend(
-            {
-                probatio.Required(CONF_INTERFACE, default=DEFAULT_INTERFACE): str,
-                probatio.Required(CONF_DNSMASQ, default=DEFAULT_DNSMASQ): str,
-            }
-        )
+        # The DHCP leases are not read in access point mode
         if options_flow.config_entry.data[CONF_MODE] == MODE_AP:
-            return data_schema.extend(
+            return OPTIONS_SCHEMA.extend(
                 {
                     probatio.Optional(CONF_REQUIRE_IP, default=True): bool,
                 }
             )
-        return data_schema
+        return OPTIONS_SCHEMA.extend(
+            {
+                probatio.Required(CONF_DNSMASQ, default=DEFAULT_DNSMASQ): str,
+            }
+        )
 
     return OPTIONS_SCHEMA
 
@@ -146,7 +143,7 @@ class AsusWrtFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for AsusWRT."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Initialize the AsusWrt config flow."""

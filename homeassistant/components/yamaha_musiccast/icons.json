@@ -1,0 +1,12 @@
+{
+  "entity": {
+    "sensor": {
+      "signal_format": {
+        "default": "mdi:waveform"
+      },
+      "wifi_signal": {
+        "default": "mdi:wifi"
+      }
+    }
+  }
+}

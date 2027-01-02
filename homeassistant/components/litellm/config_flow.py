@@ -42,6 +42,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_REASONING_EFFORT,
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
@@ -57,6 +58,18 @@ from .const import (
 from .coordinator import LiteLLMConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+REASONING_EFFORT_UNSET = "unset"
+
+# Values OpenAI compatible proxies accept for reasoning_effort
+REASONING_EFFORT_OPTIONS = [
+    REASONING_EFFORT_UNSET,
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+]
 
 OPENAI_VOICES = [
     "alloy",
@@ -340,6 +353,13 @@ class LiteLLMSubentryFlowHandler(ConfigSubentryFlow):
             headers=entry.data.get(CONF_HEADERS),
         )
 
+    def _get_reconfigure_title(self, model: str) -> str:
+        """Return the title for a reconfigured subentry, keeping a custom name."""
+        subentry = self._get_reconfigure_subentry()
+        if subentry.title != subentry.data[CONF_MODEL]:
+            return subentry.title
+        return model
+
 
 class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
     """Handle conversation subentry flow."""
@@ -380,6 +400,8 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
         if user_input is not None:
             if user_input.get(CONF_LLM_HASS_API) is None:
                 user_input.pop(CONF_LLM_HASS_API, None)
+            if user_input.get(CONF_REASONING_EFFORT) == REASONING_EFFORT_UNSET:
+                user_input.pop(CONF_REASONING_EFFORT, None)
             if self._is_new:
                 return self.async_create_entry(
                     title=user_input[CONF_MODEL], data=user_input
@@ -387,7 +409,7 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 
@@ -437,6 +459,19 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
                             )
                         },
                     ): TemplateSelector(),
+                    probatio.Optional(
+                        CONF_REASONING_EFFORT,
+                        default=self.options.get(
+                            CONF_REASONING_EFFORT, REASONING_EFFORT_UNSET
+                        ),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=REASONING_EFFORT_OPTIONS,
+                            translation_key=CONF_REASONING_EFFORT,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            sort=False,
+                        )
+                    ),
                     probatio.Optional(
                         CONF_LLM_HASS_API,
                         default=self.options.get(
@@ -511,7 +546,7 @@ class STTFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=self.options[CONF_MODEL],
+                title=self._get_reconfigure_title(self.options[CONF_MODEL]),
                 data=self.options,
             )
 
@@ -608,7 +643,7 @@ class TTSFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 
@@ -695,7 +730,7 @@ class EvaluationFlowHandler(LiteLLMSubentryFlowHandler):
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
-                title=user_input[CONF_MODEL],
+                title=self._get_reconfigure_title(user_input[CONF_MODEL]),
                 data=user_input,
             )
 

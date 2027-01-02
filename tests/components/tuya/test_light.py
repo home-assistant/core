@@ -1,5 +1,6 @@
 """Test Tuya light platform."""
 
+import json
 from typing import Any
 from unittest.mock import patch
 
@@ -217,4 +218,36 @@ async def test_color_temp_range_override(
     )
     assert (
         state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 4000
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", ["dj_mki13ie507rlry4r"])
+async def test_hs_color_without_colour_work_mode(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test HS color does not send an unsupported colour work mode."""
+    mock_device.function["work_mode"].values = json.dumps({"range": ["music"]})
+    mock_device.status_range["work_mode"].values = json.dumps({"range": ["music"]})
+    mock_device.status["work_mode"] = "music"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "light.garage_light",
+            LightServiceArgument.BRIGHTNESS: 255,
+            LightServiceArgument.HS_COLOR: (10.1, 20.2),
+        },
+        blocking=True,
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id,
+        [
+            {"code": "switch_led", "value": True},
+            {"code": "colour_data_v2", "value": '{"h": 10, "s": 202, "v": 1000}'},
+        ],
     )

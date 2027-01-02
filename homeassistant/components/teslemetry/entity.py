@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, override
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.charging import ChargingSession
 from tesla_fleet_api.tesla.powerwall import BatteryUnit
 from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 
@@ -19,6 +20,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CHARGE_LIMIT_SOC_KEY, DOMAIN
 from .coordinator import (
+    TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
@@ -447,6 +449,36 @@ class TeslemetryVehicleCommandEntity(TeslemetryVehicleEntity):
     They hold no state of their own, so they subscribe to neither the vehicle
     coordinator nor a telemetry stream field.
     """
+
+
+class TeslemetryChargingHistoryEntity(
+    TeslemetryRootEntity, CoordinatorEntity[TeslemetryChargingHistoryCoordinator]
+):
+    """Parent class for Teslemetry vehicle Supercharger history entities."""
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+        key: str,
+    ) -> None:
+        """Initialize common aspects of a Supercharger history entity."""
+        super().__init__(coordinator)
+        self.vin = data.vin
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{data.vin}-{key}"
+        self._attr_device_info = data.device
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the latest read of the history succeeded."""
+        return super().available and self.coordinator.data is not None
+
+    @property
+    def sessions(self) -> list[ChargingSession]:
+        """Return the sessions of this vehicle, newest first."""
+        return self.coordinator.data[self.vin] if self.coordinator.data else []
 
 
 class TeslemetryVehicleStreamEntity(TeslemetryVehicleEntity):

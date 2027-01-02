@@ -22,7 +22,7 @@ from .const import (
     CONTROL4_LEVEL,
     CONTROL4_OPENING,
 )
-from .entity import Control4Entity
+from .entity import Control4Entity, control4_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,7 +92,6 @@ class Control4Cover(Control4Entity, CoverEntity):
     """Control4 cover entity."""
 
     _attr_has_entity_name = True
-    _attr_translation_key = "blind"
     _attr_device_class = CoverDeviceClass.SHADE
     _attr_supported_features = (
         CoverEntityFeature.OPEN
@@ -171,6 +170,7 @@ class Control4Cover(Control4Entity, CoverEntity):
         return bool(closing)
 
     @override
+    @control4_command
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         c4_blind = self._create_api_object()
@@ -178,6 +178,7 @@ class Control4Cover(Control4Entity, CoverEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         c4_blind = self._create_api_object()
@@ -185,6 +186,7 @@ class Control4Cover(Control4Entity, CoverEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
         c4_blind = self._create_api_object()
@@ -192,6 +194,7 @@ class Control4Cover(Control4Entity, CoverEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         c4_blind = self._create_api_object()

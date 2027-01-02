@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import device_tracker, sensor
 from homeassistant.components.asuswrt.const import (
-    CONF_INTERFACE,
+    CONF_DNSMASQ,
     DOMAIN,
     SENSORS_BYTES,
     SENSORS_CPU,
@@ -602,7 +602,7 @@ async def test_options_reload(
 
     # change an option that requires integration reload
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INTERFACE: "eth1"}
+        config_entry, options={CONF_DNSMASQ: "/jffs"}
     )
     await hass.async_block_till_done()
 

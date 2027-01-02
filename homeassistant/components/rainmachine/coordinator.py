@@ -11,7 +11,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import LOGGER
+from .const import DATA_WATERING_QUEUE, LOGGER
 
 SIGNAL_REBOOT_COMPLETED = "rainmachine_reboot_completed_{0}"
 SIGNAL_REBOOT_REQUESTED = "rainmachine_reboot_requested_{0}"
@@ -46,6 +46,7 @@ class RainMachineDataUpdateCoordinator(DataUpdateCoordinator[dict]):
             always_update=False,
         )
 
+        self._api_category = api_category
         self._rebooting = False
         self._signal_handler_unsubs: list[Callable[[], None]] = []
         self.signal_reboot_completed = SIGNAL_REBOOT_COMPLETED.format(
@@ -86,7 +87,14 @@ class RainMachineDataUpdateCoordinator(DataUpdateCoordinator[dict]):
         @callback
         def async_check_reboot_complete() -> None:
             """Check whether an active reboot has been completed."""
-            if self._rebooting and self.last_update_success:
+            if (
+                self._rebooting
+                and self.last_update_success
+                and (
+                    self._api_category != DATA_WATERING_QUEUE
+                    or self.data.get("queue") is not None
+                )
+            ):
                 LOGGER.debug("%s discovered reboot complete", self.name)
                 async_dispatcher_send(self.hass, self.signal_reboot_completed)
 

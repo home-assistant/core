@@ -43,8 +43,14 @@ async def setup_credentials(hass: HomeAssistant) -> None:
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
-    """Return a Lyric config entry with a valid OAuth2 token."""
+def token_expires_in() -> int:
+    """Return the number of seconds until the OAuth2 token expires."""
+    return 3600
+
+
+@pytest.fixture
+def mock_config_entry(token_expires_in: int) -> MockConfigEntry:
+    """Return a Lyric config entry with an OAuth2 token."""
     return MockConfigEntry(
         domain=DOMAIN,
         unique_id="1001",
@@ -53,7 +59,7 @@ def mock_config_entry() -> MockConfigEntry:
             "token": {
                 "access_token": "mock-access-token",
                 "refresh_token": "mock-refresh-token",
-                "expires_at": time.time() + 3600,
+                "expires_at": time.time() + token_expires_in,
                 "token_type": "Bearer",
             },
         },

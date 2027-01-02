@@ -18,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import Control4ConfigEntry, get_items_of_category
 from .const import (
+    CONTROL4_CATEGORY_COMFORT,
     CONTROL4_COOL_SETPOINT_C,
     CONTROL4_COOL_SETPOINT_F,
     CONTROL4_CURRENT_TEMPERATURE_C,
@@ -25,6 +26,7 @@ from .const import (
     CONTROL4_ENTITY_TYPE,
     CONTROL4_FAN_MODE,
     CONTROL4_FAN_MODES_LIST,
+    CONTROL4_FAN_STATE,
     CONTROL4_HEAT_SETPOINT_C,
     CONTROL4_HEAT_SETPOINT_F,
     CONTROL4_HUMIDITY,
@@ -32,11 +34,9 @@ from .const import (
     CONTROL4_HVAC_STATE,
     CONTROL4_SCALE,
 )
-from .entity import Control4Entity
+from .entity import Control4Entity, control4_command
 
 _LOGGER = logging.getLogger(__name__)
-
-CONTROL4_CATEGORY = "comfort"
 
 # Map Control4 HVAC modes to Home Assistant
 C4_TO_HA_HVAC_MODE = {
@@ -69,7 +69,9 @@ async def async_setup_entry(
 
     coordinator = runtime_data.climate_coordinator
 
-    items_of_category = await get_items_of_category(hass, entry, CONTROL4_CATEGORY)
+    items_of_category = await get_items_of_category(
+        hass, entry, CONTROL4_CATEGORY_COMFORT
+    )
     entity_list = []
     for item in items_of_category:
         try:
@@ -81,7 +83,7 @@ async def async_setup_entry(
                 item_device_name = None
                 item_model = None
 
-                for parent_item in items_of_category:
+                for parent_item in runtime_data.director_all_items:
                     if parent_item["id"] == item_parent_id:
                         item_manufacturer = parent_item.get("manufacturer")
                         item_device_name = parent_item.get("roomName")
@@ -240,6 +242,12 @@ class Control4Climate(Control4Entity, ClimateEntity):
                 action = HVACAction.HEATING
             elif "cool" in str(c4_state).lower():
                 action = HVACAction.COOLING
+        # Control4 also reports "Off" when the thermostat is on but not heating or
+        # cooling, and reports the fan separately
+        if action is HVACAction.OFF and self.hvac_mode != HVACMode.OFF:
+            if data.get(CONTROL4_FAN_STATE) == "On":
+                return HVACAction.FAN
+            return HVACAction.IDLE
         if action is None:
             _LOGGER.debug("Unknown HVAC state received from Control4: %s", c4_state)
         return action
@@ -296,6 +304,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         return [m.strip().lower() for m in modes.split(",") if m.strip()]
 
     @override
+    @control4_command
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target HVAC mode."""
         c4_hvac_mode = HA_TO_C4_HVAC_MODE[hvac_mode]
@@ -304,6 +313,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         c4_climate = self._create_api_object()
@@ -339,6 +349,7 @@ class Control4Climate(Control4Entity, ClimateEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
         c4_climate = self._create_api_object()

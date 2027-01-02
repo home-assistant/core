@@ -1,5 +1,6 @@
 """Tests for config/script."""
 
+import asyncio
 from collections.abc import Iterator
 from http import HTTPStatus
 import json
@@ -17,11 +18,14 @@ from homeassistant.components.blueprint import BLUEPRINT_SCHEMA
 from homeassistant.components.config import DOMAIN, script
 from homeassistant.components.script import (
     async_get_blueprints,
+    async_get_config_editor,
     config as script_validation,
 )
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.config_editor import ACTION_DELETE
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.validation_errors import ValidationErrors
 from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
@@ -963,6 +967,35 @@ async def test_delete_script(
     assert hass_config_store["scripts.yaml"] == {"one": {}}
 
     assert len(entity_registry.entities) == 1
+
+
+@pytest.mark.parametrize(
+    "script_config",
+    [
+        {
+            "one": {"alias": "Light on", "sequence": []},
+            "two": {"alias": "Light off", "sequence": []},
+        },
+    ],
+)
+async def test_delete_waits_for_entity_removal(hass: HomeAssistant) -> None:
+    """Test the delete hook waits until the entity is removed."""
+    release = asyncio.Event()
+
+    async def _will_remove(self: Entity) -> None:
+        await release.wait()
+
+    with patch.object(Entity, "async_internal_will_remove_from_hass", _will_remove):
+        task = hass.async_create_task(
+            async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "two")
+        )
+        await asyncio.sleep(0)
+        assert not task.done()
+
+        release.set()
+        await task
+
+    assert hass.states.get("script.two") is None
 
 
 @pytest.mark.parametrize("script_config", [{}])

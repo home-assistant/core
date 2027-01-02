@@ -164,6 +164,9 @@
     "no_data": {
       "message": "No data received from the SFR box."
     },
+    "timeout": {
+      "message": "Timeout while communicating with the SFR box."
+    },
     "unknown_error": {
       "message": "An unknown error occurred while communicating with the SFR box: {error}"
     }

@@ -4,6 +4,7 @@ from collections.abc import Generator
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.exceptions import UnknownValueData
+from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import Value as ZwaveValue
 
@@ -12,31 +13,46 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
-from .button import DISCOVERY_SCHEMAS as BUTTON_SCHEMAS
+from .button import (
+    DISCOVERY_SCHEMAS as BUTTON_SCHEMAS,
+    NODE_DISCOVERY_SCHEMAS as BUTTON_NODE_SCHEMAS,
+)
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import LOGGER
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
-from .entity import ZwaveDiscoveryInfo
+from .entity import ZwaveDiscoveryInfo, ZWaveNodeDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
 from .fan import (
     DISCOVERY_SCHEMAS as FAN_SCHEMAS,
     GENERIC_DISCOVERY_SCHEMAS as FAN_GENERIC_SCHEMAS,
 )
+from .helpers import get_valueless_base_unique_id
 from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
 from .light import (
     DISCOVERY_SCHEMAS as LIGHT_SCHEMAS,
     GENERIC_DISCOVERY_SCHEMAS as LIGHT_GENERIC_SCHEMAS,
 )
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
-from .models import ZWaveDiscoverySchema, ZWaveValueDiscoverySchema
+from .models import (
+    ZWaveDiscoverySchema,
+    ZWaveNodeDiscoverySchema,
+    ZWaveValueDiscoverySchema,
+)
 from .number import (
     DISCOVERY_SCHEMAS as NUMBER_SCHEMAS,
     GENERIC_DISCOVERY_SCHEMAS as NUMBER_GENERIC_SCHEMAS,
 )
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
-from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
+from .sensor import (
+    DISCOVERY_SCHEMAS as SENSOR_SCHEMAS,
+    NODE_DISCOVERY_SCHEMAS as SENSOR_NODE_SCHEMAS,
+)
 from .siren import DISCOVERY_SCHEMAS as SIREN_SCHEMAS
-from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
+from .switch import (
+    DISCOVERY_SCHEMAS as SWITCH_SCHEMAS,
+    NODE_DISCOVERY_SCHEMAS as SWITCH_NODE_SCHEMAS,
+)
+from .update import NODE_DISCOVERY_SCHEMAS as UPDATE_NODE_SCHEMAS
 
 # The order is significant, since the schemas are tried in this order.
 # LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
@@ -80,6 +96,14 @@ ALL_DISCOVERY_SCHEMAS: tuple[ZWaveDiscoverySchema, ...] = (
     *GENERIC_DISCOVERY_SCHEMAS,
 )
 
+# The order is the order in which the node entities are added.
+NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
+    *SENSOR_NODE_SCHEMAS,
+    *BUTTON_NODE_SCHEMAS,
+    *UPDATE_NODE_SCHEMAS,
+    *SWITCH_NODE_SCHEMAS,
+]
+
 _SCHEMAS_BY_COMMAND_CLASS: dict[int, tuple[ZWaveDiscoverySchema, ...]] = {}
 
 
@@ -96,6 +120,31 @@ def _async_schemas_for_command_class(
             or command_class in schema_command_class
         )
     return schemas
+
+
+@callback
+def async_discover_node_entities(
+    driver: Driver, node: ZwaveNode, *, on_ready: bool
+) -> Generator[ZWaveNodeDiscoveryInfo]:
+    """Run discovery on a Z-Wave node and return the matching node entity info."""
+    base_unique_id = get_valueless_base_unique_id(driver, node)
+    for schema in NODE_DISCOVERY_SCHEMAS:
+        if (
+            schema.discover_on_ready is not on_ready
+            or (
+                schema.is_controller_node is not None
+                and schema.is_controller_node is not node.is_controller_node
+            )
+            or (schema.node_filter is not None and not schema.node_filter(driver, node))
+        ):
+            continue
+        yield ZWaveNodeDiscoveryInfo(
+            node=node,
+            platform=schema.platform,
+            entity_class=schema.entity_class,
+            unique_id=f"{base_unique_id}.{schema.unique_id_suffix}",
+            entity_description=schema.entity_description,
+        )
 
 
 @callback

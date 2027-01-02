@@ -29,6 +29,28 @@ class EasyEnergyData(NamedTuple):
     energy_tomorrow: Electricity | None
     gas_today: Gas | None
 
+    def next_hour_energy_price(self, *, return_price: bool = False) -> float | None:
+        """Return the next hour's electricity price, including across midnight."""
+        moment = dt_util.utcnow() + timedelta(hours=1)
+        for prices in (self.energy_today, self.energy_tomorrow):
+            if prices is None:
+                continue
+            price = (
+                prices.return_price_at_time(moment)
+                if return_price
+                else prices.price_at_time(moment)
+            )
+            if price is not None:
+                return price
+        return None
+
+    @property
+    def next_hour_gas_price(self) -> float | None:
+        """Return the next hour's gas price."""
+        if self.gas_today is None:
+            return None
+        return self.gas_today.price_at_time(dt_util.utcnow() + timedelta(hours=1))
+
 
 class EasyEnergyDataUpdateCoordinator(DataUpdateCoordinator[EasyEnergyData]):
     """Class to manage fetching easyEnergy data from single endpoint."""
@@ -51,6 +73,7 @@ class EasyEnergyDataUpdateCoordinator(DataUpdateCoordinator[EasyEnergyData]):
     async def _async_update_data(self) -> EasyEnergyData:
         """Fetch data from easyEnergy."""
         today = dt_util.now().date()
+        tomorrow = today + timedelta(days=1)
         gas_today = None
         energy_tomorrow = None
 
@@ -60,13 +83,12 @@ class EasyEnergyDataUpdateCoordinator(DataUpdateCoordinator[EasyEnergyData]):
             )
             try:
                 gas_today = await self.easyenergy.gas_prices(
-                    start_date=today, end_date=today
+                    start_date=today, end_date=tomorrow
                 )
             except EasyEnergyNoDataError:
                 LOGGER.debug("No data for gas prices for easyEnergy integration")
             # Energy for tomorrow only after 14:00 UTC
             if dt_util.utcnow().hour >= THRESHOLD_HOUR:
-                tomorrow = today + timedelta(days=1)
                 try:
                     energy_tomorrow = await self.easyenergy.energy_prices(
                         start_date=tomorrow, end_date=tomorrow

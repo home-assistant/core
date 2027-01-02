@@ -634,6 +634,24 @@
       "ac_charging_energy_in": {
         "name": "AC charging energy in"
       },
+      "ac_charging_power": {
+        "name": "AC charging power"
+      },
+      "ac_frequency": {
+        "name": "AC frequency"
+      },
+      "ac_power": {
+        "name": "AC power"
+      },
+      "ac_voltage_ab": {
+        "name": "AC voltage AB"
+      },
+      "ac_voltage_an": {
+        "name": "AC voltage AN"
+      },
+      "ac_voltage_bn": {
+        "name": "AC voltage BN"
+      },
       "battery_energy_exported": {
         "name": "Battery exported"
       },
@@ -1073,6 +1091,18 @@
           "warning": "Warning"
         }
       },
+      "last_supercharger_cost": {
+        "name": "Last Supercharger cost"
+      },
+      "last_supercharger_energy": {
+        "name": "Last Supercharger energy"
+      },
+      "last_supercharger_location": {
+        "name": "Last Supercharger location"
+      },
+      "last_supercharger_session": {
+        "name": "Last Supercharger session"
+      },
       "lateral_acceleration": {
         "name": "Lateral acceleration"
       },
@@ -1117,6 +1147,9 @@
       },
       "paired_phone_key_and_key_fob_qty": {
         "name": "Paired phone key and key fob quantity"
+      },
+      "pch_firmware": {
+        "name": "PCH firmware"
       },
       "pedal_position": {
         "name": "Pedal position"
@@ -1247,6 +1280,9 @@
       "pv_string_f_voltage": {
         "name": "PV string F voltage"
       },
+      "pws_firmware": {
+        "name": "PWS firmware"
+      },
       "rated_range": {
         "name": "Rated range"
       },
@@ -1294,6 +1330,12 @@
           "display": "Display",
           "none": "None"
         }
+      },
+      "supercharger_cost": {
+        "name": "Supercharger cost ({currency})"
+      },
+      "supercharger_energy": {
+        "name": "Supercharger energy"
       },
       "tonneau_tent_mode": {
         "name": "Tonneau tent mode",
@@ -1779,6 +1821,24 @@
         }
       },
       "name": "Dispatch battery power"
+    },
+    "get_charging_history": {
+      "description": "Returns Supercharger charging sessions for a vehicle.",
+      "fields": {
+        "device_id": {
+          "description": "Vehicle to get charging history for.",
+          "name": "[%key:component::teslemetry::common::vehicle%]"
+        },
+        "end_time": {
+          "description": "End of the date range to include.",
+          "name": "End time"
+        },
+        "start_time": {
+          "description": "Start of the date range to include.",
+          "name": "Start time"
+        }
+      },
+      "name": "Get charging history"
     },
     "navigation_gps_request": {
       "description": "Sets vehicle navigation to the provided latitude/longitude coordinates.",

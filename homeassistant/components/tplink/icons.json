@@ -82,7 +82,7 @@
         "state": {
           "high": "mdi:volume-high",
           "low": "mdi:volume-low",
-          "medium": "mdi:volume-medium"
+          "mute": "mdi:volume-off"
         }
       },
       "light_preset": {

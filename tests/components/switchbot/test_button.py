@@ -6,12 +6,17 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
+from pytest_homeassistant.components.bluetooth import (
+    generate_advertisement_data,
+    inject_bluetooth_service_info,
+)
 from switchbot import SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.switchbot.const import (
+    CONF_BOT_PRESS_BUTTON,
     CONF_ENCRYPTION_KEY,
     CONF_KEY_ID,
     CONF_LOCK_NIGHTLATCH,
@@ -38,11 +43,24 @@ from . import (
     ART_FRAME_INFO,
     DOMAIN,
     LOCK_ULTRA_SERVICE_INFO,
+    WOHAND_SERVICE_INFO,
     WOMETERTHP_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO,
 )
 
+BOT_BUTTON_ENTITY_ID = "button.test_name"
+BOT_REVERSE_DIRECTIONS_ENTITY_ID = "switch.test_name_reverse_on_off_directions"
+BOT_SWITCH_ENTITY_ID = "switch.test_name"
 
+
+@pytest.mark.parametrize(
+    ("frame_model", "frame_class", "model_bytes"),
+    [
+        ("art_frame", "SwitchbotArtFrame", "01113e10"),
+        ("art_frame_luma", "SwitchbotArtFrame2", "0111f1c0"),
+        ("ai_memory_frame", "SwitchbotEInkPhotoMagnet", "011295d0"),
+    ],
+)
 @pytest.mark.parametrize(
     ("service", "mock_method", "entity_id"),
     [
@@ -54,14 +72,30 @@ from . import (
 async def test_art_frame_button_press(
     hass: HomeAssistant,
     mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+    frame_model: str,
+    frame_class: str,
+    model_bytes: str,
     service: str,
     mock_method: str,
     entity_id: str,
 ) -> None:
     """Test pressing the button on the art frame device."""
-    inject_bluetooth_service_info(hass, ART_FRAME_INFO)
+    service_info = BluetoothServiceInfoBleak.from_device_and_advertisement_data(
+        ART_FRAME_INFO.device,
+        generate_advertisement_data(
+            service_data={
+                "0000fd3d-0000-1000-8000-00805f9b34fb": b"\x00\x007"
+                + bytes.fromhex(model_bytes)
+            },
+            manufacturer_data={2409: bytes.fromhex("b0e9fee2fa381537030008")},
+        ),
+        source="local",
+        connectable=True,
+        time=0,
+    )
+    inject_bluetooth_service_info(hass, service_info)
 
-    entry = mock_entry_encrypted_factory("art_frame")
+    entry = mock_entry_encrypted_factory(frame_model)
     entry.add_to_hass(hass)
 
     mock_basic_info = AsyncMock(
@@ -69,7 +103,7 @@ async def test_art_frame_button_press(
     )
     mocked_instance = AsyncMock(return_value=True)
     with patch.multiple(
-        "homeassistant.components.switchbot.button.switchbot.SwitchbotArtFrame",
+        f"homeassistant.components.switchbot.button.switchbot.{frame_class}",
         _get_basic_info=mock_basic_info,
         **{mock_method: mocked_instance},
     ):
@@ -411,3 +445,128 @@ async def test_lock_ultra_half_lock_button_not_registered_without_nightlatch(
             entity.entity_id for entity in hass.states.async_all(BUTTON_DOMAIN)
         ]
         assert "button.test_name_half_lock" not in entity_ids
+
+
+async def test_bot_press_button(
+    hass: HomeAssistant,
+    mock_entry_factory: Callable[[str], MockConfigEntry],
+) -> None:
+    """Test the Bot is exposed as a button when the option is enabled."""
+    inject_bluetooth_service_info(hass, WOHAND_SERVICE_INFO)
+
+    entry = mock_entry_factory("bot")
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_BOT_PRESS_BUTTON: True}
+    )
+
+    mock_press = AsyncMock(return_value=True)
+
+    with patch.multiple(
+        "homeassistant.components.switchbot.button.switchbot.Switchbot",
+        update=AsyncMock(return_value=None),
+        press=mock_press,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert hass.states.async_entity_ids(SWITCH_DOMAIN) == []
+
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: BOT_BUTTON_ENTITY_ID},
+            blocking=True,
+        )
+
+    mock_press.assert_awaited_once()
+    state = hass.states.get(BOT_BUTTON_ENTITY_ID)
+    assert state.attributes["last_run_success"] is True
+
+
+async def test_bot_press_button_failure(
+    hass: HomeAssistant,
+    mock_entry_factory: Callable[[str], MockConfigEntry],
+) -> None:
+    """Test a failed press does not retain a previous successful result."""
+    inject_bluetooth_service_info(hass, WOHAND_SERVICE_INFO)
+
+    entry = mock_entry_factory("bot")
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_BOT_PRESS_BUTTON: True}
+    )
+
+    mock_press = AsyncMock(side_effect=[True, SwitchbotOperationError("Press failed")])
+
+    with patch.multiple(
+        "homeassistant.components.switchbot.button.switchbot.Switchbot",
+        update=AsyncMock(return_value=None),
+        press=mock_press,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: BOT_BUTTON_ENTITY_ID},
+            blocking=True,
+        )
+        state = hass.states.get(BOT_BUTTON_ENTITY_ID)
+        assert state.attributes["last_run_success"] is True
+
+        with pytest.raises(HomeAssistantError, match="Press failed"):
+            await hass.services.async_call(
+                BUTTON_DOMAIN,
+                ButtonService.PRESS,
+                {TargetKey.ENTITY_ID: BOT_BUTTON_ENTITY_ID},
+                blocking=True,
+            )
+
+    assert mock_press.await_count == 2
+    state = hass.states.get(BOT_BUTTON_ENTITY_ID)
+    assert state.attributes["last_run_success"] is False
+
+
+async def test_bot_press_button_option_toggle(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_entry_factory: Callable[[str], MockConfigEntry],
+) -> None:
+    """Test toggling the option swaps the Bot entities and removes stale ones."""
+    inject_bluetooth_service_info(hass, WOHAND_SERVICE_INFO)
+
+    entry = mock_entry_factory("bot")
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.switchbot.button.switchbot.Switchbot.update",
+        AsyncMock(return_value=None),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert entity_registry.async_get(BOT_SWITCH_ENTITY_ID) is not None
+        assert entity_registry.async_get(BOT_REVERSE_DIRECTIONS_ENTITY_ID) is not None
+        assert entity_registry.async_get(BOT_BUTTON_ENTITY_ID) is None
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={CONF_BOT_PRESS_BUTTON: True}
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert entity_registry.async_get(BOT_SWITCH_ENTITY_ID) is None
+        assert entity_registry.async_get(BOT_REVERSE_DIRECTIONS_ENTITY_ID) is None
+        assert entity_registry.async_get(BOT_BUTTON_ENTITY_ID) is not None
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={CONF_BOT_PRESS_BUTTON: False}
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entity_registry.async_get(BOT_SWITCH_ENTITY_ID) is not None
+    assert entity_registry.async_get(BOT_REVERSE_DIRECTIONS_ENTITY_ID) is not None
+    assert entity_registry.async_get(BOT_BUTTON_ENTITY_ID) is None

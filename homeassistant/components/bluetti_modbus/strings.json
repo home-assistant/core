@@ -52,6 +52,9 @@
   "device": {
     "built_in_battery": {
       "name": "Built-in battery"
+    },
+    "expansion_pack": {
+      "name": "Expansion pack {number}"
     }
   },
   "entity": {

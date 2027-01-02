@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_entry_diagnostics[adsl-ftth_get_info]
+# name: test_entry_diagnostics[adsl]
   dict({
     'data': dict({
       'dsl': dict({
@@ -57,7 +57,7 @@
     }),
   })
 # ---
-# name: test_entry_diagnostics[ftth-dsl_get_info]
+# name: test_entry_diagnostics[ftth]
   dict({
     'data': dict({
       'dsl': None,

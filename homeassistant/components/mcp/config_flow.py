@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import logging
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx2
 from mcp import MCPError
@@ -26,11 +26,20 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     async_get_implementations,
 )
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.helpers.service_info.mcp import MCPServerDiscoveryInfo
 
 from . import async_get_config_entry_implementation
 from .application_credentials import authorization_server_context
 from .auth import AuthenticateHeader, canonical_resource_uri
-from .const import CONF_AUTHORIZATION_URL, CONF_SCOPE, CONF_SLUG, CONF_TOKEN_URL, DOMAIN
+from .const import (
+    CONF_AUTHORIZATION_URL,
+    CONF_FORWARD_USER_ID,
+    CONF_REQUIRES_ADMIN,
+    CONF_SCOPE,
+    CONF_SLUG,
+    CONF_TOKEN_URL,
+    DOMAIN,
+)
 from .coordinator import (
     TIMEOUT,
     TokenManager,
@@ -168,7 +177,7 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self.data: dict[str, Any] = {}
         self.oauth_config: OAuthConfig | None = None
         self.auth_header: AuthenticateHeader | None = None
-        self.addon_name: str = ""
+        self.discovery_name: str = ""
 
     @override
     async def async_step_user(
@@ -210,51 +219,110 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self, discovery_info: HassioServiceInfo
     ) -> ConfigFlowResult:
         """Handle discovery of an MCP server provided by an app."""
-        url = discovery_info.config.get(CONF_URL)
+        return await self._async_handle_discovery(
+            name=discovery_info.name,
+            unique_id=discovery_info.uuid,
+            url=discovery_info.config.get(CONF_URL),
+            token=discovery_info.config.get(CONF_TOKEN),
+            slug=discovery_info.slug,
+        )
+
+    @override
+    async def async_step_integration_discovery(
+        self, discovery_info: MCPServerDiscoveryInfo | dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle discovery of an MCP server provided by another integration."""
+        if TYPE_CHECKING:
+            assert isinstance(discovery_info, MCPServerDiscoveryInfo)
+        return await self._async_handle_discovery(
+            name=discovery_info.name,
+            unique_id=f"{discovery_info.domain}.{discovery_info.unique_id}",
+            url=discovery_info.url,
+            token=discovery_info.token,
+            extra_data={
+                CONF_REQUIRES_ADMIN: discovery_info.requires_admin,
+                CONF_FORWARD_USER_ID: discovery_info.forward_user_id,
+            },
+        )
+
+    async def _async_handle_discovery(
+        self,
+        *,
+        name: str,
+        unique_id: str,
+        url: str | None,
+        token: str | None,
+        slug: str | None = None,
+        extra_data: Mapping[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Update the entry of a discovered MCP server or ask to add it.
+
+        The entry data in extra_data is stored along with the URL and the token.
+        """
         try:
             # An unparsable URL, such as an unmatched IPv6 bracket, raises ValueError
             url = cv.url(url)
         except probatio.Invalid, ValueError:
             _LOGGER.debug(
-                "Ignoring discovery from app %s with invalid URL: %s",
-                discovery_info.slug,
-                url,
+                "Ignoring discovery from %s with invalid URL: %s", slug or name, url
             )
             return self.async_abort(reason="invalid_discovery_info")
 
-        updates = {CONF_URL: url}
+        updates = {CONF_URL: url, **(extra_data or {})}
         # Stored apart from the OAuth token dict, which uses CONF_TOKEN
-        if token := discovery_info.config.get(CONF_TOKEN):
+        if token:
             updates[CONF_API_TOKEN] = token
 
-        entry = await self.async_set_unique_id(discovery_info.uuid)
-        if entry is None:
+        entry = await self.async_set_unique_id(unique_id)
+        if entry is None and slug is not None:
             # A discovery gets a new uuid when its app removes and sends it again
             for app_entry in self._async_current_entries(include_ignore=False):
-                if app_entry.data.get(CONF_SLUG) == discovery_info.slug:
+                if app_entry.data.get(CONF_SLUG) == slug:
                     self.hass.config_entries.async_update_entry(
-                        app_entry, unique_id=discovery_info.uuid
+                        app_entry, unique_id=unique_id
                     )
                     entry = app_entry
                     break
-        # The unique ID check below only reloads loaded entries or ones waiting
-        # to retry, so a setup that fails on the old token would never retry
-        if (
-            entry is not None
-            and entry.state
-            in (ConfigEntryState.SETUP_ERROR, ConfigEntryState.SETUP_IN_PROGRESS)
-            and self.hass.config_entries.async_update_entry(
-                entry, data={**entry.data, **updates}
-            )
-        ):
-            self.hass.config_entries.async_schedule_reload(entry.entry_id)
-        self._abort_if_unique_id_configured(updates=updates)
+        if entry is not None:
+            data = {**entry.data, **updates}
+            # The discovery decides, so one without a token removes a stored token
+            if not token:
+                data.pop(CONF_API_TOKEN, None)
+            # The unique ID check below reloads an entry that waits to retry
+            if self.hass.config_entries.async_update_entry(
+                entry, data=data
+            ) and entry.state in (
+                ConfigEntryState.LOADED,
+                ConfigEntryState.SETUP_ERROR,
+                ConfigEntryState.SETUP_IN_PROGRESS,
+            ):
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        self._abort_if_unique_id_configured()
         self._async_abort_entries_match({CONF_URL: url})
+        # An app and an integration can offer the same server. Show one discovery
+        # and prefer the integration, as it says who may use the server
+        flow_manager = self.hass.config_entries.flow
+        if slug is None:
+            for flow in flow_manager.async_progress_by_init_data_type(
+                HassioServiceInfo, lambda info: info.config.get(CONF_URL) == url
+            ):
+                if flow["handler"] != DOMAIN:
+                    continue
+                # The user is already adding the server of the app
+                if flow["context"].get("dismiss_protected"):
+                    return self.async_abort(reason="already_in_progress")
+                flow_manager.async_abort(flow["flow_id"])
+        elif flow_manager.async_progress_by_init_data_type(
+            MCPServerDiscoveryInfo, lambda info: info.url == url
+        ):
+            return self.async_abort(reason="already_in_progress")
         self.data.update(updates)
-        self.data[CONF_SLUG] = discovery_info.slug
-        self.addon_name = discovery_info.name
-        self.context["title_placeholders"] = {"name": self.addon_name}
-        return await self.async_step_hassio_confirm()
+        self.discovery_name = name
+        self.context["title_placeholders"] = {"name": name}
+        if slug is not None:
+            self.data[CONF_SLUG] = slug
+            return await self.async_step_hassio_confirm()
+        return await self.async_step_integration_discovery_confirm()
 
     async def async_step_hassio_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -263,9 +331,26 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         if user_input is None:
             return self.async_show_form(
                 step_id="hassio_confirm",
-                description_placeholders={"addon": self.addon_name},
+                description_placeholders={"addon": self.discovery_name},
             )
+        return await self._async_create_discovered_entry()
 
+    async def async_step_integration_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm the MCP server provided by another integration."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="integration_discovery_confirm",
+                description_placeholders={
+                    "name": self.discovery_name,
+                    "url": self.data[CONF_URL],
+                },
+            )
+        return await self._async_create_discovered_entry()
+
+    async def _async_create_discovered_entry(self) -> ConfigFlowResult:
+        """Connect to the discovered MCP server and create its entry."""
         token_manager = None
         if CONF_API_TOKEN in self.data:
             token_manager = static_token_manager(self.data[CONF_API_TOKEN])

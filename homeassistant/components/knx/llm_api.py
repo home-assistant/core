@@ -405,7 +405,6 @@ def _group_address_func(
 
     async def _call(knx: KNXModule, args: Any) -> Any:
         result = asdict(await project_func(knx, args))
-        entity_registry = er.async_get(knx.hass)
         usage = knx.get_group_address_entities()
         exposes = _exposes_by_address(knx)
         group_addresses = (
@@ -417,11 +416,7 @@ def _group_address_func(
             group_address["entity_ids"] = sorted(
                 entity_id
                 for user in usage.get(group_address["address"], ())
-                if (
-                    entity_id := entity_registry.async_get_entity_id(
-                        user["platform"], DOMAIN, user["unique_id"]
-                    )
-                )
+                if (entity_id := user["entity_id"])
             )
             group_address["exposed_entity_ids"] = sorted(
                 {
@@ -815,14 +810,11 @@ async def _delete_expose(knx: KNXModule, args: Mapping[str, Any]) -> Any:
 
 async def _list_group_address_usage(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     """Group addresses with the entities using and exposed to them, UI and YAML."""
-    entity_registry = er.async_get(knx.hass)
     used = {
         address: sorted(
             (
                 {
-                    CONF_ENTITY_ID: entity_registry.async_get_entity_id(
-                        user["platform"], DOMAIN, user["unique_id"]
-                    ),
+                    CONF_ENTITY_ID: user["entity_id"],
                     CONF_PLATFORM: user["platform"],
                     "ui": user["ui"],
                     "disabled": user["disabled"],
@@ -1302,7 +1294,10 @@ def _tool_specs() -> list[_ToolSpec]:
             "(functional blocks of device channels, building functions) and from "
             "entities already configured for similar channels. Each suggestion "
             "has a ready-made configuration per platform it can be created as: "
-            "its `knx` options and the `registry` options it suggests.",
+            "its `knx` options and the `registry` options it suggests. "
+            "Suggestions listed in `overlapping_suggestion_ids` may control the "
+            "same channel - usually only one of them is wanted; they can be on "
+            "another page.",
             probatio.Schema(
                 {
                     probatio.Optional(

@@ -1705,7 +1705,7 @@ AGENTS.md @home-assistant/core
 /tests/components/reolink/ @starkillerOG
 /homeassistant/components/repairs/ @home-assistant/core
 /tests/components/repairs/ @home-assistant/core
-/homeassistant/components/repetier/ @ShadowBr0ther
+/homeassistant/components/repetier/ @ShadowBr0ther @zackcornelius
 /homeassistant/components/rest_command/ @jpbede
 /tests/components/rest_command/ @jpbede
 /homeassistant/components/rflink/ @javicalle
@@ -1816,8 +1816,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/seven_segments/ @fabaff
 /homeassistant/components/seventeentrack/ @shaiu
 /tests/components/seventeentrack/ @shaiu
-/homeassistant/components/sfr_box/ @epenet
-/tests/components/sfr_box/ @epenet
+/homeassistant/components/sfr_box/ @epenet @chpego
+/tests/components/sfr_box/ @epenet @chpego
 /homeassistant/components/sftp_storage/ @maretodoric
 /tests/components/sftp_storage/ @maretodoric
 /homeassistant/components/sharkiq/ @JeffResc @funkybunch
@@ -1944,6 +1944,8 @@ AGENTS.md @home-assistant/core
 /tests/components/srp_energy/ @briglx @ammmze
 /homeassistant/components/starline/ @Anonym-tsk
 /tests/components/starline/ @Anonym-tsk
+/homeassistant/components/starlink/ @mastermc0 @hoffmang9
+/tests/components/starlink/ @mastermc0 @hoffmang9
 /homeassistant/components/statistics/ @ThomDietrich @gjohansson-ST
 /tests/components/statistics/ @ThomDietrich @gjohansson-ST
 /homeassistant/components/steam_online/ @tr4nt0r @tkdrob
@@ -2323,6 +2325,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/xiaomi_weather/ @shirok1
 /tests/components/xiaomi_weather/ @shirok1
 /homeassistant/components/xmpp/ @fabaff @flowolf
+/tests/components/xmpp/ @fabaff @flowolf
 /homeassistant/components/xthings_cloud/ @XthingsJacobs
 /tests/components/xthings_cloud/ @XthingsJacobs
 /homeassistant/components/yale/ @bdraco

@@ -64,8 +64,8 @@ from .const import (
     DEFAULT_TIMEOUT,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
-    ProxmoxPermission,
 )
+from .helpers import has_privileges
 
 type ProxmoxConfigEntry = ConfigEntry[ProxmoxRuntimeData]
 
@@ -85,6 +85,7 @@ NETWORK_RATE_MAX_AGE = timedelta(minutes=2)
 AGENT_PINGS_PER_NODE = 2
 # What Proxmox VE requires to ping a guest agent, from its API schema
 AGENT_PING_CHECK = required_privileges("POST", "nodes/{node}/qemu/{vmid}/agent/ping")
+APT_UPDATE_CHECK = required_privileges("GET", "nodes/{node}/apt/update")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -714,7 +715,7 @@ class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoft
         """Get the version and pending updates of a node."""
         node_endpoint = self.status.proxmox.nodes(node)
         update: list[NodeAptUpdateProperty] | None = None
-        if self.status.permissions.has_node_permission(node, ProxmoxPermission.SYSMOD):
+        if has_privileges(self.status.permissions, APT_UPDATE_CHECK, node=node):
             update = (await node_endpoint.apt().update()).items
         return ProxmoxNodeSoftware(version=await node_endpoint.version(), update=update)
 
@@ -794,21 +795,6 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
         async with limit:
             return await self.status.proxmox.nodes(node).qemu(vmid).agent.ping()
 
-    def _may_ping(self, vmid: int) -> bool:
-        """Return if the user has the privileges to ping the agent of a VM.
-
-        Without a check known to the library, a refused ping leaves the sensor
-        unavailable.
-        """
-        permissions = self.status.permissions
-        return AGENT_PING_CHECK is None or any(
-            (any if alternative.any_of else all)(
-                permissions.has_permission(alternative.path, privilege)
-                for privilege in alternative.privileges
-            )
-            for alternative in AGENT_PING_CHECK.substitute(vmid=vmid)
-        )
-
     def _pingable_vms(self) -> dict[int, str]:
         """Return the node of each VM whose guest agent may be pinged."""
         status = self.status
@@ -818,7 +804,8 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
             if node_data.node.status == OperationalStatus.ONLINE
             and node not in status.failed_nodes
             for vmid in node_data.vms
-            if status.guest_nodes.get(vmid) == node and self._may_ping(vmid)
+            if status.guest_nodes.get(vmid) == node
+            and has_privileges(status.permissions, AGENT_PING_CHECK, vmid=vmid)
         }
 
     @callback

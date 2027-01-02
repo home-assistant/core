@@ -12,7 +12,10 @@ from aiolyric.exceptions import LyricAuthenticationException, LyricException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import OAuth2SessionLyric
@@ -57,10 +60,9 @@ class LyricDataUpdateCoordinator(DataUpdateCoordinator[Lyric]):
                 await self.oauth_session.async_ensure_token_valid()
             else:
                 await self.oauth_session.force_refresh_token()
-        except ClientResponseError as exception:
-            if exception.status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
-                raise ConfigEntryAuthFailed from exception
-            raise UpdateFailed(exception) from exception
+        except OAuth2TokenRequestReauthError as exception:
+            # DataUpdateCoordinator does not update the entities for the original error
+            raise ConfigEntryAuthFailed from exception
 
         try:
             async with asyncio.timeout(60):

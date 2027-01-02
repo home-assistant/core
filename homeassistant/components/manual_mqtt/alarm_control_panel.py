@@ -170,8 +170,9 @@ PLATFORM_SCHEMA = probatio.Schema(
                 probatio.Optional(CONF_ALARM_TRIGGERED, default={}): _state_schema(
                     AlarmControlPanelState.TRIGGERED
                 ),
-                probatio.Required(mqtt.CONF_COMMAND_TOPIC): mqtt.valid_publish_topic,
-                probatio.Required(mqtt.CONF_STATE_TOPIC): mqtt.valid_subscribe_topic,
+                # The alarm receives its commands and publishes its state
+                probatio.Required(mqtt.CONF_COMMAND_TOPIC): mqtt.valid_subscribe_topic,
+                probatio.Required(mqtt.CONF_STATE_TOPIC): mqtt.valid_publish_topic,
                 probatio.Optional(CONF_CODE_ARM_REQUIRED, default=True): cv.boolean,
                 probatio.Optional(
                     CONF_PAYLOAD_ARM_AWAY, default=DEFAULT_ARM_AWAY

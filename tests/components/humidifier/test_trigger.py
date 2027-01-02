@@ -7,16 +7,9 @@ import probatio
 import pytest
 from pytest_homeassistant.components.common import (
     TargetSupport,
-    TriggerStateDescription,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
-    assert_trigger_options_supported,
-    assert_triggers_target_support,
-    parametrize_target_entities,
     parametrize_trigger_states,
-    target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components.humidifier import HumidifierEntityStateAttribute
 from homeassistant.components.humidifier.const import (
@@ -37,414 +30,87 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.trigger import async_validate_trigger_config
 
 
-@pytest.fixture
-async def target_humidifiers(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple humidifier entities associated with different targets."""
-    return await target_entities(hass, "humidifier")
+class TestHumidifierTriggers(EntityTriggerTests):
+    """Test the humidifier triggers."""
 
-
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "mode_changed": TargetSupport.STANDARD,
-    "started_drying": TargetSupport.STANDARD,
-    "started_humidifying": TargetSupport.STANDARD,
-    "turned_off": TargetSupport.STANDARD,
-    "turned_on": TargetSupport.STANDARD,
-}
-
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "mode_changed": TargetSupport.STANDARD,
+        "started_drying": TargetSupport.STANDARD,
+        "started_humidifying": TargetSupport.STANDARD,
+        "turned_off": TargetSupport.STANDARD,
+        "turned_on": TargetSupport.STANDARD,
+    }
+    TRIGGER_OPTIONS = [
         ("humidifier.started_drying", {}, True, True),
         ("humidifier.started_humidifying", {}, True, True),
         ("humidifier.turned_on", {}, True, True),
         ("humidifier.turned_off", {}, True, True),
         ("humidifier.mode_changed", {"mode": ["normal"]}, True, True),
-    ],
-)
-async def test_humidifier_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that humidifier triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("humidifier"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="humidifier.turned_on",
-            target_states=[STATE_ON],
-            other_states=[STATE_OFF],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.turned_off",
-            target_states=[STATE_OFF],
-            other_states=[STATE_ON],
-        ),
-    ],
-)
-async def test_humidifier_state_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_humidifiers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test humidifier state trigger fires on any state change."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_humidifiers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("humidifier"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="humidifier.started_drying",
-            target_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.DRYING},
-                )
-            ],
-            other_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
-                )
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.started_humidifying",
-            target_states=[
-                (
-                    STATE_ON,
-                    {
-                        HumidifierEntityStateAttribute.ACTION: HumidifierAction.HUMIDIFYING
-                    },
-                )
-            ],
-            other_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
-                )
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.mode_changed",
-            trigger_options={CONF_MODE: ["eco", "sleep"]},
-            target_states=[
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "eco"}),
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "sleep"}),
-            ],
-            other_states=[
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "normal"}),
-            ],
-            required_filter_attributes={
-                EntityStateAttribute.SUPPORTED_FEATURES: HumidifierEntityFeature.MODES
-            },
-            trigger_from_none=False,
-        ),
-    ],
-)
-async def test_humidifier_state_attribute_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_humidifiers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test humidifier attribute trigger fires on any state change."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_humidifiers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("humidifier"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="humidifier.turned_on",
-            target_states=[STATE_ON],
-            other_states=[STATE_OFF],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.turned_off",
-            target_states=[STATE_OFF],
-            other_states=[STATE_ON],
-        ),
-    ],
-)
-async def test_humidifier_state_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_humidifiers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test humidifier trigger fires on first entity state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_humidifiers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("humidifier"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="humidifier.started_drying",
-            target_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.DRYING},
-                )
-            ],
-            other_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
-                )
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.started_humidifying",
-            target_states=[
-                (
-                    STATE_ON,
-                    {
-                        HumidifierEntityStateAttribute.ACTION: HumidifierAction.HUMIDIFYING
-                    },
-                )
-            ],
-            other_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
-                )
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.mode_changed",
-            trigger_options={CONF_MODE: ["eco", "sleep"]},
-            target_states=[
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "eco"}),
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "sleep"}),
-            ],
-            other_states=[
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "normal"}),
-            ],
-            required_filter_attributes={
-                EntityStateAttribute.SUPPORTED_FEATURES: HumidifierEntityFeature.MODES
-            },
-            trigger_from_none=False,
-        ),
-    ],
-)
-async def test_humidifier_state_attribute_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_humidifiers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[tuple[tuple[str, dict], int]],
-) -> None:
-    """Test humidifier attribute trigger fires on first state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_humidifiers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("humidifier"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="humidifier.turned_on",
-            target_states=[STATE_ON],
-            other_states=[STATE_OFF],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.turned_off",
-            target_states=[STATE_OFF],
-            other_states=[STATE_ON],
-        ),
-    ],
-)
-async def test_humidifier_state_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_humidifiers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test humidifier trigger fires when all entities have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_humidifiers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("humidifier"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="humidifier.started_drying",
-            target_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.DRYING},
-                )
-            ],
-            other_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
-                )
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.started_humidifying",
-            target_states=[
-                (
-                    STATE_ON,
-                    {
-                        HumidifierEntityStateAttribute.ACTION: HumidifierAction.HUMIDIFYING
-                    },
-                )
-            ],
-            other_states=[
-                (
-                    STATE_ON,
-                    {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
-                )
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="humidifier.mode_changed",
-            trigger_options={CONF_MODE: ["eco", "sleep"]},
-            target_states=[
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "eco"}),
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "sleep"}),
-            ],
-            other_states=[
-                (STATE_ON, {HumidifierEntityStateAttribute.MODE: "normal"}),
-            ],
-            required_filter_attributes={
-                EntityStateAttribute.SUPPORTED_FEATURES: HumidifierEntityFeature.MODES
-            },
-            trigger_from_none=False,
-        ),
-    ],
-)
-async def test_humidifier_state_attribute_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_humidifiers: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[tuple[tuple[str, dict], int]],
-) -> None:
-    """Test humidifier attribute trigger fires when all entities have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_humidifiers,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+    ]
+    TRIGGER_STATES = {
+        "humidifier": [
+            *parametrize_trigger_states(
+                trigger="humidifier.turned_on",
+                target_states=[STATE_ON],
+                other_states=[STATE_OFF],
+            ),
+            *parametrize_trigger_states(
+                trigger="humidifier.turned_off",
+                target_states=[STATE_OFF],
+                other_states=[STATE_ON],
+            ),
+            *parametrize_trigger_states(
+                trigger="humidifier.started_drying",
+                target_states=[
+                    (
+                        STATE_ON,
+                        {
+                            HumidifierEntityStateAttribute.ACTION: HumidifierAction.DRYING
+                        },
+                    )
+                ],
+                other_states=[
+                    (
+                        STATE_ON,
+                        {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
+                    )
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="humidifier.started_humidifying",
+                target_states=[
+                    (
+                        STATE_ON,
+                        {
+                            HumidifierEntityStateAttribute.ACTION: HumidifierAction.HUMIDIFYING
+                        },
+                    )
+                ],
+                other_states=[
+                    (
+                        STATE_ON,
+                        {HumidifierEntityStateAttribute.ACTION: HumidifierAction.IDLE},
+                    )
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="humidifier.mode_changed",
+                trigger_options={CONF_MODE: ["eco", "sleep"]},
+                target_states=[
+                    (STATE_ON, {HumidifierEntityStateAttribute.MODE: "eco"}),
+                    (STATE_ON, {HumidifierEntityStateAttribute.MODE: "sleep"}),
+                ],
+                other_states=[
+                    (STATE_ON, {HumidifierEntityStateAttribute.MODE: "normal"}),
+                ],
+                required_filter_attributes={
+                    EntityStateAttribute.SUPPORTED_FEATURES: HumidifierEntityFeature.MODES
+                },
+                trigger_from_none=False,
+            ),
+        ],
+    }
 
 
 @pytest.mark.parametrize(

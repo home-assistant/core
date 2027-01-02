@@ -1,9 +1,10 @@
-"""Support for System Bridge notification events."""
+"""Support for System Bridge events."""
 
 from typing import TYPE_CHECKING, override
 
 from packaging.version import parse as parse_version
 from systembridgeconnector.models.notification import NotificationEvent
+from systembridgeconnector.models.system_control import PowerState
 
 from homeassistant.components.event import EventEntity
 from homeassistant.const import CONF_PORT
@@ -11,7 +12,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import NOTIFICATION_EVENTS_MIN_VERSION, SIGNAL_NOTIFICATION_EVENT
+from .const import (
+    NOTIFICATION_EVENTS_MIN_VERSION,
+    SIGNAL_NOTIFICATION_EVENT,
+    SIGNAL_POWER_EVENT,
+)
 from .coordinator import SystemBridgeConfigEntry
 from .entity import SystemBridgeEntity
 
@@ -32,6 +37,10 @@ async def async_setup_entry(
     system = coordinator.data.system
     if TYPE_CHECKING:
         assert system is not None
+
+    async_add_entities(
+        [SystemBridgePowerEventEntity(coordinator, entry.data[CONF_PORT], "power")]
+    )
 
     if (
         system.version is None
@@ -95,4 +104,33 @@ class SystemBridgeNotificationEventEntity(SystemBridgeEntity, EventEntity):
                     ],
                 },
             )
+        self.async_write_ha_state()
+
+
+class SystemBridgePowerEventEntity(SystemBridgeEntity, EventEntity):
+    """Representation of a System Bridge power event entity."""
+
+    _attr_event_types = [
+        PowerState.SLEEPING.value,
+        PowerState.SHUTTING_DOWN.value,
+        PowerState.RESUMED.value,
+    ]
+    _attr_translation_key = "power"
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to power events."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_POWER_EVENT.format(self.coordinator.config_entry.entry_id),
+                self._async_handle_event,
+            )
+        )
+
+    @callback
+    def _async_handle_event(self, state: PowerState) -> None:
+        """Handle the host going to sleep, shutting down or waking."""
+        self._trigger_event(state.value)
         self.async_write_ha_state()

@@ -665,8 +665,8 @@ class Recorder(threading.Thread):
         self,
         statistic_id: str,
         *,
-        new_unit_of_measurement: str,
-        old_unit_of_measurement: str,
+        new_unit_of_measurement: str | None,
+        old_unit_of_measurement: str | None,
     ) -> None:
         """Change statistics unit for a statistic_id."""
         self.queue_task(

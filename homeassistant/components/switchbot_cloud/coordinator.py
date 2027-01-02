@@ -25,6 +25,9 @@ _LOGGER = getLogger(__name__)
 
 type Status = dict[str, Any] | None
 
+# Plug Mini warnings that only webhooks report, never the status API.
+WEBHOOK_ONLY_KEYS = ("overload", "overTemperature")
+
 
 class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     """SwitchBot Cloud coordinator."""
@@ -92,6 +95,13 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
             async with timeout(10):
                 status: Status = await self._api.get_status(self._device_id)
                 _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
+                if status and self.data:
+                    # Keep the last warnings until a webhook changes them.
+                    status = {
+                        key: self.data[key]
+                        for key in WEBHOOK_ONLY_KEYS
+                        if key in self.data
+                    } | status
                 return status
         except SwitchBotAuthenticationError as err:
             raise ConfigEntryAuthFailed(

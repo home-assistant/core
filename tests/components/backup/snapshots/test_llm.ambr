@@ -140,8 +140,11 @@
     }),
     'automatic_backups_configured': True,
     'last_attempted_automatic_backup': '2024-11-13T04:45:00+01:00',
+    'last_attempted_manual_backup': '2024-11-14T02:00:00+01:00',
     'last_completed_automatic_backup': '2024-11-12T04:45:00+01:00',
     'last_completed_automatic_backup_size': 1024,
+    'last_completed_manual_backup': '2024-11-13T02:00:00+01:00',
+    'last_completed_manual_backup_size': 2048,
     'locations': dict({
       'backup.local': dict({
         'name': 'local',
@@ -189,8 +192,11 @@
     }),
     'automatic_backups_configured': False,
     'last_attempted_automatic_backup': None,
+    'last_attempted_manual_backup': None,
     'last_completed_automatic_backup': None,
     'last_completed_automatic_backup_size': None,
+    'last_completed_manual_backup': None,
+    'last_completed_manual_backup_size': None,
     'locations': dict({
       'backup.local': dict({
         'name': 'local',
@@ -260,7 +266,7 @@
         'open_world': False,
         'read_only': True,
       }),
-      'description': "Get the backup settings and the state of automatic backups: the schedule, what automatic backups hold, the locations they are stored in, how many are kept, and when the last automatic backup was attempted and completed. When 'state' is idle and the last attempt is later than the last completion, the last automatic backup failed. A completed backup can still miss a location, an app or a folder: the 'failed_locations', 'failed_apps' and 'failed_folders' of the newest automatic backup in backup__get_backups tell. 'locations' lists every available location by its ID, with its name, if its backups are encrypted, and its own retention. A retention with null copies and days keeps all backups, and the retention of a location replaces the global one. 'state' is what the backup manager does now.",
+      'description': "Get the backup settings and the state of automatic and manual backups: the schedule, what automatic backups hold, the locations they are stored in, how many are kept, and when the last automatic backup was attempted and completed. When 'state' is idle and the last attempt is later than the last completion, or there is an attempt but no completion, the last automatic backup failed. 'last_attempted_manual_backup', 'last_completed_manual_backup' and 'last_completed_manual_backup_size' tell the same for manual backups that hold Home Assistant, like those that automations start. A completed backup can still miss a location, an app or a folder: the 'failed_locations', 'failed_apps' and 'failed_folders' in backup__get_backups tell: for an automatic backup those of the newest backup with 'automatic' true, for a manual backup those of the newest backup with 'automatic' false and 'homeassistant_included' true. 'locations' lists every available location by its ID, with its name, if its backups are encrypted, and its own retention. A retention with null copies and days keeps all backups, and the retention of a location replaces the global one. 'state' is what the backup manager does now.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({

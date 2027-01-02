@@ -24,7 +24,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import LaMarzoccoConfigEntry
-from .entity import LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .entity import (
+    LaMarzoccoEntity,
+    LaMarzoccoEntityDescription,
+    async_add_supported_entities,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -177,12 +181,13 @@ async def async_setup_entry(
     """Set up select entities."""
     coordinator = entry.runtime_data.config_coordinator
 
-    async_add_entities(
-        LaMarzoccoSelectEntity(
+    async_add_supported_entities(
+        coordinator,
+        async_add_entities,
+        ENTITIES,
+        lambda description: LaMarzoccoSelectEntity(
             coordinator, description, entry.runtime_data.bluetooth_coordinator
-        )
-        for description in ENTITIES
-        if description.supported_fn(coordinator)
+        ),
     )
 
 

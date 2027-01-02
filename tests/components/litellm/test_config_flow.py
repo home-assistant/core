@@ -13,9 +13,14 @@ from openai import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.litellm.config_flow import CannotConnect, InvalidAuth
+from homeassistant.components.litellm.config_flow import (
+    REASONING_EFFORT_UNSET,
+    CannotConnect,
+    InvalidAuth,
+)
 from homeassistant.components.litellm.const import (
     CONF_PROMPT,
+    CONF_REASONING_EFFORT,
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
@@ -807,6 +812,74 @@ async def test_subentry_model_options_without_modes(
     ]
 
 
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_create_conversation_subentry_with_reasoning_effort(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the reasoning effort is offered and stored on the conversation agent."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert "reasoning_effort" in result["data_schema"].schema
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_PROMPT: "You are a helpful assistant.",
+            CONF_REASONING_EFFORT: "none",
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_REASONING_EFFORT] == "none"
+
+
+@pytest.mark.usefixtures("mock_models")
+@pytest.mark.parametrize(
+    "conversation_subentry_data",
+    [
+        {
+            CONF_MODEL: "gpt-3.5-turbo",
+            CONF_PROMPT: "You are a helpful assistant.",
+            CONF_REASONING_EFFORT: "none",
+        }
+    ],
+)
+async def test_reconfigure_conversation_agent_clears_reasoning_effort(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the proxy default removes a saved reasoning effort."""
+    await setup_integration(hass, mock_config_entry)
+
+    subentry_id = get_subentry_id(mock_config_entry, "conversation")
+    assert (
+        mock_config_entry.subentries[subentry_id].data[CONF_REASONING_EFFORT] == "none"
+    )
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_PROMPT: "updated prompt",
+            CONF_REASONING_EFFORT: REASONING_EFFORT_UNSET,
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert CONF_REASONING_EFFORT not in mock_config_entry.subentries[subentry_id].data
+
+
 @pytest.mark.parametrize(
     ("exception", "reason"),
     [
@@ -837,6 +910,53 @@ async def test_subentry_exceptions(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
+
+
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+@pytest.mark.parametrize(
+    ("subentry_type", "options"),
+    [
+        ("conversation", {CONF_WEB_SEARCH: False}),
+        ("ai_task_evaluate", {}),
+        ("stt", {}),
+        ("tts", {CONF_TTS_VOICE: "alloy", CONF_TTS_PREFERRED_FORMAT: "wav"}),
+    ],
+)
+async def test_reconfigure_keeps_custom_title(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    subentry_type: str,
+    options: dict[str, Any],
+) -> None:
+    """Test changing the model of a renamed subentry keeps its title."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, subentry_type),
+        context={"source": SOURCE_USER},
+    )
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "gpt-4", **options}
+    )
+    subentry = list(mock_config_entry.subentries.values())[-1]
+    assert subentry.title == "gpt-4"
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, title="Kitchen helper"
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "gpt-3.5-turbo", **options}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = mock_config_entry.subentries[subentry.subentry_id]
+    assert subentry.title == "Kitchen helper"
+    assert subentry.data[CONF_MODEL] == "gpt-3.5-turbo"
 
 
 @pytest.mark.usefixtures("mock_models")

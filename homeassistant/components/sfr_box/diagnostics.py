@@ -43,9 +43,9 @@ async def async_get_config_entry_diagnostics(
             "data": async_redact_data(entry.data, TO_REDACT),
         },
         "data": {
-            "dsl": _async_redact_data(await data.system.box.dsl_get_info()),
-            "ftth": _async_redact_data(await data.system.box.ftth_get_info()),
-            "system": _async_redact_data(await data.system.box.system_get_info()),
-            "wan": _async_redact_data(await data.system.box.wan_get_info()),
+            "dsl": _async_redact_data(data.dsl.data),
+            "ftth": _async_redact_data(data.ftth.data),
+            "system": _async_redact_data(data.system.data),
+            "wan": _async_redact_data(data.wan.data),
         },
     }

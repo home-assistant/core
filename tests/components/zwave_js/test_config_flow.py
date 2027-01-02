@@ -6665,6 +6665,318 @@ async def test_reconfigure_abandoned_restore_failure_keeps_unloaded(
     assert entry.state is config_entries.ConfigEntryState.NOT_LOADED
 
 
+async def _async_reconfigure_until_start_addon(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> str:
+    """Reconfigure the app of the entry and return the flow while the app starts."""
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_reconfigure"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"use_addon": True}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"usb_path": "/new", "s0_legacy_key": "old123"}
+    )
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "start_addon"
+    return result["flow_id"]
+
+
+async def _async_migrate_until_unplug(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> str:
+    """Migrate the entry and return the flow at the unplug form."""
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_migrate"}
+    )
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "backup_nvm"
+
+    with patch("pathlib.Path.write_bytes"):
+        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "instruct_unplug"
+    return result["flow_id"]
+
+
+async def _async_migrate_from_unplug_until_start_addon(
+    hass: HomeAssistant, flow_id: str
+) -> None:
+    """Continue the migration from the unplug form until the app starts."""
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "choose_serial_port"
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_USB_PATH: "/new"}
+    )
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "start_addon"
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "restart_addon")
+@pytest.mark.parametrize(
+    ("unique_id", "reason"),
+    [
+        pytest.param("1234", "config_entry_not_loaded", id="same_device"),
+        pytest.param("5678", "different_device", id="different_device"),
+    ],
+)
+async def test_reconfigure_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+    unique_id: str,
+    reason: str,
+) -> None:
+    """Test a reconfigure aborts and restores the app config if its entry is removed."""
+    addon_options.update({"device": "/test", "s0_legacy_key": "old123"})
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, unique_id=unique_id, data={**entry.data, "use_addon": True}
+    )
+    flow_id = await _async_reconfigure_until_start_addon(hass, entry)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert hass.config_entries.flow.async_progress() == []
+    assert set_addon_options.call_count == 2
+    assert set_addon_options.call_args == call(
+        "core_zwave_js",
+        AddonsOptions(config={"device": "/test", "s0_legacy_key": "old123"}),
+    )
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running")
+async def test_reconfigure_entry_removed_before_manual(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+) -> None:
+    """Test switching to a manual server aborts if the entry is removed."""
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "use_addon": True}
+    )
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_reconfigure"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "on_supervisor_reconfigure"
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"use_addon": False}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "config_entry_not_loaded"
+    assert hass.config_entries.flow.async_progress() == []
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "restart_addon")
+async def test_reconfigure_entry_removed_before_addon_config(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+) -> None:
+    """Test submitting the app config aborts and restores it if the entry is removed."""
+    addon_options.update({"device": "/test", "s0_legacy_key": "old123"})
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "use_addon": True}
+    )
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_reconfigure"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"use_addon": True}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "configure_addon_reconfigure"
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"usb_path": "/new", "s0_legacy_key": "old123"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "config_entry_not_loaded"
+    assert hass.config_entries.flow.async_progress() == []
+    assert set_addon_options.call_count == 2
+    assert set_addon_options.call_args == call(
+        "core_zwave_js",
+        AddonsOptions(config={"device": "/test", "s0_legacy_key": "old123"}),
+    )
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "backup_nvm")
+async def test_migrate_entry_removed_before_unplug(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a migration aborts if its entry is removed after the backup."""
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "use_addon": True}
+    )
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "intent_migrate"}
+    )
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "backup_nvm"
+
+    with patch("pathlib.Path.write_bytes"):
+        await hass.async_block_till_done()
+    await hass.config_entries.async_remove(entry.entry_id)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "config_entry_not_loaded"
+    assert hass.config_entries.flow.async_progress() == []
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "restart_addon")
+async def test_reconfigure_abandoned_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+) -> None:
+    """Test an abandoned flow restores the app config if its entry is removed."""
+    addon_options.update({"device": "/test", "s0_legacy_key": "old123"})
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, unique_id="1234", data={**entry.data, "use_addon": True}
+    )
+    flow_id = await _async_reconfigure_until_start_addon(hass, entry)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    hass.config_entries.flow.async_abort(flow_id)
+    # A reload of the removed entry fails the test at teardown
+    await hass.async_block_till_done()
+
+    assert set_addon_options.call_count == 2
+    assert set_addon_options.call_args == call(
+        "core_zwave_js",
+        AddonsOptions(config={"device": "/test", "s0_legacy_key": "old123"}),
+    )
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "restart_addon", "backup_nvm")
+async def test_migrate_entry_removed_before_restore(
+    hass: HomeAssistant,
+    restore_nvm: AsyncMock,
+    integration: MockConfigEntry,
+    addon_options: dict[str, Any],
+    set_addon_options: AsyncMock,
+) -> None:
+    """Test a migration aborts and restores the app config if its entry is removed."""
+    addon_options["device"] = "/test"
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "use_addon": True}
+    )
+    flow_id = await _async_migrate_until_unplug(hass, entry)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await _async_migrate_from_unplug_until_start_addon(hass, flow_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "config_entry_not_loaded"
+    assert hass.config_entries.flow.async_progress() == []
+    assert restore_nvm.call_count == 0
+    assert set_addon_options.call_count == 2
+    assert set_addon_options.call_args == call(
+        "core_zwave_js", AddonsOptions(config={"device": "/test"})
+    )
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "backup_nvm")
+async def test_migrate_abandoned_entry_removed(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an abandoned migration doesn't reload its removed entry."""
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "use_addon": True}
+    )
+    flow_id = await _async_migrate_until_unplug(hass, entry)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    hass.config_entries.flow.async_abort(flow_id)
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress() == []
+    assert "Error removing zwave_js flow" not in caplog.text
+
+
+@pytest.mark.usefixtures("supervisor", "addon_running", "restart_addon", "backup_nvm")
+async def test_migrate_entry_removed_during_restore(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a migration finishes if its entry is removed during the restore."""
+    entry = integration
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "use_addon": True}
+    )
+
+    async def mock_restore_nvm(
+        data: bytes, options: dict[str, bool] | None = None
+    ) -> None:
+        await hass.config_entries.async_remove(entry.entry_id)
+        client.driver.emit(
+            "driver ready", {"event": "driver ready", "source": "driver"}
+        )
+
+    client.driver.controller.async_restore_nvm = AsyncMock(side_effect=mock_restore_nvm)
+    flow_id = await _async_migrate_until_unplug(hass, entry)
+    await _async_migrate_from_unplug_until_start_addon(hass, flow_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(flow_id)
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "restore_nvm"
+
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(flow_id)
+
+    assert client.driver.controller.async_restore_nvm.call_count == 1
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "migration_successful"
+    assert hass.config_entries.flow.async_progress() == []
+
+
 @pytest.mark.usefixtures("supervisor", "addon_running", "restart_addon", "backup_nvm")
 async def test_migrate_flow_abandoned_after_commit_keeps_new_config(
     hass: HomeAssistant,

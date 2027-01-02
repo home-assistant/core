@@ -6,6 +6,7 @@ import logging
 
 from aiohttp import ClientError
 from thinqconnect import ThinQApi, ThinQAPIException
+from thinqconnect.devices.const import Location
 from thinqconnect.integration import async_get_ha_bridge_list
 
 from homeassistant.config_entries import ConfigEntry
@@ -20,6 +21,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import CONF_CONNECT_CLIENT_ID, DOMAIN, MQTT_SUBSCRIPTION_INTERVAL
 from .coordinator import DeviceDataUpdateCoordinator, async_setup_device_coordinator
@@ -31,6 +33,7 @@ class ThinqData:
     """A class that holds runtime data."""
 
     coordinators: dict[str, DeviceDataUpdateCoordinator] = field(default_factory=dict)
+    location_names: dict[str, str] = field(default_factory=dict)
     mqtt_client: ThinQMQTT | None = None
 
 
@@ -56,6 +59,18 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> None:
     """Set up an entry."""
     entry.runtime_data = ThinqData()
+    # Translate location labels before creating entities with location placeholders.
+    translations = await async_get_translations(
+        hass, hass.config.language, "common", {DOMAIN}
+    )
+    location_names = {
+        location.value: translations.get(
+            f"component.{DOMAIN}.common.location_{location.value}",
+            location.value.replace("_", " ").capitalize(),
+        )
+        for location in Location
+    }
+    entry.runtime_data.location_names = location_names
 
     access_token = entry.data[CONF_ACCESS_TOKEN]
     client_id = entry.data[CONF_CONNECT_CLIENT_ID]

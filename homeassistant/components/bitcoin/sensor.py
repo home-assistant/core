@@ -304,6 +304,15 @@ class BitcoinSensor(CoordinatorEntity[BitcoinDataUpdateCoordinator], SensorEntit
         self._currency = currency
         self._update_from_data()
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the data this sensor shows is available."""
+        return super().available and (
+            self.entity_description.key == "exchangerate"
+            or self.coordinator.data.stats is not None
+        )
+
     @override
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -313,7 +322,6 @@ class BitcoinSensor(CoordinatorEntity[BitcoinDataUpdateCoordinator], SensorEntit
 
     def _update_from_data(self) -> None:
         """Set the state from the latest coordinator data."""
-        stats = self.coordinator.data.stats
         ticker = self.coordinator.data.ticker
 
         sensor_type = self.entity_description.key
@@ -322,7 +330,12 @@ class BitcoinSensor(CoordinatorEntity[BitcoinDataUpdateCoordinator], SensorEntit
             currency = self._currency if self._currency in ticker else DEFAULT_CURRENCY
             self._attr_native_value = ticker[currency].p15min
             self._attr_native_unit_of_measurement = currency
-        elif sensor_type == "trade_volume_btc":
+            return
+
+        if (stats := self.coordinator.data.stats) is None:
+            return
+
+        if sensor_type == "trade_volume_btc":
             self._attr_native_value = stats.trade_volume_btc
         elif sensor_type == "miners_revenue_usd":
             self._attr_native_value = stats.miners_revenue_usd

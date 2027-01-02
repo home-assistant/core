@@ -36,7 +36,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util.ssl import SSL_ALPN_HTTP11, SSLCipherList, client_context
 
 from .auth import AuthenticateHeader
-from .const import DOMAIN
+from .const import CONF_FORWARD_USER_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ UPDATE_INTERVAL = dt.timedelta(minutes=30)
 TIMEOUT = 30
 META_USER_ID = "io.home-assistant/user_id"
 
-type TokenManager = Callable[[], Awaitable[str]]
+type TokenManager = Callable[[], Awaitable[str | None]]
 type ModelContextProtocolConfigEntry = ConfigEntry[ModelContextProtocolCoordinator]
 
 
@@ -107,8 +107,7 @@ async def mcp_client(
     so that the coordinator has a single object to manage.
     """
     headers: dict[str, str] = {}
-    if token_manager is not None:
-        token = await token_manager()
+    if token_manager is not None and (token := await token_manager()):
         headers["Authorization"] = f"Bearer {token}"
 
     yielded = False
@@ -188,7 +187,6 @@ class ModelContextProtocolTool(llm.Tool):
         title: str | None,
         description: str | None,
         parameters: probatio.Schema,
-        server_url: str,
         config_entry: ModelContextProtocolConfigEntry,
         token_manager: TokenManager | None = None,
         annotations: llm.ToolAnnotations = llm.ToolAnnotations(),
@@ -199,7 +197,6 @@ class ModelContextProtocolTool(llm.Tool):
         self.description = description
         self.parameters = parameters
         self.annotations = annotations
-        self.server_url = server_url
         self.config_entry = config_entry
         self.token_manager = token_manager
 
@@ -212,17 +209,23 @@ class ModelContextProtocolTool(llm.Tool):
     ) -> llm.ToolResult:
         """Call the tool."""
         meta: RequestParamsMeta | None = None
-        # Remote servers added by the user must not get a stable user identifier
+        # Only an app or a server whose integration asks for it gets a stable user ID
         if (
-            self.config_entry.source == SOURCE_HASSIO
+            (
+                self.config_entry.source == SOURCE_HASSIO
+                or self.config_entry.data.get(CONF_FORWARD_USER_ID)
+            )
             and llm_context.context
             and (user_id := llm_context.context.user_id)
         ):
             # mypy does not support the extra_items of this TypedDict (PEP 728)
             meta = cast(RequestParamsMeta, {META_USER_ID: user_id})
+        # Read on every call, as ongoing conversations keep their tools
+        # when a discovery moves the server to a new URL
+        server_url = self.config_entry.data[CONF_URL]
         try:
             async with asyncio.timeout(TIMEOUT):
-                async with mcp_client(hass, self.server_url, self.token_manager) as (
+                async with mcp_client(hass, server_url, self.token_manager) as (
                     session,
                     _,
                 ):
@@ -241,9 +244,7 @@ class ModelContextProtocolTool(llm.Tool):
         except httpx2.HTTPStatusError as error:
             _LOGGER.debug("Error when calling tool: %s", error)
             if error.response.status_code == 401:
-                auth_header = AuthenticateHeader.from_header(
-                    self.server_url, error.response
-                )
+                auth_header = AuthenticateHeader.from_header(server_url, error.response)
                 self.config_entry.async_start_reauth(
                     hass, data={"auth_header": auth_header}
                 )
@@ -341,7 +342,6 @@ class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):
                     tool.title,
                     tool.description,
                     parameters,
-                    self.config_entry.data[CONF_URL],
                     self.config_entry,
                     self.token_manager,
                     _tool_annotations(tool.annotations),

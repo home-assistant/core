@@ -2,9 +2,11 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import ClientConnectionError
 from aiolyric.exceptions import LyricAuthenticationException
 from aiolyric.objects.location import LyricLocation
 from aiolyric.objects.priority import LyricRoom
@@ -16,12 +18,13 @@ from pytest_homeassistant.common import (
     async_load_json_object_fixture,
     load_json_object_fixture,
 )
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN, HVACMode
 from homeassistant.components.lyric.api import OAuth2SessionLyric
-from homeassistant.components.lyric.const import DOMAIN
+from homeassistant.components.lyric.const import DOMAIN, OAUTH2_TOKEN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -150,6 +153,133 @@ async def test_setup_error_starts_reauth_on_authentication_failure(
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()
     assert any(flow["context"]["source"] == SOURCE_REAUTH for flow in flows)
+
+
+@pytest.mark.parametrize(
+    "token_expires_in",
+    [
+        pytest.param(0, id="token_expired"),
+        pytest.param(3600, id="token_refused"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("token_response", "expected_state", "expected_flow_sources"),
+    [
+        pytest.param(
+            {"status": HTTPStatus.BAD_REQUEST},
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="bad_request",
+        ),
+        pytest.param(
+            {"status": HTTPStatus.UNAUTHORIZED},
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="unauthorized",
+        ),
+        pytest.param(
+            {"status": HTTPStatus.FORBIDDEN},
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="forbidden",
+        ),
+        pytest.param(
+            {"status": HTTPStatus.TOO_MANY_REQUESTS},
+            ConfigEntryState.SETUP_RETRY,
+            [],
+            id="too_many_requests",
+        ),
+        pytest.param(
+            {"status": HTTPStatus.INTERNAL_SERVER_ERROR},
+            ConfigEntryState.SETUP_RETRY,
+            [],
+            id="server_error",
+        ),
+        pytest.param(
+            {"exc": ClientConnectionError()},
+            ConfigEntryState.SETUP_RETRY,
+            [],
+            id="no_connection",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_credentials")
+async def test_setup_token_refresh_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_lyric_thermostats: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
+    token_response: dict[str, Any],
+    expected_state: ConfigEntryState,
+    expected_flow_sources: list[str],
+) -> None:
+    """Only a refused token refresh should fail setup and start a reauth flow."""
+    mock_lyric_thermostats.get_locations.side_effect = LyricAuthenticationException(
+        {"request": {}, "response": {}, "status": 401}
+    )
+    aioclient_mock.post(OAUTH2_TOKEN, **token_response)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert aioclient_mock.call_count == 1
+    assert mock_config_entry.state is expected_state
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == expected_flow_sources
+
+
+@pytest.mark.parametrize(
+    "token_expires_in",
+    [
+        pytest.param(60, id="token_expired"),
+        pytest.param(3600, id="token_refused"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("token_response", "expected_flow_sources"),
+    [
+        pytest.param(
+            {"status": HTTPStatus.BAD_REQUEST}, [SOURCE_REAUTH], id="bad_request"
+        ),
+        pytest.param(
+            {"status": HTTPStatus.UNAUTHORIZED}, [SOURCE_REAUTH], id="unauthorized"
+        ),
+        pytest.param({"status": HTTPStatus.FORBIDDEN}, [SOURCE_REAUTH], id="forbidden"),
+        pytest.param(
+            {"status": HTTPStatus.TOO_MANY_REQUESTS}, [], id="too_many_requests"
+        ),
+        pytest.param(
+            {"status": HTTPStatus.INTERNAL_SERVER_ERROR}, [], id="server_error"
+        ),
+        pytest.param({"exc": ClientConnectionError()}, [], id="no_connection"),
+    ],
+)
+@pytest.mark.usefixtures("setup_credentials")
+async def test_update_token_refresh_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_lyric_thermostats: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    token_response: dict[str, Any],
+    expected_flow_sources: list[str],
+) -> None:
+    """Only a refused token refresh should start a reauth flow while running."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(LCC_ENTITY_ID).state == HVACMode.HEAT
+
+    mock_lyric_thermostats.get_locations.side_effect = LyricAuthenticationException(
+        {"request": {}, "response": {}, "status": 401}
+    )
+    aioclient_mock.post(OAUTH2_TOKEN, **token_response)
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert aioclient_mock.call_count == 1
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(LCC_ENTITY_ID).state == STATE_UNAVAILABLE
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == expected_flow_sources
 
 
 @pytest.mark.parametrize(

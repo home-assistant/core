@@ -32,6 +32,7 @@ from .const import (
     MQTT_DOMAIN,
     ConfGatewayType,
 )
+from .discovery import async_discover_child
 from .handler import HANDLERS
 from .helpers import (
     discover_mysensors_node,
@@ -252,6 +253,7 @@ async def _discover_persistent_devices(
             validated = validate_child(entry.entry_id, gateway, node_id, child)
             for platform, dev_ids in validated.items():
                 new_devices[platform].extend(dev_ids)
+            async_discover_child(entry, node_id, child)
     _LOGGER.debug("discovering persistent devices: %s", new_devices)
     for platform, dev_ids in new_devices.items():
         discover_mysensors_platform(hass, entry.entry_id, platform, dev_ids)

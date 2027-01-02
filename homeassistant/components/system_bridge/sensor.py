@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Final, cast, override
+from typing import TYPE_CHECKING, Final, cast, override
 
 from systembridgeconnector.models.modules.battery import (
     BatteryInfo,
@@ -17,6 +17,11 @@ from systembridgeconnector.models.modules.disks import Disk
 from systembridgeconnector.models.modules.displays import Display
 from systembridgeconnector.models.modules.gpus import GPU
 from systembridgeconnector.models.modules.networks import Network, NetworkIO
+from systembridgeconnector.models.modules.services import (
+    ServiceHealth,
+    ServiceItem,
+    Services,
+)
 
 from homeassistant.components.sensor import (
     DOMAIN as SENSOR_DOMAIN,
@@ -65,6 +70,7 @@ PARALLEL_UPDATES = 0
 BATTERY_STATE_OPTIONS: Final = [
     state.value for state in BatteryState if state is not BatteryState.UNKNOWN
 ]
+SERVICE_HEALTH_OPTIONS: Final = [health.value for health in ServiceHealth]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1358,6 +1364,63 @@ async def async_setup_entry(
     _async_update_battery_sensors()
     entry.async_on_unload(coordinator.async_add_listener(_async_update_battery_sensors))
 
+    service_items = ServiceItems(coordinator)
+    known_service_sensors: set[str] = set()
+    checked_services: Services | None = None
+
+    @callback
+    def _async_update_service_sensors() -> None:
+        """Add sensors for new service items, removing those of gone ones."""
+        nonlocal checked_services
+        # Without services data there's no telling which items have gone
+        if (services := coordinator.data.services) is None:
+            return
+        items = service_items.current
+        if services is not checked_services:
+            checked_services = services
+            # These can leave out items that are still there
+            unreadable = tuple(
+                f"service_{provider_id}:"
+                for provider_id in (
+                    *(
+                        provider.id
+                        for provider in services.providers
+                        if provider.error is not None
+                    ),
+                    *(error.provider for error in services.errors),
+                )
+            )
+            # Read from the registry, as sensors from before a restart count too
+            kept_keys = {
+                key
+                for registry_entry in er.async_entries_for_config_entry(
+                    er.async_get(hass), entry.entry_id
+                )
+                if (
+                    key := registry_entry.unique_id.removeprefix(f"{entry.unique_id}_")
+                ).startswith(unreadable)
+            }
+            known_service_sensors.difference_update(
+                async_remove_gone_entities(
+                    entry, SENSOR_DOMAIN, ("service_health",), items.keys() | kept_keys
+                )
+            )
+
+        # Entities are named after the system, so new ones wait for its data
+        if coordinator.data.system is None:
+            return
+        if new_keys := [key for key in items if key not in known_service_sensors]:
+            known_service_sensors.update(new_keys)
+            async_add_entities(
+                SystemBridgeServiceHealthSensor(
+                    coordinator, entry.data[CONF_PORT], key, service_items
+                )
+                for key in new_keys
+            )
+
+    _async_update_service_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_service_sensors))
+
 
 class SystemBridgeSensor(SystemBridgeEntity, SensorEntity):
     """Define a System Bridge sensor."""
@@ -1386,3 +1449,78 @@ class SystemBridgeSensor(SystemBridgeEntity, SensorEntity):
             return self.entity_description.value(self.coordinator.data)
         except TypeError:
             return None
+
+
+class ServiceItems:
+    """The reported service items by sensor key, indexed once per report."""
+
+    def __init__(self, coordinator: SystemBridgeDataUpdateCoordinator) -> None:
+        """Initialize."""
+        self._coordinator = coordinator
+        self._services: Services | None = None
+        self._items: dict[str, ServiceItem] = {}
+
+    @property
+    def current(self) -> dict[str, ServiceItem]:
+        """Return the items in the current report."""
+        services = self._coordinator.data.services
+        if services is not self._services:
+            self._services = services
+            # A provider ID can't contain a colon, so keys can't collide
+            self._items = {
+                f"service_{item.provider}:{item.id}_health": item
+                for item in (services.items if services else ())
+            }
+        return self._items
+
+
+class SystemBridgeServiceHealthSensor(SystemBridgeEntity, SensorEntity):
+    """Define a sensor for the health of a service."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_options = SERVICE_HEALTH_OPTIONS
+    _attr_translation_key = "service_health"
+
+    def __init__(
+        self,
+        coordinator: SystemBridgeDataUpdateCoordinator,
+        api_port: int,
+        key: str,
+        items: ServiceItems,
+    ) -> None:
+        """Initialize."""
+        super().__init__(coordinator, api_port, key)
+        self._key = key
+        self._items = items
+        # Kept so the sensor still has a name once the item is gone
+        self._label = items.current[key].label
+
+    @property
+    def _item(self) -> ServiceItem | None:
+        """Return the item, if it is in the current report."""
+        return self._items.current.get(self._key)
+
+    @property
+    @override
+    def name(self) -> str:
+        """Return the service's own name, which can change."""
+        if item := self._item:
+            self._label = item.label
+        return self._label
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the item is in the current report."""
+        return super().available and self._item is not None
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the health. Only valid while the sensor is available."""
+        item = self._item
+        if TYPE_CHECKING:
+            assert item is not None
+        # The connector passes on values that newer versions may add
+        return item.health if item.health in SERVICE_HEALTH_OPTIONS else None

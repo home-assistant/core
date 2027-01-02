@@ -11,10 +11,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import decorator
 
 from .const import CHILD_CALLBACK, NODE_CALLBACK, DevId
+from .discovery import async_handle_child_value
 from .helpers import (
     discover_mysensors_node,
     discover_mysensors_platform,
-    validate_set_msg,
+    validate_child,
+    validate_node,
 )
 from .models import MySensorsConfigEntry
 
@@ -27,8 +29,18 @@ HANDLERS: decorator.Registry[
 @callback
 def handle_set(hass: HomeAssistant, entry: MySensorsConfigEntry, msg: Message) -> None:
     """Handle a mysensors set message."""
-    validated = validate_set_msg(entry.entry_id, msg)
-    _handle_child_update(hass, entry, validated)
+    if not validate_node(msg.gateway, msg.node_id):
+        return
+    child = msg.gateway.sensors[msg.node_id].children[msg.child_id]
+    validated = validate_child(
+        entry.entry_id, msg.gateway, msg.node_id, child, msg.sub_type
+    )
+    signals = _handle_child_update(hass, entry, validated)
+    signals |= async_handle_child_value(entry, msg)
+    for signal in signals:
+        # Only one signal per device is needed.
+        # A device can have multiple platforms, ie multiple schemas.
+        async_dispatcher_send(hass, signal)
 
 
 @HANDLERS.register("internal")
@@ -94,26 +106,22 @@ def _handle_child_update(
     hass: HomeAssistant,
     entry: MySensorsConfigEntry,
     validated: dict[Platform, list[DevId]],
-) -> None:
-    """Handle a child update."""
-    signals: list[str] = []
+) -> set[str]:
+    """Discover new entities of a child, and return the signals to update the others."""
+    signals: set[str] = set()
 
-    # Update all platforms for the device via dispatcher.
     # Add/update entity for validated children.
     for platform, dev_ids in validated.items():
         discovered_dev_ids = entry.runtime_data.discovered_dev_ids[platform]
         new_dev_ids: list[DevId] = []
         for dev_id in dev_ids:
             if dev_id in discovered_dev_ids:
-                signals.append(CHILD_CALLBACK.format(*dev_id))
+                signals.add(CHILD_CALLBACK.format(*dev_id))
             else:
                 new_dev_ids.append(dev_id)
         if new_dev_ids:
             discover_mysensors_platform(hass, entry.entry_id, platform, new_dev_ids)
-    for signal in set(signals):
-        # Only one signal per device is needed.
-        # A device can have multiple platforms, ie multiple schemas.
-        async_dispatcher_send(hass, signal)
+    return signals
 
 
 @callback

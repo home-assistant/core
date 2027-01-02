@@ -1,6 +1,6 @@
 """The Coordinator for EnergyZero."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import NamedTuple, override
 from zoneinfo import ZoneInfo
 
@@ -23,12 +23,21 @@ from .const import (
     DEFAULT_ELECTRICITY_PRICE_INTERVAL,
     DOMAIN,
     ELECTRICITY_INTERVALS,
+    GAS_TIME_ZONE,
     LOGGER,
     SCAN_INTERVAL,
     THRESHOLD_HOUR,
 )
 
 type EnergyZeroConfigEntry = ConfigEntry[EnergyZeroDataUpdateCoordinator]
+
+
+def gas_day(moment: datetime) -> date:
+    """Return the date on which the Dutch gas day started at 06:00."""
+    local = moment.astimezone(GAS_TIME_ZONE)
+    if local.hour < 6:
+        return local.date() - timedelta(days=1)
+    return local.date()
 
 
 class EnergyZeroData(NamedTuple):
@@ -38,9 +47,14 @@ class EnergyZeroData(NamedTuple):
     electricity_market_tomorrow: EnergyPrices | None
     electricity_all_in_today: EnergyPrices
     electricity_all_in_tomorrow: EnergyPrices | None
-    gas_today: EnergyPrices | None
-    gas_all_in_today: EnergyPrices | None
+    gas_prices: dict[date, dict[PriceType, EnergyPrices]]
     electricity_price_step: timedelta
+
+    def gas_price(self, price_type: PriceType, hours: int = 0) -> float | None:
+        """Return the gas price for the current or next hour."""
+        moment = dt_util.utcnow() + timedelta(hours=hours)
+        prices = self.gas_prices.get(gas_day(moment))
+        return prices[price_type].price_at_time(moment) if prices else None
 
     def next_price(
         self, prices: EnergyPrices, tomorrow: EnergyPrices | None
@@ -93,7 +107,8 @@ class EnergyZeroDataUpdateCoordinator(DataUpdateCoordinator[EnergyZeroData]):
     async def _async_update_data(self) -> EnergyZeroData:
         """Fetch data from EnergyZero."""
         today = dt_util.now().date()
-        gas_today: dict[PriceType, EnergyPrices] = {}
+        now = dt_util.utcnow()
+        gas_prices: dict[date, dict[PriceType, EnergyPrices]] = {}
         electricity_tomorrow: dict[PriceType, EnergyPrices] = {}
         local_tz = ZoneInfo(self.hass.config.time_zone)
 
@@ -101,17 +116,18 @@ class EnergyZeroDataUpdateCoordinator(DataUpdateCoordinator[EnergyZeroData]):
             electricity_today = await self._async_get_electricity_prices(
                 today, local_tz
             )
-            try:
-                gas_today = await self.energyzero.get_gas_prices(
-                    start_date=today,
-                    end_date=today,
-                    price_type=(PriceType.MARKET_WITH_VAT, PriceType.ALL_IN),
-                    local_tz=local_tz,
-                )
-            except EnergyZeroNoDataError:
-                LOGGER.debug("No data for gas prices for EnergyZero integration")
+            for day in sorted({gas_day(now), gas_day(now + timedelta(hours=1))}):
+                try:
+                    gas_prices[day] = await self.energyzero.get_gas_prices(
+                        start_date=day,
+                        end_date=day,
+                        price_type=(PriceType.MARKET_WITH_VAT, PriceType.ALL_IN),
+                        local_tz=GAS_TIME_ZONE,
+                    )
+                except EnergyZeroNoDataError:
+                    LOGGER.debug("No gas prices for %s", day)
             # Energy for tomorrow only after 14:00 UTC
-            if dt_util.utcnow().hour >= THRESHOLD_HOUR:
+            if now.hour >= THRESHOLD_HOUR:
                 try:
                     electricity_tomorrow = await self._async_get_electricity_prices(
                         today + timedelta(days=1), local_tz
@@ -128,7 +144,6 @@ class EnergyZeroDataUpdateCoordinator(DataUpdateCoordinator[EnergyZeroData]):
             ),
             electricity_all_in_today=electricity_today[PriceType.ALL_IN],
             electricity_all_in_tomorrow=electricity_tomorrow.get(PriceType.ALL_IN),
-            gas_today=gas_today.get(PriceType.MARKET_WITH_VAT),
-            gas_all_in_today=gas_today.get(PriceType.ALL_IN),
+            gas_prices=gas_prices,
             electricity_price_step=self.electricity_price_step,
         )

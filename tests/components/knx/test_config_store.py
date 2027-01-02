@@ -98,6 +98,7 @@ async def test_create_entity(
     # identifiers are returned as a list of dicts; check unique_id present
     identifiers = group_mapping["1/2/3"]
     assert identifiers[0]["unique_id"] == test_entity.unique_id
+    assert identifiers[0]["entity_id"] == test_entity.entity_id
     assert identifiers[0]["platform"] == Platform.SWITCH
     assert identifiers[0]["ui"] is True
     assert identifiers[0]["disabled"] is False
@@ -1132,12 +1133,14 @@ async def test_disabled_ui_entity_at_setup(
     switch_identifier = {
         "platform": "switch",
         "unique_id": "knx_es_9d97829f47f1a2a3176a7c5b4216070c",
+        "entity_id": "switch.knx_knx_es_9d97829f47f1a2a3176a7c5b4216070c",
         "ui": True,
         "disabled": True,
     }
     light_identifier = {
         "platform": "light",
         "unique_id": "knx_es_01J85ZKTFHSZNG4X9DYBE592TF",
+        "entity_id": "light.test",
         "ui": True,
         "disabled": False,
     }
@@ -1203,6 +1206,7 @@ async def test_update_disabled_entity(
             {
                 "platform": "switch",
                 "unique_id": test_entity.unique_id,
+                "entity_id": test_entity_id,
                 "ui": True,
                 "disabled": True,
             }

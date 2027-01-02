@@ -165,10 +165,6 @@ FORBIDDEN_PACKAGE_EXCEPTIONS: dict[str, dict[str, set[str]]] = {
     "github": {"aiogithubapi": {"backoff"}},
     "google_maps": {"locationsharinglib": {"coloredlogs"}},
     "harmony": {"aioharmony": {"async-timeout"}},
-    "here_travel_time": {
-        "here-routing": {"async-timeout"},
-        "here-transit": {"async-timeout"},
-    },
     "hydrawise": {"gql": {"backoff"}},
     "imeon_inverter": {"imeon-inverter-api": {"async-timeout"}},
     "iqvia": {"pyiqvia": {"backoff"}},
@@ -198,7 +194,6 @@ FORBIDDEN_PACKAGE_EXCEPTIONS: dict[str, dict[str, set[str]]] = {
     "monarch_money": {"gql": {"backoff"}},
     "norway_air": {"pymetno": {"async-timeout"}},
     "opengarage": {"open-garage": {"async-timeout"}},
-    "prosegur": {"pyprosegur": {"backoff"}},
     "remote_rpi_gpio": {
         # https://github.com/waveform80/colorzero/issues/9
         # gpiozero > colorzero > setuptools
@@ -254,8 +249,6 @@ FORBIDDEN_PACKAGE_FILES_EXCEPTIONS = {
         "pbr": {"setuptools"}
     },
     "coinbase": {"homeassistant": {"coinbase-advanced-py"}},
-    # https://github.com/lawtancool/pyControl4 - ships tests/ in wheel
-    "control4": {"homeassistant": {"pycontrol4"}},
     # https://github.com/u9n/dlms-cosem
     "dsmr": {"dsmr-parser": {"dlms-cosem"}},
     # https://github.com/tkdrob/pyefergy

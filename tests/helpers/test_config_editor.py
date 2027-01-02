@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+import threading
 from unittest.mock import AsyncMock, call, patch
 
 import probatio
@@ -9,10 +10,11 @@ import pytest
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_editor, config_validation as cv
 from homeassistant.helpers.config_editor import (
     ACTION_CREATE_UPDATE,
     ACTION_DELETE,
+    Config,
     IdBasedConfigEditor,
     InvalidConfigKey,
     KeyBasedConfigEditor,
@@ -20,6 +22,7 @@ from homeassistant.helpers.config_editor import (
 )
 from homeassistant.util import yaml as yaml_util
 from homeassistant.util.file import WriteError
+from homeassistant.util.yaml.loader import JSON_TYPE
 
 
 @pytest.fixture
@@ -157,6 +160,227 @@ async def test_concurrent_edits(
     config_file.write_text("sun: {}\n")
     await asyncio.gather(editor.async_save("moon", {}), editor.async_delete("sun"))
     assert yaml_util.parse_yaml(config_file.read_text()) == {"moon": {}}
+
+
+@pytest.mark.parametrize("cancellations", [1, 2])
+async def test_cancelled_save(
+    hass: HomeAssistant,
+    editor: KeyBasedConfigEditor,
+    config_file: Path,
+    post_write_hook: AsyncMock,
+    cancellations: int,
+) -> None:
+    """Test a cancelled save keeps the lock until the file is written."""
+    started = threading.Event()
+    release = threading.Event()
+    read = config_editor._read
+    write = config_editor._write
+    reads: list[str] = []
+
+    def _read(path: str) -> JSON_TYPE | None:
+        reads.append(path)
+        return read(path)
+
+    def _slow_write(path: str, data: dict[str, Config]) -> None:
+        started.set()
+        release.wait()
+        write(path, data)
+
+    # A mock would run in the event loop and not in the executor
+    with (
+        patch("homeassistant.helpers.config_editor._read", _read),
+        patch("homeassistant.helpers.config_editor._write", _slow_write),
+    ):
+        task = hass.async_create_task(editor.async_save("sun", {}))
+        try:
+            assert await hass.async_add_executor_job(started.wait, 5)
+            for _ in range(cancellations):
+                task.cancel()
+                await asyncio.sleep(0)
+            done_before_write = task.done()
+            next_save = hass.async_create_task(editor.async_save("moon", {}))
+            await asyncio.sleep(0)
+            reads_before_write = len(reads)
+        finally:
+            release.set()
+        assert not done_before_write
+        # The next save waits for the lock before it reads the file
+        assert reads_before_write == 1
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await next_save
+
+    await hass.async_block_till_done()
+    assert yaml_util.parse_yaml(config_file.read_text()) == {"sun": {}, "moon": {}}
+    assert post_write_hook.await_args_list == [
+        call(ACTION_CREATE_UPDATE, "sun"),
+        call(ACTION_CREATE_UPDATE, "moon"),
+    ]
+
+
+async def test_cancelled_save_write_failure(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test a cancelled save that fails to write does not apply the config."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def _failing_write(path: str, data: dict[str, Config]) -> None:
+        started.set()
+        release.wait()
+        raise WriteError("Boom")
+
+    # A mock would run in the event loop and not in the executor
+    with patch("homeassistant.helpers.config_editor._write", _failing_write):
+        task = hass.async_create_task(editor.async_save("sun", {}))
+        try:
+            assert await hass.async_add_executor_job(started.wait, 5)
+            task.cancel()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    await hass.async_block_till_done()
+    post_write_hook.assert_not_called()
+
+
+async def test_cancelled_save_hook_in_write_order(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a cancelled save waits for the hooks before it."""
+    started = threading.Event()
+    release_write = threading.Event()
+    release_hook = asyncio.Event()
+    write = config_editor._write
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {key}")
+        if key == "sun":
+            await release_hook.wait()
+        events.append(f"end {key}")
+
+    post_write_hook.side_effect = _hook
+
+    def _slow_write(path: str, data: dict[str, Config]) -> None:
+        started.set()
+        release_write.wait()
+        write(path, data)
+
+    await editor.async_save("sun", {})
+
+    # A mock would run in the event loop and not in the executor
+    with patch("homeassistant.helpers.config_editor._write", _slow_write):
+        task = hass.async_create_task(editor.async_save("moon", {}))
+        try:
+            assert await hass.async_add_executor_job(started.wait, 5)
+            task.cancel()
+        finally:
+            release_write.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert events == ["start sun"]
+
+    release_hook.set()
+    await hass.async_block_till_done()
+    assert events == ["start sun", "end sun", "start moon", "end moon"]
+
+
+async def test_post_write_hooks_in_write_order(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a write waits for the hooks of the writes before it."""
+    release = asyncio.Event()
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {action} {key}")
+        if key == "sun":
+            await release.wait()
+        events.append(f"end {action} {key}")
+
+    post_write_hook.side_effect = _hook
+
+    await editor.async_save("sun", {})
+    await editor.async_save("moon", {})
+    await editor.async_delete("moon")
+    await asyncio.sleep(0)
+    assert events == ["start create_update sun"]
+
+    release.set()
+    await hass.async_block_till_done()
+    assert events == [
+        "start create_update sun",
+        "end create_update sun",
+        "start create_update moon",
+        "end create_update moon",
+        "start delete moon",
+        "end delete moon",
+    ]
+
+
+async def test_post_write_hooks_per_key(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Test the hook of a write waits only for the hooks of the same key."""
+    editor.hook_per_key = True
+    release = asyncio.Event()
+    events: list[str] = []
+
+    async def _hook(action: str, key: str) -> None:
+        events.append(f"start {action} {key}")
+        if key == "sun":
+            await release.wait()
+        events.append(f"end {action} {key}")
+
+    post_write_hook.side_effect = _hook
+
+    await editor.async_save("sun", {})
+    await editor.async_save("moon", {})
+    await editor.async_delete("sun")
+    await asyncio.sleep(0)
+    assert events == [
+        "start create_update sun",
+        "start create_update moon",
+        "end create_update moon",
+    ]
+
+    release.set()
+    await hass.async_block_till_done()
+    assert events[3:] == [
+        "end create_update sun",
+        "start delete sun",
+        "end delete sun",
+    ]
+    # The locks of the keys are not kept
+    assert not editor._hook_locks
+
+
+async def test_post_write_hook_error(
+    hass: HomeAssistant,
+    editor: KeyBasedConfigEditor,
+    config_file: Path,
+    post_write_hook: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an error of the hook is logged and the next hook runs."""
+    post_write_hook.side_effect = [HomeAssistantError("Invalid configuration"), None]
+
+    task = await editor.async_save("sun", {})
+    await task
+    assert (
+        f"The change of sun in {config_file.name} is saved but could not be "
+        "applied: Invalid configuration"
+    ) in caplog.text
+
+    await (await editor.async_save("moon", {}))
+    assert post_write_hook.await_count == 2
+    assert yaml_util.parse_yaml(config_file.read_text()) == {"sun": {}, "moon": {}}
 
 
 async def test_expected_hash(

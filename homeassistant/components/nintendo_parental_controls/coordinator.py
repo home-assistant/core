@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -167,9 +167,9 @@ class NintendoUpdateCoordinator(DataUpdateCoordinator[None]):
         # rather than clearing it if an update leaves it out.
         device_registry.async_update_device(
             device_entry.id,
-            name=info.get("name") or UNDEFINED,
-            sw_version=info.get("sw_version") or UNDEFINED,
-            model=info.get("model") or UNDEFINED,
-            model_id=info.get("model_id") or UNDEFINED,
-            serial_number=info.get("serial_number") or UNDEFINED,
+            name=info.name or Undefined,
+            sw_version=info.sw_version or Undefined,
+            model=info.model or Undefined,
+            model_id=info.model_id or Undefined,
+            serial_number=info.serial_number or Undefined,
         )

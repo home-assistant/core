@@ -218,6 +218,7 @@
 # name: test_switches[switch.12345_flower_box-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': True,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -225,7 +226,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Flower box',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 2,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Sandy Loam',
@@ -386,6 +392,7 @@
 # name: test_switches[switch.12345_landscaping-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': True,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -393,7 +400,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Landscaping',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 1,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Sandy Loam',
@@ -631,6 +643,7 @@
 # name: test_switches[switch.12345_test-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -638,7 +651,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Test',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 3,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -748,6 +766,7 @@
 # name: test_switches[switch.12345_zone_10-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -755,7 +774,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 10',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 10,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -865,6 +889,7 @@
 # name: test_switches[switch.12345_zone_11-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -872,7 +897,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 11',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 11,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -982,6 +1012,7 @@
 # name: test_switches[switch.12345_zone_12-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -989,7 +1020,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 12',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 12,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -1099,6 +1135,7 @@
 # name: test_switches[switch.12345_zone_4-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -1106,7 +1143,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 4',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 4,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -1216,6 +1258,7 @@
 # name: test_switches[switch.12345_zone_5-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -1223,7 +1266,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 5',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 5,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -1333,6 +1381,7 @@
 # name: test_switches[switch.12345_zone_6-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -1340,7 +1389,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 6',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 6,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -1450,6 +1504,7 @@
 # name: test_switches[switch.12345_zone_7-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -1457,7 +1512,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 7',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 7,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -1567,6 +1627,7 @@
 # name: test_switches[switch.12345_zone_8-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -1574,7 +1635,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 8',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 8,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',
@@ -1684,6 +1750,7 @@
 # name: test_switches[switch.12345_zone_9-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'active': False,
       'activity_type': 'zone',
       'area': 92.9,
       'current_cycle': 0,
@@ -1691,7 +1758,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 9',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:water',
       'id': 9,
+      'machine_duration': None,
+      'manual': None,
       'number_of_cycles': 0,
+      'program_id': None,
+      'queue_position': None,
+      'remaining': None,
       'restrictions': False,
       'slope': 'Flat',
       'soil_type': 'Clay Loam',

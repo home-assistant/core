@@ -502,7 +502,7 @@ class MQTT:
         self._cleanup_on_unload: list[Callable[[], None]] = []
 
         self._connection_lock = asyncio.Lock()
-        self._pending_operations: dict[int, asyncio.Future[None]] = {}
+        self._pending_operations: dict[int, asyncio.Future[list[mqtt.ReasonCode]]] = {}
         self._subscribe_debouncer = EnsureJobAfterCooldown(
             INITIAL_SUBSCRIBE_COOLDOWN, self._async_perform_subscriptions
         )
@@ -1186,7 +1186,7 @@ class MQTT:
                 )
             self._last_subscribe = time.monotonic()
 
-            await self._async_wait_for_mid_or_raise(mid, result)
+            await self._async_wait_for_mid_or_raise(mid, result, [topic])
             async_dispatcher_send(
                 self.hass, MQTT_PROCESSED_SUBSCRIPTIONS, [(topic, qos)]
             )
@@ -1204,7 +1204,9 @@ class MQTT:
                 )
             self._last_subscribe = time.monotonic()
 
-            await self._async_wait_for_mid_or_raise(mid, result)
+            await self._async_wait_for_mid_or_raise(
+                mid, result, [topic for topic, _ in chunk_list]
+            )
             async_dispatcher_send(self.hass, MQTT_PROCESSED_SUBSCRIPTIONS, chunk_list)
 
     async def _async_perform_unsubscribes(self) -> None:
@@ -1505,23 +1507,25 @@ class MQTT:
         _mqttc: mqtt.Client,
         _userdata: None,
         mid: int,
-        _reason_code: list[mqtt.ReasonCode],
+        reason_codes: list[mqtt.ReasonCode],
         _properties: mqtt.Properties | None,
     ) -> None:
         """Subscribe / Unsubscribe callback."""
-        self._async_mqtt_on_callback(mid)
+        self._async_mqtt_on_callback(mid, reason_codes)
 
     @callback
-    def _async_mqtt_on_callback(self, mid: int) -> None:
+    def _async_mqtt_on_callback(
+        self, mid: int, reason_codes: list[mqtt.ReasonCode] | None = None
+    ) -> None:
         """Publish / Subscribe / Unsubscribe callback."""
         future = self._async_get_mid_future(mid)
         if future.done() and (future.cancelled() or future.exception()):
             # Timed out or cancelled
             return
-        future.set_result(None)
+        future.set_result(reason_codes or [])
 
     @callback
-    def _async_get_mid_future(self, mid: int) -> asyncio.Future[None]:
+    def _async_get_mid_future(self, mid: int) -> asyncio.Future[list[mqtt.ReasonCode]]:
         """Get the future for a mid."""
         if future := self._pending_operations.get(mid):
             return future
@@ -1566,13 +1570,13 @@ class MQTT:
         )
 
     @callback
-    def _async_timeout_mid(self, future: asyncio.Future[None]) -> None:
+    def _async_timeout_mid(self, future: asyncio.Future[list[mqtt.ReasonCode]]) -> None:
         """Timeout waiting for a mid."""
         if not future.done():
             future.set_exception(asyncio.TimeoutError)
 
     async def _async_wait_for_mid_or_raise(
-        self, mid: int | None, result_code: int
+        self, mid: int | None, result_code: int, topics: Iterable[str] = ()
     ) -> None:
         """Wait for ACK from broker or raise on error."""
         if result_code != 0:
@@ -1597,6 +1601,17 @@ class MQTT:
             _LOGGER.warning(
                 "No ACK from MQTT server in %s seconds (mid: %s)", TIMEOUT_ACK, mid
             )
+        else:
+            refused = [
+                f"{topic} ({reason_code})"
+                for topic, reason_code in zip(topics, future.result(), strict=False)
+                if reason_code.is_failure
+            ]
+            if refused:
+                _LOGGER.warning(
+                    "The MQTT server refused the subscription to: %s",
+                    ", ".join(refused),
+                )
         finally:
             timer_handle.cancel()
             del self._pending_operations[mid]

@@ -5,7 +5,7 @@ To update, run python3 -m script.hassfest
 
 from typing import Final
 
-FRONTEND_VERSION: Final[str] = "20261223.0"
+FRONTEND_VERSION: Final[str] = "20261230.1"
 
 MDI_ICONS: Final[set[str]] = {
     "ab-testing",

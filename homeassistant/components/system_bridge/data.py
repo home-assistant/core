@@ -13,6 +13,7 @@ from systembridgeconnector.models.modules import (
     Memory,
     Networks,
     Process,
+    Services,
     System,
 )
 from systembridgeconnector.models.settings import SettingsCommandDefinition
@@ -34,4 +35,5 @@ class SystemBridgeData:
     memory: Memory | None = None
     networks: Networks | None = None
     processes: list[Process] = field(default_factory=list[Process])
+    services: Services | None = None
     system: System | None = None

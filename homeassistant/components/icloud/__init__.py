@@ -68,6 +68,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
         lambda: ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
     )
 
+    async def _async_close_account() -> None:
+        await hass.async_add_executor_job(account.close)
+
+    # Failed setups run unload callbacks, not async_unload_entry.
+    entry.async_on_unload(_async_close_account)
+
     await hass.async_add_executor_job(account.setup)
 
     account.calendar_coordinator = IcloudCalendarCoordinator(hass, entry)
@@ -112,4 +118,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> N
     for unsub in account.listeners:
         unsub()
     account.listeners.clear()
-    await hass.async_add_executor_job(account.cancel_fetch)

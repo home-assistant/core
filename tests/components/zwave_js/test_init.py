@@ -989,9 +989,12 @@ async def test_on_node_added_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(entity_registry, device.id)
-    # the only entities are the node status sensor, and ping button
-    assert len(entities) == 2
+    entities = er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    )
+    # the only entities are the node status sensor, the ping button and the
+    # eight statistics sensors, which are disabled by default
+    assert len(entities) == 10
 
 
 async def test_existing_node_ready(
@@ -1110,9 +1113,12 @@ async def test_existing_node_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(entity_registry, device.id)
-    # the only entities are the node status sensor, and ping button
-    assert len(entities) == 2
+    entities = er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    )
+    # the only entities are the node status sensor, the ping button and the
+    # eight statistics sensors, which are disabled by default
+    assert len(entities) == 10
 
 
 async def test_existing_node_not_replaced_when_not_ready(

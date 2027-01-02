@@ -144,15 +144,20 @@ async def async_get_authorized_api_instance(
     api: API, llm_context: LLMContext
 ) -> APIInstance:
     """Get an API instance, requiring an admin user if the API requires it."""
-    if api.requires_admin and (
-        not llm_context.context
-        or not llm_context.context.user_id
-        or not (user := await api.hass.auth.async_get_user(llm_context.context.user_id))
-        or not user.is_admin
-    ):
+    if not await async_is_api_authorized(api, llm_context):
         raise Unauthorized(context=llm_context.context)
 
     return await api.async_get_api_instance(llm_context)
+
+
+async def async_is_api_authorized(api: API, llm_context: LLMContext) -> bool:
+    """Return if the user of the context is allowed to use the API."""
+    return not api.requires_admin or bool(
+        llm_context.context
+        and llm_context.context.user_id
+        and (user := await api.hass.auth.async_get_user(llm_context.context.user_id))
+        and user.is_admin
+    )
 
 
 @callback
@@ -730,13 +735,21 @@ class MergedAPI(API):
 # patterns only start at a word boundary, so they take linear time.
 _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
 # A key is a whole word before : or =, possessive so it is never rescanned
-_TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
-_TEXT_SEPARATOR_VALUE = re.compile(
-    r"[\"']?\s*+[:=]\s*+"
-    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|[\"']?[^\s\"',;&}?=]++)"
+_TEXT_KEY = re.compile(r"(?<![\w.-])([\w.-]++)[\"']?\s*+[:=]\s*+")
+_TEXT_QUOTED = r"\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
+_TEXT_QUOTED_CUT_OFF = r"\"(?:[^\"\\]|\\[\s\S]?+)*+|'(?:[^'\\]|\\[\s\S]?+)*+"
+_TEXT_LIST_ITEM = rf"(?:{_TEXT_QUOTED}|[^\s\"',;&?=:\[\]{{}}]++)"
+_TEXT_VALUE = re.compile(
+    rf"{_TEXT_QUOTED}"
+    # A flat list, that can be cut off at the end of the text
+    rf"|\[\s*+(?:{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+,?+\s*+)?+"
+    rf"(?:\][^\s\"',;&}}?=]*+|(?:{_TEXT_QUOTED_CUT_OFF})?+\Z)"
+    r"|[\"']?[^\s\"',;&}?=]++"
 )
 _TEXT_SECRET_KEY = re.compile(
-    r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE
+    r"token|passphrase|password|passwd|pwd|psk|secret|pin[_-]?code"
+    r"|(?:api|network|private)[_-]?key",
+    re.IGNORECASE,
 )
 
 
@@ -759,14 +772,14 @@ def mask_secrets_in_text(text: str) -> str:
     parts: list[str] = []
     position = 0
     for key in _TEXT_KEY.finditer(text):
-        # Keys inside a masked value were masked with it
-        if key.start() < position or not _TEXT_SECRET_KEY.search(key[0]):
+        # A key inside a masked value can have a value that comes after it
+        if key.end() < position or not _TEXT_SECRET_KEY.search(key[1]):
             continue
-        if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
+        if not (value := _TEXT_VALUE.match(text, key.end())):
             continue
-        quote = value[1][0] if value[1][0] in "\"'" else ""
-        end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
-        parts.append(f"{text[position : value.start(1)]}{quote}***{end_quote}")
+        quote = value[0][0] if value[0][0] in "\"'" else ""
+        end_quote = quote if len(value[0]) > 1 and value[0].endswith(quote) else ""
+        parts.append(f"{text[position : value.start()]}{quote}***{end_quote}")
         position = value.end()
     parts.append(text[position:])
     return "".join(parts)

@@ -14,7 +14,6 @@ from homeassistant.components.hassio.const import (
     DOMAIN,
     JOBS_COORDINATOR,
     MAIN_COORDINATOR,
-    REQUEST_REFRESH_DELAY,
     SUPERVISOR_JOBS_UPDATE_INTERVAL,
 )
 from homeassistant.components.hassio.coordinator import (
@@ -348,12 +347,6 @@ async def test_job_manager_reload_on_supervisor_restart(
     )
     msg = await client.receive_json()
     assert msg["success"]
-    await hass.async_block_till_done()
-
-    # Advance time past the debouncer cooldown for the refresh to complete
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + dt_util.dt.timedelta(seconds=REQUEST_REFRESH_DELAY + 1)
-    )
     await hass.async_block_till_done()
 
     # Listener should be told job is done and cache cleared out

@@ -178,7 +178,9 @@ rules:
   repair-issues: done
   stale-devices:
     status: exempt
-    comment: Each config entry has a single, fixed device.
+    comment: >-
+      Each config entry has a single, fixed device. Devices of replaced units
+      are removed when the entry is set up.
 
   # Platinum
   async-dependency: done

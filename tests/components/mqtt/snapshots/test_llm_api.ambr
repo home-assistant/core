@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_tool_exposure
+# name: test_api
   dict({
     'mqtt__listen': dict({
       'annotations': dict({

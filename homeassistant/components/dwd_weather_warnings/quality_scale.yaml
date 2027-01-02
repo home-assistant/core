@@ -40,10 +40,10 @@ rules:
     status: exempt
     comment: No options flow.
   docs-installation-parameters: done
-  entity-unavailable: todo
+  entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
-  parallel-updates: todo
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: No authentication required.
@@ -73,12 +73,12 @@ rules:
   entity-category:
     status: exempt
     comment: Both sensors are primary entities.
-  entity-device-class: todo
+  entity-device-class: done
   entity-disabled-by-default:
     status: exempt
     comment: Both sensors are primary entities.
   entity-translations: done
-  exception-translations: todo
+  exception-translations: done
   icon-translations: done
   reconfiguration-flow: todo
   repair-issues: todo

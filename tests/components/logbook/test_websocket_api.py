@@ -2784,6 +2784,14 @@ async def test_subscribe_all_entities_are_continuous(
     assert msg["type"] == "event"
     assert msg["event"]["events"] == []
 
+    await websocket_client.send_json(
+        {"id": 8, "type": "unsubscribe_events", "subscription": 7}
+    )
+    msg = await asyncio.wait_for(websocket_client.receive_json(), 2)
+    assert msg["id"] == 8
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
     await websocket_client.close()
     await hass.async_block_till_done()
 

@@ -434,8 +434,21 @@
           "medium": "[%key:common::state::medium%]"
         }
       },
+      "battery_status": {
+        "name": "Battery status",
+        "state": {
+          "backup": "Backup",
+          "primary": "Primary"
+        }
+      },
       "bluetooth_signal": {
         "name": "Bluetooth signal"
+      },
+      "current_production": {
+        "name": "Current production"
+      },
+      "energy_production": {
+        "name": "Energy production"
       },
       "filter_usage": {
         "name": "Filter usage"
@@ -445,6 +458,9 @@
       },
       "pir_triggered_level": {
         "name": "PIR triggered level"
+      },
+      "power_production": {
+        "name": "Power production"
       },
       "radar_triggered_distance": {
         "name": "Radar triggered distance"
@@ -541,11 +557,13 @@
     "step": {
       "init": {
         "data": {
+          "bot_press_button": "Use a button instead of a switch",
           "curtain_speed": "Curtain movement speed",
           "lock_force_nightlatch": "Force Nightlatch operation mode",
           "retry_count": "Retry count"
         },
         "data_description": {
+          "bot_press_button": "Create a button entity that presses the Bot instead of a switch entity. Use this for a Bot in press mode, which has no on/off state.",
           "curtain_speed": "Speed for curtain open and close operations (1-255, where 1 is slowest and 255 is fastest)",
           "lock_force_nightlatch": "Force Nightlatch operation mode even if Nightlatch is not detected",
           "retry_count": "How many times to retry sending commands to your SwitchBot devices"

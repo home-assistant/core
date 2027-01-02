@@ -24,6 +24,7 @@ from homeassistant.const import (
     STATE_OPENING,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_INVERT_POSITION, DEFAULT_OFFSET, DOMAIN
@@ -68,11 +69,16 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         _LOGGER.debug("Slide coordinator initialized")
 
-    @override
-    async def _async_update_data(self) -> dict[str, Any]:
-        """Update the data from the Slide device."""
-        _LOGGER.debug("Start data update")
+    async def async_validate_mac(self) -> None:
+        """Validate that the configured Slide responds at its host."""
+        try:
+            await self._async_read_slide_info()
+        except UpdateFailed as error:
+            self.async_set_update_error(error)
+            raise
 
+    async def _async_read_slide_info(self) -> dict[str, Any]:
+        """Read and validate the configured Slide."""
         try:
             data = await self.slide.slide_info(self.host)
         except (
@@ -91,6 +97,26 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="update_error",
             )
+
+        if (mac := format_mac(str(data["mac"]))) != self.mac:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_error_mac_mismatch",
+                translation_placeholders={
+                    "host": self.host,
+                    "expected_mac": self.mac,
+                    "mac": mac,
+                },
+            )
+
+        return data
+
+    @override
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Update the data from the Slide device."""
+        _LOGGER.debug("Start data update")
+
+        data = await self._async_read_slide_info()
 
         if "pos" in data:
             if self.data is None:

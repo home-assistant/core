@@ -3,6 +3,9 @@
 import logging
 from typing import Any, override
 
+from aiohttp import ClientError
+from freebox_api.exceptions import AuthorizationError, HttpRequestError
+
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
@@ -72,6 +75,8 @@ class FreeboxHomeBinarySensor(FreeboxHomeEntity, BinarySensorEntity):
     """Representation of a Freebox binary sensor."""
 
     _endpoint_name = "trigger"
+    # The router update refreshes the state; homeassistant.update_entity reads it on request
+    _attr_should_poll = False
 
     def __init__(
         self,
@@ -91,10 +96,17 @@ class FreeboxHomeBinarySensor(FreeboxHomeEntity, BinarySensorEntity):
     @override
     async def async_update_signal(self) -> None:
         """Update name & state."""
-        self._attr_is_on = self._edit_state(
-            await self.get_home_endpoint_value(self._command_id)
-        )
-        await FreeboxHomeEntity.async_update_signal(self)
+        await self.async_update()
+        await super().async_update_signal()
+
+    async def async_update(self) -> None:
+        """Read the sensor."""
+        try:
+            value = await self.get_home_endpoint_value(self._command_id)
+        except (AuthorizationError, HttpRequestError, ClientError, TimeoutError) as err:
+            _LOGGER.debug("Failed to read %s: %r", self.entity_id, err)
+            return
+        self._attr_is_on = self._edit_state(value)
 
     def _edit_state(self, state: bool | None) -> bool | None:
         """Edit state depending on endpoint name."""

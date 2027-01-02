@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
     snapshot_platform,
 )
 from syrupy.assertion import SnapshotAssertion
+from systembridgeconnector.exceptions import ConnectionClosedException
 from systembridgeconnector.models.fixtures.modules.battery import FIXTURE_BATTERY
 from systembridgeconnector.models.fixtures.modules.cpu import FIXTURE_CPU
 from systembridgeconnector.models.fixtures.modules.disks import FIXTURE_DISKS
@@ -20,6 +21,8 @@ from systembridgeconnector.models.fixtures.modules.displays import FIXTURE_DISPL
 from systembridgeconnector.models.fixtures.modules.gpus import FIXTURE_GPUS
 from systembridgeconnector.models.fixtures.modules.memory import FIXTURE_MEMORY
 from systembridgeconnector.models.fixtures.modules.networks import FIXTURE_NETWORKS
+from systembridgeconnector.models.fixtures.modules.services import FIXTURE_SERVICES
+from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.modules import Module
 from systembridgeconnector.models.modules.battery import (
     BatteryInfo,
@@ -42,15 +45,20 @@ from systembridgeconnector.models.modules.networks import (
     NetworkStats,
     NetworkWifi,
 )
+from systembridgeconnector.models.modules.services import (
+    ServiceHealth,
+    ServiceProvider,
+    Services,
+)
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.system_bridge.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import FIXTURE_UUID
+from . import FIXTURE_UUID, setup_integration
 
 SECOND_DISPLAY = replace(
     FIXTURE_DISPLAYS[0], id="def456", resolution_horizontal=2560, is_primary=False
@@ -66,6 +74,10 @@ SECOND_DISK = Disk(
         )
     ],
 )
+
+SERVICE_ENTITY_ID = "sensor.hostname_off_site_backup"
+SERVICE_ITEM = replace(FIXTURE_SERVICES.items[0], health=ServiceHealth.OK)
+SERVICES = Services(providers=[ServiceProvider(id="dot")], items=[SERVICE_ITEM])
 
 
 @pytest.fixture(autouse=True)
@@ -1147,3 +1159,259 @@ async def test_sensor_display_removed_on_reconnect(
 
     assert hass.states.get(entity_id) is None
     assert entity_registry.async_get(entity_id) is None
+
+
+@pytest.mark.parametrize(
+    "without_item",
+    [
+        pytest.param(replace(SERVICES, items=[]), id="item_gone"),
+        pytest.param(Services(), id="provider_gone"),
+    ],
+)
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_follows_items(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    without_item: Services,
+) -> None:
+    """Test a service's sensor is added, renamed, removed and restored live."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    assert not hass.states.get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+    assert state.name == "hostname Off-site backup"
+
+    await callback(
+        Module.SERVICES,
+        replace(SERVICES, items=[replace(SERVICE_ITEM, label="Cloud backup")]),
+    )
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.name == "hostname Cloud backup"
+
+    await callback(Module.SERVICES, without_item)
+    await hass.async_block_till_done()
+    assert not hass.states.get(SERVICE_ENTITY_ID)
+    assert not entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_removed_while_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a service that went while unloaded is removed once a report shows it."""
+    mock_config_entry.add_to_hass(hass)
+    entry = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        f"{FIXTURE_UUID}_service_dot:gone_health",
+        config_entry=mock_config_entry,
+        translation_key="service_health",
+    )
+    mock_websocket_client.listen.side_effect = None
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(entry.entity_id)
+
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert not entity_registry.async_get(entry.entity_id)
+    assert hass.states.get(SERVICE_ENTITY_ID)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_service_health_same_item_id(
+    hass: HomeAssistant,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test two providers can use the same item ID."""
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(
+        Module.SERVICES,
+        Services(
+            providers=[ServiceProvider(id="dot"), ServiceProvider(id="other")],
+            items=[
+                SERVICE_ITEM,
+                replace(
+                    SERVICE_ITEM,
+                    provider="other",
+                    label="Other backup",
+                    health=ServiceHealth.FAILED,
+                ),
+            ],
+        ),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+    assert (state := hass.states.get("sensor.hostname_other_backup"))
+    assert state.state == "failed"
+
+
+@pytest.mark.parametrize(
+    "unreadable",
+    [
+        pytest.param(
+            Services(providers=[ServiceProvider(id="dot", error="timed out")]),
+            id="provider_error",
+        ),
+        pytest.param(
+            replace(SERVICES, items=[], errors=FIXTURE_SERVICES.errors),
+            id="item_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_kept_while_unreadable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    unreadable: Services,
+) -> None:
+    """Test a sensor is kept while its item can't be read, also after a reload."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity(SERVICE_ENTITY_ID, name="Custom")
+
+    await callback(Module.SERVICES, unreadable)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, unreadable)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+    assert entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+    assert (entry := entity_registry.async_get(SERVICE_ENTITY_ID))
+    assert entry.name == "Custom"
+
+
+@pytest.mark.parametrize(
+    ("services", "expected_state"),
+    [
+        pytest.param(
+            Services(
+                providers=[ServiceProvider(id="dot", error="timed out")],
+                items=[replace(SERVICE_ITEM, health=ServiceHealth.STALE)],
+            ),
+            "stale",
+            id="provider_failed_later",
+        ),
+        pytest.param(
+            replace(SERVICES, items=[replace(SERVICE_ITEM, health="new")]),
+            STATE_UNKNOWN,
+            id="unknown_health",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_service_health_state(
+    hass: HomeAssistant,
+    mock_websocket_client: MagicMock,
+    services: Services,
+    expected_state: str,
+) -> None:
+    """Test the health of a failed provider's items and one that isn't known."""
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, services)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_after_reconnect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a sensor waits for new services data after reconnecting."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+
+    mock_websocket_client.listen.side_effect = ConnectionClosedException
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_websocket_client.listen.side_effect = None
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.hostname_kernel"))
+    assert state.state != STATE_UNAVAILABLE
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+    assert entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICE_ENTITY_ID))
+    assert state.state == "ok"
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_service_health_without_system_data(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sensors are removed without system data, and added once it's back."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert hass.states.get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SYSTEM, None)
+    await callback(Module.SERVICES, replace(SERVICES, items=[]))
+    await hass.async_block_till_done()
+    assert not entity_registry.async_get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SERVICES, SERVICES)
+    await hass.async_block_till_done()
+    assert not hass.states.get(SERVICE_ENTITY_ID)
+
+    await callback(Module.SYSTEM, FIXTURE_SYSTEM)
+    await hass.async_block_till_done()
+    assert hass.states.get(SERVICE_ENTITY_ID)

@@ -35,5 +35,6 @@ ADVANCE_WARNING_SENSOR: Final = "advance_warning_level"
 
 DEFAULT_NAME: Final = "DWD Weather Warnings"
 DEFAULT_SCAN_INTERVAL: Final = timedelta(minutes=15)
+DEFAULT_TIMEOUT: Final = 30.0  # Seconds
 
 PLATFORMS: Final[list[Platform]] = [Platform.SENSOR]
