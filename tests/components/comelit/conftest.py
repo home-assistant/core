@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 from pytest_homeassistant.common import AsyncMock, Generator, MockConfigEntry, patch
 
-from homeassistant.components.comelit.const import BRIDGE, DOMAIN, VEDO
+from homeassistant.components.comelit.const import BRIDGE, CONF_VEDO_PIN, DOMAIN, VEDO
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_PORT, CONF_TYPE
 
 from .const import (
@@ -13,6 +13,7 @@ from .const import (
     BRIDGE_HOST,
     BRIDGE_PIN,
     BRIDGE_PORT,
+    BRIDGE_VEDO_PIN,
     VEDO_DEVICE_QUERY,
     VEDO_HOST,
     VEDO_PIN,
@@ -66,6 +67,23 @@ def mock_serial_bridge_config_entry() -> MockConfigEntry:
             CONF_TYPE: BRIDGE,
         },
         entry_id="serial_bridge_config_entry_id",
+        minor_version=2,
+    )
+
+
+@pytest.fixture
+def mock_serial_bridge_vedo_config_entry() -> MockConfigEntry:
+    """Mock a Comelit config entry for Comelit bridge with a VEDO alarm."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: BRIDGE_HOST,
+            CONF_PORT: BRIDGE_PORT,
+            CONF_PIN: BRIDGE_PIN,
+            CONF_TYPE: BRIDGE,
+            CONF_VEDO_PIN: BRIDGE_VEDO_PIN,
+        },
+        entry_id="serial_bridge_vedo_config_entry_id",
         minor_version=2,
     )
 

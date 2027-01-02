@@ -9,9 +9,10 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_PIN, CONF_TYPE
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_VEDO_PIN
 from .coordinator import ComelitConfigEntry
 
-TO_REDACT = {CONF_PIN}
+TO_REDACT = {CONF_PIN, CONF_VEDO_PIN}
 
 
 async def async_get_config_entry_diagnostics(
