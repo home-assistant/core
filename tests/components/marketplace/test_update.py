@@ -211,6 +211,36 @@ async def test_update_entity_follows_its_repository_on_github(
     ]
 
 
+@pytest.mark.parametrize(
+    ("last_version", "last_commit", "expected_state"),
+    [
+        pytest.param("v1.0.0", "8231541", "on", id="first-release"),
+        pytest.param(None, "1234567", "on", id="different-commit"),
+        pytest.param(None, "8231541", "off", id="same-commit"),
+    ],
+)
+async def test_update_entity_installed_from_commit(
+    hass: HomeAssistant,
+    integration_update_entity: str,
+    last_version: str | None,
+    last_commit: str,
+    expected_state: str,
+) -> None:
+    """Test that a digits-only commit is not compared as a build number."""
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed_version = None
+    repository.data.installed_commit = "8231541"
+    repository.data.releases = last_version is not None
+    repository.data.last_version = last_version
+    repository.data.last_commit = last_commit
+    repository.data.last_fetched = None
+    marketplace.coordinators[repository.data.category].async_update_listeners()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(integration_update_entity).state == expected_state
+
+
 async def test_update_entity_follows_the_repository_page(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
