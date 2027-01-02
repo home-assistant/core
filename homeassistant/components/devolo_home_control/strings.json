@@ -65,6 +65,9 @@
     "maintenance": {
       "message": "devolo Home Control is currently in maintenance mode."
     },
+    "mydevolo_connection_failed": {
+      "message": "Failed to connect to mydevolo."
+    },
     "set_failed": {
       "message": "The devolo Home Control central unit did not accept the command."
     },
