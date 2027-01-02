@@ -1,6 +1,7 @@
 {
   "domain": "discovergy",
   "name": "inexogy",
+  "after_dependencies": ["recorder"],
   "categories": ["energy.meters_monitoring"],
   "codeowners": ["@jpbede"],
   "config_flow": true,

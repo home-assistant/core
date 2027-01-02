@@ -39,6 +39,7 @@ def mock_discovergy() -> Generator[AsyncMock]:
         mock = mock_discovergy.return_value
         mock.meters.return_value = GET_METERS
         mock.meter_last_reading.side_effect = _meter_last_reading
+        mock.meter_readings.return_value = []
         yield mock
 
 
