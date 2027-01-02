@@ -145,6 +145,27 @@ def process_service_info(
             service_info.service_data,
             service_info.time,
         )
+    # The entities' device info does not include the firmware version. The device is
+    # created here if needed, as a repeated identical packet is not processed again
+    if data.firmware_version and (
+        (
+            device := device_registry.async_get_device_by_identifier(
+                (BLUETOOTH_DOMAIN, service_info.address), entry.entry_id
+            )
+        )
+        is None
+        or device.sw_version != data.firmware_version
+    ):
+        sensor_device_info = update.devices[None]
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            connections={(CONNECTION_BLUETOOTH, service_info.address)},
+            identifiers={(BLUETOOTH_DOMAIN, service_info.address)},
+            manufacturer=sensor_device_info.manufacturer,
+            model=sensor_device_info.model,
+            name=sensor_device_info.name,
+            sw_version=data.firmware_version,
+        )
     if update.events:
         address = service_info.device.address
         for device_key, event in update.events.items():

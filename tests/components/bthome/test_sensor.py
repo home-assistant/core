@@ -13,12 +13,14 @@ from pytest_homeassistant.components.bluetooth import (
 )
 
 from homeassistant.components.bluetooth import (
+    DOMAIN as BLUETOOTH_DOMAIN,
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.components.bthome.const import CONF_SLEEPY_DEVICE, DOMAIN
 from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 
 from . import make_bthome_v1_adv, make_bthome_v2_adv, make_encrypted_bthome_v1_adv
@@ -1409,3 +1411,55 @@ async def test_restore_timestamp(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.a4_c1_38_8d_18_b2_timestamp")
     assert state is not None
     assert state.state == "2026-12-08T23:06:39+00:00"
+
+
+async def test_firmware_version_updates_device_registry(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test the firmware version (0xF2) is written to the device registry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="A4:C1:38:8D:18:B2",
+        data={},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    def get_sw_version() -> str | None:
+        device = device_registry.async_get_device_by_identifier(
+            (BLUETOOTH_DOMAIN, "A4:C1:38:8D:18:B2"), entry.entry_id
+        )
+        assert device is not None
+        return device.sw_version
+
+    # Temperature + firmware version 0.1.0: written with the first packet
+    inject_bluetooth_service_info(
+        hass,
+        make_bthome_v2_adv("A4:C1:38:8D:18:B2", b"\x40\x02\xca\x09\xf2\x00\x01\x00"),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.test_device_18b2_temperature").state == "25.06"
+    assert get_sw_version() == "0.1.0"
+
+    # Temperature only: the last reported firmware version is kept
+    inject_bluetooth_service_info(
+        hass,
+        make_bthome_v2_adv("A4:C1:38:8D:18:B2", b"\x40\x02\xcb\x09"),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.test_device_18b2_temperature").state == "25.07"
+    assert get_sw_version() == "0.1.0"
+
+    # Temperature + firmware version 0.1.1 after a firmware update
+    inject_bluetooth_service_info(
+        hass,
+        make_bthome_v2_adv("A4:C1:38:8D:18:B2", b"\x40\x02\xcd\x09\xf2\x01\x01\x00"),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.test_device_18b2_temperature").state == "25.09"
+    assert get_sw_version() == "0.1.1"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
