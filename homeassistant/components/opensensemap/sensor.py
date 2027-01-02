@@ -32,6 +32,8 @@ from .coordinator import (
     OpenSenseMapStationData,
 )
 
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class OpenSenseMapSensorEntityDescription(SensorEntityDescription):
