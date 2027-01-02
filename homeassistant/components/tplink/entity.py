@@ -115,10 +115,10 @@ class TPLinkModuleEntityDescription(TPLinkEntityDescription):
     ) = None
 
 
-def async_refresh_after[_T: CoordinatedTPLinkEntity, **_P](
+def async_raise_ha_errors[_T: CoordinatedTPLinkEntity, **_P](
     func: Callable[Concatenate[_T, _P], Awaitable[None]],
 ) -> Callable[Concatenate[_T, _P], Coroutine[Any, Any, None]]:
-    """Define a wrapper to raise HA errors and refresh after."""
+    """Define a wrapper to raise HA errors."""
 
     async def _async_wrap(self: _T, *args: _P.args, **kwargs: _P.kwargs) -> None:
         try:
@@ -151,6 +151,18 @@ def async_refresh_after[_T: CoordinatedTPLinkEntity, **_P](
                     "exc": str(ex),
                 },
             ) from ex
+
+    return _async_wrap
+
+
+def async_refresh_after[_T: CoordinatedTPLinkEntity, **_P](
+    func: Callable[Concatenate[_T, _P], Awaitable[None]],
+) -> Callable[Concatenate[_T, _P], Coroutine[Any, Any, None]]:
+    """Define a wrapper to raise HA errors and refresh after."""
+    func_with_ha_errors = async_raise_ha_errors(func)
+
+    async def _async_wrap(self: _T, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        await func_with_ha_errors(self, *args, **kwargs)
         await self.coordinator.async_request_refresh()
 
     return _async_wrap

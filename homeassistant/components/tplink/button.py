@@ -22,6 +22,7 @@ from .entity import (
     CoordinatedTPLinkEntity,
     CoordinatedTPLinkFeatureEntity,
     TPLinkFeatureEntityDescription,
+    async_raise_ha_errors,
     async_refresh_after,
 )
 
@@ -192,6 +193,8 @@ class TPLinkButtonEntity(CoordinatedTPLinkFeatureEntity, ButtonEntity):
 
     entity_description: TPLinkButtonEntityDescription
 
+    # No refresh after the press: the reboot button takes the device offline
+    @async_raise_ha_errors
     @override
     async def async_press(self) -> None:
         """Execute action."""
