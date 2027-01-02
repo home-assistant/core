@@ -449,6 +449,9 @@ aioraven==0.7.1
 # homeassistant.components.recollect_waste
 aiorecollect==2023.09.0
 
+# homeassistant.components.repetier
+aiorepetier==0.1.2
+
 # homeassistant.components.ridwell
 aioridwell==2025.09.0
 
@@ -2661,9 +2664,6 @@ pyrecswitch==1.0.2
 
 # homeassistant.components.rejseplanen
 pyrejseplan==1.0.9
-
-# homeassistant.components.repetier
-pyrepetierng==0.1.0
 
 # homeassistant.components.risco
 pyrisco==0.9.0

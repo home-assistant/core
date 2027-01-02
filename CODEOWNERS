@@ -1706,6 +1706,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/repairs/ @home-assistant/core
 /tests/components/repairs/ @home-assistant/core
 /homeassistant/components/repetier/ @ShadowBr0ther
+/tests/components/repetier/ @ShadowBr0ther
 /homeassistant/components/rest_command/ @jpbede
 /tests/components/rest_command/ @jpbede
 /homeassistant/components/rflink/ @javicalle

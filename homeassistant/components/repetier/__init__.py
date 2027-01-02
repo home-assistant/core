@@ -1,11 +1,17 @@
 """Support for Repetier-Server sensors."""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
+from typing import Any
 
+from aiorepetier import (
+    PrinterData,
+    RepetierClient,
+    RepetierConnectionError,
+    RepetierError,
+)
 import probatio
-import pyrepetierng as pyrepetier
 
 from homeassistant.const import (
     CONF_API_KEY,
@@ -14,12 +20,15 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_PORT,
     CONF_SENSORS,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.discovery import load_platform
-from homeassistant.helpers.dispatcher import dispatcher_send
-from homeassistant.helpers.event import track_time_interval
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.discovery import async_load_platform
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import slugify as util_slugify
 
@@ -31,14 +40,14 @@ REPETIER_API = "repetier_api"
 SCAN_INTERVAL = timedelta(seconds=10)
 UPDATE_SIGNAL = "repetier_update_signal"
 
-TEMP_DATA = {"tempset": "temp_set", "tempread": "state", "output": "output"}
+TEMP_DATA = {"temp_set": "temp_set", "temp_read": "state", "output": "output"}
 
 
 @dataclass
 class APIMethods:
     """API methods for properties."""
 
-    offline: dict[str, str | None]
+    offline: dict[str, Any]
     state: dict[str, str]
     temp_data: dict[str, str] | None = None
     attribute: str | None = None
@@ -46,33 +55,33 @@ class APIMethods:
 
 API_PRINTER_METHODS: dict[str, APIMethods] = {
     "bed_temperature": APIMethods(
-        offline={"heatedbeds": None, "state": "off"},
-        state={"heatedbeds": "temp_data"},
+        offline={"heated_beds": (), "state": "off"},
+        state={"heated_beds": "temp_data"},
         temp_data=TEMP_DATA,
-        attribute="heatedbeds",
+        attribute="heated_beds",
     ),
     "extruder_temperature": APIMethods(
-        offline={"extruder": None, "state": "off"},
-        state={"extruder": "temp_data"},
+        offline={"extruders": (), "state": "off"},
+        state={"extruders": "temp_data"},
         temp_data=TEMP_DATA,
-        attribute="extruder",
+        attribute="extruders",
     ),
     "chamber_temperature": APIMethods(
-        offline={"heatedchambers": None, "state": "off"},
-        state={"heatedchambers": "temp_data"},
+        offline={"heated_chambers": (), "state": "off"},
+        state={"heated_chambers": "temp_data"},
         temp_data=TEMP_DATA,
-        attribute="heatedchambers",
+        attribute="heated_chambers",
     ),
     "current_state": APIMethods(
         offline={"state": None},
         state={
             "state": "state",
-            "activeextruder": "active_extruder",
-            "hasxhome": "x_homed",
-            "hasyhome": "y_homed",
-            "haszhome": "z_homed",
+            "active_extruder": "active_extruder",
+            "has_x_home": "x_homed",
+            "has_y_home": "y_homed",
+            "has_z_home": "z_homed",
             "firmware": "firmware",
-            "firmwareurl": "firmware_url",
+            "firmware_url": "firmware_url",
         },
     ),
     "current_job": APIMethods(
@@ -80,25 +89,25 @@ API_PRINTER_METHODS: dict[str, APIMethods] = {
         state={
             "done": "state",
             "job": "job_name",
-            "jobid": "job_id",
-            "totallines": "total_lines",
-            "linessent": "lines_sent",
-            "oflayer": "total_layers",
+            "job_id": "job_id",
+            "total_lines": "total_lines",
+            "lines_sent": "lines_sent",
+            "total_layers": "total_layers",
             "layer": "current_layer",
-            "speedmultiply": "feed_rate",
-            "flowmultiply": "flow",
+            "speed_multiply": "feed_rate",
+            "flow_multiply": "flow",
             "x": "x",
             "y": "y",
             "z": "z",
         },
     ),
     "job_end": APIMethods(
-        offline={"job": None, "state": "off", "start": None, "printtime": None},
+        offline={"job": None, "state": "off", "start": None, "print_time": None},
         state={
             "job": "job_name",
             "start": "start",
-            "printtime": "print_time",
-            "printedtimecomp": "from_start",
+            "print_time": "print_time",
+            "printed_time_comp": "from_start",
         },
     ),
     "job_start": APIMethods(
@@ -106,14 +115,14 @@ API_PRINTER_METHODS: dict[str, APIMethods] = {
             "job": None,
             "state": "off",
             "start": None,
-            "printedtimecomp": None,
+            "printed_time_comp": None,
         },
-        state={"job": "job_name", "start": "start", "printedtimecomp": "from_start"},
+        state={"job": "job_name", "start": "start", "printed_time_comp": "from_start"},
     ),
 }
 
 
-def has_all_unique_names(value):
+def has_all_unique_names(value: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Validate that printers have an unique name."""
     names = [util_slugify(printer[CONF_NAME]) for printer in value]
     probatio.Schema(probatio.Unique())(names)
@@ -151,29 +160,56 @@ CONFIG_SCHEMA = probatio.Schema(
 )
 
 
-def setup(hass: HomeAssistant, config: ConfigType) -> bool:
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Repetier Server component."""
     hass.data[REPETIER_API] = {}
+    session = async_get_clientsession(hass)
+    connected_clients: list[tuple[dict[str, Any], RepetierClient]] = []
 
     for repetier in config[DOMAIN]:
         _LOGGER.debug("Repetier server config %s", repetier[CONF_HOST])
 
-        url = f"http://{repetier[CONF_HOST]}"
+        host = repetier[CONF_HOST]
         port = repetier[CONF_PORT]
         api_key = repetier[CONF_API_KEY]
 
-        client = pyrepetier.Repetier(url=url, port=port, apikey=api_key)
-
-        printers = client.getprinters()
-
-        if not printers:
+        try:
+            client = RepetierClient(
+                host,
+                port=port,
+                api_key=api_key,
+                session=session,
+            )
+            await client.async_connect()
+        except (RepetierError, ValueError) as err:
+            _LOGGER.error("Unable to connect to Repetier-Server at %s: %s", host, err)
+            for _, prev_client in connected_clients:
+                await prev_client.async_close()
             return False
 
+        if not client.printers:
+            await client.async_close()
+            for _, prev_client in connected_clients:
+                await prev_client.async_close()
+            return False
+
+        connected_clients.append((repetier, client))
+
+    for repetier, client in connected_clients:
+        printers = list(client.printers.values())
         sensors = repetier[CONF_SENSORS][CONF_MONITORED_CONDITIONS]
         api = PrinterAPI(hass, client, printers, sensors, repetier[CONF_NAME], config)
-        api.update()
-        track_time_interval(hass, api.update, SCAN_INTERVAL)
+        await api.async_load_entities()
+        async_dispatcher_send(hass, UPDATE_SIGNAL)
+        unsub_interval = async_track_time_interval(
+            hass, api.async_update, SCAN_INTERVAL
+        )
 
+        async def _async_close(_event: Event, _client=client, _unsub=unsub_interval):
+            _unsub()
+            await _client.async_close()
+
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close)
         hass.data[REPETIER_API][repetier[CONF_NAME]] = api
 
     return True
@@ -182,7 +218,15 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
 class PrinterAPI:
     """Handle the printer API."""
 
-    def __init__(self, hass, client, printers, sensors, conf_name, config):
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client: RepetierClient,
+        printers: list[PrinterData],
+        sensors: list[str],
+        conf_name: str,
+        config: ConfigType,
+    ) -> None:
         """Set up instance."""
         self._hass = hass
         self._client = client
@@ -190,9 +234,11 @@ class PrinterAPI:
         self.sensors = sensors
         self.conf_name = conf_name
         self.config = config
-        self._known_entities = set()
+        self._known_entities: set[str] = set()
 
-    def get_data(self, printer_id, sensor_type, temp_id):
+    def get_data(
+        self, printer_id: int, sensor_type: str, temp_id: int | None
+    ) -> dict[str, Any] | None:
         """Get data from the state cache."""
         printer = self.printers[printer_id]
         methods = API_PRINTER_METHODS[sensor_type]
@@ -201,7 +247,7 @@ class PrinterAPI:
                 # if state matches offline, sensor is offline
                 return None
 
-        data = {}
+        data: dict[str, Any] = {}
         for prop, attr in methods.state.items():
             prop_data = getattr(printer, prop)
             if attr == "temp_data":
@@ -212,22 +258,43 @@ class PrinterAPI:
                 data[attr] = prop_data
         return data
 
-    def update(self, now=None):
+    async def async_update(self, now: datetime | None = None) -> None:
         """Update the state cache from the printer API."""
-        for printer in self.printers:
-            printer.get_data()
-        self._load_entities()
-        dispatcher_send(self._hass, UPDATE_SIGNAL)
+        try:
+            if not self._client.connected:
+                await self._client.async_connect()
+            else:
+                await self._client.async_refresh()
+        except RepetierConnectionError as err:
+            _LOGGER.warning(
+                "Error updating Repetier-Server %s: %s", self.conf_name, err
+            )
+            await self._client.async_disconnect()
+            return
+        except RepetierError as err:
+            _LOGGER.warning(
+                "Error updating Repetier-Server %s: %s", self.conf_name, err
+            )
+            return
 
-    def _load_entities(self):
+        printers = self._client.printers
+        self.printers = [
+            printers.get(printer.slug, printer) for printer in self.printers
+        ]
+        await self.async_load_entities()
+        async_dispatcher_send(self._hass, UPDATE_SIGNAL)
+
+    async def async_load_entities(self) -> None:
+        """Discover and load sensor entities for known printers."""
         sensor_info = []
         for pidx, printer in enumerate(self.printers):
             for sensor_type in self.sensors:
-                info = {}
-                info["sensor_type"] = sensor_type
-                info["printer_id"] = pidx
-                info["name"] = printer.slug
-                info["printer_name"] = self.conf_name
+                info: dict[str, Any] = {
+                    "sensor_type": sensor_type,
+                    "printer_id": pidx,
+                    "name": printer.slug,
+                    "printer_name": self.conf_name,
+                }
 
                 known = f"{printer.slug}-{sensor_type}"
                 if known in self._known_entities:
@@ -236,7 +303,7 @@ class PrinterAPI:
                 methods = API_PRINTER_METHODS[sensor_type]
                 if "temp_data" in methods.state.values():
                     prop_data = getattr(printer, methods.attribute or "")
-                    if prop_data is None:
+                    if not prop_data:
                         continue
                     for idx, _ in enumerate(prop_data):
                         prop_info = info.copy()
@@ -249,6 +316,6 @@ class PrinterAPI:
 
         if not sensor_info:
             return
-        load_platform(
-            self._hass, "sensor", DOMAIN, {"sensors": sensor_info}, self.config
+        await async_load_platform(
+            self._hass, Platform.SENSOR, DOMAIN, {"sensors": sensor_info}, self.config
         )
