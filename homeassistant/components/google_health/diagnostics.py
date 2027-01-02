@@ -60,6 +60,7 @@ async def async_get_config_entry_diagnostics(
         sleep_diagnostics = {
             "last_update_success": sleep_coordinator.last_update_success,
             "sleep": sleep_data.sleep is not None,
+            "sleep_temperature": sleep_data.sleep_temperature is not None,
         }
 
     heart_rate_diagnostics = None

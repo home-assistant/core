@@ -134,6 +134,15 @@
       "sleep_start_time": {
         "name": "Sleep start time"
       },
+      "sleep_temperature": {
+        "name": "Sleep skin temperature"
+      },
+      "sleep_temperature_baseline": {
+        "name": "Baseline sleep skin temperature"
+      },
+      "sleep_temperature_variation": {
+        "name": "Sleep skin temperature variation"
+      },
       "sleep_to_fall_asleep": {
         "name": "Time to fall asleep"
       },

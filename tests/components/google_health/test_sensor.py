@@ -15,6 +15,7 @@ from google_health_api.model import (
     AltitudeRollupValue,
     DailyHeartRateVariability,
     DailyRollupDataPoint,
+    DailySleepTemperatureDerivations,
     DataPoint,
     Date,
     ListDataPointResult,
@@ -102,6 +103,9 @@ async def test_sensor_disabled_by_default(
         "sensor.google_health_vo2_max": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_minimum_heart_rate": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_maximum_heart_rate": er.RegistryEntryDisabler.INTEGRATION,
+        "sensor.google_health_baseline_sleep_skin_temperature": (
+            er.RegistryEntryDisabler.INTEGRATION
+        ),
         "sensor.google_health_dietary_fiber": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_sugar": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_sodium": er.RegistryEntryDisabler.INTEGRATION,
@@ -404,13 +408,17 @@ async def test_sensor_nutrition_partial_rollup(
     } == expected_states
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_sensor_empty_sleep(
     hass: HomeAssistant,
     mock_google_health_client: AsyncMock,
     integration_setup: Callable[[], Awaitable[bool]],
 ) -> None:
-    """Test sleep sensors when the sleep endpoint returns no data."""
+    """Test sleep sensors when the sleep endpoints return no data."""
     mock_google_health_client.sleep.list.return_value = MagicMock(data_points=[])
+    mock_google_health_client.daily_sleep_temperature_derivations.list.return_value = (
+        ListDataPointResult(_ListDataPointsModel(data_points=[]))
+    )
 
     assert await integration_setup()
 
@@ -421,10 +429,72 @@ async def test_sensor_empty_sleep(
         "sensor.google_health_rem_sleep",
         "sensor.google_health_deep_sleep",
         "sensor.google_health_light_sleep",
+        "sensor.google_health_sleep_skin_temperature",
+        "sensor.google_health_sleep_skin_temperature_variation",
+        "sensor.google_health_baseline_sleep_skin_temperature",
     ):
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("nightly_c", "baseline_c", "expected_states"),
+    [
+        pytest.param(
+            36.2,
+            None,
+            {
+                "sensor.google_health_sleep_skin_temperature": "36.2",
+                "sensor.google_health_sleep_skin_temperature_variation": STATE_UNKNOWN,
+                "sensor.google_health_baseline_sleep_skin_temperature": STATE_UNKNOWN,
+            },
+            id="missing_baseline",
+        ),
+        pytest.param(
+            35.6,
+            36.0,
+            {
+                "sensor.google_health_sleep_skin_temperature": "35.6",
+                "sensor.google_health_sleep_skin_temperature_variation": "-0.4",
+                "sensor.google_health_baseline_sleep_skin_temperature": "36.0",
+            },
+            id="negative_variation",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensor_sleep_temperature_edge_cases(
+    hass: HomeAssistant,
+    mock_google_health_client: AsyncMock,
+    integration_setup: Callable[[], Awaitable[bool]],
+    nightly_c: float,
+    baseline_c: float | None,
+    expected_states: dict[str, str],
+) -> None:
+    """Test sleep temperature sensors with missing baseline and negative variation."""
+    mock_google_health_client.daily_sleep_temperature_derivations.list.return_value = (
+        ListDataPointResult(
+            _ListDataPointsModel(
+                data_points=[
+                    DataPoint(
+                        data=DailySleepTemperatureDerivations(
+                            date=Date(year=2026, month=6, day=29),
+                            nightly_temperature_celsius=nightly_c,
+                            baseline_temperature_celsius=baseline_c,
+                        )
+                    )
+                ]
+            )
+        )
+    )
+
+    assert await integration_setup()
+
+    assert {
+        entity_id: getattr(hass.states.get(entity_id), "state", None)
+        for entity_id in expected_states
+    } == expected_states
 
 
 async def test_sensor_in_progress_sleep(
@@ -530,6 +600,18 @@ async def test_sensor_only_in_progress_sleep(
                 "sensor.google_health_elevation": (pytest.approx(150.0), "m"),
                 "sensor.google_health_water_intake": (pytest.approx(2.5), "L"),
                 "sensor.google_health_total_fat": (pytest.approx(65.0), "g"),
+                "sensor.google_health_sleep_skin_temperature": (
+                    pytest.approx(36.2),
+                    "°C",
+                ),
+                "sensor.google_health_sleep_skin_temperature_variation": (
+                    pytest.approx(0.2),
+                    "°C",
+                ),
+                "sensor.google_health_baseline_sleep_skin_temperature": (
+                    pytest.approx(36.0),
+                    "°C",
+                ),
             },
             id="metric",
         ),
@@ -551,6 +633,18 @@ async def test_sensor_only_in_progress_sleep(
                     "fl. oz.",
                 ),
                 "sensor.google_health_total_fat": (pytest.approx(65.0), "g"),
+                "sensor.google_health_sleep_skin_temperature": (
+                    pytest.approx(97.16, abs=1e-2),
+                    "°F",
+                ),
+                "sensor.google_health_sleep_skin_temperature_variation": (
+                    pytest.approx(0.36, abs=1e-2),
+                    "°F",
+                ),
+                "sensor.google_health_baseline_sleep_skin_temperature": (
+                    pytest.approx(96.8, abs=1e-2),
+                    "°F",
+                ),
             },
             id="us_customary",
         ),

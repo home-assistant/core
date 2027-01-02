@@ -180,6 +180,10 @@ async def test_setup_missing_sleep_scope(
 
     assert hass.states.get("sensor.google_health_time_asleep") is None
     assert hass.states.get("sensor.google_health_time_awake") is None
+    assert hass.states.get("sensor.google_health_sleep_skin_temperature") is None
+    assert (
+        hass.states.get("sensor.google_health_sleep_skin_temperature_variation") is None
+    )
 
 
 @pytest.mark.usefixtures("mock_google_health_client")

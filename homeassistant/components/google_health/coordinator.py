@@ -23,6 +23,7 @@ from google_health_api.model import (
     DailyOxygenSaturation,
     DailyRespiratoryRate,
     DailyRestingHeartRate,
+    DailySleepTemperatureDerivations,
     DailyVO2Max,
     DistanceRollupValue,
     FloorsRollupValue,
@@ -420,6 +421,21 @@ class GoogleHealthSleepData:
 
     # The most recent sleep session with summary data
     sleep: Sleep | None = None
+    sleep_temperature: DailySleepTemperatureDerivations | None = None
+
+    @property
+    def sleep_temperature_variation(self) -> float | None:
+        """Return nightly sleep skin temperature variation from baseline in Celsius."""
+        if (
+            self.sleep_temperature is None
+            or self.sleep_temperature.baseline_temperature_celsius is None
+        ):
+            return None
+        return round(
+            self.sleep_temperature.nightly_temperature_celsius
+            - self.sleep_temperature.baseline_temperature_celsius,
+            4,
+        )
 
 
 class GoogleHealthSleepCoordinator(
@@ -445,16 +461,33 @@ class GoogleHealthSleepCoordinator(
 
     @override
     async def _async_fetch_data(self) -> GoogleHealthSleepData:
-        """Fetch latest sleep session."""
-        sleep_result = await self.api.sleep.list(page_size=SLEEP_PAGE_SIZE)
+        """Fetch latest sleep session and sleep skin temperature."""
+        sleep_result, temperature_result = await asyncio.gather(
+            self.api.sleep.list(page_size=SLEEP_PAGE_SIZE),
+            self.api.daily_sleep_temperature_derivations.list(
+                page_size=DEFAULT_PAGE_SIZE
+            ),
+        )
 
         # Find the first session with a sleep summary
-        for data_point in sleep_result.data_points or ():
-            if data_point.data.summary:
-                return GoogleHealthSleepData(sleep=data_point.data)
+        sleep = next(
+            (
+                data_point.data
+                for data_point in sleep_result.data_points or ()
+                if data_point.data.summary
+            ),
+            None,
+        )
+        sleep_temperature = (
+            temperature_result.data_points[0].data
+            if temperature_result.data_points
+            else None
+        )
 
-        # No sessions or current session still in progress
-        return GoogleHealthSleepData()
+        return GoogleHealthSleepData(
+            sleep=sleep,
+            sleep_temperature=sleep_temperature,
+        )
 
 
 @dataclass

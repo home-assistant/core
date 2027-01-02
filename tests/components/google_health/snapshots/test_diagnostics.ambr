@@ -43,6 +43,7 @@
     'sleep_coordinator': dict({
       'last_update_success': True,
       'sleep': False,
+      'sleep_temperature': False,
     }),
   })
 # ---
@@ -90,6 +91,7 @@
     'sleep_coordinator': dict({
       'last_update_success': True,
       'sleep': True,
+      'sleep_temperature': True,
     }),
   })
 # ---
@@ -166,6 +168,7 @@
     'sleep_coordinator': dict({
       'last_update_success': True,
       'sleep': True,
+      'sleep_temperature': True,
     }),
   })
 # ---
