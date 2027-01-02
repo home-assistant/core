@@ -26,6 +26,24 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         }
       },
+      "reauth_api_key": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "[%key:component::qbittorrent::config::step::api_key_auth::data_description::api_key%]"
+        },
+        "description": "The qBittorrent server at {host} no longer accepts the stored API key. Enter a new one.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
+      "reauth_password": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "description": "The qBittorrent server at {host} no longer accepts the stored username and password. Enter the current ones.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "user": {
         "menu_options": {
           "api_key_auth": "Log in with an API key",

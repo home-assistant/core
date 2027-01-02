@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from requests import PreparedRequest
 from requests.exceptions import RequestException
 import requests_mock
 
@@ -21,6 +22,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 VERSION_URL = "http://localhost:8080/api/v2/app/version"
+LOGIN_URL = "http://localhost:8080/api/v2/auth/login"
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -206,3 +208,78 @@ async def test_flow_user_already_configured(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "step_id", "new_credentials", "sent_credentials"),
+    [
+        pytest.param(
+            USER_INPUT,
+            "reauth_password",
+            {CONF_USERNAME: "new_user", CONF_PASSWORD: "new_pass"},
+            "username=new_user&password=new_pass",
+            id="password",
+        ),
+        pytest.param(
+            API_KEY_INPUT,
+            "reauth_api_key",
+            {CONF_API_KEY: "qbt_new_key"},
+            "Bearer qbt_new_key",
+            id="api_key",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [
+        pytest.param({"status_code": 401}, "invalid_auth", id="unauthorized"),
+        pytest.param({"status_code": 403}, "invalid_auth", id="forbidden"),
+        pytest.param({"exc": RequestException}, "cannot_connect", id="unreachable"),
+    ],
+)
+async def test_reauth(
+    hass: HomeAssistant,
+    entry_data: dict[str, Any],
+    step_id: str,
+    new_credentials: dict[str, str],
+    sent_credentials: str,
+    response: dict[str, Any],
+    error: str,
+) -> None:
+    """Test new credentials are checked and stored, also after an error."""
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step_id
+    assert result["description_placeholders"]["host"] == "localhost:8080"
+    assert result["errors"] == {}
+
+    with requests_mock.Mocker() as mock:
+        mock.head(entry_data[CONF_URL])
+        mock.get(VERSION_URL, **response)
+        mock.post(LOGIN_URL, **response)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], new_credentials
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step_id
+    assert result["errors"] == {"base": error}
+    assert entry.data == entry_data
+
+    def has_new_credentials(request: PreparedRequest) -> bool:
+        return sent_credentials in (request.body, request.headers.get("Authorization"))
+
+    # The old credentials match no mocked response, so they can't pass the check
+    with requests_mock.Mocker() as mock:
+        mock.head(entry_data[CONF_URL])
+        mock.get(VERSION_URL, text="v5.3.1", additional_matcher=has_new_credentials)
+        mock.post(LOGIN_URL, text="Ok.", additional_matcher=has_new_credentials)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], new_credentials
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {**entry_data, **new_credentials}

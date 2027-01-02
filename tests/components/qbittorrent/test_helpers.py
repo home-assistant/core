@@ -1,13 +1,29 @@
 """Test the qBittorrent helpers."""
 
+import pytest
+
 from homeassistant.components.qbittorrent.helpers import (
     format_progress,
     format_torrent,
     format_torrents,
     format_unix_timestamp,
+    get_host_and_port,
     seconds_to_hhmmss,
 )
 from homeassistant.core import HomeAssistant
+
+
+@pytest.mark.parametrize(
+    ("url", "host_and_port"),
+    [
+        ("http://localhost:8080", "localhost:8080"),
+        ("https://test:test@[2001:db8::1]/qbt/?key=test", "[2001:db8::1]:443"),
+        ("nas.test:9090/qbt", "nas.test:9090"),
+    ],
+)
+def test_get_host_and_port(url: str, host_and_port: str) -> None:
+    """Test only the host and port of a URL are returned."""
+    assert get_host_and_port(url) == host_and_port
 
 
 async def test_seconds_to_hhmmss(

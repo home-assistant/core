@@ -8,9 +8,11 @@ from typing import Any, cast
 from qbittorrentapi import (
     APIConnectionError,
     Client,
+    Forbidden403Error,
     TorrentDictionary,
     TorrentInfoList,
 )
+from yarl import URL
 
 from homeassistant.const import (
     CONF_API_KEY,
@@ -42,6 +44,18 @@ def setup_client(data: Mapping[str, Any]) -> Client:
     )
     client.auth_log_in()
     return client
+
+
+def is_login_rejected(data: Mapping[str, Any], err: Exception) -> bool:
+    """Return if the error means that the stored credentials no longer work."""
+    # A rejected API key gives a 403, but with a password a 403 means a banned IP address
+    return CONF_API_KEY in data or not isinstance(err, Forbidden403Error)
+
+
+def get_host_and_port(url: str) -> str:
+    """Return the host and port of a URL, which may have no scheme."""
+    parsed = URL(url if "://" in url else f"http://{url}")
+    return f"{parsed.host_subcomponent}:{parsed.port}"
 
 
 def seconds_to_hhmmss(seconds) -> str:
