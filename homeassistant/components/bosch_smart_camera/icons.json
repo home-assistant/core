@@ -1,0 +1,24 @@
+{
+  "entity": {
+    "switch": {
+      "motion_detection": {
+        "default": "mdi:motion-sensor",
+        "state": {
+          "off": "mdi:motion-sensor-off"
+        }
+      },
+      "notifications": {
+        "default": "mdi:bell",
+        "state": {
+          "off": "mdi:bell-off"
+        }
+      },
+      "privacy_mode": {
+        "default": "mdi:eye-off",
+        "state": {
+          "off": "mdi:eye"
+        }
+      }
+    }
+  }
+}
