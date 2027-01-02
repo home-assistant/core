@@ -1,8 +1,15 @@
 """iCloud component constants."""
 
+from collections.abc import Callable
+
 from homeassistant.const import Platform
+from homeassistant.util.hass_dict import HassKey
 
 DOMAIN = "icloud"
+
+DATA_BACKUP_AGENT_LISTENERS: HassKey[list[Callable[[], None]]] = HassKey(
+    f"{DOMAIN}.backup_agent_listeners"
+)
 
 ATTRIBUTION = "Data provided by Apple iCloud"
 

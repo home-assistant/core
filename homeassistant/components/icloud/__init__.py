@@ -13,6 +13,7 @@ from .const import (
     CONF_GPS_ACCURACY_THRESHOLD,
     CONF_MAX_INTERVAL,
     CONF_WITH_FAMILY,
+    DATA_BACKUP_AGENT_LISTENERS,
     DOMAIN,
     PLATFORMS,
     STORAGE_KEY,
@@ -83,6 +84,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_setup_photo_cache(hass, account)
+
+    def async_notify_backup_listeners() -> None:
+        for listener in hass.data.get(DATA_BACKUP_AGENT_LISTENERS, []):
+            listener()
+
+    entry.async_on_unload(entry.async_on_state_change(async_notify_backup_listeners))
 
     # The first calendars and reminders fetch can take minutes on a large
     # account, which used to stall startup here, so it runs as a background
