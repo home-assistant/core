@@ -479,54 +479,34 @@ def _convert_content(
     )
     details: PartDetails | None = None
 
-    if content.content:
+    for part_type, text_value, is_thought in (
+        ("text", content.content, False),
+        ("thought", content.thinking_content, True),
+    ):
+        typed_details = [d for d in part_details if d.part_type == part_type]
+        if not text_value and not typed_details:
+            continue
+        text = text_value or ""
         index = 0
-        for details in part_details:
-            if details.part_type == "text":
-                if index < details.index:
-                    parts.append(
-                        Part.from_text(text=content.content[index : details.index])
-                    )
-                    index = details.index
-                parts.append(
-                    Part.from_text(
-                        text=content.content[index : index + details.length],
-                    )
-                )
-                if details.thought_signature:
-                    parts[-1].thought_signature = base64.b64decode(
-                        details.thought_signature
-                    )
-                index += details.length
-        if index < len(content.content):
-            parts.append(Part.from_text(text=content.content[index:]))
-
-    if content.thinking_content:
-        index = 0
-        for details in part_details:
-            if details.part_type == "thought":
-                if index < details.index:
-                    parts.append(
-                        Part.from_text(
-                            text=content.thinking_content[index : details.index]
-                        )
-                    )
-                    parts[-1].thought = True
-                    index = details.index
-                parts.append(
-                    Part.from_text(
-                        text=content.thinking_content[index : index + details.length],
-                    )
-                )
-                parts[-1].thought = True
-                if details.thought_signature:
-                    parts[-1].thought_signature = base64.b64decode(
-                        details.thought_signature
-                    )
-                index += details.length
-        if index < len(content.thinking_content):
-            parts.append(Part.from_text(text=content.thinking_content[index:]))
-            parts[-1].thought = True
+        for details in typed_details:
+            if index < details.index:
+                part = Part.from_text(text=text[index : details.index])
+                if is_thought:
+                    part.thought = True
+                parts.append(part)
+                index = details.index
+            part = Part.from_text(text=text[index : index + details.length])
+            if is_thought:
+                part.thought = True
+            if details.thought_signature:
+                part.thought_signature = base64.b64decode(details.thought_signature)
+            parts.append(part)
+            index += details.length
+        if index < len(text):
+            part = Part.from_text(text=text[index:])
+            if is_thought:
+                part.thought = True
+            parts.append(part)
 
     if content.tool_calls:
         for index, tool_call in enumerate(content.tool_calls):
@@ -624,6 +604,21 @@ def get_device_info(subentry: ConfigSubentry) -> dr.DeviceInfo:
             CONF_CHAT_MODEL, get_default_model(subentry.subentry_type)
         ).split("/")[-1],
         entry_type=dr.DeviceEntryType.SERVICE,
+    )
+
+
+def _has_non_text_payload(part: Part) -> bool:
+    """Return whether a Part carries a non-text content payload."""
+    return any(
+        (
+            part.inline_data,
+            part.file_data,
+            part.executable_code,
+            part.code_execution_result,
+            part.function_response,
+            part.tool_call,
+            part.tool_response,
+        )
     )
 
 
@@ -725,7 +720,7 @@ async def _transform_stream(
                             )
                         )
 
-                if part.function_call:
+                elif part.function_call:
                     tool_call = part.function_call
                     tool_name = tool_call.name or ""
                     tool_args = tool_call.args or {}
@@ -742,8 +737,25 @@ async def _transform_stream(
                                 ).decode("utf-8"),
                             )
                         )
+                    tool_call_index += 1
+                elif part.thought_signature and not _has_non_text_payload(part):
+                    part_type = "thought" if part.thought else "text"
+                    part_index = (
+                        thinking_content_index if part.thought else content_index
+                    )
+                    part_details.append(
+                        PartDetails(
+                            part_type=part_type,
+                            index=part_index,
+                            length=0,
+                            thought_signature=base64.b64encode(
+                                part.thought_signature
+                            ).decode("utf-8"),
+                        )
+                    )
 
-                yield chunk
+                if chunk:
+                    yield chunk
 
         if part_details:
             yield {"native": ContentDetails(part_details=part_details)}
