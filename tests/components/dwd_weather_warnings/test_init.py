@@ -629,6 +629,9 @@ async def test_device_tracker_missing_during_update(
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == "position_error"
+    assert str(coordinator.last_exception.__cause__) == (
+        "The device tracker entity device_tracker.test_gps could not be found"
+    )
     for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
         entity_id = entity_registry.async_get_entity_id(
             "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"

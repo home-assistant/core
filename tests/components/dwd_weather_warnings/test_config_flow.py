@@ -11,6 +11,11 @@ from homeassistant.components.dwd_weather_warnings.const import (
     CONF_REGION_IDENTIFIER,
     DOMAIN,
 )
+from homeassistant.components.dwd_weather_warnings.exceptions import (
+    CoordinatesNotFoundError,
+    EntityNotFoundError,
+)
+from homeassistant.components.dwd_weather_warnings.util import get_position_data
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
@@ -26,6 +31,51 @@ DEMO_CONFIG_ENTRY_GPS: Final = {
 }
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
+
+
+async def test_registry_entry_not_found_error_is_translated(
+    hass: HomeAssistant,
+) -> None:
+    """Test that a missing registry entry has a translated exception."""
+    with pytest.raises(EntityNotFoundError) as err:
+        get_position_data(hass, "missing")
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "registry_entry_not_found"
+    assert err.value.translation_placeholders == {"registry_id": "missing"}
+
+
+async def test_entity_not_found_error_is_translated(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test that a missing device tracker state has a translated exception."""
+    entry = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, "uuid", suggested_object_id="test_gps"
+    )
+
+    with pytest.raises(EntityNotFoundError) as err:
+        get_position_data(hass, entry.id)
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "entity_not_found"
+    assert err.value.translation_placeholders == {"entity_id": entry.entity_id}
+
+
+async def test_coordinates_not_found_error_is_translated(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test that missing tracker coordinates have a translated exception."""
+    entry = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, "uuid", suggested_object_id="test_gps"
+    )
+    hass.states.async_set(entry.entity_id, STATE_HOME)
+
+    with pytest.raises(CoordinatesNotFoundError) as err:
+        get_position_data(hass, entry.id)
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "coordinates_not_found"
+    assert err.value.translation_placeholders == {"entity_id": entry.entity_id}
 
 
 async def test_create_entry_region(
