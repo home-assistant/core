@@ -37,6 +37,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity import entity_sources
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -840,6 +841,73 @@ def get_registered_measurements(
     }
 
 
+def can_add_device_sensor(hass: HomeAssistant, device_id: str, key: str) -> bool:
+    """Return if a sensor of a device can be added.
+
+    The same device can be reported by several config entries, each owning its own
+    device registry entry. Its sensors share a unique id across config entries, so
+    only one config entry can provide them.
+    """
+    ent_reg = er.async_get(hass)
+    entity_id = ent_reg.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{device_id}_{key}"
+    )
+    if entity_id is None:
+        return True
+
+    registry_entry = ent_reg.entities[entity_id]
+    device = (
+        dr.async_get(hass).async_get(registry_entry.device_id)
+        if registry_entry.device_id
+        else None
+    )
+    # Adding the sensor moves it to the device of the config entry that adds it, which
+    # can enable it. That is only wanted if it is disabled because its config entry is.
+    # This hides whether the user disabled its device as well, so check that too.
+    return (
+        entity_id not in entity_sources(hass)
+        and registry_entry.disabled_by in (None, er.RegistryEntryDisabler.CONFIG_ENTRY)
+        and (
+            device is None
+            or device.disabled_by in (None, dr.DeviceEntryDisabler.CONFIG_ENTRY)
+        )
+    )
+
+
+def was_sensor_on_device(
+    hass: HomeAssistant,
+    entry: WithingsConfigEntry,
+    device_id: str,
+    key: str,
+    restored: bool,
+) -> bool:
+    """Return if a removed sensor was on the disabled device of a config entry.
+
+    Removed sensors are kept with their config entry, but without their device. If the
+    config entry was removed as well, any config entry can restore the device.
+    """
+    deleted_entry = er.async_get(hass).deleted_entities.get(
+        (Platform.SENSOR, DOMAIN, f"{device_id}_{key}")
+    )
+    if deleted_entry is None:
+        return False
+    if deleted_entry.config_entry_id is None:
+        # An enabled sensor can't have been on a disabled device
+        return restored and deleted_entry.disabled_by is not None
+    return deleted_entry.config_entry_id == entry.entry_id
+
+
+def is_device_provided(hass: HomeAssistant, device_id: str) -> bool:
+    """Return if a loaded config entry has a device registry entry for a device."""
+    return any(
+        (config_entry := hass.config_entries.async_get_entry(device.config_entry_id))
+        and config_entry.state is ConfigEntryState.LOADED
+        for device in dr.async_get(hass).async_get_devices(
+            identifiers={(DOMAIN, device_id)}
+        )
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: WithingsConfigEntry,
@@ -1000,50 +1068,62 @@ async def async_setup_entry(
 
     def _async_device_listener() -> None:
         """Add device entities."""
+        if not device_coordinator.last_update_success:
+            # The data is from an earlier update
+            return
         received_devices = set(device_coordinator.data)
-        new_devices = received_devices - current_devices
         old_devices = current_devices - received_devices
-        if new_devices:
+        # The sensor platform is gone before this listener is removed, and the listener
+        # is not removed at all if another platform fails to unload
+        if entry.state in (ConfigEntryState.SETUP_IN_PROGRESS, ConfigEntryState.LOADED):
             device_registry = dr.async_get(hass)
-            for device_id in new_devices:
-                # The same sub-device can be reported by several config entries, each
-                # owning its own device registry entry. Its sensors share a unique id
-                # across config entries, so only create them if no other loaded config
-                # entry already provides them.
-                if any(
-                    (
-                        config_entry := hass.config_entries.async_get_entry(
-                            device.config_entry_id
-                        )
-                    )
-                    and config_entry.state is ConfigEntryState.LOADED
-                    for device in device_registry.async_get_devices(
-                        identifiers={(DOMAIN, device_id)}
-                    )
-                ):
-                    continue
+            for device_id in received_devices:
+                current_devices.add(device_id)
                 withings_device = device_coordinator.data[device_id]
-                if device_entities := [
-                    WithingsDeviceSensor(device_coordinator, description, device_id)
+                descriptions = [
+                    description
                     for description in DEVICE_SENSORS
                     if description.exists_fn(withings_device)
-                ]:
-                    async_add_entities(device_entities)
-                else:
-                    # Register devices without sensors, so they still show up
-                    device_registry.async_get_or_create(
+                ]
+                # Another config entry can stop providing the sensors at any time, so
+                # check this on every update and not only for new devices
+                new_descriptions = [
+                    description
+                    for description in descriptions
+                    if can_add_device_sensor(hass, device_id, description.key)
+                ]
+                # Skip devices with nothing to add. Devices without any sensors are still
+                # registered by one of the config entries, so they show up.
+                if not new_descriptions and (
+                    descriptions or is_device_provided(hass, device_id)
+                ):
+                    continue
+                # Registering a removed device restores it, which can disable it
+                restored = not device_registry.async_get_device_by_identifier(
+                    (DOMAIN, device_id), entry.entry_id
+                )
+                device_entry = device_registry.async_get_or_create(
+                    config_entry_id=entry.entry_id,
+                    identifiers={(DOMAIN, device_id)},
+                    manufacturer="Withings",
+                    name=withings_device.raw_model,
+                    model=withings_device.raw_model,
+                    via_device_id=dr.async_get_device_id_by_identifier(
+                        hass,
+                        (DOMAIN, str(entry.unique_id)),
                         config_entry_id=entry.entry_id,
-                        identifiers={(DOMAIN, device_id)},
-                        manufacturer="Withings",
-                        name=withings_device.raw_model,
-                        model=withings_device.raw_model,
-                        via_device_id=dr.async_get_device_id_by_identifier(
-                            hass,
-                            (DOMAIN, str(entry.unique_id)),
-                            config_entry_id=entry.entry_id,
-                        ),
+                    ),
+                )
+                async_add_entities(
+                    WithingsDeviceSensor(device_coordinator, description, device_id)
+                    for description in new_descriptions
+                    # Adding a sensor to a disabled device disables it, so only add it if
+                    # it was on that device. Another config entry can provide it otherwise.
+                    if not device_entry.disabled
+                    or was_sensor_on_device(
+                        hass, entry, device_id, description.key, restored
                     )
-                current_devices.add(device_id)
+                )
 
         if old_devices:
             device_registry = dr.async_get(hass)
@@ -1054,7 +1134,7 @@ async def async_setup_entry(
                     device_registry.async_remove_device(device.id)
                 current_devices.remove(device_id)
 
-    device_coordinator.async_add_listener(_async_device_listener)
+    entry.async_on_unload(device_coordinator.async_add_listener(_async_device_listener))
 
     _async_device_listener()
 
