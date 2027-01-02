@@ -132,7 +132,8 @@ class AveaLight(LightEntity):
             rgb_color = self._light.get_rgb()
         finally:
             if connected:
-                self._light.disconnect()
+                with suppress(TimeoutError):
+                    self._light.disconnect()
 
         if brightness is not None:
             self._attr_is_on = brightness != 0

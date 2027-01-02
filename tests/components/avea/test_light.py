@@ -294,8 +294,15 @@ async def test_turn_on_restores_last_brightness(
     bulb.set_brightness.assert_called_with(161)
 
 
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [pytest.param(None, id="success"), pytest.param(TimeoutError, id="timeout")],
+)
 async def test_update_state(
-    hass: HomeAssistant, setup_integration: MagicMock, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    setup_integration: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    disconnect_error: type[TimeoutError] | None,
 ) -> None:
     """Test updating the entity state."""
     state = hass.states.get("light.bedroom")
@@ -308,6 +315,7 @@ async def test_update_state(
     bulb.connect.return_value = True
     bulb.get_brightness.return_value = 2048
     bulb.get_rgb.return_value = (0, 255, 0)
+    bulb.disconnect.side_effect = disconnect_error
 
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
