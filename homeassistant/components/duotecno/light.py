@@ -19,7 +19,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up Duotecno light based on config_entry."""
     async_add_entities(
-        DuotecnoLight(channel) for channel in entry.runtime_data.get_units("DimUnit")
+        DuotecnoLight(channel, entry.entry_id)
+        for channel in entry.runtime_data.get_units("DimUnit")
     )
 
 

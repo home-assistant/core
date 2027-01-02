@@ -31,7 +31,7 @@ async def test_line_breaks(
         == "Ground floor Breakfast short"
     )
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "12"), mock_config_entry.entry_id
+        (DOMAIN, f"{mock_config_entry.entry_id}-12"), mock_config_entry.entry_id
     )
     assert device is not None
     assert device.name == "Ground floor"

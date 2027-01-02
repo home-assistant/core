@@ -35,7 +35,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Duotecno climate based on config_entry."""
     async_add_entities(
-        DuotecnoClimate(channel)
+        DuotecnoClimate(channel, entry.entry_id)
         for channel in entry.runtime_data.get_units(["SensUnit"])
     )
 
