@@ -474,18 +474,18 @@ def _convert_content(
     )
     details: PartDetails | None = None
 
-    if content.content:
+    if (text := content.content or "") or any(
+        d.part_type == "text" for d in part_details
+    ):
         index = 0
         for details in part_details:
             if details.part_type == "text":
                 if index < details.index:
-                    parts.append(
-                        Part.from_text(text=content.content[index : details.index])
-                    )
+                    parts.append(Part.from_text(text=text[index : details.index]))
                     index = details.index
                 parts.append(
                     Part.from_text(
-                        text=content.content[index : index + details.length],
+                        text=text[index : index + details.length],
                     )
                 )
                 if details.thought_signature:
@@ -493,24 +493,22 @@ def _convert_content(
                         details.thought_signature
                     )
                 index += details.length
-        if index < len(content.content):
-            parts.append(Part.from_text(text=content.content[index:]))
+        if index < len(text):
+            parts.append(Part.from_text(text=text[index:]))
 
-    if content.thinking_content:
+    if (thinking := content.thinking_content or "") or any(
+        d.part_type == "thought" for d in part_details
+    ):
         index = 0
         for details in part_details:
             if details.part_type == "thought":
                 if index < details.index:
-                    parts.append(
-                        Part.from_text(
-                            text=content.thinking_content[index : details.index]
-                        )
-                    )
+                    parts.append(Part.from_text(text=thinking[index : details.index]))
                     parts[-1].thought = True
                     index = details.index
                 parts.append(
                     Part.from_text(
-                        text=content.thinking_content[index : index + details.length],
+                        text=thinking[index : index + details.length],
                     )
                 )
                 parts[-1].thought = True
@@ -519,8 +517,8 @@ def _convert_content(
                         details.thought_signature
                     )
                 index += details.length
-        if index < len(content.thinking_content):
-            parts.append(Part.from_text(text=content.thinking_content[index:]))
+        if index < len(thinking):
+            parts.append(Part.from_text(text=thinking[index:]))
             parts[-1].thought = True
 
     if content.tool_calls:
@@ -697,17 +695,19 @@ async def _transform_stream(
             for part in response_parts:
                 chunk: conversation.AssistantContentDeltaDict = {}
 
-                if part.text:
+                if part.text is not None:
                     if part.thought:
-                        chunk["thinking_content"] = part.text
                         part_type: Literal["thought", "text"] = "thought"
                         part_index = thinking_content_index
                         thinking_content_index += len(part.text)
                     else:
-                        chunk["content"] = part.text
                         part_type = "text"
                         part_index = content_index
                         content_index += len(part.text)
+                    if part.text and part.thought:
+                        chunk["thinking_content"] = part.text
+                    elif part.text:
+                        chunk["content"] = part.text
                     if part.thought_signature:
                         part_details.append(
                             PartDetails(
@@ -737,8 +737,10 @@ async def _transform_stream(
                                 ).decode("utf-8"),
                             )
                         )
+                    tool_call_index += 1
 
-                yield chunk
+                if chunk:
+                    yield chunk
 
         if part_details:
             yield {"native": ContentDetails(part_details=part_details)}
