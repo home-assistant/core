@@ -24,7 +24,8 @@ FILTERS: Final = re.compile(
     r"|(?m:^(?>[^\n]*?(?:<|%3C))(?>[^\n]*?script)(?>[^\n]*?(?:>|%3E)))"
 
     # File Injections
-    r"|(\.\.//?)+"  # ../../anywhere
+    # Match 2+ dot traversal segments followed by "/" without blocking names ending in dots
+    r"|(?:\A|(?<=[/\\?&=]))(?>\.{2,})/"  # ../../anywhere
     r"|[a-zA-Z0-9_]=/([a-z0-9_.]//?)+"  # .html?v=/.//test
 
     # SQL Injections

@@ -63,6 +63,8 @@ async def test_resolve_media_unknown_type(
         "X..mp3",
         "Wait...mp3",
         "dir..name/X..mp3",
+        "foo../bar.mp3",
+        "foo.../bar.mp3",
     ],
 )
 async def test_resolve_media_special_characters(

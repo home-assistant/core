@@ -49,6 +49,9 @@ def long_target(prefix: str, unit: str, suffix: str = "") -> str:
         ("/lovelace/dashboard", {}),
         ("/frontend_latest/chunk.4c9e2d8dc10f77b885b0.js", {}),
         ("/static/translations/en-f96a262a5a6eede29234dc45dc63abf2.json", {}),
+        ("/media/local/foo../bar.mp3", {}),
+        ("/media/local/foo.../bar.mp3", {}),
+        ("/media/local/..foo/bar.mp3", {}),
         ("/", {"test": "123"}),
     ],
 )
@@ -72,6 +75,9 @@ async def test_ok_requests(
     ("request_path", "request_params", "fail_on_query_string"),
     [
         ("/proc/self/environ", {}, False),
+        ("/", {"test": "../api"}, True),
+        ("/test/.../api", {}, False),
+        ("/", {"test": "a\\../api"}, True),
         ("/", {"test": "/test/../../api"}, True),
         ("/", {"test": "test/../../api"}, True),
         ("/", {"test": "/test/%2E%2E%2f%2E%2E%2fapi"}, True),
@@ -206,6 +212,7 @@ async def test_bad_requests_with_unsafe_bytes(
         pytest.param(
             long_target("/frontend_latest/", "chunk4c9e2d8/"), id="benign_path"
         ),
+        pytest.param(long_target("/media/", "."), id="many_dots"),
     ],
 )
 def test_long_unfiltered_targets_stay_cheap(request_target: str) -> None:
