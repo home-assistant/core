@@ -8,43 +8,20 @@ rules:
   appropriate-polling: done
   brands: done
   common-modules: done
-  config-flow-test-coverage:
-    status: todo
-    comment: >-
-      Tests that create an entry must also check its unique ID. Blocked on the
-      config entry unique ID from unique-config-entry.
+  config-flow-test-coverage: done
   config-flow:
     status: todo
     comment: >-
-      (1) The host field description says "Hostname or IP address", but the flow
-      only accepts IP addresses. Accept hostnames or correct the description.
-      (2) config_entry.data["name"] and the config.abort strings in strings.json
-      are leftovers of the removed YAML import. Remove the name with a migration
-      that keeps custom names from the YAML era, and remove the
-      unused abort strings.
+      config_entry.data["name"] is a leftover of the removed YAML import.
+      Remove it with a migration that keeps custom names from the YAML era.
   dependency-transparency: done
-  docs-actions:
-    status: todo
-    comment: >-
-      The profile field of source/_actions/vallox.set_profile does not list the
-      auto profile.
+  docs-actions: done
   docs-conditions:
     status: exempt
     comment: This integration does not provide any conditions.
-  docs-high-level-description:
-    status: todo
-    comment: >-
-      The introduction does not describe Vallox or its ventilation units, and
-      links to the library instead of the Vallox website.
-  docs-installation-instructions:
-    status: todo
-    comment: >-
-      The page uses the config flow include, but lists no prerequisites:
-      connecting the unit to the local network and finding its IP address.
-  docs-removal-instructions:
-    status: todo
-    comment: >-
-      No removal section yet. Adding remove_device_service include is enough.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: This integration does not provide any triggers.
@@ -54,12 +31,7 @@ rules:
   runtime-data: done
   test-before-configure: done
   test-before-setup: done
-  unique-config-entry:
-    status: todo
-    comment: >-
-      Duplicates are only detected by host, so the same unit added again under
-      a new IP address is not caught. Use the unit's UUID as the config entry
-      unique ID, and set it on existing entries.
+  unique-config-entry: done
 
   # Silver
   action-exceptions:
@@ -75,11 +47,7 @@ rules:
   docs-configuration-parameters:
     status: exempt
     comment: This integration does not have an options flow.
-  docs-installation-parameters:
-    status: todo
-    comment: >-
-      The page does not describe the Host field. Add a configuration_basic
-      block that says it takes the unit's IP address and where to find it.
+  docs-installation-parameters: done
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
@@ -111,20 +79,13 @@ rules:
     comment: There is no diagnostics.py yet.
   discovery-update-info:
     status: todo
-    comment: >-
-      Blocked on discovery, and on the config entry unique ID from
-      unique-config-entry.
+    comment: Blocked on discovery.
   discovery:
     status: todo
     comment: >-
-      (1) Units do not announce themselves over mDNS, but can be discovered over
-      DHCP by MAC prefix. Vallox Oy's registered prefix is B0:57:06, but a
-      ValloPlus 350 MV was seen with the unregistered B0:57:A6.
-      (2) Needs the config entry unique ID from unique-config-entry to
-      recognize units that are already set up.
-  docs-data-update:
-    status: todo
-    comment: The page has no data updates section.
+      Units announce themselves over SSDP (manufacturer "vallox" in unit.xml),
+      but SSDP discovery is not implemented yet.
+  docs-data-update: done
   docs-examples:
     status: todo
     comment: The page has no automation examples.
@@ -169,12 +130,7 @@ rules:
       (3) The exceptions to be added for action-exceptions need translations
       as well.
   icon-translations: done
-  reconfiguration-flow:
-    status: todo
-    comment: >-
-      The reconfigure step does not check that the new host is the same unit.
-      Needs the config entry unique ID from unique-config-entry for
-      _abort_if_unique_id_mismatch.
+  reconfiguration-flow: done
   repair-issues: done
   stale-devices:
     status: exempt
