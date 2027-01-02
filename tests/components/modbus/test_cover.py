@@ -1,5 +1,7 @@
 """The tests for the Modbus cover component."""
 
+from unittest import mock
+
 from pymodbus.exceptions import ModbusException
 import pytest
 
@@ -368,6 +370,57 @@ async def test_service_cover_move(hass: HomeAssistant, mock_modbus_ha) -> None:
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID2).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "do_config",
+    [
+        {
+            CONF_COVERS: [
+                {
+                    CONF_NAME: TEST_ENTITY_NAME,
+                    CONF_ADDRESS: 1234,
+                    CONF_STATUS_REGISTER: 1235,
+                    CONF_STATE_OPEN: [1, 5],
+                    CONF_STATE_CLOSED: [0, 4],
+                    CONF_STATE_OPENING: [2, 6],
+                    CONF_STATE_CLOSING: [3, 7],
+                    CONF_SCAN_INTERVAL: 0,
+                }
+            ]
+        },
+    ],
+)
+async def test_service_cover_state_lists(
+    hass: HomeAssistant, mock_modbus_ha: mock.AsyncMock
+) -> None:
+    """Test cover states configured as lists of values."""
+    for value, expected in (
+        (4, CoverState.CLOSED),
+        (6, CoverState.OPENING),
+        (7, CoverState.CLOSING),
+        (5, CoverState.OPEN),
+    ):
+        mock_modbus_ha.read_holding_registers.return_value = ReadResult([value])
+        await hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+        assert hass.states.get(ENTITY_ID).state == expected
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    assert mock_modbus_ha.write_register.call_args.kwargs["value"] == 0
+    await hass.services.async_call(
+        COVER_DOMAIN, CoverService.OPEN, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    assert mock_modbus_ha.write_register.call_args.kwargs["value"] == 1
 
 
 async def test_no_discovery_info_cover(
