@@ -129,6 +129,7 @@ def get_aircon_mock(said):
     mock_aircon.get_current_humidity.return_value = 80
     mock_aircon.get_humidity.return_value = 50
     mock_aircon.get_h_louver_swing.return_value = True
+    mock_aircon.get_supported_controls = Mock(return_value=None)
     mock_aircon.get_raw_data.return_value = {
         "_id": said,
         "attributes": {

@@ -16,6 +16,17 @@
       "washer_state": {
         "default": "mdi:washing-machine"
       }
+    },
+    "switch": {
+      "eco": {
+        "default": "mdi:leaf"
+      },
+      "quiet": {
+        "default": "mdi:volume-low"
+      },
+      "turbo": {
+        "default": "mdi:fan-plus"
+      }
     }
   }
 }
