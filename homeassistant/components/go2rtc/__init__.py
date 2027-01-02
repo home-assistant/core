@@ -1,7 +1,12 @@
 """The go2rtc component."""
 
+import asyncio
+import atexit
+from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 import logging
+import os
 import re
 from secrets import token_hex
 import shutil
@@ -179,16 +184,50 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             password=password,
             working_dir=temp_dir,
         )
+        remove_temp_dir = partial(_remove_working_dir, temp_dir)
+
+        def clean_up_at_exit() -> None:
+            # An interrupted startup exits without firing the stop event
+            server.clean_up_at_exit()
+            # Not with rmtree, which is reported as blocking the event loop
+            with suppress(FileNotFoundError):
+                os.remove(get_go2rtc_unix_socket_path(temp_dir))
+            with suppress(FileNotFoundError):
+                os.rmdir(temp_dir)
+
+        atexit.register(clean_up_at_exit)
+
+        async def clean_up_working_dir() -> None:
+            # Wait for the removal, also when cancelled again
+            removal = hass.loop.run_in_executor(None, remove_temp_dir)
+            try:
+                await session.close()
+            finally:
+                cancelled = False
+                while not removal.done():
+                    try:
+                        await asyncio.wait([removal])
+                    except asyncio.CancelledError:
+                        cancelled = True
+                atexit.unregister(clean_up_at_exit)
+                if cancelled:
+                    raise asyncio.CancelledError
+
         try:
             await server.start()
+        except asyncio.CancelledError:
+            await clean_up_working_dir()
+            raise
         except Exception:
             _LOGGER.warning("Could not start go2rtc server", exc_info=True)
-            await session.close()
+            await clean_up_working_dir()
             return False
 
         async def on_stop(event: Event) -> None:
-            await server.stop()
-            await session.close()
+            try:
+                await server.stop()
+            finally:
+                await clean_up_working_dir()
 
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, on_stop)
 
@@ -205,6 +244,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass, DOMAIN, context={"source": SOURCE_SYSTEM}, data={}
     )
     return True
+
+
+def _remove_working_dir(working_dir: str) -> None:
+    """Remove the working directory, which may hold credentials in the config."""
+
+    def log_error(_function: object, path: str, err: BaseException) -> None:
+        if not isinstance(err, FileNotFoundError):
+            _LOGGER.warning("Could not remove %s: %s", path, err)
+
+    shutil.rmtree(working_dir, onexc=log_error)
 
 
 async def _remove_go2rtc_entries(hass: HomeAssistant) -> None:
@@ -476,24 +525,33 @@ class WebRTCProvider(CameraWebRTCProvider):
                 case Orientation.ROTATE_RIGHT:
                     stream_source += "#rotate=90"
 
-        streams = await self._rest_client.streams.list()
         identifier = get_camera_identifier(camera)
+        # Client errors are not chained, as they can contain credentials
+        try:
+            streams = await self._rest_client.streams.list()
+        except Go2RtcClientError:
+            raise HomeAssistantError("Unable to update the stream in go2rtc") from None
 
         if (stream := streams.get(identifier)) is None or not any(
             self._is_added_stream_source(identifier, stream_source, producer.url)
             for producer in stream.producers
         ):
-            await self._rest_client.streams.add(
-                identifier,
-                [
-                    stream_source,
-                    # We are setting any ffmpeg rtsp related logs to debug
-                    # Connection problems to the camera will be
-                    # logged by the first stream
-                    # Therefore setting it to debug will not hide any important logs
-                    f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
-                ],
-            )
+            try:
+                await self._rest_client.streams.add(
+                    identifier,
+                    [
+                        stream_source,
+                        # We are setting any ffmpeg rtsp related logs to debug
+                        # Connection problems to the camera will be
+                        # logged by the first stream
+                        # Therefore setting it to debug will not hide any important logs
+                        f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
+                    ],
+                )
+            except Go2RtcClientError:
+                raise HomeAssistantError(
+                    "Unable to update the stream in go2rtc"
+                ) from None
             self._added_stream_sources[identifier] = stream_source
 
     def _is_added_stream_source(
