@@ -38,10 +38,17 @@ from homeassistant.components.google_generative_ai_conversation.const import (
 from homeassistant.components.google_generative_ai_conversation.entity import (
     ERROR_GETTING_RESPONSE,
     GoogleGenerativeAILLMBaseEntity,
+    _create_google_tool_response_parts,
     _create_thinking_config,
     _format_schema,
 )
 from homeassistant.components.llm import LLMTools
+from homeassistant.components.media_player import (
+    BrowseMedia,
+    MediaClass,
+    MediaType,
+    SearchMedia,
+)
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent, llm
@@ -304,6 +311,40 @@ async def test_function_call(
         )
 
     assert mock_create.call_args[1].get("history") == snapshot
+
+
+def test_tool_response_objects() -> None:
+    """Test values that are not JSON are converted in a tool response."""
+    album = BrowseMedia(
+        media_class=MediaClass.ALBUM,
+        media_content_id="album_1",
+        media_content_type=MediaType.ALBUM,
+        title="Low",
+        can_play=True,
+        can_expand=False,
+    )
+
+    [part] = _create_google_tool_response_parts(
+        [
+            ToolResultContent(
+                agent_id="conversation.google_ai_conversation",
+                tool_call_id="mock-tool-call",
+                tool_name="test_tool",
+                result=llm.ToolResult(
+                    data={
+                        "time": dt.time(16, 24, 17),
+                        "response": {"media_player.test": SearchMedia(result=[album])},
+                    }
+                ),
+            )
+        ]
+    )
+
+    data = part.function_response.response["data"]
+    assert data["time"] == "16:24:17"
+    [result] = data["response"]["media_player.test"]["result"]
+    assert result["title"] == "Low"
+    assert result["media_content_id"] == "album_1"
 
 
 @pytest.mark.usefixtures("mock_init_component")

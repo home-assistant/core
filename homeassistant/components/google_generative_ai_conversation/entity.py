@@ -4,7 +4,6 @@ import asyncio
 import base64
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, replace
-import datetime as dt
 import mimetypes
 from pathlib import Path
 import re
@@ -44,6 +43,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.json import json_dumps
+from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import (
     CONF_CHAT_MODEL,
@@ -392,15 +393,9 @@ def _format_tool(
     )
 
 
-def _validate_tool_results(value: Any) -> Any:
-    """Recursively convert non-json-serializable types."""
-    if isinstance(value, (dt.time, dt.date)):
-        return value.isoformat()
-    if isinstance(value, list):
-        return [_validate_tool_results(item) for item in value]
-    if isinstance(value, dict):
-        return {k: _validate_tool_results(v) for k, v in value.items()}
-    return value
+def _validate_tool_results(value: JsonObjectType) -> JsonObjectType:
+    """Convert values that the Google SDK cannot serialize, such as dates and objects."""
+    return json_loads_object(json_dumps(value))
 
 
 def _create_google_tool_response_parts(
