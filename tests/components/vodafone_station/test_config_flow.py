@@ -250,8 +250,19 @@ async def test_reconfigure_successful(
     mock_vodafone_station_router: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that the host can be reconfigured."""
+    """Test that the host, credentials and device details can be reconfigured."""
     mock_config_entry.add_to_hass(hass)
+    # Start from device details that the new host no longer matches
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_DEVICE_DETAILS: {
+                DEVICE_TYPE: TEST_TYPE,
+                DEVICE_URL: "https://stale.example",
+            },
+        },
+    )
     result = await mock_config_entry.start_reconfigure_flow(hass)
 
     assert result["type"] is FlowResultType.FORM
@@ -261,13 +272,15 @@ async def test_reconfigure_successful(
     assert mock_config_entry.data[CONF_HOST] == TEST_HOST
 
     new_host = "192.168.100.60"
+    new_username = "new-fake-username"
+    new_password = "new-fake-password"
 
     reconfigure_result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={
             CONF_HOST: new_host,
-            CONF_PASSWORD: TEST_PASSWORD,
-            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: new_password,
+            CONF_USERNAME: new_username,
         },
     )
 
@@ -275,7 +288,15 @@ async def test_reconfigure_successful(
     assert reconfigure_result["reason"] == "reconfigure_successful"
 
     # changed entry
-    assert mock_config_entry.data[CONF_HOST] == new_host
+    assert mock_config_entry.data == {
+        CONF_HOST: new_host,
+        CONF_USERNAME: new_username,
+        CONF_PASSWORD: new_password,
+        CONF_DEVICE_DETAILS: {
+            DEVICE_TYPE: TEST_TYPE,
+            DEVICE_URL: TEST_URL,
+        },
+    }
 
 
 @pytest.mark.parametrize(
