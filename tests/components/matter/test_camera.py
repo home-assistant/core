@@ -23,13 +23,11 @@ from syrupy.assertion import SnapshotAssertion
 from webrtc_models import RTCIceServer
 
 from homeassistant.components.camera import (
-    DOMAIN as CAMERA_DOMAIN,
     CameraState,
     StreamType,
     async_get_image,
     get_camera_from_entity_id,
 )
-from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.matter.camera import (
     CAMERA_SCHEMA_VERSION,
     MAX_ICE_SERVERS,
@@ -40,7 +38,6 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .common import (
     set_node_attribute,
@@ -241,9 +238,6 @@ async def test_camera_capabilities(
     two_way_audio: bool,
 ) -> None:
     """Test that the camera advertises native WebRTC and two way audio support."""
-    # Two way audio is only offered with the labs feature enabled
-    assert await async_setup_component(hass, "labs", {})
-    await async_update_preview_feature(hass, CAMERA_DOMAIN, "two_way_audio", True)
     await setup_integration_with_node_fixture(
         hass, "mock_camera", matter_client, override_attributes
     )
@@ -259,8 +253,6 @@ async def test_camera_capabilities_updated(
     matter_node: MatterNode,
 ) -> None:
     """Test two way audio support follows attribute updates of a loaded camera."""
-    assert await async_setup_component(hass, "labs", {})
-    await async_update_preview_feature(hass, CAMERA_DOMAIN, "two_way_audio", True)
     camera = get_camera_from_entity_id(hass, ENTITY_ID)
     assert camera.camera_capabilities.two_way_audio is True
 
