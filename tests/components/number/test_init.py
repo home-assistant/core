@@ -1101,11 +1101,14 @@ async def test_name(hass: HomeAssistant) -> None:
 def test_device_class_units(hass: HomeAssistant) -> None:
     """Test all numeric device classes have unit."""
     # DEVICE_CLASS_UNITS should include all device classes except:
-    # - NumberDeviceClass.MONETARY
+    # - Device classes with a currency in the unit, which is an open set
     # - Device classes enumerated in NON_NUMERIC_DEVICE_CLASSES
     assert set(NUMBER_DEVICE_CLASS_UNITS) == set(
         NumberDeviceClass
-    ) - NON_NUMERIC_DEVICE_CLASSES - {NumberDeviceClass.MONETARY}
+    ) - NON_NUMERIC_DEVICE_CLASSES - {
+        NumberDeviceClass.ENERGY_PRICE,
+        NumberDeviceClass.MONETARY,
+    }
 
 
 @pytest.mark.parametrize(
@@ -1186,6 +1189,68 @@ async def test_valid_unit_for_device_class(
     await hass.async_block_till_done()
 
     assert "is not a valid unit for the device class" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        pytest.param("EUR/kWh", id="iso_code"),
+        pytest.param("€/kWh", id="symbol"),
+        pytest.param("SEK/MWh", id="megawatt_hour"),
+        pytest.param("USD/GJ", id="gigajoule"),
+    ],
+)
+async def test_energy_price_valid_unit_of_measurement(
+    hass: HomeAssistant, unit: str
+) -> None:
+    """Test an energy price number accepts a currency over an energy unit."""
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_value=0.25,
+        native_unit_of_measurement=unit,
+        device_class=NumberDeviceClass.ENERGY_PRICE,
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+    assert await async_setup_component(hass, DOMAIN, {"number": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.state == "0.25"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == unit
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        pytest.param(None, id="no_unit"),
+        pytest.param("EUR", id="no_energy_unit"),
+        pytest.param("/kWh", id="no_currency"),
+        pytest.param("EUR/m³", id="not_an_energy_unit"),
+        pytest.param("EUR/kWh/h", id="extra_part"),
+    ],
+)
+async def test_energy_price_invalid_unit_of_measurement(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    unit: str | None,
+) -> None:
+    """Test an energy price number rejects a unit without a known energy unit."""
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_value=0.25,
+        native_unit_of_measurement=unit,
+        device_class=NumberDeviceClass.ENERGY_PRICE,
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+    assert await async_setup_component(hass, DOMAIN, {"number": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity0.entity_id) is None
+    assert (
+        f"is using native unit of measurement '{unit}' which is not a valid unit "
+        "for the device class ('energy_price') it is using; expected "
+        "'<currency>/<energy unit>', for example 'EUR/kWh'"
+    ) in caplog.text
 
 
 @pytest.mark.parametrize(

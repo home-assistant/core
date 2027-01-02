@@ -67,6 +67,7 @@ from homeassistant.util.unit_conversion import (
     UnitlessRatioConverter,
     VolumeConverter,
     VolumeFlowRateConverter,
+    is_valid_energy_price_unit,
 )
 
 INVALID_SYMBOL = "bob"
@@ -1532,3 +1533,24 @@ def test_temperature_delta_convert(
     """Test conversion to other units."""
     expected = pytest.approx(expected)
     assert TemperatureDeltaConverter.convert(value, from_unit, to_unit) == expected
+
+
+@pytest.mark.parametrize(
+    ("unit", "expected"),
+    [
+        pytest.param("EUR/kWh", True, id="iso_code"),
+        pytest.param("€/kWh", True, id="symbol"),
+        pytest.param("SEK/MWh", True, id="megawatt_hour"),
+        pytest.param("USD/GJ", True, id="gigajoule"),
+        pytest.param(None, False, id="no_unit"),
+        pytest.param("", False, id="empty"),
+        pytest.param("EUR", False, id="no_energy_unit"),
+        pytest.param("/kWh", False, id="no_currency"),
+        pytest.param("EUR/", False, id="empty_energy_unit"),
+        pytest.param("EUR/m³", False, id="not_an_energy_unit"),
+        pytest.param("EUR/kWh/h", False, id="extra_part"),
+    ],
+)
+def test_is_valid_energy_price_unit(unit: str | None, expected: bool) -> None:
+    """Test the energy price unit check."""
+    assert is_valid_energy_price_unit(unit) is expected

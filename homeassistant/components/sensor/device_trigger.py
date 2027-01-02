@@ -53,6 +53,7 @@ CONF_DISTANCE = "distance"
 CONF_DURATION = "duration"
 CONF_ENERGY = "energy"
 CONF_ENERGY_DISTANCE = "energy_distance"
+CONF_ENERGY_PRICE = "energy_price"
 CONF_FREQUENCY = "frequency"
 CONF_GAS = "gas"
 CONF_HUMIDITY = "humidity"
@@ -114,6 +115,7 @@ ENTITY_TRIGGERS = {
     SensorDeviceClass.DURATION: [{CONF_TYPE: CONF_DURATION}],
     SensorDeviceClass.ENERGY: [{CONF_TYPE: CONF_ENERGY}],
     SensorDeviceClass.ENERGY_DISTANCE: [{CONF_TYPE: CONF_ENERGY_DISTANCE}],
+    SensorDeviceClass.ENERGY_PRICE: [{CONF_TYPE: CONF_ENERGY_PRICE}],
     SensorDeviceClass.ENERGY_STORAGE: [{CONF_TYPE: CONF_ENERGY}],
     SensorDeviceClass.FREQUENCY: [{CONF_TYPE: CONF_FREQUENCY}],
     SensorDeviceClass.GAS: [{CONF_TYPE: CONF_GAS}],
@@ -188,6 +190,7 @@ TRIGGER_SCHEMA = probatio.All(
                     CONF_DURATION,
                     CONF_ENERGY,
                     CONF_ENERGY_DISTANCE,
+                    CONF_ENERGY_PRICE,
                     CONF_FREQUENCY,
                     CONF_GAS,
                     CONF_HUMIDITY,

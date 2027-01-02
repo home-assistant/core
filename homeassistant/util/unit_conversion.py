@@ -110,6 +110,14 @@ _SULPHUR_DIOXIDE_MOLAR_MASS = 64.066
 _PICOCURIES_PER_LITER_TO_BECQUEREL_PER_CUBIC_METER = 37  # 1 pCi/L = 37 Bq/m³
 
 
+def is_valid_energy_price_unit(unit: str | None) -> bool:
+    """Check that a unit is `<currency>/<energy unit>`."""
+    if unit is None:
+        return False
+    currency, _, energy_unit = unit.partition("/")
+    return bool(currency) and energy_unit in UnitOfEnergy
+
+
 class BaseUnitConverter:
     """Define the format of a conversion utility."""
 
