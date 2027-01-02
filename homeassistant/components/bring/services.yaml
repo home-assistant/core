@@ -46,3 +46,27 @@ send_reaction:
               value: heart
           mode: dropdown
       example: thumbs_up
+
+set_item_label:
+  target:
+    entity:
+      domain: todo
+      integration: bring
+  fields:
+    item:
+      required: true
+      selector:
+        text:
+    label:
+      required: true
+      selector:
+        select:
+          translation_key: bring_item_label
+          options:
+            - urgent
+            - convenient
+            - discounted
+    enabled:
+      required: true
+      selector:
+        boolean:

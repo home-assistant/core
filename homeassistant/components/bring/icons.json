@@ -38,6 +38,9 @@
     },
     "send_reaction": {
       "service": "mdi:thumb-up"
+    },
+    "set_item_label": {
+      "service": "mdi:label-outline"
     }
   }
 }

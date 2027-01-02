@@ -121,6 +121,12 @@
     "entity_not_found": {
       "message": "Failed to send reaction for Bring! — Unknown entity {entity_id}"
     },
+    "item_label_failed": {
+      "message": "Could not verify the Bring! item label."
+    },
+    "item_label_match": {
+      "message": "Expected one open Bring! item named {item}."
+    },
     "notify_missing_argument": {
       "message": "This action requires field {field}, please enter a valid value for {field}"
     },
@@ -153,6 +159,13 @@
     }
   },
   "selector": {
+    "bring_item_label": {
+      "options": {
+        "convenient": "If convenient",
+        "discounted": "On offer",
+        "urgent": "Urgent"
+      }
+    },
     "notification_type_selector": {
       "options": {
         "changed_list": "I changed the list! - Take a look at the items",
@@ -190,6 +203,24 @@
         }
       },
       "name": "Send reaction"
+    },
+    "set_item_label": {
+      "description": "Sets or clears a label on an open item while preserving its other labels.",
+      "fields": {
+        "enabled": {
+          "description": "Whether to set or clear the label.",
+          "name": "Enabled"
+        },
+        "item": {
+          "description": "Exact name of the open item.",
+          "name": "Item"
+        },
+        "label": {
+          "description": "Purchase condition to change.",
+          "name": "Label"
+        }
+      },
+      "name": "Set item label"
     }
   }
 }

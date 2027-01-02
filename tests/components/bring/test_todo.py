@@ -21,7 +21,7 @@ from homeassistant.components.todo import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 
@@ -328,3 +328,144 @@ async def test_delete_items_exception(
 
     assert err.value.translation_key == "todo_delete_item_failed"
     assert err.value.translation_placeholders == {"count": "1"}
+
+
+@pytest.mark.parametrize("label", ["urgent", "convenient", "discounted"])
+async def test_set_item_label(
+    hass: HomeAssistant,
+    bring_config_entry: MockConfigEntry,
+    mock_bring_client: AsyncMock,
+    label: str,
+) -> None:
+    """Clearing one condition preserves the other labels and specification."""
+    bring_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(bring_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    original = mock_bring_client.get_list.return_value
+    updated = original.to_dict()
+    flags = updated["items"]["purchase"][0]["attributes"][0]["content"]
+    flags[label] = False
+    saved = BringItemsResponse.from_dict(updated)
+    other_list = original.to_dict()
+    other_list["uuid"] = mock_bring_client.load_lists.return_value.lists[1].listUuid
+    mock_bring_client.get_list.side_effect = [
+        original,
+        saved,
+        saved,
+        BringItemsResponse.from_dict(other_list),
+    ]
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_item_label",
+        service_data={"item": "Paprika", "label": label, "enabled": False},
+        target={TargetKey.ENTITY_ID: "todo.einkauf"},
+        blocking=True,
+    )
+
+    list_id, changes = mock_bring_client.batch_update_list.call_args.args
+    assert list_id == original.uuid
+    assert len(changes) == 1
+    assert changes[0]["uuid"] == original.items.purchase[0].uuid
+    assert changes[0]["operation"] == "ATTRIBUTE_UPDATE"
+    assert changes[0]["attribute"] == {
+        "type": "PURCHASE_CONDITIONS",
+        "content": {
+            key: key != label for key in ("urgent", "convenient", "discounted")
+        },
+    }
+    assert "spec" not in changes[0]
+    assert (einkauf := hass.states.get("todo.einkauf")) is not None
+    assert (baumarkt := hass.states.get("todo.baumarkt")) is not None
+    assert einkauf.state == baumarkt.state == "2"
+
+
+@pytest.mark.parametrize("item", ["Missing item", "Paprika"])
+async def test_set_item_label_no_unique_match(
+    hass: HomeAssistant,
+    bring_config_entry: MockConfigEntry,
+    mock_bring_client: AsyncMock,
+    item: str,
+) -> None:
+    """Reject missing and ambiguous names before writing anything."""
+    bring_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(bring_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    response = mock_bring_client.get_list.return_value.to_dict()
+    response["items"]["purchase"][1]["itemId"] = "Paprika"
+    mock_bring_client.get_list.return_value = BringItemsResponse.from_dict(response)
+
+    with pytest.raises(ServiceValidationError, match="Expected one open Bring"):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_item_label",
+            service_data={"item": item, "label": "urgent", "enabled": True},
+            target={TargetKey.ENTITY_ID: "todo.einkauf"},
+            blocking=True,
+        )
+
+    mock_bring_client.batch_update_list.assert_not_called()
+
+
+async def test_set_item_label_not_persisted(
+    hass: HomeAssistant,
+    bring_config_entry: MockConfigEntry,
+    mock_bring_client: AsyncMock,
+) -> None:
+    """Report a write that Bring! accepted without persisting the change."""
+    bring_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(bring_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with pytest.raises(HomeAssistantError, match="Could not verify"):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_item_label",
+            service_data={"item": "Paprika", "label": "urgent", "enabled": False},
+            target={TargetKey.ENTITY_ID: "todo.einkauf"},
+            blocking=True,
+        )
+
+    mock_bring_client.batch_update_list.assert_awaited_once()
+
+
+@pytest.mark.parametrize("item_exists", [True, False])
+async def test_clear_label_without_purchase_conditions(
+    hass: HomeAssistant,
+    bring_config_entry: MockConfigEntry,
+    mock_bring_client: AsyncMock,
+    item_exists: bool,
+) -> None:
+    """A missing attribute is cleared, but a missing item is an error."""
+    bring_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(bring_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    original = mock_bring_client.get_list.return_value
+    response = original.to_dict()
+    response["items"]["purchase"][0]["attributes"] = []
+    if not item_exists:
+        response["items"]["purchase"].pop(0)
+    saved = BringItemsResponse.from_dict(response)
+    other_list = original.to_dict()
+    other_list["uuid"] = mock_bring_client.load_lists.return_value.lists[1].listUuid
+    mock_bring_client.get_list.side_effect = [
+        original,
+        saved,
+        saved,
+        BringItemsResponse.from_dict(other_list),
+    ]
+    call = hass.services.async_call(
+        DOMAIN,
+        "set_item_label",
+        service_data={"item": "Paprika", "label": "urgent", "enabled": False},
+        target={TargetKey.ENTITY_ID: "todo.einkauf"},
+        blocking=True,
+    )
+    if item_exists:
+        await call
+    else:
+        with pytest.raises(HomeAssistantError, match="Could not verify"):
+            await call

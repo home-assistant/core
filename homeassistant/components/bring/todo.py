@@ -1,10 +1,13 @@
 """Todo platform for the Bring! integration."""
 
+from asyncio import Lock
 from itertools import chain
-from typing import TYPE_CHECKING, override
+from time import time
+from typing import TYPE_CHECKING, cast, override
 import uuid
 
 from bring_api import (
+    BringAuthException,
     BringItem,
     BringItemOperation,
     BringList,
@@ -73,6 +76,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
     ) -> None:
         """Initialize the entity."""
         super().__init__(coordinator, bring_list)
+        self._item_label_lock = Lock()
         self._attr_unique_id = f"{coordinator.config_entry.unique_id}_{self._list_uuid}"
 
     @property
@@ -238,6 +242,76 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
             ) from e
 
         await self.coordinator.async_refresh()
+
+    async def async_set_item_label(self, item: str, label: str, enabled: bool) -> None:
+        """Set one purchase condition on an open Bring! item."""
+        async with self._item_label_lock:
+            try:
+                current_list = await self.coordinator.bring.get_list(self._list_uuid)
+                matches = [
+                    entry
+                    for entry in current_list.items.purchase
+                    if entry.itemId.strip().casefold() == item.strip().casefold()
+                ]
+                if len(matches) != 1:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="item_label_match",
+                        translation_placeholders={"item": item},
+                    )
+                entry = matches[0]
+                flags = dict.fromkeys(("urgent", "convenient", "discounted"), False)
+                for attribute in entry.attributes or []:
+                    data = attribute.to_dict()
+                    if data["type"] == "PURCHASE_CONDITIONS":
+                        flags.update(
+                            (key, bool(data["content"].get(key))) for key in flags
+                        )
+                        break
+                flags[label] = enabled
+                change = {
+                    "uuid": entry.uuid,
+                    "itemId": entry.itemId,
+                    "operation": "ATTRIBUTE_UPDATE",
+                    "timestamp": time(),
+                    "attribute": {
+                        "type": "PURCHASE_CONDITIONS",
+                        "content": flags,
+                    },
+                }
+                # bring-api accepts structured attributes but annotates dict values as strings.
+                await self.coordinator.bring.batch_update_list(
+                    self._list_uuid, [cast("dict[str, str]", change)]
+                )
+                updated = await self.coordinator.bring.get_list(self._list_uuid)
+                saved_item = next(
+                    (
+                        candidate
+                        for candidate in updated.items.purchase
+                        if candidate.uuid == entry.uuid
+                    ),
+                    None,
+                )
+                saved_label = next(
+                    (
+                        bool(data["content"].get(label))
+                        for attribute in (
+                            saved_item.attributes or [] if saved_item else []
+                        )
+                        if (data := attribute.to_dict())["type"]
+                        == "PURCHASE_CONDITIONS"
+                    ),
+                    False,
+                )
+                if saved_item is None or saved_label != enabled:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="item_label_failed"
+                    )
+            except (BringRequestException, BringAuthException) as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="item_label_failed"
+                ) from err
+            await self.coordinator.async_refresh()
 
     async def async_send_message(
         self,
