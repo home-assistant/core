@@ -131,6 +131,7 @@ async def test_noise_suppression_level_select(
     state = hass.states.get(nsl_entity_id)
     assert state is not None
     assert state.state == "max"
+    assert satellite_device.noise_suppression_level == 4
 
     await hass.services.async_call(
         "select",

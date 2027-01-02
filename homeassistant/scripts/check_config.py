@@ -25,6 +25,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.check_config import async_check_ha_config_file
+from homeassistant.helpers.json import JSONEncoder
 
 # mypy: allow-untyped-calls, allow-untyped-defs
 
@@ -132,7 +133,7 @@ def run(script_args: list) -> int:
                 "total_missing": len(missing_secrets),
             }
 
-        print(json.dumps(json_object, indent=2))
+        print(json.dumps(json_object, indent=2, cls=JSONEncoder))
 
         # Determine exit code for JSON mode
         return 1 if res["except"] or (args.fail_on_warnings and res["warn"]) else 0

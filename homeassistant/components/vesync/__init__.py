@@ -26,7 +26,12 @@ from homeassistant.helpers.typing import ConfigType
 
 from .common import device_id
 from .const import DOMAIN, UPDATE_INTERVAL_DEVICES
-from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator, async_add_new_devices
+from .coordinator import (
+    VesyncConfigEntry,
+    VeSyncDataCoordinator,
+    async_add_new_devices,
+    async_reload_if_list_emptied,
+)
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -105,9 +110,9 @@ async def async_setup_entry(
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
     async def _async_check_devices() -> None:
-        """Add devices that are new in the VeSync account."""
+        """Add devices that are new in the VeSync account and remove gone ones."""
         try:
-            await async_add_new_devices(hass, config_entry)
+            await async_add_new_devices(hass, config_entry, remove_stale=True)
         except VeSyncLoginError:
             if config_entry.state is ConfigEntryState.LOADED:
                 config_entry.async_start_reauth(hass)
@@ -178,11 +183,16 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: VesyncConfigEntry, device_entry: AnyDeviceEntry
 ) -> bool:
     """Remove a config entry from a device."""
-    manager = config_entry.runtime_data.manager
-    await manager.get_devices()
-    for dev in manager.devices:
-        identifier = next(iter(device_entry.identifiers), None)
-        if identifier and device_id(dev) == identifier[1]:
+    coordinator = config_entry.runtime_data
+    manager = coordinator.manager
+    async with coordinator.device_list_lock:
+        known_devices = list(manager.devices)
+        await manager.get_devices()
+        if async_reload_if_list_emptied(hass, coordinator, known_devices):
+            # Without a device list it's unclear whether the device is gone
             return False
-
-    return True
+    known_ids = {device_id(dev) for dev in manager.devices}
+    return not any(
+        domain == DOMAIN and identifier in known_ids
+        for domain, identifier in device_entry.identifiers
+    )

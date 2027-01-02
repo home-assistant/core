@@ -7,6 +7,18 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "password": "The PrusaLink password of your printer. Some models call it API key.",
+          "username": "The PrusaLink username of your printer. On some models, it is always `maker`."
+        },
+        "description": "The PrusaLink credentials for {name} are no longer valid. Enter the current ones to reconnect.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
@@ -115,6 +127,11 @@
       "z_height": {
         "name": "Z-Height"
       }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "[%key:common::config_flow::error::invalid_auth%]"
     }
   },
   "issues": {

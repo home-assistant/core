@@ -37,11 +37,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import (
-    device_registry as dr,
-    entity_registry as er,
-    issue_registry as ir,
-)
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import assert_api_usage, get_marketplace, github_api_calls, setup_integration
@@ -83,44 +79,6 @@ async def test_panel_registered_when_setup_fails(
     assert panel.component_name == DOMAIN
     assert panel.require_admin is True
     assert panel.show_in_sidebar is False
-
-
-async def test_restart_issues_removed_on_start(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test the restart issues of earlier installs go once Home Assistant started."""
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        "restart_required_1296269_tags/1.0.0",
-        is_fixable=True,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="restart_required",
-        translation_placeholders={"name": "Basic integration"},
-    )
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        "removed_1296269",
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="removed",
-        translation_placeholders={
-            "name": "Basic integration",
-            "reason": "it is gone",
-            "repository_id": "1296269",
-        },
-    )
-
-    await setup_integration(hass, mock_config_entry)
-
-    assert not issue_registry.async_get_issue(
-        DOMAIN, "restart_required_1296269_tags/1.0.0"
-    )
-    # Anything else the Marketplace reported stays
-    assert issue_registry.async_get_issue(DOMAIN, "removed_1296269")
 
 
 async def test_legacy_plugin_path(

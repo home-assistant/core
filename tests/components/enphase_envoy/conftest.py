@@ -150,6 +150,15 @@ async def mock_envoy(
         mock.text = aiohttp_text
         mock.headers = multidict.MultiDict([("Hello", "World")])
         mock_envoy.request.return_value = mock
+        mock_envoy.diagnostics = {
+            "update_history": [
+                {"success": True, "partial": False, "started": 12345},
+                {"success": False, "partial": False, "started": 12346},
+            ],
+            "update_failure_history": [
+                {"success": False, "partial": False, "started": 12346}
+            ],
+        }
 
         # determine fixture file name, default envoy if no request passed
         fixture_name = "envoy"

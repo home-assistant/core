@@ -3329,6 +3329,59 @@ async def test_name_match_scope(
 
 @pytest.mark.usefixtures("init_components")
 @pytest.mark.parametrize(
+    ("kitchen_alias", "bedroom_alias"),
+    [
+        pytest.param("light.", "light", id="punctuation_outside"),
+        pytest.param("light", "light.", id="punctuation_inside"),
+    ],
+)
+async def test_name_match_scope_punctuation(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    kitchen_alias: str,
+    bedroom_alias: str,
+) -> None:
+    """Test that names only differing in punctuation do not share their areas."""
+    turn_on_calls = async_mock_service(hass, "light", "turn_on")
+
+    area_kitchen = area_registry.async_get_or_create("kitchen")
+    area_bedroom = area_registry.async_get_or_create("bedroom")
+
+    # The kitchen light is first, so hassil reports its name
+    for object_id, alias, area_id in (
+        ("kitchen_fixture", kitchen_alias, area_kitchen.id),
+        ("bedroom_fixture", bedroom_alias, area_bedroom.id),
+    ):
+        entry = entity_registry.async_get_or_create(
+            "light", "demo", object_id, suggested_object_id=object_id
+        )
+        entity_registry.async_update_entity(
+            entry.entity_id, area_id=area_id, aliases=[alias]
+        )
+        hass.states.async_set(entry.entity_id, STATE_OFF)
+
+    satellite = entity_registry.async_get_or_create("assist_satellite", "demo", "sat")
+    entity_registry.async_update_entity(satellite.entity_id, area_id=area_bedroom.id)
+
+    result = await conversation.async_converse(
+        hass,
+        "turn on the light",
+        None,
+        Context(),
+        None,
+        satellite_id=satellite.entity_id,
+    )
+    await hass.async_block_till_done()
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert [call.data["entity_id"] for call in turn_on_calls] == [
+        ["light.bedroom_fixture"]
+    ]
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
     ("domain", "name", "area", "attributes", "text", "service"),
     [
         pytest.param(

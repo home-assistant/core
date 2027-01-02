@@ -12,7 +12,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.config_editor import ACTION_DELETE, IdBasedConfigEditor
 from homeassistant.helpers.singleton import singleton
 
-from .const import DOMAIN, STATES, SceneService
+from .const import DATA_COMPONENT, DOMAIN, STATES, SceneService
 
 
 def _hass_domain_validator(config: dict[str, Any]) -> dict[str, Any]:
@@ -75,7 +75,7 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
     async def hook(action: str, config_key: str) -> None:
         """Reload or remove scenes."""
         if action != ACTION_DELETE:
-            await hass.services.async_call(DOMAIN, SceneService.RELOAD)
+            await hass.services.async_call(DOMAIN, SceneService.RELOAD, blocking=True)
             return
 
         ent_reg = er.async_get(hass)
@@ -87,7 +87,16 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
         if entity_id is None:
             return
 
+        # The integration can be not set up while the registry has the entity
+        entity = (
+            component.get_entity(entity_id)
+            if (component := hass.data.get(DATA_COMPONENT))
+            else None
+        )
         ent_reg.async_remove(entity_id)
+        if entity is not None:
+            # The registry only starts the removal of the entity
+            await entity.async_remove()
 
     return IdBasedConfigEditor(
         hass,

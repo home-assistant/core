@@ -1,0 +1,7 @@
+{
+  "services": {
+    "get_warnings": {
+      "service": "mdi:alert-outline"
+    }
+  }
+}

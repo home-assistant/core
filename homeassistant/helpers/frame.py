@@ -96,7 +96,21 @@ def get_current_frame(depth: int = 0) -> FrameType:
     return sys._getframe(depth + 1)  # noqa: SLF001
 
 
-def get_integration_frame(exclude_integrations: set | None = None) -> IntegrationFrame:
+def _find_module_by_filename(filename: str) -> str | None:
+    """Return the module name for a given filename."""
+    for module, module_obj in dict(sys.modules).items():
+        if not hasattr(module_obj, "__file__"):
+            continue
+        if module_obj.__file__ == filename:
+            return module
+    return None
+
+
+def get_integration_frame(
+    exclude_integrations: set | None = None,
+    *,
+    _resolve_module: bool = True,
+) -> IntegrationFrame:
     """Return the frame, integration and integration path of the current stack frame."""
     found_frame = None
     if not exclude_integrations:
@@ -127,13 +141,11 @@ def get_integration_frame(exclude_integrations: set | None = None) -> Integratio
     if found_frame is None:
         raise MissingIntegrationFrame
 
-    found_module: str | None = None
-    for module, module_obj in dict(sys.modules).items():
-        if not hasattr(module_obj, "__file__"):
-            continue
-        if module_obj.__file__ == found_frame.f_code.co_filename:
-            found_module = module
-            break
+    found_module: str | None = (
+        _find_module_by_filename(found_frame.f_code.co_filename)
+        if _resolve_module
+        else None
+    )
 
     return IntegrationFrame(
         custom_integration=path == "custom_components/",
@@ -193,7 +205,8 @@ def report_usage(
     if not integration_domain:
         try:
             integration_frame = get_integration_frame(
-                exclude_integrations=exclude_integrations
+                exclude_integrations=exclude_integrations,
+                _resolve_module=False,
             )
         except MissingIntegrationFrame as err:
             # We need to be careful with assigning the error here as it affects the
@@ -350,10 +363,14 @@ def _report_usage_integration_frame(
         return
     _REPORTED_INTEGRATIONS.add(key)
 
+    module = integration_frame.module
+    if module is None:
+        module = _find_module_by_filename(integration_frame.filename)
+
     report_issue = async_suggest_report_issue(
         hass,
         integration_domain=integration_frame.integration,
-        module=integration_frame.module,
+        module=module,
     )
     integration_type = "custom " if integration_frame.custom_integration else ""
     _LOGGER.log(

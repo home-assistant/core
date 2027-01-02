@@ -17,7 +17,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -71,6 +75,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaikinConfigEntry) -> No
             except HTTPForbidden:
                 _LOGGER.debug("Monitor data refused by %s", host)
         _LOGGER.debug("Connection to %s successful", host)
+    except HTTPForbidden as err:
+        # Only an API key or a password can be wrong, other adapters have
+        # nothing to enter again
+        if not (conf.get(CONF_API_KEY) or conf.get(CONF_PASSWORD)):
+            raise
+        _LOGGER.debug("Credentials rejected by %s", host)
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_auth",
+            translation_placeholders={"host": host},
+        ) from err
     except TimeoutError as err:
         _LOGGER.debug("Connection to %s timed out in %s seconds", host, TIMEOUT_SEC)
         raise ConfigEntryNotReady(

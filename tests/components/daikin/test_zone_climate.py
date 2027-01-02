@@ -27,7 +27,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
 
-from .conftest import ZoneDevice, async_setup_daikin, configure_zone_device
+from .conftest import (
+    ZoneDefinition,
+    ZoneDevice,
+    async_setup_daikin,
+    configure_zone_device,
+)
 
 
 def _zone_entity_id(
@@ -118,6 +123,47 @@ async def test_setup_entry_handles_missing_zone_temperature_key(
     )
     assert main_entity_id is not None
     assert hass.states.get(main_entity_id) is not None
+
+
+@pytest.mark.parametrize(
+    "zones",
+    [
+        pytest.param([], id="empty-zones"),
+        pytest.param(None, id="no-zones"),
+    ],
+)
+async def test_setup_entry_without_zones(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zone_device: ZoneDevice,
+    zones: list[ZoneDefinition] | None,
+) -> None:
+    """The climate and switch platforms add no zone entities without zones."""
+    zone_device.zones = zones
+
+    config_entry = await async_setup_daikin(hass, zone_device)
+
+    entries = er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
+    assert {entry.unique_id for entry in entries if entry.domain == CLIMATE_DOMAIN} == {
+        zone_device.mac
+    }
+    assert {entry.unique_id for entry in entries if entry.domain == SWITCH_DOMAIN} == {
+        f"{zone_device.mac}-toggle"
+    }
+    climate_entity_id = entity_registry.async_get_entity_id(
+        CLIMATE_DOMAIN, DOMAIN, zone_device.mac
+    )
+    switch_entity_id = entity_registry.async_get_entity_id(
+        SWITCH_DOMAIN, DOMAIN, f"{zone_device.mac}-toggle"
+    )
+    assert climate_entity_id is not None
+    assert switch_entity_id is not None
+    climate_state = hass.states.get(climate_entity_id)
+    switch_state = hass.states.get(switch_entity_id)
+    assert climate_state is not None
+    assert switch_state is not None
+    assert climate_state.state == HVACMode.HEAT
+    assert switch_state.state == STATE_ON
 
 
 @pytest.mark.parametrize(
@@ -369,6 +415,16 @@ async def test_zone_climate_properties(
         ),
         pytest.param(
             ClimateService.TOGGLE,
+            "0",
+            "1",
+            HVACMode.COOL,
+            STATE_ON,
+            "cool",
+            {},
+            id="climate-toggle-on",
+        ),
+        pytest.param(
+            ClimateService.TOGGLE,
             "1",
             "0",
             HVACMode.OFF,
@@ -512,6 +568,40 @@ async def test_zone_climate_target_temperature_inactive_mode(
         config_entry = await async_setup_daikin(hass, zone_device)
 
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("mode", "heating_values", "cooling_values", "expected_state"),
+    [
+        pytest.param("hot", "bad", "19", HVACMode.HEAT, id="heat"),
+        pytest.param("cool", "19", "bad", HVACMode.COOL, id="cool"),
+    ],
+)
+async def test_zone_climate_non_numeric_target_temperature(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zone_device: ZoneDevice,
+    mode: str,
+    heating_values: str,
+    cooling_values: str,
+    expected_state: HVACMode,
+) -> None:
+    """A non-numeric zone temperature yields no target temperature."""
+    configure_zone_device(
+        zone_device,
+        zones=[["Living", "1", 22]],
+        mode=mode,
+        heating_values=heating_values,
+        cooling_values=cooling_values,
+    )
+    await async_setup_daikin(hass, zone_device)
+    entity_id = _zone_entity_id(entity_registry, zone_device, 0)
+    assert entity_id is not None
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == expected_state
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_zone_climate_set_zone_failed(

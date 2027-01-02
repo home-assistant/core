@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
@@ -29,7 +30,7 @@ from homeassistant.components.unifi.coordinator import (
     IDLE_POLL_INTERVAL,
     WEBSOCKET_FALLBACK_INTERVAL,
 )
-from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
+from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONTENT_TYPE_JSON,
@@ -1423,6 +1424,204 @@ async def test_traffic_routes(
 
     assert aioclient_mock.call_count == call_count + 2
     assert aioclient_mock.mock_calls[call_count][2] == expected_enable_call
+
+
+NETWORK_CHILDREN = {
+    "_id": "65dc3620486f464c9f07a092",
+    "enabled": True,
+    "internet_access_enabled": True,
+    "ip_subnet": "192.168.5.1/24",
+    "name": "Children",
+    "purpose": "corporate",
+    "site_id": "5a32aa4ee4b0412345678910",
+    "vlan": 5,
+    "vlan_enabled": True,
+}
+NETWORK_WAN = {
+    "_id": "65dc3620486f464c9f07a093",
+    "enabled": True,
+    "internet_access_enabled": True,
+    "name": "Internet 1",
+    "purpose": "wan",
+    "site_id": "5a32aa4ee4b0412345678910",
+    "wan_networkgroup": "WAN",
+}
+NETWORK_VPN = {
+    "_id": "65dc3620486f464c9f07a094",
+    "enabled": True,
+    "name": "VPN server",
+    "purpose": "remote-user-vpn",
+    "site_id": "5a32aa4ee4b0412345678910",
+}
+
+
+@pytest.mark.parametrize("network_payload", [[NETWORK_CHILDREN]])
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_network_internet_access_switch_disabled_by_default(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_websocket_message: WebsocketMessageMock,
+    network_payload: list[dict[str, Any]],
+) -> None:
+    """The switch is created disabled and removed with its network."""
+    entity_id = "switch.unifi_network_children_internet_access"
+    assert hass.states.get(entity_id) is None
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    # Deleting the network removes the registry entry of the disabled switch
+    mock_websocket_message(
+        message=MessageKey.NETWORK_CONF_DELETED, data=network_payload[0]
+    )
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(entity_id) is None
+
+    # Adding the network again creates the switch again
+    mock_websocket_message(
+        message=MessageKey.NETWORK_CONF_ADDED, data=network_payload[0]
+    )
+    await hass.async_block_till_done()
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+def _add_network_internet_access_switch(
+    entity_registry: er.EntityRegistry, config_entry: MockConfigEntry, network_id: str
+) -> str:
+    """Register the saved switch of a network and return its entity ID."""
+    return entity_registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        f"network_internet_access-{network_id}",
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    ).entity_id
+
+
+@pytest.mark.parametrize(
+    ("network_payload", "children_listed"),
+    [
+        pytest.param([NETWORK_CHILDREN], True, id="other_network_listed"),
+        pytest.param([], False, id="no_network_listed"),
+    ],
+)
+async def test_network_internet_access_switch_of_deleted_network_pruned(
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+    config_entry_factory: ConfigEntryFactoryType,
+    children_listed: bool,
+) -> None:
+    """Remove the saved switch of a network deleted while not loaded."""
+    children, deleted = (
+        _add_network_internet_access_switch(entity_registry, config_entry, network_id)
+        for network_id in (NETWORK_CHILDREN["_id"], "65dc3620486f464c9f07a095")
+    )
+
+    await config_entry_factory()
+
+    assert (entity_registry.async_get(children) is not None) is children_listed
+    assert entity_registry.async_get(deleted) is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        # The coordinator does not count a rejected first fetch as a failed update
+        pytest.param(HTTPStatus.FORBIDDEN, id="rejected"),
+        pytest.param(HTTPStatus.BAD_GATEWAY, id="unreachable"),
+    ],
+)
+async def test_network_internet_access_switch_kept_after_failed_fetch(
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+    config_entry_factory: ConfigEntryFactoryType,
+    status: HTTPStatus,
+) -> None:
+    """Keep the saved switches when the networks could not be fetched."""
+    entity_id = _add_network_internet_access_switch(
+        entity_registry, config_entry, NETWORK_CHILDREN["_id"]
+    )
+    # The first mock registered for a URL answers it
+    networks_url = (
+        f"https://{config_entry.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry.data[CONF_SITE_ID]}/rest/networkconf"
+    )
+    aioclient_mock.get(networks_url, status=status)
+
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert any(str(call[1]) == networks_url for call in aioclient_mock.mock_calls)
+    assert entity_registry.async_get(entity_id) is not None
+
+
+@pytest.mark.parametrize(
+    "network_payload", [[NETWORK_CHILDREN, NETWORK_WAN, NETWORK_VPN]]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_network_internet_access_switches(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_message: WebsocketMessageMock,
+    network_payload: list[dict[str, Any]],
+) -> None:
+    """Test control of the internet access of UniFi networks."""
+    # WAN networks and networks without internet access control get no switch
+    assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 1
+
+    entity_id = "switch.unifi_network_children_internet_access"
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    # Update state object
+    network = deepcopy(network_payload[0])
+    network["internet_access_enabled"] = False
+    mock_websocket_message(message=MessageKey.NETWORK_CONF_UPDATED, data=network)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+    # Allow internet access, the full network object is sent
+    aioclient_mock.clear_requests()
+    network["internet_access_enabled"] = True
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}"
+        f"/rest/networkconf/{network['_id']}",
+        json={"meta": {"rc": "ok"}, "data": [network]},
+        headers={"content-type": CONTENT_TYPE_JSON},
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert aioclient_mock.mock_calls[0][2] == network
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    # Block internet access, the state follows the controller's response
+    aioclient_mock.clear_requests()
+    blocked_network = {**network, "internet_access_enabled": False}
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}"
+        f"/rest/networkconf/{network['_id']}",
+        json={"meta": {"rc": "ok"}, "data": [blocked_network]},
+        headers={"content-type": CONTENT_TYPE_JSON},
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        "turn_off",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert aioclient_mock.mock_calls[0][2] == blocked_network
+    assert hass.states.get(entity_id).state == STATE_OFF
 
 
 @pytest.mark.parametrize(("firewall_policy_payload"), [([FIREWALL_POLICY])])

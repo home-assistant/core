@@ -1,5 +1,7 @@
 """Coordinator for the Yoto integration."""
 
+import asyncio
+from collections import defaultdict
 from datetime import datetime
 from typing import override
 
@@ -44,6 +46,8 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             auth=AsyncConfigEntryAuth(session),
         )
         self._subscribed_players: set[str] = set()
+        # Each write replaces the whole player config, so writes must not interleave.
+        self.config_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     @override
     async def _async_setup(self) -> None:

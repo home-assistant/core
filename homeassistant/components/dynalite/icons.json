@@ -5,6 +5,9 @@
     },
     "request_channel_level": {
       "service": "mdi:satellite-uplink"
+    },
+    "send_packet": {
+      "service": "mdi:send"
     }
   }
 }

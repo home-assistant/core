@@ -2,7 +2,8 @@
 
 from collections.abc import Generator, Mapping
 from types import MappingProxyType
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 from aioubus import (
     Capabilities,
@@ -11,6 +12,7 @@ from aioubus import (
     PresenceSource,
     PresentClient,
     SourceStatus,
+    UbusClient,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -25,6 +27,7 @@ from homeassistant.const import (
 )
 
 MOCK_HOST = "192.168.1.1"
+MOCK_AP_HOST = "192.168.1.2"
 
 MOCK_CONFIG = {
     CONF_HOST: MOCK_HOST,
@@ -90,3 +93,28 @@ def mock_ubus_client() -> Generator[MagicMock]:
             {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"}
         )
         yield mock_client
+
+
+@pytest.fixture
+def mock_ap_entry() -> MockConfigEntry:
+    """Return a config entry for an access point which knows no hostnames."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, CONF_HOST: MOCK_AP_HOST},
+        title=MOCK_AP_HOST,
+        version=2,
+    )
+
+
+@pytest.fixture
+def mock_ap_client(mock_ubus_client: MagicMock) -> MagicMock:
+    """Mock the client of the access point, which starts without clients."""
+    router = mock_ubus_client.return_value
+    access_point = create_autospec(UbusClient, instance=True)
+    access_point.get_presence.return_value = wifi_presence({})
+
+    def _create_client(host: str, *args: Any, **kwargs: Any) -> MagicMock:
+        return access_point if host == MOCK_AP_HOST else router
+
+    mock_ubus_client.side_effect = _create_client
+    return access_point

@@ -20,7 +20,7 @@ async def test_iid_generation_and_restore(
     """Test generating iids and restoring them from storage."""
     entry = MockConfigEntry(domain=DOMAIN)
 
-    iid_storage = AccessoryIIDStorage(hass, entry.entry_id)
+    iid_storage = AccessoryIIDStorage(hass, entry)
     await iid_storage.async_initialize()
 
     random_service_uuid = UUID(random_uuid_hex())
@@ -82,7 +82,7 @@ async def test_iid_generation_and_restore(
     )
     await iid_storage.async_save()
 
-    iid_storage2 = AccessoryIIDStorage(hass, entry.entry_id)
+    iid_storage2 = AccessoryIIDStorage(hass, entry)
     await iid_storage2.async_initialize()
     iid3 = iid_storage2.get_or_allocate_iid(
         1, random_service_uuid, None, random_characteristic_uuid, None
@@ -96,7 +96,7 @@ async def test_iid_storage_filename(
     """Test iid storage uses the expected filename."""
     entry = MockConfigEntry(domain=DOMAIN)
 
-    iid_storage = AccessoryIIDStorage(hass, entry.entry_id)
+    iid_storage = AccessoryIIDStorage(hass, entry)
     await iid_storage.async_initialize()
     assert iid_storage.store.path.endswith(
         get_iid_storage_filename_for_entry_id(entry.entry_id)
@@ -112,10 +112,14 @@ async def test_iid_migration_to_v2(
     hass_storage["homekit.v1.iids"] = v1_iids
     hass_storage["homekit.v2.iids"] = v2_iids
 
-    iid_storage_v2 = AccessoryIIDStorage(hass, "v1")
+    iid_storage_v2 = AccessoryIIDStorage(
+        hass, MockConfigEntry(domain=DOMAIN, entry_id="v1")
+    )
     await iid_storage_v2.async_initialize()
 
-    iid_storage_v1 = AccessoryIIDStorage(hass, "v2")
+    iid_storage_v1 = AccessoryIIDStorage(
+        hass, MockConfigEntry(domain=DOMAIN, entry_id="v2")
+    )
     await iid_storage_v1.async_initialize()
 
     assert iid_storage_v1.allocations == iid_storage_v2.allocations
@@ -140,10 +144,14 @@ async def test_iid_migration_to_v2_with_underscore(
     hass_storage["homekit.v1_with_underscore.iids"] = v1_iids
     hass_storage["homekit.v2_with_underscore.iids"] = v2_iids
 
-    iid_storage_v2 = AccessoryIIDStorage(hass, "v1_with_underscore")
+    iid_storage_v2 = AccessoryIIDStorage(
+        hass, MockConfigEntry(domain=DOMAIN, entry_id="v1_with_underscore")
+    )
     await iid_storage_v2.async_initialize()
 
-    iid_storage_v1 = AccessoryIIDStorage(hass, "v2_with_underscore")
+    iid_storage_v1 = AccessoryIIDStorage(
+        hass, MockConfigEntry(domain=DOMAIN, entry_id="v2_with_underscore")
+    )
     await iid_storage_v1.async_initialize()
 
     assert iid_storage_v1.allocations == iid_storage_v2.allocations
@@ -161,7 +169,7 @@ async def test_iid_generation_and_restore_v2(
     """Test generating iids and restoring them from storage."""
     entry = MockConfigEntry(domain=DOMAIN)
 
-    iid_storage = AccessoryIIDStorage(hass, entry.entry_id)
+    iid_storage = AccessoryIIDStorage(hass, entry)
     await iid_storage.async_initialize()
     not_accessory_info_service_iid = iid_storage.get_or_allocate_iid(
         1, "000000AA-0000-1000-8000-0026BB765291", None, None, None

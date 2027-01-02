@@ -87,6 +87,9 @@ class WyomingSatelliteNoiseSuppressionLevelSelect(
         state = await self.async_get_last_state()
         if state is not None and state.state in self.options:
             self._attr_current_option = state.state
+            self._device.set_noise_suppression_level(
+                _NOISE_SUPPRESSION_LEVEL[state.state]
+            )
 
     @override
     async def async_select_option(self, option: str) -> None:

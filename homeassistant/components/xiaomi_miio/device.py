@@ -1,6 +1,7 @@
 """Code to handle a Xiaomi Device."""
 
 import logging
+import random
 
 from construct.core import ChecksumError
 from miio import Device, DeviceException
@@ -8,6 +9,15 @@ from miio import Device, DeviceException
 from .const import AuthException, SetupException
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def random_start_id() -> int:
+    """Return a random first message ID for a new connection.
+
+    python-miio starts at 1 for every new connection, but some vacuums ignore
+    message IDs they have already seen, so reconnecting would time out.
+    """
+    return random.randrange(1, 9000)
 
 
 class ConnectXiaomiDevice:

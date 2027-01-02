@@ -965,7 +965,7 @@ SOCKET_ENTRY_DATA = {
     "port": 1883,
     "username": "old-user",
     "password": "old-pass",
-    "socket": "/share/core-mosquitto/mosquitto.sock",
+    "socket": "/path/to/core-mosquitto/mosquitto.sock",
     "use_unix_socket": True,
 }
 
@@ -982,7 +982,7 @@ SOCKET_ENTRY_DATA = {
                 "port": 1884,
                 "username": "mock-user",
                 "password": "mock-pass",
-                "socket": "/share/core-mosquitto/mosquitto.sock",
+                "socket": "/path/to/core-mosquitto/mosquitto.sock",
                 "use_unix_socket": False,
             },
             id="switch_to_network",
@@ -1055,7 +1055,7 @@ async def test_unix_socket_unavailable_fix_flow(
     assert dict(entry.data) == expected_data
 
 
-SOCKET_PATH = "/share/core-mosquitto/mosquitto.sock"
+SOCKET_PATH = "/path/to/core-mosquitto/mosquitto.sock"
 NETWORK_ENTRY_DATA = {
     CONF_BROKER: "core-mosquitto",
     "port": 1884,

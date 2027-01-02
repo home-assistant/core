@@ -3,6 +3,7 @@
 import asyncio
 from collections import deque
 from collections.abc import Generator
+from functools import partial
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -77,10 +78,7 @@ def create_mock_bridge(hass: HomeAssistant, api_version: int = 1) -> Mock:
 
     bridge.async_initialize_bridge = async_initialize_bridge
 
-    async def async_request_call(task, *args, **kwargs):
-        await task(*args, **kwargs)
-
-    bridge.async_request_call = async_request_call
+    bridge.async_request_call = partial(hue.HueBridge.async_request_call, bridge)
 
     async def async_reset():
         if bridge.config_entry:

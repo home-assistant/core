@@ -141,7 +141,11 @@ class ExposedEntities:
         self._hass = hass
         self._listeners: dict[str, list[Callable[[], None]]] = {}
         self._store: Store[SerializedExposedEntities] = Store(
-            hass, STORAGE_VERSION, STORAGE_KEY, serialize_in_event_loop=False
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            serialize_in_event_loop=False,
+            owner=DOMAIN,
         )
 
     async def async_initialize(self) -> None:

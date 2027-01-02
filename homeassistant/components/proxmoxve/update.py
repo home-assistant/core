@@ -16,8 +16,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import ProxmoxPermission
 from .coordinator import (
+    APT_UPDATE_CHECK,
     ProxmoxConfigEntry,
     ProxmoxNodeData,
     ProxmoxNodeSoftware,
@@ -25,7 +25,7 @@ from .coordinator import (
     node_device_info,
     proxmox_node_url,
 )
-from .helpers import ProxmoxUpdateInfo, update_version
+from .helpers import ProxmoxUpdateInfo, has_privileges, update_version
 
 PARALLEL_UPDATES = 1
 
@@ -68,8 +68,8 @@ async def async_setup_entry(
             ProxmoxNodeUpdateEntity(software_coordinator, entity_description, node)
             for node in nodes
             for entity_description in NODE_UPDATES
-            if status_coordinator.permissions.has_node_permission(
-                node.node.node, ProxmoxPermission.SYSMOD
+            if has_privileges(
+                status_coordinator.permissions, APT_UPDATE_CHECK, node=node.node.node
             )
         )
 

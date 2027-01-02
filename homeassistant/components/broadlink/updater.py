@@ -254,6 +254,18 @@ class BroadlinkThermostatUpdateManager(BroadlinkUpdateManager[blk.hysen]):
         """Fetch data from the device."""
         return await self.device.async_request(self.device.api.get_full_status)
 
+    async def async_sync_time(self) -> None:
+        """Set the device clock to the local time."""
+        now = dt_util.now()
+        await self.device.async_request(
+            self.device.api.set_time,
+            hour=now.hour,
+            minute=now.minute,
+            second=now.second,
+            day=now.isoweekday(),
+        )
+        await self.coordinator.async_request_refresh()
+
 
 class BroadlinkLIFAAIRUpdateManager(BroadlinkUpdateManager[blk.lifaair]):
     """Manages updates for LIFAair."""

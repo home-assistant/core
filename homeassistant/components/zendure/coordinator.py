@@ -2,10 +2,21 @@
 
 from typing import override
 
-from zendure import DeviceSnapshot, ZendureClient, ZendureConnectionError, ZendureError
+from zendure import (
+    DeviceSnapshot,
+    PropertyValue,
+    UnsupportedPropertyError,
+    ValidationError,
+    WriteNotConfirmedError,
+    WriteRejectedError,
+    ZendureClient,
+    ZendureConnectionError,
+    ZendureError,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -53,3 +64,34 @@ class ZendureDataUpdateCoordinator(DataUpdateCoordinator[DeviceSnapshot]):
                 translation_domain=DOMAIN,
                 translation_key="unknown_error",
             ) from err
+
+    async def async_set(self, key: str, value: PropertyValue) -> None:
+        """Write a property and publish the snapshot the device confirmed."""
+        try:
+            snapshot = await self.client.async_set(key, value)
+        except (ValidationError, UnsupportedPropertyError) as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_value",
+            ) from err
+        except WriteRejectedError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_rejected",
+            ) from err
+        except WriteNotConfirmedError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_not_confirmed",
+            ) from err
+        except ZendureConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+            ) from err
+        except ZendureError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_error",
+            ) from err
+        self.async_set_updated_data(snapshot)

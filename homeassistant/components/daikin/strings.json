@@ -3,6 +3,7 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unique_id_mismatch": "The adapter at this address is not the Daikin device of this entry.",
       "unsupported_device": "This Daikin adapter has no local control API. BRP069C4x/C8x require firmware 2.8.0 or later, while built-in adapters such as the Stylish FTXA20C2V1BW have no local API at all (2.6.3 is the latest firmware). Control the device through the Daikin cloud/Onecta app."
     },
     "error": {
@@ -12,6 +13,18 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "password": "[%key:common::config_flow::data::password%]"
+        },
+        "data_description": {
+          "api_key": "The key printed on the label of the BRP072C adapter.",
+          "password": "The password of the SKYFi adapter."
+        },
+        "description": "The Daikin adapter at {host} rejected the stored credentials.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "user": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
@@ -29,6 +42,11 @@
     }
   },
   "entity": {
+    "climate": {
+      "zone_temperature": {
+        "name": "{zone_name} temperature"
+      }
+    },
     "sensor": {
       "compressor_energy_consumption": {
         "name": "Compressor energy consumption (today)"
@@ -76,6 +94,9 @@
       }
     },
     "switch": {
+      "streamer": {
+        "name": "Streamer"
+      },
       "toggle": {
         "name": "Power"
       }
@@ -93,6 +114,9 @@
     },
     "error_communicating": {
       "message": "Error communicating with Daikin device: {error}"
+    },
+    "invalid_auth": {
+      "message": "The Daikin adapter at {host} rejected the API key or password."
     },
     "not_ready": {
       "message": "The Daikin adapter at {host} is not ready yet."

@@ -1,0 +1,95 @@
+# serializer version: 1
+# name: test_get_charging_history
+  dict({
+    'sessions': list([
+      dict({
+        'billing_type': 'IMMEDIATE',
+        'charge_start_date_time': '2026-08-02T21:20:05+10:00',
+        'charge_stop_date_time': '2026-08-02T21:48:31+10:00',
+        'costs': dict({
+          'AUD': 15.0,
+        }),
+        'country_code': 'AU',
+        'energy': 30.0,
+        'fees': list([
+          dict({
+            'currency_code': 'AUD',
+            'fee_type': 'CHARGING',
+            'is_paid': True,
+            'net_due': 13.64,
+            'pricing_type': 'PAYMENT',
+            'rate_base': 0.5,
+            'session_fee_id': '2',
+            'status': 'PAID',
+            'total_base': 15.0,
+            'total_due': 15.0,
+            'uom': 'kwh',
+            'usage_base': 30.0,
+          }),
+          dict({
+            'currency_code': 'AUD',
+            'fee_type': 'PARKING',
+            'is_paid': True,
+            'net_due': 0.0,
+            'pricing_type': 'PAYMENT',
+            'rate_base': 1.0,
+            'session_fee_id': '3',
+            'status': 'PAID',
+            'total_base': 0.0,
+            'total_due': 0.0,
+            'uom': 'min',
+            'usage_base': 0.0,
+          }),
+        ]),
+        'invoices': list([
+          dict({
+            'content_id': 'content-100000002',
+            'file_name': 'INVOICE-100000002.pdf',
+            'invoice_type': 'IMMEDIATE',
+          }),
+        ]),
+        'session_id': '100000002',
+        'site_location_name': 'Coolangatta, QLD',
+        'unlatch_date_time': '2026-08-02T21:48:31+10:00',
+        'vin': 'LRW3F7EK4NC700000',
+      }),
+      dict({
+        'billing_type': 'IMMEDIATE',
+        'charge_start_date_time': '2026-08-01T20:01:12+10:00',
+        'charge_stop_date_time': '2026-08-01T20:30:40+10:00',
+        'costs': dict({
+          'AUD': 19.55,
+        }),
+        'country_code': 'AU',
+        'energy': 42.5,
+        'fees': list([
+          dict({
+            'currency_code': 'AUD',
+            'fee_type': 'CHARGING',
+            'is_paid': True,
+            'net_due': 17.77,
+            'pricing_type': 'PAYMENT',
+            'rate_base': 0.46,
+            'session_fee_id': '1',
+            'status': 'PAID',
+            'total_base': 19.55,
+            'total_due': 19.55,
+            'uom': 'kwh',
+            'usage_base': 42.5,
+          }),
+        ]),
+        'invoices': list([
+          dict({
+            'content_id': 'content-100000001',
+            'file_name': 'INVOICE-100000001.pdf',
+            'invoice_type': 'IMMEDIATE',
+          }),
+        ]),
+        'session_id': '100000001',
+        'site_location_name': 'Brisbane, QLD',
+        'unlatch_date_time': '2026-08-01T20:30:40+10:00',
+        'vin': 'LRW3F7EK4NC700000',
+      }),
+    ]),
+  })
+# ---

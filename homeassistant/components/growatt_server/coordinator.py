@@ -1,5 +1,6 @@
 """Coordinator module for managing Growatt data fetching."""
 
+from collections.abc import Callable
 import datetime as dt
 import json
 import logging
@@ -83,6 +84,8 @@ def _latest_power_value(
 class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator to manage Growatt data fetching."""
 
+    config_entry: GrowattConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -100,11 +103,12 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.plant_id = plant_id
         self.previous_values: dict[str, Any] = {}
         self._pre_reset_values: dict[str, float] = {}
-        # Populated during _sync_update_data when request_device_list_scan() was called.
-        # Consumed by _async_scan_for_new_devices to avoid a separate executor job
-        # and the extra login() call that would otherwise be required (Classic API).
+        # Populated by async_fetch_device_list_v1() (V1 API), or during
+        # _sync_update_data when request_device_list_scan() was called (Classic API).
+        # The latter avoids a separate executor job and the extra login() call that
+        # would otherwise be required.
         # Thread safety: written in the executor thread, read on the event loop after
-        # async_refresh() awaits the executor job — ordering guarantees safe access.
+        # the executor job is awaited — ordering guarantees safe access.
         self.device_list: list[dict[str, str]] | None = None
         self.rate_limited_until: dt.datetime | None = None
         # Flag set on the event loop (request_device_list_scan) and consumed in the
@@ -164,6 +168,9 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     ) from err
                 _LOGGER.debug("Failed to fetch V1 device list during scan: %s", err)
                 self.device_list = None
+            except RequestException as err:
+                _LOGGER.debug("Failed to fetch V1 device list during scan: %s", err)
+                self.device_list = None
         else:
             try:
                 # login() was already called above; reuse the same session.
@@ -185,6 +192,58 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Failed to fetch Classic device list during scan: %s", err
                 )
                 self.device_list = None
+
+    def _sync_update_min_data(self) -> dict[str, Any]:
+        """Fetch MIN device data via the Open API V1."""
+        try:
+            min_details = self.api.min_detail(self.device_id)
+            min_settings = self.api.min_settings(self.device_id)
+            min_energy = self.api.min_energy(self.device_id)
+        except growattServer.GrowattV1ApiError as err:
+            if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                    translation_placeholders={"error": err.error_msg or str(err)},
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="fetch_data_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+        min_info = {**min_details, **min_settings, **min_energy}
+        _LOGGER.debug("min_info for device %s: %r", self.device_id, min_info)
+        return min_info
+
+    def _sync_update_max_data(self) -> dict[str, Any]:
+        """Fetch MAX device data via the Open API V1."""
+        try:
+            max_info = self.api.max_energy(self.device_id)
+        except growattServer.GrowattV1ApiError as err:
+            if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                    translation_placeholders={"error": err.error_msg or str(err)},
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="fetch_data_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+        if not isinstance(max_info, dict):
+            # Rate-limited calls return a string in "data" instead of an
+            # object. Fail the update so entities become unavailable
+            # instead of showing stale readings.
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="rate_limit_exceeded",
+            )
+
+        _LOGGER.debug("max_info for device %s: %r", self.device_id, max_info)
+        return max_info
 
     def _sync_update_data(self) -> dict[str, Any]:
         """Update data via library synchronously."""
@@ -281,27 +340,9 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif self.device_type == "inverter":
             self.data = self.api.inverter_detail(self.device_id)
         elif self.device_type == "min":
-            # Open API V1: min device
-            try:
-                min_details = self.api.min_detail(self.device_id)
-                min_settings = self.api.min_settings(self.device_id)
-                min_energy = self.api.min_energy(self.device_id)
-            except growattServer.GrowattV1ApiError as err:
-                if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
-                    raise ConfigEntryAuthFailed(
-                        translation_domain=DOMAIN,
-                        translation_key="auth_failed",
-                        translation_placeholders={"error": err.error_msg or str(err)},
-                    ) from err
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="fetch_data_failed",
-                    translation_placeholders={"error": str(err)},
-                ) from err
-
-            min_info = {**min_details, **min_settings, **min_energy}
-            self.data = min_info
-            _LOGGER.debug("min_info for device %s: %r", self.device_id, min_info)
+            self.data = self._sync_update_min_data()
+        elif self.device_type == "max":
+            self.data = self._sync_update_max_data()
         elif self.device_type == "tlx":
             tlx_info = self.api.tlx_detail(self.device_id)
             self.data = tlx_info["data"]
@@ -421,6 +462,17 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self._fetch_device_list = True
 
+    async def async_fetch_device_list_v1(self) -> None:
+        """Fetch the device list without refreshing the plant data (V1 API only)."""
+        self.device_list = None
+        try:
+            await self.hass.async_add_executor_job(self._sync_fetch_device_list)
+        except ConfigEntryAuthFailed:
+            self.config_entry.async_start_reauth(self.hass)
+        except growattServer.GrowattRateLimitError as err:
+            _LOGGER.debug("Failed to fetch V1 device list during scan: %s", err)
+            self.rate_limited_until = dt_util.utcnow() + RATE_LIMIT_RETRY_AFTER
+
     def get_currency(self):
         """Get the currency."""
         return self.data.get("currency")
@@ -524,6 +576,25 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return return_value
 
+    async def async_write(self, func: Callable[..., Any], *args: Any) -> None:
+        """Run a V1 API write in the executor, raising HomeAssistantError on failure."""
+        try:
+            await self.hass.async_add_executor_job(func, *args)
+        except growattServer.GrowattV1ApiError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="api_error_with_code",
+                translation_placeholders={
+                    "error": err.error_msg or str(err),
+                    "code": str(err.error_code),
+                },
+            ) from err
+        except RequestException as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_connection_error",
+            ) from err
+
     async def update_time_segment(
         self, segment_id: int, batt_mode: int, start_time, end_time, enabled: bool
     ) -> None:
@@ -552,28 +623,15 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="token_auth_required",
             )
 
-        try:
-            # Use V1 API for token authentication
-            # The library's _process_response will raise
-            # GrowattV1ApiError if error_code != 0
-            await self.hass.async_add_executor_job(
-                self.api.min_write_time_segment,
-                self.device_id,
-                segment_id,
-                batt_mode,
-                start_time,
-                end_time,
-                enabled,
-            )
-        except growattServer.GrowattV1ApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error_with_code",
-                translation_placeholders={
-                    "error": err.error_msg or str(err),
-                    "code": str(err.error_code),
-                },
-            ) from err
+        await self.async_write(
+            self.api.min_write_time_segment,
+            self.device_id,
+            segment_id,
+            batt_mode,
+            start_time,
+            end_time,
+            enabled,
+        )
 
         # Update coordinator's cached data without making an
         # API call (avoids rate limit)
@@ -687,24 +745,14 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="token_auth_required",
             )
 
-        try:
-            await self.hass.async_add_executor_job(
-                self.api.sph_write_ac_charge_times,
-                self.device_id,
-                charge_power,
-                charge_stop_soc,
-                mains_enabled,
-                periods,
-            )
-        except growattServer.GrowattV1ApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error_with_code",
-                translation_placeholders={
-                    "error": err.error_msg or str(err),
-                    "code": str(err.error_code),
-                },
-            ) from err
+        await self.async_write(
+            self.api.sph_write_ac_charge_times,
+            self.device_id,
+            charge_power,
+            charge_stop_soc,
+            mains_enabled,
+            periods,
+        )
 
         if self.data:
             self.data["chargePowerCommand"] = charge_power
@@ -741,23 +789,13 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="token_auth_required",
             )
 
-        try:
-            await self.hass.async_add_executor_job(
-                self.api.sph_write_ac_discharge_times,
-                self.device_id,
-                discharge_power,
-                discharge_stop_soc,
-                periods,
-            )
-        except growattServer.GrowattV1ApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error_with_code",
-                translation_placeholders={
-                    "error": err.error_msg or str(err),
-                    "code": str(err.error_code),
-                },
-            ) from err
+        await self.async_write(
+            self.api.sph_write_ac_discharge_times,
+            self.device_id,
+            discharge_power,
+            discharge_stop_soc,
+            periods,
+        )
 
         if self.data:
             self.data["disChargePowerCommand"] = discharge_power

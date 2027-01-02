@@ -325,6 +325,7 @@
         Answer questions about the world truthfully.
         Respond simply and to the point in plain text.
         Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+        Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
       ''',
       'created': HAFakeDatetime(2024, 5, 24, 12, 0, tzinfo=datetime.timezone.utc),
       'role': 'system',
@@ -385,6 +386,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),
@@ -402,6 +404,7 @@
         Answer questions about the world truthfully.
         Respond simply and to the point in plain text.
         Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+        Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
       ''',
       'created': HAFakeDatetime(2024, 5, 24, 12, 0, tzinfo=datetime.timezone.utc),
       'role': 'system',
@@ -462,6 +465,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),
@@ -479,6 +483,7 @@
         Answer questions about the world truthfully.
         Respond simply and to the point in plain text.
         Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+        Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
       ''',
       'created': HAFakeDatetime(2024, 5, 24, 12, 0, tzinfo=datetime.timezone.utc),
       'role': 'system',
@@ -539,6 +544,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),
@@ -556,6 +562,7 @@
         Answer questions about the world truthfully.
         Respond simply and to the point in plain text.
         Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+        Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
       ''',
       'created': HAFakeDatetime(2024, 5, 24, 12, 0, tzinfo=datetime.timezone.utc),
       'role': 'system',
@@ -616,6 +623,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),
@@ -633,6 +641,7 @@
         Answer questions about the world truthfully.
         Respond simply and to the point in plain text.
         Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+        Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
       ''',
       'created': HAFakeDatetime(2024, 5, 24, 12, 0, tzinfo=datetime.timezone.utc),
       'role': 'system',
@@ -690,6 +699,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),
@@ -707,6 +717,7 @@
         Answer questions about the world truthfully.
         Respond simply and to the point in plain text.
         Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+        Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
       ''',
       'created': HAFakeDatetime(2024, 5, 24, 12, 0, tzinfo=datetime.timezone.utc),
       'role': 'system',
@@ -767,6 +778,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),
@@ -818,6 +830,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),
@@ -871,6 +884,7 @@
           Answer questions about the world truthfully.
           Respond simply and to the point in plain text.
           Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+          Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
         ''',
         'type': 'text',
       }),

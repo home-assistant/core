@@ -1609,6 +1609,7 @@ async def test_opening_state_tilted_appears_via_metadata_update(
     entity_registry: er.EntityRegistry,
     client,
     hoppe_ehandle_connectsense_state,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test tilt binary sensor is added without recreating the main entity."""
     node = Node(client, hoppe_ehandle_connectsense_state)
@@ -1668,6 +1669,7 @@ async def test_opening_state_tilted_appears_via_metadata_update(
     tilted_state = hass.states.get(tilted_entity_id)
     assert tilted_state is not None
     assert entity_registry.async_get(open_entity_id) == open_entry
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_reenabled_legacy_door_state_entity_follows_opening_state(
@@ -1903,7 +1905,7 @@ async def test_access_control_lock_state_notification_sensors(
     client,
     lock_august_asl03_state,
 ) -> None:
-    """Test Access Control lock state notification from new schemas."""
+    """Test Access Control lock state notification sensors."""
     node = Node(client, _add_lock_state_notification_states(lock_august_asl03_state))
     client.driver.controller.nodes[node.node_id] = node
 

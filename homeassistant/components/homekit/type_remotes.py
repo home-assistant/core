@@ -13,16 +13,12 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_ON,
-    EntityStateAttribute,
-    TargetKey,
-)
+from homeassistant.const import STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import State, callback
 
 from .accessories import TYPES, HomeAccessory
 from .const import (
+    ATTR_ENTITY_ID,
     ATTR_KEY_NAME,
     CHAR_ACTIVE,
     CHAR_ACTIVE_IDENTIFIER,

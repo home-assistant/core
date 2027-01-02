@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import device_tracker, sensor
 from homeassistant.components.asuswrt.const import (
-    CONF_INTERFACE,
+    CONF_DNSMASQ,
     DOMAIN,
     SENSORS_BYTES,
     SENSORS_CPU,
@@ -304,6 +304,7 @@ async def test_temperature_sensors_http_fail(
     assert not hass.states.get(f"{sensor_prefix}_cpu")
     assert not hass.states.get(f"{sensor_prefix}_5_0ghz_2")
     assert not hass.states.get(f"{sensor_prefix}_6_0ghz")
+    assert not hass.states.get(f"{sensor_prefix}_6_0ghz_2")
 
 
 async def _test_temperature_sensors(
@@ -348,6 +349,7 @@ async def test_temperature_sensors_http(
     assert hass.states.get(f"{sensor_prefix}_cpu").state == "71.2"
     assert hass.states.get(f"{sensor_prefix}_5_0ghz_2").state == "40.3"
     assert hass.states.get(f"{sensor_prefix}_6_0ghz").state == "40.4"
+    assert hass.states.get(f"{sensor_prefix}_6_0ghz_2").state == "40.5"
     assert not hass.states.get(f"{sensor_prefix}_5_0ghz")
 
 
@@ -600,41 +602,12 @@ async def test_options_reload(
 
     # change an option that requires integration reload
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INTERFACE: "eth1"}
+        config_entry, options={CONF_DNSMASQ: "/jffs"}
     )
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert connect_legacy.return_value.connection.async_connect.call_count == 2
-
-
-async def test_unique_id_migration(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry, connect_legacy
-) -> None:
-    """Test AsusWRT entities unique id format migration."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=CONFIG_DATA_TELNET,
-        unique_id=ROUTER_MAC_ADDR,
-    )
-    config_entry.add_to_hass(hass)
-
-    obj_entity_id = slugify(f"{HOST} Upload")
-    entity_registry.async_get_or_create(
-        sensor.DOMAIN,
-        DOMAIN,
-        f"{DOMAIN} {ROUTER_MAC_ADDR} Upload",
-        suggested_object_id=obj_entity_id,
-        config_entry=config_entry,
-        disabled_by=None,
-    )
-
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    migr_entity = entity_registry.async_get(f"{sensor.DOMAIN}.{obj_entity_id}")
-    assert migr_entity is not None
-    assert migr_entity.unique_id == slugify(f"{ROUTER_MAC_ADDR}_sensor_tx_bytes")
 
 
 async def test_decorator_errors(

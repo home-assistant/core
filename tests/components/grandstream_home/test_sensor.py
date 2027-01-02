@@ -6,8 +6,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+from . import setup_with_selected_platforms
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_gds_api")
@@ -18,10 +21,7 @@ async def test_sensors(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test the sensor entities."""
-    mock_config_entry.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_with_selected_platforms(hass, mock_config_entry, [Platform.SENSOR])
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 

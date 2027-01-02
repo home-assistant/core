@@ -5,7 +5,7 @@
 # Home Assistant Core
 aiodns==4.0.4
 aiogithubapi==26.0.0
-aiohasupervisor==0.11.0
+aiohasupervisor==0.12.0
 aiohttp-asyncmdnsresolver==0.2.0
 aiohttp-fast-zlib==0.3.0
 aiohttp==3.14.5
@@ -29,8 +29,8 @@ ha-ffmpeg==3.2.2
 hass-nabucasa==2.11.1
 hassil==3.13.1
 home-assistant-bluetooth==2.0.0
-home-assistant-intents==2026.12.1
-httpx2==2.18.1
+home-assistant-intents==2026.12.28
+httpx2==2.18.2
 ifaddr==0.2.0
 infrared-protocols==10.11.0
 Jinja2==3.1.6
@@ -58,7 +58,7 @@ securetar==2026.12.2
 SQLAlchemy==2.1.10
 standard-aifc==3.13.0
 standard-telnetlib==3.13.0
-truststore==0.10.4
+truststore==0.10.5
 typing-extensions>=4.16.0,<5.0
 ulid-transform==2.2.9
 urllib3>=2.0

@@ -3,6 +3,7 @@
 from asyncio import Future, sleep as asyncio_sleep
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 from typing import override
 
@@ -26,6 +27,7 @@ from aiohomeconnect.model.error import (
     HomeConnectApiError,
     HomeConnectError,
     HomeConnectRequestError,
+    HomeConnectResponseError,
     TooManyRequestsError,
     UnauthorizedError,
 )
@@ -53,8 +55,11 @@ from .const import (
     BSH_OPERATION_STATE_PAUSE,
     BSH_OPERATION_STATE_READY,
     DOMAIN,
+    FAILED_REFRESH_RETRY_INITIAL_INTERVAL,
+    FAILED_REFRESH_RETRY_MAX_INTERVAL,
     FAVORITE_PROGRAMS,
     PROGRAM_PROGRESS_EVENT_KEYS,
+    UNKNOWN_APPLIANCE_RETRY_AFTER,
 )
 from .utils import get_dict_from_home_connect_error
 
@@ -132,6 +137,10 @@ class HomeConnectRuntimeData:
         ] = {}
         self.device_registry = dr.async_get(self.hass)
         self.appliance_coordinators = {}
+        # Loop time when an unknown appliance may be fetched again after a failed fetch
+        self._unknown_appliance_retry_times: dict[str, float] = {}
+        # A rate limit is for the account, so it applies to all unknown appliances
+        self._unknown_appliances_rate_limit_time = 0.0
 
     async def async_start_event_listener(self) -> None:
         """Start the event listener and wait until the event stream is connected."""
@@ -218,20 +227,84 @@ class HomeConnectRuntimeData:
                             appliance_coordinator.data.info.connected = True
                             appliance_coordinator.call_all_event_listeners()
 
-                    elif event_message.type == EventType.PAIRED:
+                    elif event_message.type != EventType.DEPAIRED:
+                        # The paired event can be missed,
+                        # e.g. while the event stream is disconnected
+                        if self.hass.loop.time() < max(
+                            self._unknown_appliances_rate_limit_time,
+                            self._unknown_appliance_retry_times.get(
+                                event_message_ha_id, 0
+                            ),
+                        ):
+                            _LOGGER.debug(
+                                "Ignoring %s event from unknown appliance %s,"
+                                " waiting to fetch the appliance again",
+                                event_message.type,
+                                event_message_ha_id,
+                            )
+                            continue
+                        try:
+                            appliance = await self.client.get_specific_appliance(
+                                event_message_ha_id
+                            )
+                        except UnauthorizedError:
+                            raise
+                        except HomeConnectError as error:
+                            # The first event after the delay tries again
+                            delay: float = UNKNOWN_APPLIANCE_RETRY_AFTER
+                            if isinstance(error, TooManyRequestsError):
+                                delay = error.retry_after or delay
+                                self._unknown_appliances_rate_limit_time = (
+                                    self.hass.loop.time() + delay
+                                )
+                            else:
+                                self._unknown_appliance_retry_times[
+                                    event_message_ha_id
+                                ] = self.hass.loop.time() + delay
+                            _LOGGER.debug(
+                                "Ignoring %s event from unknown appliance %s,"
+                                " fetching the appliance failed,"
+                                " not trying again for %s seconds: %s",
+                                event_message.type,
+                                event_message_ha_id,
+                                delay,
+                                error,
+                            )
+                            continue
+                        self._unknown_appliance_retry_times.pop(
+                            event_message_ha_id, None
+                        )
                         appliance_coordinator = HomeConnectApplianceCoordinator(
                             self.hass,
                             self.config_entry,
                             self.client,
                             self.global_listeners,
-                            await self.client.get_specific_appliance(
-                                event_message_ha_id
-                            ),
+                            appliance,
                         )
                         await appliance_coordinator.async_register_shutdown()
                         self.appliance_coordinators[event_message.ha_id] = (
                             appliance_coordinator
                         )
+                        if event_message.type not in (
+                            EventType.CONNECTED,
+                            EventType.PAIRED,
+                        ):
+                            # The other event types don't refresh the data
+                            await appliance_coordinator.attempt_refresh_and_call_listeners()
+                            if (
+                                event_message.type != EventType.DISCONNECTED
+                                and not appliance_coordinator.data.info.connected
+                            ):
+                                appliance_coordinator.data.info.connected = True
+                                appliance_coordinator.call_all_event_listeners()
+
+                    else:
+                        _LOGGER.debug(
+                            "Ignoring %s event from unknown appliance %s",
+                            event_message.type,
+                            event_message_ha_id,
+                        )
+                        continue
 
                     await appliance_coordinator.event_listener(event_message)
 
@@ -244,6 +317,7 @@ class HomeConnectRuntimeData:
             except (
                 EventStreamInterruptedError,
                 HomeConnectRequestError,
+                HomeConnectResponseError,
                 OAuth2TokenRequestBaseError,
                 # The token request leaves a bare TimeoutError unmapped
                 TimeoutError,
@@ -341,9 +415,9 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         appliance: HomeAppliance,
     ) -> None:
         """Initialize."""
-        # Don't set config_entry attribute to avoid default behavior.
-        # HomeConnectApplianceCoordinator doesn't follow the
-        # config entry lifecycle so we can't use the default behavior.
+        # Don't pass the config entry to the base class. It would register the
+        # shutdown of this coordinator on the config entry, which would then keep
+        # the coordinator of a removed appliance in memory until the entry unloads.
         self._config_entry = config_entry
         super().__init__(
             hass,
@@ -681,8 +755,34 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             listener()
 
     @override
+    async def _handle_refresh_interval(self, _now: datetime | None = None) -> None:
+        """Refresh in a task that is cancelled when the config entry unloads.
+
+        The base class uses a task that isn't tied to the config entry,
+        as it doesn't get the config entry.
+        """
+        self._config_entry.async_create_background_task(
+            self.hass,
+            super()._handle_refresh_interval(_now),
+            name=f"{self.name} - refresh",
+        )
+
+    @override
+    @callback
+    def _async_refresh_finished(self) -> None:
+        """Update the entities also after repeated failures.
+
+        An event can have made them available again after the previous failure.
+        """
+        if not self.last_update_success:
+            self.async_update_listeners()
+
+    @override
     async def _async_update_data(self) -> HomeConnectApplianceData:
         """Fetch data from Home Connect."""
+        # Events keep the data up to date, so only a failed refresh is retried
+        retry_interval = self.update_interval
+        self.update_interval = None
         while True:
             try:
                 try:
@@ -712,6 +812,12 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     translation_placeholders=get_dict_from_home_connect_error(error),
                 ) from error
             except HomeConnectError as error:
+                if not self._config_entry.pref_disable_polling:
+                    self.update_interval = (
+                        min(retry_interval * 2, FAILED_REFRESH_RETRY_MAX_INTERVAL)
+                        if retry_interval
+                        else FAILED_REFRESH_RETRY_INITIAL_INTERVAL
+                    )
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="fetch_api_error",

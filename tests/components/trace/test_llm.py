@@ -131,7 +131,12 @@ async def test_get_trace(hass: HomeAssistant, llm_context: llm.LLMContext) -> No
 
     assert {key: result[key] for key in listed["traces"][0]} == listed["traces"][0]
     assert result["entity_id"] == "automation.kitchen"
-    assert "config" not in result
+    assert result["config"] == {
+        "id": "kitchen",
+        "alias": "Kitchen",
+        "triggers": {"trigger": "event", "event_type": "test_event"},
+        "actions": [{"event": "kitchen_done"}, {"action": "script.cleanup"}],
+    }
     assert [step["path"] for step in result["steps"]] == [
         "trigger/0",
         "action/0",

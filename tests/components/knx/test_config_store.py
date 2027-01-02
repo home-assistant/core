@@ -47,6 +47,7 @@ from homeassistant.components.knx.storage.entity_store_schema import (
 )
 from homeassistant.components.knx.storage.entity_store_validation import (
     EntityStoreValidationException,
+    ValidatedRegistryOptions,
     async_validate_registry_options,
     validate_entity_data,
 )
@@ -97,6 +98,7 @@ async def test_create_entity(
     # identifiers are returned as a list of dicts; check unique_id present
     identifiers = group_mapping["1/2/3"]
     assert identifiers[0]["unique_id"] == test_entity.unique_id
+    assert identifiers[0]["entity_id"] == test_entity.entity_id
     assert identifiers[0]["platform"] == Platform.SWITCH
     assert identifiers[0]["ui"] is True
     assert identifiers[0]["disabled"] is False
@@ -749,7 +751,7 @@ async def test_create_entity_area_deleted_meanwhile(
 
     async def _delete_area_after_validation(
         *args: Any,
-    ) -> tuple[str | None, str | None]:
+    ) -> ValidatedRegistryOptions:
         result = await async_validate_registry_options(*args)
         area_registry.async_delete(kitchen.id)
         return result
@@ -1131,12 +1133,14 @@ async def test_disabled_ui_entity_at_setup(
     switch_identifier = {
         "platform": "switch",
         "unique_id": "knx_es_9d97829f47f1a2a3176a7c5b4216070c",
+        "entity_id": "switch.knx_knx_es_9d97829f47f1a2a3176a7c5b4216070c",
         "ui": True,
         "disabled": True,
     }
     light_identifier = {
         "platform": "light",
         "unique_id": "knx_es_01J85ZKTFHSZNG4X9DYBE592TF",
+        "entity_id": "light.test",
         "ui": True,
         "disabled": False,
     }
@@ -1202,6 +1206,7 @@ async def test_update_disabled_entity(
             {
                 "platform": "switch",
                 "unique_id": test_entity.unique_id,
+                "entity_id": test_entity_id,
                 "ui": True,
                 "disabled": True,
             }
@@ -1754,7 +1759,10 @@ async def test_migration_1_to_2(
     new_data = await async_load_json_object_fixture(
         hass, "config_store_light.json", "knx"
     )
-    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == new_data
+    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == {
+        **new_data,
+        "owner": {"domain": "knx", "entry_id": knx.mock_config_entry.entry_id},
+    }
 
 
 async def test_migration_2_1_to_2_5(
@@ -1770,7 +1778,10 @@ async def test_migration_2_1_to_2_5(
     new_data = await async_load_json_object_fixture(
         hass, "config_store_binarysensor.json", "knx"
     )
-    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == new_data
+    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == {
+        **new_data,
+        "owner": {"domain": "knx", "entry_id": knx.mock_config_entry.entry_id},
+    }
 
 
 async def test_migration_2_4_to_2_5(
@@ -1786,7 +1797,10 @@ async def test_migration_2_4_to_2_5(
     new_data = await async_load_json_object_fixture(
         hass, "config_store_entity_category.json", "knx"
     )
-    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == new_data
+    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == {
+        **new_data,
+        "owner": {"domain": "knx", "entry_id": knx.mock_config_entry.entry_id},
+    }
 
     # entities that could not be set up before are now created
     assert hass.states.get("sensor.test_sensor")

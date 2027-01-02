@@ -329,6 +329,32 @@ async def test_auth_failure_starts_reauth(
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(ClientError("connection failed"), id="client_error"),
+        pytest.param(HTTPError(), id="http_exception"),
+        pytest.param(TimeoutError("timed out"), id="timeout_error"),
+    ],
+)
+async def test_setup_entry_not_ready(hass: HomeAssistant, exception: Exception) -> None:
+    """Transient network errors during setup trigger a setup retry."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_ENTRY_DATA)
+    entry.add_to_hass(hass)
+
+    mock_hive = _make_mock_hive({})
+    mock_hive.session.startSession.side_effect = exception
+
+    with patch(
+        "homeassistant.components.hive.Hive",
+        return_value=mock_hive,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
 async def test_all_platforms_forwarded_without_devices(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,

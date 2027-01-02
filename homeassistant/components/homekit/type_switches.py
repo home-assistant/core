@@ -1,5 +1,6 @@
 """Class to hold all switch accessories."""
 
+from functools import partial
 import logging
 from typing import Any, Final, NamedTuple, override
 
@@ -68,6 +69,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, State, callback, split_entity_id
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
@@ -203,7 +205,12 @@ class Switch(HomeAccessory):
     def __init__(self, *args: Any) -> None:
         """Initialize a Switch accessory object."""
         super().__init__(*args, category=CATEGORY_SWITCH)
-        self._domain, self._object_id = split_entity_id(self.entity_id)
+        self._domain, object_id = split_entity_id(self.entity_id)
+        if self._domain == "script":
+            # A script's own action is named after its unique ID, which stays the
+            # same when the entity ID is changed.
+            entry = er.async_get(self.hass).async_get(self.entity_id)
+            self._script_action = entry.unique_id if entry else object_id
         state = self.hass.states.get(self.entity_id)
         assert state
 
@@ -235,7 +242,7 @@ class Switch(HomeAccessory):
 
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
         if self._domain == "script":
-            service = self._object_id
+            service = self._script_action
             params = {}
         elif value:
             service = SWITCH_TURN_ON_SERVICES[self._domain]
@@ -597,15 +604,24 @@ class SelectSwitch(HomeAccessory):
             self.select_chars[option] = serv_option.configure_char(
                 CHAR_ON,
                 value=False,
-                setter_callback=lambda value, option=option: self.select_option(option),
+                setter_callback=partial(self.select_option, option),
             )
         self.set_primary_service(self.select_chars[options[0]])
         # Set the state so it is in sync on initial
         # GET to avoid an event storm after homekit startup
         self.async_update_state(state)
 
-    def select_option(self, option: str) -> None:
-        """Set option from HomeKit."""
+    def select_option(self, option: str, value: bool) -> None:
+        """Select an option if its outlet is switched on from HomeKit."""
+        if not value:
+            # An option can't be deselected, so if no outlet is left on,
+            # switch the one of the current option back on
+            _LOGGER.debug("%s: Ignoring turn off of %s", self.entity_id, option)
+            state = self.hass.states.get(self.entity_id)
+            if state and not any(char.value for char in self.select_chars.values()):
+                self.async_update_state(state)
+            return
+
         _LOGGER.debug("%s: Set option to %s", self.entity_id, option)
         service, option_argument = SELECT_OPTION_SERVICES[self.domain]
         self.async_call_service(

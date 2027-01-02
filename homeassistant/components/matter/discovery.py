@@ -89,7 +89,7 @@ def _matches_cluster_revision(
 
 
 @callback
-def async_discover_entities(
+def async_discover_entities(  # noqa: C901
     endpoint: MatterEndpoint, server_schema: int
 ) -> Generator[MatterEntityInfo]:
     """Run discovery on MatterEndpoint and return matching MatterEntityInfo(s)."""
@@ -167,6 +167,19 @@ def async_discover_entities(
         ):
             continue
 
+        # check for semantic tags that need to be present on the endpoint
+        if schema.semantic_tags is not None and not all(
+            semantic_tag.on_endpoint(endpoint) for semantic_tag in schema.semantic_tags
+        ):
+            continue
+
+        # check for semantic tags that may not be present on the endpoint
+        if schema.absent_semantic_tags is not None and any(
+            semantic_tag.on_endpoint(endpoint)
+            for semantic_tag in schema.absent_semantic_tags
+        ):
+            continue
+
         # check for required features in cluster featuremap (all must be set)
         if (
             schema.featuremap_contains is not None
@@ -241,6 +254,9 @@ def async_discover_entities(
         ):
             continue
 
+        if schema.endpoint_filter is not None and not schema.endpoint_filter(endpoint):
+            continue
+
         # FINISH all validation checks
         # all checks passed, this value belongs to an entity
 
@@ -248,9 +264,10 @@ def async_discover_entities(
         if schema.optional_attributes:
             # check optional attributes
             for optional_attribute in schema.optional_attributes:
-                if optional_attribute in attributes_to_watch:
-                    continue
-                if endpoint.has_attribute(None, optional_attribute):
+                if (
+                    optional_attribute not in attributes_to_watch
+                    and endpoint.has_attribute(None, optional_attribute)
+                ):
                     attributes_to_watch.append(optional_attribute)
 
         yield MatterEntityInfo(

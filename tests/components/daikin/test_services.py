@@ -2,7 +2,9 @@
 
 from unittest.mock import AsyncMock
 
+from aiohttp import ClientError
 import probatio
+from pydaikin.exceptions import DaikinCommandRejected
 import pytest
 
 from homeassistant.components.daikin.const import DOMAIN
@@ -177,3 +179,44 @@ async def test_set_demand_control_unsupported(
             blocking=True,
         )
     assert err.value.translation_key == "demand_control_unsupported"
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        (
+            DaikinCommandRejected("PARAM NG"),
+            "Daikin rejected the request: ret=PARAM NG",
+        ),
+        (ClientError("connection lost"), "connection lost"),
+        (TimeoutError, "TimeoutError"),
+    ],
+)
+async def test_set_demand_control_failed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    zone_device: ZoneDevice,
+    side_effect: Exception,
+    error: str,
+) -> None:
+    """Test the set_demand_control service when the command fails."""
+    zone_device.support_demand_control = True
+    zone_device.set_demand_control = AsyncMock(side_effect=side_effect)
+
+    config_entry = await async_setup_daikin(hass, zone_device)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "set_demand_control",
+            {
+                CommonServiceArgument.DEVICE_ID: _device_id(
+                    device_registry, config_entry.entry_id, zone_device.mac
+                ),
+                DaikinServiceArgument.EN_DEMAND: True,
+                DaikinServiceArgument.MAX_POW: 40,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "error_communicating"
+    assert err.value.translation_placeholders == {"error": error}

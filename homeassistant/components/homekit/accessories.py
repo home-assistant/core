@@ -56,8 +56,6 @@ from homeassistant.components.vacuum import DOMAIN as VACUUM_DOMAIN, VacuumEntit
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SERVICE,
     CONF_NAME,
     CONF_TYPE,
     LIGHT_LUX,
@@ -96,10 +94,12 @@ from .const import (
     ATTR_BATTERY_CHARGING,
     ATTR_BATTERY_LEVEL,
     ATTR_DISPLAY_NAME,
+    ATTR_ENTITY_ID,
     ATTR_HW_VERSION,
     ATTR_INTEGRATION,
     ATTR_MANUFACTURER,
     ATTR_MODEL,
+    ATTR_SERVICE,
     ATTR_SW_VERSION,
     ATTR_VALUE,
     BRIDGE_MODEL,

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from typing import override
 
-from vallox_websocket_api import MetricData
+from vallox_websocket_api import CellState, MetricData
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -26,13 +26,16 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
-from .const import (
-    PRESET_MODE_TO_VALLOX_PROFILE,
-    VALLOX_CELL_STATE_TO_STR,
-    VALLOX_PROFILE_TO_PRESET_MODE,
-)
+from .const import PRESET_MODE_TO_VALLOX_PROFILE, VALLOX_PROFILE_TO_PRESET_MODE
 from .coordinator import ValloxConfigEntry, ValloxDataUpdateCoordinator
 from .entity import ValloxEntity
+
+CELL_STATE_TO_STR = {
+    CellState.HEAT_RECOVERY: "heat_recovery",
+    CellState.COOL_RECOVERY: "cool_recovery",
+    CellState.BYPASS: "bypass",
+    CellState.DEFROST: "defrosting",
+}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -113,9 +116,9 @@ def _next_filter_change(data: MetricData) -> datetime | None:
 
 def _cell_state(data: MetricData) -> str | None:
     """Return the name of the cell state."""
-    if not isinstance(cell_state := data.get("A_CYC_CELL_STATE"), int):
+    if (cell_state := data.cell_state) is None:
         return None
-    return VALLOX_CELL_STATE_TO_STR.get(cell_state)
+    return CELL_STATE_TO_STR.get(cell_state)
 
 
 METRIC_SENSOR_ENTITIES: tuple[ValloxMetricSensorEntityDescription, ...] = (
@@ -234,7 +237,7 @@ COMPUTED_SENSOR_ENTITIES: tuple[ValloxComputedSensorEntityDescription, ...] = (
         key="cell_state",
         translation_key="cell_state",
         device_class=SensorDeviceClass.ENUM,
-        options=list(VALLOX_CELL_STATE_TO_STR.values()),
+        options=list(CELL_STATE_TO_STR.values()),
         value_fn=_cell_state,
     ),
     ValloxComputedSensorEntityDescription(

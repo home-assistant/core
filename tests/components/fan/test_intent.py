@@ -1,5 +1,6 @@
 """Intent tests for the fan platform."""
 
+import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.fan import (
@@ -35,3 +36,25 @@ async def test_set_speed_intent(hass: HomeAssistant) -> None:
     assert call.domain == DOMAIN
     assert call.service == FanService.TURN_ON
     assert call.data == {"entity_id": entity_id, "percentage": 50}
+
+
+@pytest.mark.parametrize("slots", [{}, {"preferred_area_id": {"value": "kitchen"}}])
+async def test_set_speed_intent_requires_target(
+    hass: HomeAssistant, slots: dict[str, dict[str, str]]
+) -> None:
+    """Test that a call without a target does not set the speed of all fans."""
+    await fan_intent.async_setup_intents(hass)
+
+    hass.states.async_set(f"{DOMAIN}.test_fan", STATE_OFF)
+    calls = async_mock_service(hass, DOMAIN, FanService.TURN_ON)
+
+    with pytest.raises(intent.IntentHandleError, match="Cannot target all devices"):
+        await intent.async_handle(
+            hass,
+            "test",
+            fan_intent.INTENT_FAN_SET_SPEED,
+            {FanServiceArgument.PERCENTAGE: {"value": 50}} | slots,
+        )
+    await hass.async_block_till_done()
+
+    assert len(calls) == 0

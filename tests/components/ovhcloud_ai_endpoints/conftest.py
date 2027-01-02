@@ -5,9 +5,8 @@ import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from openai.types import CompletionUsage, Model
-from openai.types.chat import ChatCompletion, ChatCompletionMessage
-from openai.types.chat.chat_completion import Choice
+from openai.types import Model
+from openai.types.chat import ChatCompletionChunk
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
 
@@ -17,6 +16,8 @@ from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL, CON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
+
+from . import answer_chunks, stream_chunks
 
 
 @pytest.fixture
@@ -86,36 +87,19 @@ async def mock_openai_client(hass: HomeAssistant) -> AsyncGenerator[AsyncMock]:
         for model in models:
             yield model
 
+    def _create_completion(
+        *args: Any, **kwargs: Any
+    ) -> AsyncGenerator[ChatCompletionChunk]:
+        """Answer each request with a new stream."""
+        return stream_chunks(answer_chunks("Hello", ", how can I help you?"))
+
     with patch(
         "homeassistant.components.ovhcloud_ai_endpoints.AsyncOpenAI"
     ) as mock_async_openai:
         client = mock_async_openai.return_value
         client.with_options.return_value = client
         client.models.list = MagicMock(side_effect=_list_models)
-        client.chat.completions.create = AsyncMock(
-            return_value=ChatCompletion(
-                id="chatcmpl-1234567890ABCDEFGHIJKLMNOPQRS",
-                choices=[
-                    Choice(
-                        finish_reason="stop",
-                        index=0,
-                        message=ChatCompletionMessage(
-                            content="Hello, how can I help you?",
-                            role="assistant",
-                            function_call=None,
-                            tool_calls=None,
-                        ),
-                    )
-                ],
-                created=1700000000,
-                model="Meta-Llama-3_3-70B-Instruct",
-                object="chat.completion",
-                system_fingerprint=None,
-                usage=CompletionUsage(
-                    completion_tokens=9, prompt_tokens=8, total_tokens=17
-                ),
-            )
-        )
+        client.chat.completions.create = AsyncMock(side_effect=_create_completion)
         yield client
 
 

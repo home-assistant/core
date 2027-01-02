@@ -552,7 +552,10 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
                 and LightServiceArgument.COLOR_TEMP_KELVIN not in kwargs
             )
         ):
-            if self._color_mode_wrapper:
+            if (
+                self._color_mode_wrapper
+                and WorkMode.COLOUR in self._color_mode_wrapper.options
+            ):
                 commands.extend(
                     self._color_mode_wrapper.get_update_commands(
                         self.device, WorkMode.COLOUR

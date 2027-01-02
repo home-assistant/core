@@ -45,6 +45,9 @@ from .const import (
 from .coordinator import DaikinConfigEntry, DaikinCoordinator
 from .entity import DaikinEntity
 
+# Updates are handled by the coordinator
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class DaikinSensorEntityDescription(SensorEntityDescription):

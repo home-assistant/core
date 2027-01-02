@@ -6,7 +6,7 @@ from enum import IntEnum
 import logging
 from typing import cast
 
-from mysensors import BaseAsyncGateway, Message
+from mysensors import BaseAsyncGateway
 from mysensors.sensor import ChildSensor
 import probatio
 
@@ -30,6 +30,7 @@ from .const import (
     SensorType,
     ValueType,
 )
+from .discovery import SUPPORTED_CHILD_TYPES
 from .models import MySensorsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -169,16 +170,6 @@ def invalid_msg(
     )
 
 
-def validate_set_msg(
-    gateway_id: GatewayId, msg: Message
-) -> dict[Platform, list[DevId]]:
-    """Validate a set message."""
-    if not validate_node(msg.gateway, msg.node_id):
-        return {}
-    child = msg.gateway.sensors[msg.node_id].children[msg.child_id]
-    return validate_child(gateway_id, msg.gateway, msg.node_id, child, msg.sub_type)
-
-
 def validate_node(gateway: BaseAsyncGateway, node_id: int) -> bool:
     """Validate a node."""
     if gateway.sensors[node_id].sketch_name is None:
@@ -211,6 +202,9 @@ def validate_child(
     }
     platforms: list[Platform] = TYPE_TO_PLATFORMS.get(child_type_name, [])
     if not platforms:
+        if child.type in SUPPORTED_CHILD_TYPES:
+            # The discovery schemas handle this child.
+            return validated
         _LOGGER.warning("Child type %s is not supported", child.type)
         return validated
 

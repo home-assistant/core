@@ -1,17 +1,21 @@
 """Fixtures for Zamg integration tests."""
 
 from collections.abc import Generator
+from datetime import datetime
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
-from zamg import ZamgData as ZamgDevice
+from zamg import NwpForecast, NwpForecastRecord, ZamgData as ZamgDevice
 
 from homeassistant.components.zamg.const import CONF_STATION_ID, DOMAIN
 from homeassistant.core import HomeAssistant
 
 TEST_STATION_ID = "11240"
 TEST_STATION_NAME = "Graz/Flughafen"
+
+TEST_STATION_LOCATION = (46.99305556, 15.43916667)
 
 TEST_STATION_ID_2 = "11035"
 TEST_STATION_NAME_2 = "WIEN/HOHE WARTE"
@@ -67,8 +71,40 @@ def mock_zamg() -> Generator[MagicMock]:
         yield zamg
 
 
+def _forecast_record(values: dict[str, Any]) -> NwpForecastRecord:
+    """Return a forecast record with all values not given set to None."""
+    fields: dict[str, Any] = dict.fromkeys(NwpForecastRecord.__dataclass_fields__)
+    fields.update(values)
+    fields["valid_time"] = datetime.fromisoformat(values["valid_time"])
+    return NwpForecastRecord(**fields)
+
+
+def load_forecast() -> NwpForecast:
+    """Return the forecast of the forecast.json fixture."""
+    data = load_json_object_fixture("zamg/forecast.json")
+    return NwpForecast(
+        reference_time=datetime.fromisoformat(data["reference_time"]),
+        requested_latitude=data["requested_latitude"],
+        requested_longitude=data["requested_longitude"],
+        resolved_latitude=data["resolved_latitude"],
+        resolved_longitude=data["resolved_longitude"],
+        records=tuple(_forecast_record(record) for record in data["records"]),
+    )
+
+
 @pytest.fixture
-def mock_zamg_coordinator() -> Generator[MagicMock]:
+def mock_nwp_client() -> Generator[MagicMock]:
+    """Return a mocked NWP forecast client."""
+    with patch(
+        "homeassistant.components.zamg.coordinator.NwpClient", autospec=True
+    ) as nwp_mock:
+        client = nwp_mock.return_value
+        client.get_forecast.return_value = load_forecast()
+        yield client
+
+
+@pytest.fixture
+def mock_zamg_coordinator(mock_nwp_client: MagicMock) -> Generator[MagicMock]:
     """Return a mocked Zamg client."""
 
     with patch(
@@ -83,6 +119,7 @@ def mock_zamg_coordinator() -> Generator[MagicMock]:
         zamg.closest_station.return_value = TEST_STATION_ID
         zamg.get_data.return_value = TEST_STATION_ID
         zamg.get_station_name = TEST_STATION_NAME
+        zamg.get_station_location = TEST_STATION_LOCATION
         yield zamg
 
 

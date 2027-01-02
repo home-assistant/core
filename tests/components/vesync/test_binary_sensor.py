@@ -6,7 +6,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -49,6 +49,41 @@ async def test_sensor_state(
     # Check states
     for entity in entities:
         assert hass.states.get(entity.entity_id) == snapshot(name=entity.entity_id)
+
+
+@pytest.mark.parametrize(
+    ("light_detection", "environment_light_state", "expected_state"),
+    [
+        pytest.param(1, 0, STATE_ON, id="lit"),
+        pytest.param(1, 1, STATE_OFF, id="dark"),
+        pytest.param(1, 2, STATE_UNKNOWN, id="unrecognized_reading"),
+        pytest.param(0, 1, STATE_UNKNOWN, id="light_detection_off"),
+    ],
+)
+async def test_ambient_light_needs_light_detection(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    light_detection: int,
+    environment_light_state: int,
+    expected_state: str,
+) -> None:
+    """Test the ambient light sensor has a state only while light detection is on."""
+    mock_devices_response(
+        aioclient_mock,
+        "Air Purifier Vital 200S",
+        details_override={
+            "lightDetectionSwitch": light_detection,
+            "environmentLightState": environment_light_state,
+        },
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("binary_sensor.air_purifier_vital_200s_ambient_light")
+    assert state is not None
+    assert state.state == expected_state
 
 
 @pytest.mark.parametrize(

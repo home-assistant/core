@@ -12,6 +12,7 @@ from .connection import DATA_REGISTRY, ConnectionRegistry, async_register_connec
 from .const import DOMAIN
 from .device_manager import DeviceManager, device_identifier
 from .entity import LoRaWANEntity
+from .llm_api import async_register_llm_api
 from .validation import (
     NoConnectionsError,
     NoSupportedDevicesError,
@@ -39,6 +40,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
 
     websocket_api.async_setup(hass)
+    async_register_llm_api(hass)
 
     @callback
     def shutdown(event: Event) -> None:

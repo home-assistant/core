@@ -22,7 +22,7 @@ from homeassistant.components.stream.const import (
     OUTPUT_IDLE_TIMEOUT,
     RECORDER_PROVIDER,
 )
-from homeassistant.components.stream.core import Orientation, Part
+from homeassistant.components.stream.core import IdleTimer, Orientation, Part
 from homeassistant.components.stream.fmp4utils import find_box
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -428,3 +428,57 @@ async def test_record_stream_rotate(hass: HomeAssistant, filename, h264_video) -
     assert os.path.exists(filename)
     data = await hass.async_add_executor_job(Path(filename).read_bytes)
     assert_mp4_has_transform_matrix(data, stream.dynamic_stream_settings.orientation)
+
+
+async def test_recorder_late_segment_after_cleanup(
+    hass: HomeAssistant, filename: str, h264_video: BytesIO
+) -> None:
+    """Test recording finishes when a late segment arrives after cleanup."""
+    segment_1 = Segment(sequence=1, stream_id=0)
+    add_parts_to_segment(segment_1, h264_video)
+    segment_1.duration = 4
+    segment_2 = Segment(sequence=2, stream_id=0)
+    add_parts_to_segment(segment_2, h264_video)
+    segment_2.duration = 4
+
+    stream = create_stream(hass, "blank", {}, dynamic_stream_settings())
+    with (
+        patch.object(hass.config, "is_allowed_path", return_value=True),
+        patch.object(stream, "start"),
+    ):
+        make_recording = hass.async_create_task(stream.async_record(filename))
+        await asyncio.sleep(0)
+
+        recorder_output = stream.outputs()[RECORDER_PROVIDER]
+        recorder_output.put(segment_1)
+        await asyncio.sleep(0)
+
+        # Fire the IdleTimer to trigger cleanup, then queue a late segment
+        # before the recorder finishes writing segment_1.
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
+        recorder_output.put(segment_2)
+
+        await asyncio.wait_for(make_recording, timeout=5)
+
+    assert recorder_output.idle
+    assert recorder_output.idle_timer._unsub is None
+    assert os.path.exists(filename)
+
+
+async def test_idle_timer_restart_after_clear(hass: HomeAssistant) -> None:
+    """Test IdleTimer can be restarted after clear() cancels a pending timer."""
+    fired = asyncio.Event()
+
+    async def on_idle() -> None:
+        fired.set()
+
+    timer = IdleTimer(hass, 30, on_idle)
+    timer.start()
+    timer.clear()
+    timer.start()
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
+    await hass.async_block_till_done()
+
+    assert timer.idle
+    assert fired.is_set()

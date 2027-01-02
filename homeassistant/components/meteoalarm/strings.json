@@ -21,6 +21,20 @@
         },
         "description": "Get weather warnings for the areas that contain a location."
       },
+      "outside_country": {
+        "description": "This location seems to be outside the country you picked. Only that country's MeteoAlarm feed is read, so you may get no warnings for it.",
+        "menu_options": {
+          "add_anyway": "Use it anyway",
+          "location": "Change the country or location"
+        }
+      },
+      "reconfigure": {
+        "description": "Change the location or region to get weather warnings for. The sensor stays the same.",
+        "menu_options": {
+          "location": "[%key:component::meteoalarm::config::step::user::menu_options::location%]",
+          "region": "[%key:component::meteoalarm::config::step::user::menu_options::region%]"
+        }
+      },
       "region": {
         "data": {
           "country": "[%key:common::config_flow::data::country%]",
@@ -43,6 +57,17 @@
       }
     }
   },
+  "exceptions": {
+    "fetch_areas_failed": {
+      "message": "The MeteoAlarm areas can't be downloaded."
+    },
+    "update_failed": {
+      "message": "The MeteoAlarm warnings can't be updated."
+    },
+    "warnings_unknown": {
+      "message": "MeteoAlarm can't be reached, so it's not known whether there are any warnings."
+    }
+  },
   "issues": {
     "deprecated_yaml_import_issue_cannot_connect": {
       "description": "Configuring MeteoAlarm using YAML is being removed, but your configuration for {province} ({country}) could not be imported because MeteoAlarm could not be reached.\n\nCheck your internet connection and restart Home Assistant to try again, or remove the `meteoalarm` binary sensor from your configuration.yaml and add the integration in the UI.",
@@ -56,9 +81,20 @@
       "fix_flow": {
         "abort": {
           "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
-          "entry_removed": "This MeteoAlarm region has been removed."
+          "cannot_reconfigure": "This MeteoAlarm region can't be changed right now. Make sure that it's enabled, then try again.",
+          "entry_removed": "This MeteoAlarm region has been removed.",
+          "reconfigure_started": "Continue in the next form to get warnings for your home location.",
+          "region_changed": "This MeteoAlarm region has been changed."
         },
         "step": {
+          "init": {
+            "description": "MeteoAlarm now matches a region by its whole area name or EMMA_ID code. No area named exactly {province} has had a warning yet, but {province} is part of the names of areas that have.\n\nUntil you fix this, {title} also shows the warnings for those areas. From Home Assistant {version}, it will only show warnings for an area named exactly {province}.",
+            "menu_options": {
+              "home_location": "Use my home location instead",
+              "pick_area": "Pick an area"
+            },
+            "title": "Fix the region for {title}"
+          },
           "pick_area": {
             "data": {
               "province": "Area"
@@ -66,12 +102,24 @@
             "data_description": {
               "province": "The area to get warnings for."
             },
-            "description": "MeteoAlarm now matches a region by its whole area name or EMMA_ID code. No area named exactly {province} has had a warning yet, but {province} is part of the names of areas that have.\n\nUntil you pick one, {title} also shows the warnings for those areas. From Home Assistant {version}, it will only show warnings for an area named exactly {province}.\n\nPick the area you mean, or pick {province} to keep the name as it is.",
+            "description": "Pick the area you mean, or pick {province} to keep the name as it is.",
             "title": "Pick the area for {title}"
           }
         }
       },
       "title": "MeteoAlarm region {province} may be only part of an area name"
+    }
+  },
+  "services": {
+    "get_warnings": {
+      "description": "Gets every current weather warning for a location or region, most severe first.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The location or region to get the warnings for.",
+          "name": "Location or region"
+        }
+      },
+      "name": "Get warnings"
     }
   }
 }

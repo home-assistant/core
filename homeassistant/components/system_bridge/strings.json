@@ -62,6 +62,9 @@
       },
       "pending_reboot": {
         "name": "Pending reboot"
+      },
+      "services_busy": {
+        "name": "Busy"
       }
     },
     "button": {
@@ -114,6 +117,18 @@
           },
           "title": {
             "name": "Title"
+          }
+        }
+      },
+      "power": {
+        "name": "[%key:common::entity::button::power::name%]",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "resumed": "Resumed",
+              "shutting_down": "Shutting down",
+              "sleeping": "Sleeping"
+            }
           }
         }
       }
@@ -332,6 +347,19 @@
       },
       "processes_load_cpu": {
         "name": "Load CPU {cpu_id}"
+      },
+      "service_health": {
+        "state": {
+          "degraded": "Degraded",
+          "failed": "Failed",
+          "inactive": "Inactive",
+          "missing": "Missing",
+          "ok": "OK",
+          "paused": "[%key:common::state::paused%]",
+          "running": "Running",
+          "stale": "Stale",
+          "warning": "Warning"
+        }
       },
       "space_used": {
         "name": "{partition} space used"

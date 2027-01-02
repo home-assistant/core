@@ -92,6 +92,17 @@
       "wallbox_solar_power": {
         "default": "mdi:ev-station"
       }
+    },
+    "switch": {
+      "charging_allowed": {
+        "default": "mdi:ev-station"
+      },
+      "one_phase": {
+        "default": "mdi:numeric-1-circle-outline"
+      },
+      "solar_mode": {
+        "default": "mdi:solar-power"
+      }
     }
   }
 }

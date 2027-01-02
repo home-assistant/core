@@ -1,0 +1,1096 @@
+# serializer version: 1
+# name: test_create_form[counter]
+  dict({
+    'fields': list([
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'default': 0,
+        'name': 'initial',
+        'optional': True,
+        'required': False,
+        'type': 'integer',
+      }),
+      dict({
+        'default': None,
+        'name': 'maximum',
+        'nullable': True,
+        'optional': True,
+        'required': False,
+        'type': 'integer',
+      }),
+      dict({
+        'default': None,
+        'name': 'minimum',
+        'nullable': True,
+        'optional': True,
+        'required': False,
+        'type': 'integer',
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+      dict({
+        'default': True,
+        'name': 'restore',
+        'optional': True,
+        'required': False,
+        'type': 'boolean',
+      }),
+      dict({
+        'default': 1,
+        'minimum': 0,
+        'name': 'step',
+        'optional': True,
+        'required': False,
+        'type': 'integer',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Counter',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[input_boolean]
+  dict({
+    'fields': list([
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'name': 'initial',
+        'optional': True,
+        'required': False,
+        'type': 'boolean',
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Input boolean',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[input_button]
+  dict({
+    'fields': list([
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Input button',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[input_datetime]
+  dict({
+    'fields': list([
+      dict({
+        'default': False,
+        'name': 'has_date',
+        'optional': True,
+        'required': False,
+        'type': 'boolean',
+      }),
+      dict({
+        'default': False,
+        'name': 'has_time',
+        'optional': True,
+        'required': False,
+        'type': 'boolean',
+      }),
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'name': 'initial',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Input datetime',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[input_number]
+  dict({
+    'fields': list([
+      dict({
+        'enum': list([
+          'absolute_humidity',
+          'apparent_power',
+          'aqi',
+          'area',
+          'atmospheric_pressure',
+          'battery',
+          'blood_glucose_concentration',
+          'carbon_monoxide',
+          'carbon_dioxide',
+          'conductivity',
+          'current',
+          'data_rate',
+          'data_size',
+          'distance',
+          'duration',
+          'energy',
+          'energy_distance',
+          'energy_storage',
+          'frequency',
+          'gas',
+          'humidity',
+          'illuminance',
+          'irradiance',
+          'moisture',
+          'monetary',
+          'nitrogen_dioxide',
+          'nitrogen_monoxide',
+          'nitrous_oxide',
+          'ozone',
+          'ph',
+          'pm1',
+          'pm10',
+          'pm25',
+          'pm4',
+          'power_factor',
+          'power',
+          'precipitation',
+          'precipitation_intensity',
+          'pressure',
+          'radon',
+          'reactive_energy',
+          'reactive_power',
+          'signal_strength',
+          'sound_pressure',
+          'speed',
+          'sulphur_dioxide',
+          'temperature',
+          'temperature_delta',
+          'volatile_organic_compounds',
+          'volatile_organic_compounds_parts',
+          'voltage',
+          'volume',
+          'volume_storage',
+          'volume_flow_rate',
+          'water',
+          'weight',
+          'wind_direction',
+          'wind_speed',
+        ]),
+        'format': 'lower',
+        'name': 'device_class',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'name': 'initial',
+        'optional': True,
+        'required': False,
+        'type': 'number',
+      }),
+      dict({
+        'name': 'max',
+        'required': True,
+        'type': 'number',
+      }),
+      dict({
+        'name': 'min',
+        'required': True,
+        'type': 'number',
+      }),
+      dict({
+        'default': 'slider',
+        'enum': list([
+          'box',
+          'slider',
+        ]),
+        'name': 'mode',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+      dict({
+        'default': 1,
+        'minimum': 1e-09,
+        'name': 'step',
+        'optional': True,
+        'required': False,
+        'type': 'number',
+      }),
+      dict({
+        'name': 'unit_of_measurement',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Input number',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[input_select]
+  dict({
+    'fields': list([
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'name': 'initial',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+      dict({
+        'items': dict({
+          'type': 'string',
+        }),
+        'name': 'options',
+        'required': True,
+        'type': 'array',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Input select',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[input_text]
+  dict({
+    'fields': list([
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'name': 'initial',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+      dict({
+        'default': 100,
+        'maximum': 255,
+        'minimum': 1,
+        'name': 'max',
+        'optional': True,
+        'required': False,
+        'type': 'integer',
+      }),
+      dict({
+        'default': 0,
+        'maximum': 255,
+        'minimum': 0,
+        'name': 'min',
+        'optional': True,
+        'required': False,
+        'type': 'integer',
+      }),
+      dict({
+        'default': 'text',
+        'enum': list([
+          'text',
+          'password',
+        ]),
+        'name': 'mode',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+      dict({
+        'name': 'pattern',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+      dict({
+        'name': 'unit_of_measurement',
+        'optional': True,
+        'required': False,
+        'type': 'string',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Input text',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[schedule]
+  dict({
+    'fields': list([
+      dict({
+        'allOf': list([
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
+                }),
+                'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': True,
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'type': 'string',
+                }),
+                'to': dict({
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+        ]),
+        'default': list([
+        ]),
+        'name': 'friday',
+        'optional': True,
+        'required': False,
+      }),
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'allOf': list([
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
+                }),
+                'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': True,
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'type': 'string',
+                }),
+                'to': dict({
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+        ]),
+        'default': list([
+        ]),
+        'name': 'monday',
+        'optional': True,
+        'required': False,
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+      dict({
+        'allOf': list([
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
+                }),
+                'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': True,
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'type': 'string',
+                }),
+                'to': dict({
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+        ]),
+        'default': list([
+        ]),
+        'name': 'saturday',
+        'optional': True,
+        'required': False,
+      }),
+      dict({
+        'allOf': list([
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
+                }),
+                'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': True,
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'type': 'string',
+                }),
+                'to': dict({
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+        ]),
+        'default': list([
+        ]),
+        'name': 'sunday',
+        'optional': True,
+        'required': False,
+      }),
+      dict({
+        'allOf': list([
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
+                }),
+                'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': True,
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'type': 'string',
+                }),
+                'to': dict({
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+        ]),
+        'default': list([
+        ]),
+        'name': 'thursday',
+        'optional': True,
+        'required': False,
+      }),
+      dict({
+        'allOf': list([
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
+                }),
+                'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': True,
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'type': 'string',
+                }),
+                'to': dict({
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+        ]),
+        'default': list([
+        ]),
+        'name': 'tuesday',
+        'optional': True,
+        'required': False,
+      }),
+      dict({
+        'allOf': list([
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
+                }),
+                'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': True,
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+          dict({
+            'items': dict({
+              'additionalProperties': False,
+              'properties': dict({
+                'data': dict({
+                  'additionalProperties': dict({
+                    'anyOf': list([
+                      dict({
+                        'type': 'boolean',
+                      }),
+                      dict({
+                        'type': 'string',
+                      }),
+                      dict({
+                        'type': 'integer',
+                      }),
+                      dict({
+                        'type': 'number',
+                      }),
+                    ]),
+                  }),
+                  'type': 'object',
+                }),
+                'from': dict({
+                  'type': 'string',
+                }),
+                'to': dict({
+                }),
+              }),
+              'required': list([
+                'from',
+                'to',
+              ]),
+              'type': 'object',
+            }),
+            'type': 'array',
+          }),
+        ]),
+        'default': list([
+        ]),
+        'name': 'wednesday',
+        'optional': True,
+        'required': False,
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Schedule',
+    'type': 'form',
+  })
+# ---
+# name: test_create_form[timer]
+  dict({
+    'fields': list([
+      dict({
+        'default': 0,
+        'name': 'duration',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'duration': dict({
+            'enable_second': True,
+          }),
+        }),
+      }),
+      dict({
+        'name': 'icon',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'icon': dict({
+          }),
+        }),
+      }),
+      dict({
+        'name': 'name',
+        'required': True,
+        'type': 'string',
+      }),
+      dict({
+        'default': False,
+        'name': 'restore',
+        'optional': True,
+        'required': False,
+        'type': 'boolean',
+      }),
+    ]),
+    'step_id': 'init',
+    'title': 'Timer',
+    'type': 'form',
+  })
+# ---

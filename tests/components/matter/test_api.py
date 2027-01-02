@@ -15,6 +15,7 @@ from matter_server.client.models.node import (
 from matter_server.common.errors import InvalidCommand, NodeCommissionFailed
 from matter_server.common.helpers.util import dataclass_to_dict
 from matter_server.common.models import (
+    APICommand,
     CommissioningParameters,
     EventType,
     MatterNodeData,
@@ -586,6 +587,91 @@ async def test_interview_node(
 
     assert not msg["success"]
     assert msg["error"]["code"] == ERROR_NODE_NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("vendor_names", "vendor_name"),
+    [
+        pytest.param({"4476": "IKEA of Sweden"}, "IKEA of Sweden", id="known"),
+        pytest.param({}, None, id="unknown"),
+    ],
+)
+@pytest.mark.usefixtures("integration")
+async def test_vendor_name(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    matter_client: MagicMock,
+    vendor_names: dict[str, str],
+    vendor_name: str | None,
+) -> None:
+    """Test the vendor_name command."""
+    matter_client.send_command = AsyncMock(return_value=vendor_names)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json({ID: 1, TYPE: "matter/vendor_name", "vendor_id": 4476})
+    msg = await ws_client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {"vendor_name": vendor_name}
+    matter_client.send_command.assert_called_once_with(
+        APICommand.GET_VENDOR_NAMES, filter_vendors=[4476]
+    )
+
+
+@pytest.mark.usefixtures("integration")
+async def test_vendor_name_unspecified(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    matter_client: MagicMock,
+) -> None:
+    """Test the vendor_name command returns no name for the unspecified vendor ID."""
+    matter_client.send_command = AsyncMock(return_value={"0": "[Matter Standard]"})
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json({ID: 1, TYPE: "matter/vendor_name", "vendor_id": 0})
+    msg = await ws_client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {"vendor_name": None}
+    matter_client.send_command.assert_not_called()
+
+
+@pytest.mark.usefixtures("integration")
+async def test_vendor_name_failed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    matter_client: MagicMock,
+) -> None:
+    """Test the vendor_name command when the Matter server returns an error."""
+    matter_client.send_command = AsyncMock(
+        side_effect=InvalidCommand("test_id", "9", "Failed to get vendor names")
+    )
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json({ID: 1, TYPE: "matter/vendor_name", "vendor_id": 4476})
+    msg = await ws_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "9"
+
+
+@pytest.mark.usefixtures("integration")
+async def test_vendor_name_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+    matter_client: MagicMock,
+) -> None:
+    """Test the vendor_name command is only available to admin users."""
+    matter_client.send_command = AsyncMock()
+
+    ws_client = await hass_ws_client(hass, hass_read_only_access_token)
+    await ws_client.send_json({ID: 1, TYPE: "matter/vendor_name", "vendor_id": 4476})
+    msg = await ws_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+    matter_client.send_command.assert_not_called()
 
 
 def _mock_topology() -> NetworkTopology:

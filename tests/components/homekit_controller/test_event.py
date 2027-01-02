@@ -5,6 +5,7 @@ from collections.abc import Callable
 from aiohomekit.model import Accessory
 from aiohomekit.model.characteristics import CharacteristicsTypes
 from aiohomekit.model.services import ServicesTypes
+import pytest
 
 from homeassistant.components.event import EventDeviceClass
 from homeassistant.core import HomeAssistant
@@ -193,3 +194,50 @@ async def test_doorbell(
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.attributes["event_type"] == "long_press"
+
+
+@pytest.mark.parametrize(
+    ("setup_accessory", "service", "entity_id", "event_type"),
+    [
+        pytest.param(
+            create_button,
+            "Button 1",
+            "event.testdevice_button_1",
+            "single_press",
+            id="button",
+        ),
+        pytest.param(
+            create_doorbell,
+            "Doorbell",
+            "event.testdevice_doorbell",
+            "ring",
+            id="doorbell",
+        ),
+    ],
+)
+async def test_unknown_event_value(
+    hass: HomeAssistant,
+    get_next_aid: Callable[[], int],
+    caplog: pytest.LogCaptureFixture,
+    setup_accessory: Callable[[Accessory], None],
+    service: str,
+    entity_id: str,
+    event_type: str,
+) -> None:
+    """Test that a value outside of the HomeKit specification is ignored."""
+    helper = await setup_test_component(hass, get_next_aid(), setup_accessory)
+    initial_state = hass.states.get(entity_id)
+
+    helper.pairing.testing.update_named_service(
+        service, {CharacteristicsTypes.INPUT_EVENT: 110}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id) == initial_state
+    # An error here also drops the other updates that arrived with this one
+    assert "Unhandled error when processing event" not in caplog.text
+
+    helper.pairing.testing.update_named_service(
+        service, {CharacteristicsTypes.INPUT_EVENT: 0}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes["event_type"] == event_type

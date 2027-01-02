@@ -968,6 +968,42 @@ async def test_websocket_create_all_day(
     }
 
 
+@pytest.mark.usefixtures("test_api_calendar")
+async def test_websocket_create_recurring_until(
+    component_setup: ComponentSetup,
+    mock_insert_event: Callable[..., None],
+    mock_events_list: ApiResult,
+    aioclient_mock: AiohttpClientMocker,
+    ws_client: ClientFixture,
+) -> None:
+    """Test the end of a recurring event is sent in UTC, as required by the API."""
+    mock_events_list({})
+    assert await component_setup()
+
+    aioclient_mock.clear_requests()
+    mock_insert_event(
+        calendar_id=CALENDAR_ID,
+    )
+
+    client = await ws_client()
+    await client.cmd_result(
+        "create",
+        {
+            "entity_id": TEST_ENTITY,
+            "event": {
+                "summary": "Bastille Day Party",
+                "dtstart": "1997-07-14T11:00:00",
+                "dtend": "1997-07-14T12:00:00",
+                "rrule": "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T110000",
+            },
+        },
+    )
+    assert len(aioclient_mock.mock_calls) == 1
+    assert aioclient_mock.mock_calls[0][2]["recurrence"] == [
+        "RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T170000Z"
+    ]
+
+
 async def test_websocket_delete(
     ws_client: ClientFixture,
     hass_client: ClientSessionGenerator,

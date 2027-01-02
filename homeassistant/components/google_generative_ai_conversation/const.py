@@ -16,6 +16,8 @@ DEFAULT_TTS_NAME = "Google AI TTS"
 DEFAULT_AI_TASK_NAME = "Google AI Task"
 DEFAULT_LIVE_NAME = "Google AI Live"
 
+SIGNAL_USAGE = f"{DOMAIN}_usage_{{}}"
+
 DEFAULT_STT_PROMPT = "Transcribe the attached audio"
 
 CONF_RECOMMENDED = "recommended"

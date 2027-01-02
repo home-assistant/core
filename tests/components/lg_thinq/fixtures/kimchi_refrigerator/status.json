@@ -7,6 +7,10 @@
     {
       "locationName": "MIDDLE",
       "targetTemperature": "KIMCHI"
+    },
+    {
+      "locationName": "BOTTOM",
+      "targetTemperature": "KIMCHI"
     }
   ]
 }

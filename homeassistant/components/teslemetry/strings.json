@@ -634,6 +634,24 @@
       "ac_charging_energy_in": {
         "name": "AC charging energy in"
       },
+      "ac_charging_power": {
+        "name": "AC charging power"
+      },
+      "ac_frequency": {
+        "name": "AC frequency"
+      },
+      "ac_power": {
+        "name": "AC power"
+      },
+      "ac_voltage_ab": {
+        "name": "AC voltage AB"
+      },
+      "ac_voltage_an": {
+        "name": "AC voltage AN"
+      },
+      "ac_voltage_bn": {
+        "name": "AC voltage BN"
+      },
       "battery_energy_exported": {
         "name": "Battery exported"
       },
@@ -758,6 +776,9 @@
       },
       "consumer_energy_imported_from_solar": {
         "name": "Consumer imported from solar"
+      },
+      "country": {
+        "name": "Country"
       },
       "credit_balance": {
         "name": "Teslemetry command credits",
@@ -911,6 +932,9 @@
       "di_vbat_rer": {
         "name": "Rear right drive inverter battery voltage"
       },
+      "distributor": {
+        "name": "Distributor"
+      },
       "drive_state_active_route_destination": {
         "name": "Destination"
       },
@@ -959,6 +983,9 @@
           "off": "[%key:common::state::off%]"
         }
       },
+      "full_pack_energy": {
+        "name": "Full pack energy"
+      },
       "generator_energy_exported": {
         "name": "Generator exported"
       },
@@ -967,6 +994,9 @@
       },
       "gps_heading": {
         "name": "GPS heading"
+      },
+      "grid_code": {
+        "name": "Grid code"
       },
       "grid_energy_exported_from_battery": {
         "name": "Grid exported from battery"
@@ -1106,6 +1136,9 @@
       "paired_phone_key_and_key_fob_qty": {
         "name": "Paired phone key and key fob quantity"
       },
+      "pch_firmware": {
+        "name": "PCH firmware"
+      },
       "pedal_position": {
         "name": "Pedal position"
       },
@@ -1148,8 +1181,19 @@
           "none": "None"
         }
       },
+      "pv_power": {
+        "name": "PV power"
+      },
       "pv_string_a_current": {
         "name": "PV string A current"
+      },
+      "pv_string_a_state": {
+        "name": "PV string A state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "Active (parallel)",
+          "standby": "[%key:common::state::standby%]"
+        }
       },
       "pv_string_a_voltage": {
         "name": "PV string A voltage"
@@ -1157,11 +1201,27 @@
       "pv_string_b_current": {
         "name": "PV string B current"
       },
+      "pv_string_b_state": {
+        "name": "PV string B state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
       "pv_string_b_voltage": {
         "name": "PV string B voltage"
       },
       "pv_string_c_current": {
         "name": "PV string C current"
+      },
+      "pv_string_c_state": {
+        "name": "PV string C state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
       },
       "pv_string_c_voltage": {
         "name": "PV string C voltage"
@@ -1169,11 +1229,27 @@
       "pv_string_d_current": {
         "name": "PV string D current"
       },
+      "pv_string_d_state": {
+        "name": "PV string D state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
       "pv_string_d_voltage": {
         "name": "PV string D voltage"
       },
       "pv_string_e_current": {
         "name": "PV string E current"
+      },
+      "pv_string_e_state": {
+        "name": "PV string E state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
       },
       "pv_string_e_voltage": {
         "name": "PV string E voltage"
@@ -1181,8 +1257,19 @@
       "pv_string_f_current": {
         "name": "PV string F current"
       },
+      "pv_string_f_state": {
+        "name": "PV string F state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
       "pv_string_f_voltage": {
         "name": "PV string F voltage"
+      },
+      "pws_firmware": {
+        "name": "PWS firmware"
       },
       "rated_range": {
         "name": "Rated range"
@@ -1609,6 +1696,13 @@
         "tuesday": "[%key:common::time::tuesday%]",
         "wednesday": "[%key:common::time::wednesday%]"
       }
+    },
+    "navigation_order": {
+      "options": {
+        "append": "Add as last stop",
+        "prepend": "Add as next stop",
+        "replace": "Replace trip"
+      }
     }
   },
   "services": {
@@ -1710,6 +1804,24 @@
       },
       "name": "Dispatch battery power"
     },
+    "get_charging_history": {
+      "description": "Returns Supercharger charging sessions for a vehicle.",
+      "fields": {
+        "device_id": {
+          "description": "Vehicle to get charging history for.",
+          "name": "[%key:component::teslemetry::common::vehicle%]"
+        },
+        "end_time": {
+          "description": "End of the date range to include.",
+          "name": "End time"
+        },
+        "start_time": {
+          "description": "Start of the date range to include.",
+          "name": "Start time"
+        }
+      },
+      "name": "Get charging history"
+    },
     "navigation_gps_request": {
       "description": "Sets vehicle navigation to the provided latitude/longitude coordinates.",
       "fields": {
@@ -1722,7 +1834,7 @@
           "name": "Location"
         },
         "order": {
-          "description": "Order for this destination if specifying multiple destinations.",
+          "description": "Where to put this destination in the current trip.",
           "name": "Order"
         }
       },

@@ -132,7 +132,11 @@ async def test_get_addon_info_not_installed(
 
 @pytest.mark.parametrize(
     ("addon_info_state", "addon_state"),
-    [("started", AddonState.RUNNING), ("stopped", AddonState.NOT_RUNNING)],
+    [
+        ("started", AddonState.RUNNING),
+        ("startup", AddonState.STARTING),
+        ("stopped", AddonState.NOT_RUNNING),
+    ],
 )
 async def test_get_addon_info(
     addon_manager: AddonManager,
