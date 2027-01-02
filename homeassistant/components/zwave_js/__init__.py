@@ -12,7 +12,11 @@ from aiohasupervisor import SupervisorError
 from awesomeversion import AwesomeVersion
 from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
-from zwave_js_server.const import MAX_SERVER_SCHEMA_VERSION, RemoveNodeReason
+from zwave_js_server.const import (
+    MAX_SERVER_SCHEMA_VERSION,
+    NodeStatus,
+    RemoveNodeReason,
+)
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
     InvalidServerVersion,
@@ -687,6 +691,9 @@ class ControllerEvents:
         self.hass = hass
         self.config_entry = driver_events.config_entry
         self.discovered_value_ids: dict[str, set[str]] = defaultdict(set)
+        # Discovery info of node entities that wait until the device has its name,
+        # keyed by node ID
+        self._pending_node_discovery_infos: dict[int, list[ZWaveNodeDiscoveryInfo]] = {}
         self.driver_events = driver_events
         self.dev_reg = driver_events.dev_reg
         self.node_events = NodeEvents(hass, self)
@@ -768,11 +775,7 @@ class ControllerEvents:
 
         self.async_check_pre_provisioned_device(node, provisioning_entry)
 
-        # Create the node entities that exist also when the node is not ready
-        for info in async_discover_node_entities(
-            self.driver_events.driver, node, on_ready=False
-        ):
-            self.async_handle_node_discovery_info(info)
+        self._async_discover_node_entities_on_added(node)
 
         LOGGER.debug("Node added: %s", node.node_id)
 
@@ -799,6 +802,62 @@ class ControllerEvents:
         self.async_remove_replaced_device(node, replaced_device, device, set())
 
     @callback
+    def _async_discover_node_entities_on_added(self, node: ZwaveNode) -> None:
+        """Create the node entities that exist also when the node is not ready.
+
+        The entity IDs are made from the device name, and a new node only gets its
+        name when it is ready. Thus the entities of such a node that are not in the
+        entity registry wait until then. A dead node is not delayed, because it may
+        never become ready.
+        """
+        self._pending_node_discovery_infos.pop(node.node_id, None)
+        wait_for_name = not (
+            node.is_controller_node
+            or node.ready
+            or node.status == NodeStatus.DEAD
+            or node.name
+            or node.device_config.description
+        )
+        ent_reg = er.async_get(self.hass)
+        pending_infos: list[ZWaveNodeDiscoveryInfo] = []
+        for info in async_discover_node_entities(
+            self.driver_events.driver, node, on_ready=False
+        ):
+            if wait_for_name and not ent_reg.async_get_entity_id(
+                info.platform, DOMAIN, info.unique_id
+            ):
+                pending_infos.append(info)
+                continue
+            self.async_handle_node_discovery_info(info)
+
+        if not pending_infos:
+            return
+        self._pending_node_discovery_infos[node.node_id] = pending_infos
+        # A node that is dead or whose interview failed may never become ready.
+        self.config_entry.async_on_unload(
+            node.on(
+                "dead",
+                lambda event: self.async_add_pending_node_entities(event["node"]),
+            )
+        )
+        self.config_entry.async_on_unload(
+            node.on("interview failed", self._async_on_interview_failed)
+        )
+
+    @callback
+    def _async_on_interview_failed(self, event: dict) -> None:
+        """Handle interview failed event of a node with pending node entities."""
+        # Z-Wave JS tries the interview again if the failure is not final.
+        if event["args"]["isFinal"]:
+            self.async_add_pending_node_entities(event["node"])
+
+    @callback
+    def async_add_pending_node_entities(self, node: ZwaveNode) -> None:
+        """Add the node entities that waited for the node to be ready or to fail."""
+        for info in self._pending_node_discovery_infos.pop(node.node_id, ()):
+            self.async_handle_node_discovery_info(info)
+
+    @callback
     def async_handle_node_discovery_info(self, info: ZWaveNodeDiscoveryInfo) -> None:
         """Forward node discovery info to its platform."""
         LOGGER.debug("Discovered node entity: %s", info)
@@ -813,6 +872,7 @@ class ControllerEvents:
         """Handle node removed event."""
         node: ZwaveNode = event["node"]
         reason: RemoveNodeReason = event["reason"]
+        self._pending_node_discovery_infos.pop(node.node_id, None)
         # grab device in device registry attached to this node
         dev_id = get_device_id(self.driver_events.driver, node)
         device = self.dev_reg.async_get_device_by_identifier(
@@ -1108,6 +1168,9 @@ class NodeEvents:
             device,
             replaced_device,
         ) = await self.controller_events.async_register_node_in_dev_reg(node)
+
+        # The device has its name now, so add the node entities that waited for it.
+        self.controller_events.async_add_pending_node_entities(node)
 
         # Remove any old value ids if this is a reinterview.
         self.controller_events.discovered_value_ids.pop(device.id, None)
