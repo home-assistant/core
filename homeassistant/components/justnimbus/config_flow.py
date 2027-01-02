@@ -15,6 +15,8 @@ from homeassistant.const import (
     MAX_LENGTH_STATE_STATE,
 )
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .const import CONF_ZIP_CODE, DOMAIN
 from .coordinator import JustNimbusConfigEntry
@@ -66,6 +68,8 @@ class JustNimbusConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for JustNimbus."""
 
     VERSION = 1
+
+    _discovered_host: str
 
     async def _async_validate_local(self, host: str, port: int) -> dict[str, str]:
         """Validate connectivity to a local JustNimbus MQTT broker."""
@@ -150,6 +154,42 @@ class JustNimbusConfigFlow(ConfigFlow, domain=DOMAIN):
                 STEP_LOCAL_DATA_SCHEMA, suggested_values
             ),
             errors=errors,
+        )
+
+    @override
+    async def async_step_dhcp(
+        self, discovery_info: DhcpServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle DHCP discovery."""
+        await self.async_set_unique_id(format_mac(discovery_info.macaddress))
+        host = _normalize_host(discovery_info.ip)
+        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+        self._async_abort_entries_match({CONF_HOST: host, CONF_PORT: DEFAULT_PORT})
+
+        errors = await self._async_validate_local(host, DEFAULT_PORT)
+        if errors:
+            return self.async_abort(reason=errors["base"])
+
+        self._discovered_host = host
+        self.context["title_placeholders"] = {"host": host}
+
+        return await self.async_step_discovery_confirm()
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm DHCP discovery."""
+        if user_input is not None:
+            data = {CONF_HOST: self._discovered_host, CONF_PORT: DEFAULT_PORT}
+            self._async_abort_entries_match(data)
+            return self.async_create_entry(
+                title=_local_entry_title(self._discovered_host),
+                data=data,
+            )
+
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            description_placeholders={"host": self._discovered_host},
         )
 
     @override
