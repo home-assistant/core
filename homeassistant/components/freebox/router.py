@@ -4,7 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import logging
 import os
@@ -23,10 +23,11 @@ from freebox_api.exceptions import HttpRequestError, NotOpenError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
-from homeassistant.util import slugify
+from homeassistant.util import dt as dt_util, slugify
 
 from .const import (
     API_VERSION,
@@ -42,6 +43,9 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long a host must be missing from the host list before it is forgotten
+STALE_HOST_DELAY = timedelta(hours=1)
 
 type FreeboxConfigEntry = ConfigEntry[FreeboxRouter]
 
@@ -139,16 +143,21 @@ async def async_forget_registration(hass: HomeAssistant, host: str) -> None:
 
 async def get_hosts_list_if_supported(
     fbx_api: Freepybox,
-) -> tuple[bool, list[dict[str, Any]]]:
-    """Hosts list is not supported when freebox is configured in bridge mode."""
+) -> tuple[bool, list[dict[str, Any]], bool]:
+    """Hosts list is not supported when freebox is configured in bridge mode.
+
+    Also return whether every interface listed the hosts it counts.
+    """
     supports_hosts: bool = True
     fbx_devices: list[dict[str, Any]] = []
+    complete = True
     try:
         fbx_interfaces = await fbx_api.lan.get_interfaces() or []
         for interface in fbx_interfaces:
-            fbx_devices.extend(
-                await fbx_api.lan.get_hosts_list(interface["name"]) or []
-            )
+            hosts = await fbx_api.lan.get_hosts_list(interface["name"]) or []
+            if interface.get("host_count") and not hosts:
+                complete = False
+            fbx_devices.extend(hosts)
     except HttpRequestError as err:
         if (
             (matcher := re.search(r"Request failed \(APIResponse: (.+)\)", str(err)))
@@ -165,7 +174,7 @@ async def get_hosts_list_if_supported(
         else:
             raise
 
-    return supports_hosts, fbx_devices
+    return supports_hosts, fbx_devices, complete
 
 
 class FreeboxRouter:
@@ -194,6 +203,7 @@ class FreeboxRouter:
 
         self.supports_hosts = True
         self.devices: dict[str, dict[str, Any]] = {}
+        self._missing_since: dict[str, datetime] = {}
         self.disks: dict[int, dict[str, Any]] = {}
         self.supports_raid = True
         self.raids: dict[int, dict[str, Any]] = {}
@@ -229,13 +239,30 @@ class FreeboxRouter:
         new_device = False
 
         fbx_devices: list[dict[str, Any]] = []
+        complete = False
 
         # Access to Host list not available in bridge mode,
         # API return error_code 'nodev'
         if self.supports_hosts:
-            self.supports_hosts, fbx_devices = await get_hosts_list_if_supported(
-                self._api
-            )
+            (
+                self.supports_hosts,
+                fbx_devices,
+                complete,
+            ) = await get_hosts_list_if_supported(self._api)
+
+        listed_macs = {dr.format_mac(device["l2ident"]["id"]) for device in fbx_devices}
+        # A host listed again, even in a partial list, is no longer missing
+        self._missing_since = {
+            mac: since
+            for mac, since in self._missing_since.items()
+            if mac not in listed_macs
+        }
+
+        # Without a host list, or with an empty or partial one, which could be
+        # a glitch, there is no telling which hosts the Freebox forgot
+        removed_macs: set[str] = set()
+        if self.supports_hosts and complete and fbx_devices:
+            removed_macs = self._async_remove_stale_devices(listed_macs)
 
         # Adds the Freebox itself
         fbx_devices.append(
@@ -257,10 +284,65 @@ class FreeboxRouter:
 
             self.devices[device_mac] = fbx_device
 
+        if removed_macs:
+            async_dispatcher_send(self.hass, self.signal_device_removed, removed_macs)
+
         async_dispatcher_send(self.hass, self.signal_device_update)
 
         if new_device:
             async_dispatcher_send(self.hass, self.signal_device_new)
+
+    @callback
+    def _async_remove_stale_devices(self, listed_macs: set[str]) -> set[str]:
+        """Forget the hosts the Freebox no longer lists and remove their devices.
+
+        A host is forgotten once it has been missing for STALE_HOST_DELAY, so
+        the short host list that follows a Freebox reboot does not remove the
+        hosts that are still reconnecting.
+
+        Return the MAC addresses of the forgotten hosts.
+        """
+        listed_macs.add(dr.format_mac(self.mac))
+        device_registry = dr.async_get(self.hass)
+        missing_devices: dict[str, set[str]] = {}
+        for device in dr.async_entries_for_config_entry(
+            device_registry, self.config_entry.entry_id
+        ):
+            # The router, its disks and the Freebox Home nodes
+            if any(identifier[0] == DOMAIN for identifier in device.identifiers):
+                continue
+            macs = {
+                mac
+                for connection_type, mac in device.connections
+                if connection_type == CONNECTION_NETWORK_MAC
+            }
+            if macs and macs.isdisjoint(listed_macs):
+                missing_devices[device.id] = macs
+
+        missing_macs = {dr.format_mac(mac) for mac in self.devices} - listed_macs
+        for macs in missing_devices.values():
+            missing_macs |= macs
+
+        now = dt_util.utcnow()
+        self._missing_since = {
+            mac: self._missing_since.get(mac, now) for mac in missing_macs
+        }
+        stale_macs = {
+            mac
+            for mac, since in self._missing_since.items()
+            if now - since >= STALE_HOST_DELAY
+        }
+        if not stale_macs:
+            return set()
+
+        removed_macs = {mac for mac in self.devices if dr.format_mac(mac) in stale_macs}
+        for mac in removed_macs:
+            del self.devices[mac]
+        for device_id, macs in missing_devices.items():
+            if macs <= stale_macs:
+                device_registry.async_remove_device(device_id)
+
+        return removed_macs
 
     async def update_sensors(self) -> None:
         """Update Freebox sensors."""
@@ -434,6 +516,11 @@ class FreeboxRouter:
     def signal_home_device_new(self) -> str:
         """Event specific per Freebox entry to signal new home device."""
         return f"{DOMAIN}-{self._host}-home-device-new"
+
+    @property
+    def signal_device_removed(self) -> str:
+        """Event specific per Freebox entry to signal removed devices."""
+        return f"{DOMAIN}-{self._host}-device-removed"
 
     @property
     def signal_device_update(self) -> str:
