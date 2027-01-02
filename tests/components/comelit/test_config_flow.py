@@ -243,6 +243,83 @@ async def test_reauth_not_successful(
     assert mock_vedo_config_entry.data[CONF_PIN] == VEDO_PIN
 
 
+@pytest.mark.parametrize(
+    ("vedo_input", "expected_vedo_pin"),
+    [
+        pytest.param({}, BRIDGE_VEDO_PIN, id="kept"),
+        pytest.param({CONF_VEDO_PIN: FAKE_PIN}, FAKE_PIN, id="changed"),
+    ],
+)
+async def test_reauth_vedo_pin(
+    hass: HomeAssistant,
+    mock_serial_bridge: AsyncMock,
+    mock_serial_bridge_config_entry: MockConfigEntry,
+    vedo_input: dict[str, str],
+    expected_vedo_pin: str,
+) -> None:
+    """Test reauthentication keeps the VEDO PIN unless a new one is entered."""
+    mock_serial_bridge_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_serial_bridge_config_entry,
+        data={**mock_serial_bridge_config_entry.data, CONF_VEDO_PIN: BRIDGE_VEDO_PIN},
+    )
+    result = await mock_serial_bridge_config_entry.start_reauth_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_PIN: FAKE_PIN, **vedo_input},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_serial_bridge_config_entry.data == {
+        CONF_HOST: BRIDGE_HOST,
+        CONF_PORT: BRIDGE_PORT,
+        CONF_PIN: FAKE_PIN,
+        CONF_TYPE: BRIDGE,
+        CONF_VEDO_PIN: expected_vedo_pin,
+    }
+
+
+@pytest.mark.parametrize(
+    ("vedo_pin", "vedo_enabled", "error"),
+    [
+        (BAD_PIN, True, "invalid_vedo_pin"),
+        (FAKE_PIN, False, "invalid_vedo_auth"),
+    ],
+)
+async def test_reauth_invalid_vedo_pin(
+    hass: HomeAssistant,
+    mock_serial_bridge: AsyncMock,
+    mock_serial_bridge_config_entry: MockConfigEntry,
+    vedo_pin: str,
+    vedo_enabled: bool,
+    error: str,
+) -> None:
+    """Test reauthentication with a VEDO PIN that is not accepted."""
+    mock_serial_bridge_config_entry.add_to_hass(hass)
+    result = await mock_serial_bridge_config_entry.start_reauth_flow(hass)
+
+    mock_serial_bridge.vedo_enabled.return_value = vedo_enabled
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_PIN: BRIDGE_PIN, CONF_VEDO_PIN: vedo_pin},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    mock_serial_bridge.vedo_enabled.return_value = True
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_PIN: BRIDGE_PIN, CONF_VEDO_PIN: BRIDGE_VEDO_PIN},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_serial_bridge_config_entry.data[CONF_VEDO_PIN] == BRIDGE_VEDO_PIN
+
+
 async def test_reconfigure_successful(
     hass: HomeAssistant,
     mock_serial_bridge: AsyncMock,
