@@ -32,6 +32,7 @@ from . import (
 def _get_mock_push_lock():
     """Return a mock PushLock."""
     mock_push_lock = Mock()
+    mock_push_lock.auto_lock_durations = [0, 10, 60, 90]
     mock_push_lock.start = AsyncMock()
     mock_push_lock.start.return_value = MagicMock()
     mock_push_lock.wait_for_first_update = AsyncMock()
@@ -1269,6 +1270,8 @@ async def test_options(hass: HomeAssistant) -> None:
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+
+    assert hass.states.get("select.mock_title_auto_lock_timing") is not None
 
     result = await hass.config_entries.options.async_init(
         entry.entry_id,
