@@ -17,7 +17,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST
 from homeassistant.core import callback
 from homeassistant.helpers import selector
-from homeassistant.util.network import is_ip_address
+from homeassistant.util.network import is_host_valid
 
 from .const import CONF_PING_COUNT, DEFAULT_PING_COUNT, DOMAIN
 from .coordinator import PingConfigEntry
@@ -53,8 +53,8 @@ class PingConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         user_input = _clean_user_input(user_input)
-        if not is_ip_address(user_input[CONF_HOST]):
-            self.async_abort(reason="invalid_ip_address")
+        if not is_host_valid(user_input[CONF_HOST]):
+            return self.async_abort(reason="invalid_host")
 
         self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
         return self.async_create_entry(
@@ -85,7 +85,10 @@ class OptionsFlowHandler(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Manage the options."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=_clean_user_input(user_input))
+            user_input = _clean_user_input(user_input)
+            if not is_host_valid(user_input[CONF_HOST]):
+                return self.async_abort(reason="invalid_host")
+            return self.async_create_entry(title="", data=user_input)
 
         return self.async_show_form(
             step_id="init",
