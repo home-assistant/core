@@ -19,24 +19,18 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .const import (
-    ATTRIBUTION,
-    CONF_STATION_ID,
-    DOMAIN,
-    FORECAST_VALID_TIME,
-    MANUFACTURER_URL,
-)
+from .const import FORECAST_VALID_TIME
 from .coordinator import (
     ZamgConfigEntry,
     ZamgDataUpdateCoordinator,
     ZamgForecastUpdateCoordinator,
 )
+from .entity import ZamgEntity
 
 FORECAST_INTERVAL = timedelta(hours=1)
 
@@ -47,7 +41,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the ZAMG weather platform."""
-    async_add_entities([ZamgWeather(entry, entry.title, entry.data[CONF_STATION_ID])])
+    async_add_entities([ZamgWeather(entry)])
 
 
 def _pascal_to_hectopascal(value: float | None) -> float | None:
@@ -56,24 +50,25 @@ def _pascal_to_hectopascal(value: float | None) -> float | None:
 
 
 class ZamgWeather(
+    ZamgEntity,
     CoordinatorWeatherEntity[
         ZamgDataUpdateCoordinator,
         TimestampDataUpdateCoordinator[None],
         ZamgForecastUpdateCoordinator,
         TimestampDataUpdateCoordinator[None],
-    ]
+    ],
 ):
     """Representation of a weather condition."""
 
-    _attr_attribution = ATTRIBUTION
+    _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_native_pressure_unit = UnitOfPressure.HPA
     _attr_native_wind_speed_unit = UnitOfSpeed.METERS_PER_SECOND
     _attr_native_precipitation_unit = UnitOfPrecipitationDepth.MILLIMETERS
     _attr_supported_features = WeatherEntityFeature.FORECAST_HOURLY
 
-    def __init__(self, entry: ZamgConfigEntry, name: str, station_id: str) -> None:
-        """Initialise the platform with a data instance and station name."""
+    def __init__(self, entry: ZamgConfigEntry) -> None:
+        """Initialise the weather entity of a station."""
         self.forecast_coordinator = entry.runtime_data.forecast_coordinator
         self._unsub_forecast_expiry: CALLBACK_TYPE | None = None
         super().__init__(
@@ -81,16 +76,7 @@ class ZamgWeather(
             hourly_coordinator=self.forecast_coordinator,
             hourly_forecast_valid=FORECAST_VALID_TIME,
         )
-        self._attr_unique_id = station_id
-        self._attr_name = name
-        self.station_id = f"{station_id}"
-        self._attr_device_info = DeviceInfo(
-            entry_type=DeviceEntryType.SERVICE,
-            identifiers={(DOMAIN, station_id)},
-            manufacturer=ATTRIBUTION,
-            configuration_url=MANUFACTURER_URL,
-            name=name,
-        )
+        self._attr_unique_id = self.station_id
 
     @override
     async def async_added_to_hass(self) -> None:
