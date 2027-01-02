@@ -42,6 +42,12 @@ from homeassistant.components.google_generative_ai_conversation.entity import (
     _format_schema,
 )
 from homeassistant.components.llm import LLMTools
+from homeassistant.components.media_player import (
+    BrowseMedia,
+    MediaClass,
+    MediaType,
+    SearchMedia,
+)
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent, llm
@@ -304,6 +310,74 @@ async def test_function_call(
         )
 
     assert mock_create.call_args[1].get("history") == snapshot
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.usefixtures("mock_ulid_tools")
+async def test_tool_result_objects(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test times and objects in a tool result are sent as JSON."""
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [
+                                {"function_call": {"name": "test_tool", "args": {}}}
+                            ],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {"parts": [{"text": "Done"}], "role": "model"},
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+    ]
+    album = BrowseMedia(
+        media_class=MediaClass.ALBUM,
+        media_content_id="album_1",
+        media_content_type=MediaType.ALBUM,
+        title="Low",
+        can_play=True,
+        can_expand=False,
+    )
+    mock_chat_log.mock_tool_results(
+        {
+            "mock-tool-call": {
+                "time": dt.time(16, 24, 17),
+                "response": {"media_player.test": SearchMedia(result=[album])},
+            }
+        }
+    )
+
+    await conversation.async_converse(
+        hass,
+        "Please search for an album",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.google_ai_conversation",
+    )
+
+    [part] = mock_send_message_stream.mock_calls[1][2]["message"]
+    data = part.function_response.response["data"]
+    assert data["time"] == "16:24:17"
+    [result] = data["response"]["media_player.test"]["result"]
+    assert result["title"] == "Low"
+    assert result["media_content_id"] == "album_1"
 
 
 @pytest.mark.usefixtures("mock_init_component")
