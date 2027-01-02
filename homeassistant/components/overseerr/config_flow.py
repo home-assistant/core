@@ -12,7 +12,12 @@ from python_overseerr import (
 from yarl import URL
 
 from homeassistant.components.webhook import async_generate_id
-from homeassistant.config_entries import SOURCE_USER, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
@@ -21,13 +26,28 @@ from homeassistant.const import (
     CONF_URL,
     CONF_WEBHOOK_ID,
 )
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN
+from .const import CONF_MANAGE_WEBHOOK, DOMAIN
+from .coordinator import OverseerrConfigEntry
+
+OPTIONS_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_MANAGE_WEBHOOK, default=True): bool}
+)
 
 
 class OverseerrConfigFlow(ConfigFlow, domain=DOMAIN):
     """Overseerr config flow."""
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(
+        config_entry: OverseerrConfigEntry,
+    ) -> OverseerrOptionsFlow:
+        """Get the options flow for this handler."""
+        return OverseerrOptionsFlow()
 
     async def _check_connection(
         self, host: str, port: int, ssl: bool, api_key: str
@@ -78,6 +98,9 @@ class OverseerrConfigFlow(ConfigFlow, domain=DOMAIN):
                                 CONF_API_KEY: user_input[CONF_API_KEY],
                                 CONF_WEBHOOK_ID: async_generate_id(),
                             },
+                            options={
+                                CONF_MANAGE_WEBHOOK: user_input[CONF_MANAGE_WEBHOOK]
+                            },
                         )
                     reconfigure_entry = self._get_reconfigure_entry()
                     return self.async_update_reload_and_abort(
@@ -90,14 +113,19 @@ class OverseerrConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_API_KEY: user_input[CONF_API_KEY],
                         },
                     )
+        schema: dict[probatio.Marker, Any] = {
+            probatio.Required(CONF_URL): str,
+            probatio.Required(probatio.Secret(CONF_API_KEY)): str,
+        }
+        if self.source == SOURCE_USER:
+            # Keep the choice when the form is shown again after an error
+            manage_webhook = (user_input or {}).get(CONF_MANAGE_WEBHOOK, True)
+            schema[probatio.Required(CONF_MANAGE_WEBHOOK, default=manage_webhook)] = (
+                bool
+            )
         return self.async_show_form(
             step_id="user",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_URL): str,
-                    probatio.Required(probatio.Secret(CONF_API_KEY)): str,
-                }
-            ),
+            data_schema=probatio.Schema(schema),
             errors=errors,
         )
 
@@ -140,3 +168,21 @@ class OverseerrConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle reconfiguration."""
         return await self.async_step_user()
+
+
+class OverseerrOptionsFlow(OptionsFlowWithReload):
+    """Handle the Overseerr options."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                OPTIONS_SCHEMA, self.config_entry.options
+            ),
+        )

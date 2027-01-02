@@ -17,7 +17,7 @@ from homeassistant.components.overseerr import (
     JSON_PAYLOAD,
     REGISTERED_NOTIFICATIONS,
 )
-from homeassistant.components.overseerr.const import DOMAIN
+from homeassistant.components.overseerr.const import CONF_MANAGE_WEBHOOK, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -156,6 +156,30 @@ async def test_webhook_failing_test(
 
     mock_overseerr_client.test_webhook_notification_config.assert_called_once()
     mock_overseerr_client.set_webhook_notification_config.assert_not_called()
+
+
+async def test_webhook_not_managed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_overseerr_client_needs_change: AsyncMock,
+) -> None:
+    """Test the webhook in Seerr is left alone when it is not managed."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_MANAGE_WEBHOOK: False}
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    client = mock_overseerr_client_needs_change
+    client.get_webhook_notification_config.assert_not_called()
+    client.test_webhook_notification_config.assert_not_called()
+    client.set_webhook_notification_config.assert_not_called()
+    assert hass.states.get("sensor.overseerr_total_requests").state == "11"
+    assert hass.states.get("event.overseerr_last_media_event") is None
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
 
 
 async def test_webhook_json_payload_formatting() -> None:

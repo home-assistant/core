@@ -31,9 +31,7 @@ rules:
   # Silver
   action-exceptions: done
   config-entry-unloading: done
-  docs-configuration-parameters:
-    status: exempt
-    comment: No options to configure
+  docs-configuration-parameters: done
   docs-installation-parameters: done
   entity-unavailable:
     status: done
