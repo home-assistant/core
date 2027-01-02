@@ -167,6 +167,35 @@
         'type': 'object',
       }),
     }),
+    'marketplace__install_repository': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'confirm_replace_built_in': dict({
+            'description': 'The user confirmed that the install replaces a built-in integration',
+            'type': 'boolean',
+          }),
+          'repository_id': dict({
+            'description': 'The ID of the repository',
+            'type': 'string',
+          }),
+          'version': dict({
+            'description': 'The release tag to install instead of the newest one',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'repository_id',
+        ]),
+        'type': 'object',
+      }),
+    }),
     'marketplace__list_releases': dict({
       'annotations': dict({
         'destructive': False,
@@ -238,6 +267,27 @@
             'type': 'string',
           }),
         }),
+        'type': 'object',
+      }),
+    }),
+    'marketplace__uninstall_repository': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'repository_id': dict({
+            'description': 'The ID of the repository',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'repository_id',
+        ]),
         'type': 'object',
       }),
     }),

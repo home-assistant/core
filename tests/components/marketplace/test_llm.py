@@ -1,7 +1,7 @@
 """Tests for the Marketplace LLM tools."""
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import probatio
 import pytest
@@ -10,20 +10,33 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.auth.models import User
 from homeassistant.components.marketplace.base import MarketplaceManager
-from homeassistant.components.marketplace.const import DOMAIN
+from homeassistant.components.marketplace.const import (
+    DOMAIN,
+    SIGNAL_REPOSITORY_INSTALLED,
+)
+from homeassistant.components.marketplace.exceptions import MarketplaceError
+from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.components.marketplace.utils.storage import async_save_to_storage
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 
-from .const import REPOSITORY_INTEGRATION, REPOSITORY_INTEGRATION_ID, REPOSITORY_PLUGIN
+from .const import (
+    REPOSITORY_INTEGRATION,
+    REPOSITORY_INTEGRATION_ID,
+    REPOSITORY_PLUGIN,
+    REPOSITORY_PLUGIN_ID,
+)
 
 GET_INFO_TOOL = "marketplace__get_info"
 LIST_REPOSITORIES_TOOL = "marketplace__list_repositories"
 GET_REPOSITORY_TOOL = "marketplace__get_repository"
 LIST_RELEASES_TOOL = "marketplace__list_releases"
 LIST_REMOVED_REPOSITORIES_TOOL = "marketplace__list_removed_repositories"
+INSTALL_REPOSITORY_TOOL = "marketplace__install_repository"
+UNINSTALL_REPOSITORY_TOOL = "marketplace__uninstall_repository"
 
 REPOSITORY_TEMPLATE = "hacs-test-org/template-basic"
 REPOSITORY_THEME = "hacs-test-org/theme-basic"
@@ -87,6 +100,8 @@ async def test_tool_exposure(
         GET_REPOSITORY_TOOL,
         LIST_RELEASES_TOOL,
         LIST_REMOVED_REPOSITORIES_TOOL,
+        INSTALL_REPOSITORY_TOOL,
+        UNINSTALL_REPOSITORY_TOOL,
     ]
     assert {
         tool.name: {
@@ -242,7 +257,15 @@ async def test_get_repository_installed(
     assert result["update_entity_id"] == "update.basic_integration"
 
 
-@pytest.mark.parametrize("tool_name", [GET_REPOSITORY_TOOL, LIST_RELEASES_TOOL])
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        GET_REPOSITORY_TOOL,
+        LIST_RELEASES_TOOL,
+        INSTALL_REPOSITORY_TOOL,
+        UNINSTALL_REPOSITORY_TOOL,
+    ],
+)
 @pytest.mark.usefixtures("init_integration")
 async def test_unknown_repository(
     hass: HomeAssistant, hass_admin_user: MockUser, tool_name: str
@@ -307,6 +330,258 @@ async def test_list_removed_repositories(
 
 
 @pytest.mark.parametrize(
+    ("args", "version"),
+    [
+        pytest.param({}, "1.0.0", id="newest"),
+        pytest.param({"version": "2.0.0"}, "2.0.0", id="version"),
+    ],
+)
+async def test_install_repository(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    marketplace: MarketplaceManager,
+    args: dict[str, Any],
+    version: str,
+) -> None:
+    """Test the first install of a repository."""
+    installed: list[Repository] = []
+
+    @callback
+    def _installed(repository: Repository) -> None:
+        installed.append(repository)
+
+    async_dispatcher_connect(hass, SIGNAL_REPOSITORY_INSTALLED, _installed)
+
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        INSTALL_REPOSITORY_TOOL,
+        {"repository_id": REPOSITORY_INTEGRATION_ID} | args,
+    )
+    await hass.async_block_till_done()
+
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    assert result == {
+        "id": REPOSITORY_INTEGRATION_ID,
+        "full_name": REPOSITORY_INTEGRATION,
+        "installed_version": version,
+        "restart_required": True,
+    }
+    assert repository.data.installed is True
+    assert installed == [repository]
+
+
+async def test_install_repository_needs_the_warning(
+    hass: HomeAssistant, second_admin_user: User, marketplace: MarketplaceManager
+) -> None:
+    """Test a user who did not accept the warning cannot install."""
+    with pytest.raises(HomeAssistantError, match="accept the warning"):
+        await _async_call_tool(
+            hass,
+            second_admin_user.id,
+            INSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_INTEGRATION_ID},
+        )
+
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    assert repository.data.installed is False
+
+
+@pytest.mark.usefixtures("stored_repositories", "init_integration")
+async def test_install_repository_already_installed(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test an installed repository is left to its update entity."""
+    with pytest.raises(HomeAssistantError, match="is already installed"):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            INSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_INTEGRATION_ID},
+        )
+
+
+async def test_install_repository_invalid_version(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a version that is a path is refused."""
+    with pytest.raises(
+        HomeAssistantError, match="is not a version the Marketplace can install"
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            INSTALL_REPOSITORY_TOOL,
+            {
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+                "version": "../../other/repo/archive/refs/heads/main",
+            },
+        )
+
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    assert repository.data.installed is False
+
+
+async def test_install_repository_replacing_a_built_in_not_confirmed(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test an install over a built-in integration has to be confirmed."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    with (
+        patch.object(repository, "async_replaces_built_in", return_value=True),
+        pytest.raises(HomeAssistantError, match="replaces the built-in"),
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            INSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_INTEGRATION_ID},
+        )
+
+    assert repository.data.installed is False
+
+
+async def test_install_repository_replacing_a_built_in_confirmed(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a confirmed install over a built-in integration."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    with patch.object(repository, "async_replaces_built_in", return_value=True):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            INSTALL_REPOSITORY_TOOL,
+            {
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+                "confirm_replace_built_in": True,
+            },
+        )
+
+    assert repository.data.installed is True
+
+
+@pytest.mark.usefixtures("stored_repositories")
+async def test_uninstall_repository(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test uninstalling a repository."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    assert repository.data.installed is True
+
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        UNINSTALL_REPOSITORY_TOOL,
+        {"repository_id": REPOSITORY_PLUGIN_ID},
+    )
+
+    assert result == {
+        "id": REPOSITORY_PLUGIN_ID,
+        "full_name": REPOSITORY_PLUGIN,
+        "restart_required": False,
+    }
+    assert repository.data.installed is False
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("stored_repositories")
+async def test_uninstall_repository_without_github(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test an uninstall without a GitHub account does not ask GitHub."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+
+    with patch.object(repository, "update_repository", AsyncMock()) as update:
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            UNINSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_PLUGIN_ID},
+        )
+
+    update.assert_not_called()
+    assert repository.data.installed is False
+
+
+@pytest.mark.usefixtures("stored_repositories")
+async def test_uninstall_repository_survives_a_failed_refresh(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test the uninstall goes on when GitHub cannot be asked."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+
+    with patch.object(
+        repository, "update_repository", side_effect=MarketplaceError("Nope")
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            UNINSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_PLUGIN_ID},
+        )
+
+    assert repository.data.installed is False
+
+
+@pytest.mark.usefixtures("stored_repositories")
+async def test_uninstall_repository_busy(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test a repository that is being installed is not refreshed or uninstalled."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+
+    with (
+        patch.object(type(repository), "installing", PropertyMock(return_value=True)),
+        patch.object(repository, "update_repository", AsyncMock()) as update,
+        pytest.raises(HomeAssistantError, match="is being installed"),
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            UNINSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_PLUGIN_ID},
+        )
+
+    update.assert_not_called()
+    assert repository.data.installed is True
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_uninstall_repository_not_installed(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a repository that is not installed."""
+    with pytest.raises(HomeAssistantError, match="is not installed"):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            UNINSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_PLUGIN_ID},
+        )
+
+
+@pytest.mark.usefixtures("stored_repositories")
+async def test_uninstall_repository_in_use(
+    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+) -> None:
+    """Test an integration that still has entries is not uninstalled."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    MockConfigEntry(domain=repository.data.domain).add_to_hass(hass)
+
+    with pytest.raises(HomeAssistantError, match="is still set up"):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            UNINSTALL_REPOSITORY_TOOL,
+            {"repository_id": REPOSITORY_INTEGRATION_ID},
+        )
+
+    assert repository.data.installed is True
+
+
+@pytest.mark.parametrize(
     ("tool_name", "args"),
     [
         pytest.param(LIST_REPOSITORIES_TOOL, {"search": None}, id="search_type"),
@@ -318,6 +593,8 @@ async def test_list_removed_repositories(
         pytest.param(
             LIST_REMOVED_REPOSITORIES_TOOL, {"search": 1}, id="removed_search_type"
         ),
+        pytest.param(INSTALL_REPOSITORY_TOOL, {}, id="install_without_id"),
+        pytest.param(UNINSTALL_REPOSITORY_TOOL, {}, id="uninstall_without_id"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")

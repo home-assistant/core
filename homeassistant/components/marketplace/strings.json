@@ -235,6 +235,9 @@
     "replaces_built_in_not_confirmed": {
       "message": "{repository} replaces the built-in {domain} integration, confirm that before installing it."
     },
+    "repository_already_installed": {
+      "message": "{repository} is already installed. Use its update entity to install another version."
+    },
     "repository_archived": {
       "message": "{repository} is archived."
     },
