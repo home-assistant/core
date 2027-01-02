@@ -1001,6 +1001,53 @@ async def test_put_light_state_media_player(
     )
 
 
+@pytest.mark.parametrize(
+    ("entity_id", "brightness"),
+    [
+        ("script.set_kitchen_light", 58),
+        ("climate.hvac", 49),
+        ("humidifier.humidifier", 129),
+        ("media_player.walkman", 63),
+    ],
+)
+async def test_converted_brightness_put_response(
+    hass_hue: HomeAssistant,
+    hue_client: TestClient,
+    entity_id: str,
+    brightness: int,
+) -> None:
+    """Return the requested Hue brightness, not the converted service value."""
+    result = await perform_put_light_state(
+        hass_hue, hue_client, entity_id, True, brightness=brightness
+    )
+
+    assert result.status == HTTPStatus.OK
+    entity_number = ENTITY_NUMBERS_BY_ID[entity_id]
+    assert {f"/lights/{entity_number}/state/bri": brightness} in [
+        response["success"] for response in await result.json()
+    ]
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "brightness"),
+    [("climate.hvac", 49), ("media_player.walkman", 63)],
+)
+async def test_converted_brightness_immediate_get(
+    hass_hue: HomeAssistant,
+    hue_client: TestClient,
+    entity_id: str,
+    brightness: int,
+) -> None:
+    """Return the requested brightness in a dimmable entity's cached state."""
+    result = await perform_put_light_state(
+        hass_hue, hue_client, entity_id, True, brightness=brightness
+    )
+    assert result.status == HTTPStatus.OK
+
+    entity_json = await perform_get_light_state(hue_client, entity_id, HTTPStatus.OK)
+    assert entity_json["state"][HUE_API_STATE_BRI] == brightness
+
+
 @patch.object(hue_api, "STATE_CHANGE_WAIT_TIMEOUT", 0.000001)
 async def test_open_cover_without_position(
     hass_hue: HomeAssistant, hue_client: TestClient
