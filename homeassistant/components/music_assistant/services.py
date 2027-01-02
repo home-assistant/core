@@ -86,6 +86,7 @@ class MusicAssistantService(StrEnum):
     REMOVE_QUEUE_ITEM = "remove_queue_item"
     MOVE_QUEUE_ITEM = "move_queue_item"
     CREATE_PLAYLIST = "create_playlist"
+    ADD_TO_PLAYLIST = "add_to_playlist"
 
 
 class MusicAssistantServiceArgument(StrEnum):
@@ -125,6 +126,7 @@ class MusicAssistantServiceArgument(StrEnum):
     SHIFT = "shift"
     PLAY_NEXT = "play_next"
     PROVIDER = "provider"
+    PLAYLIST = "playlist"
 
 
 @callback
@@ -193,6 +195,21 @@ def async_setup_services(hass: HomeAssistant) -> None:
             }
         ),
         supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        MusicAssistantService.ADD_TO_PLAYLIST,
+        handle_add_to_playlist,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
+                probatio.Required(MusicAssistantServiceArgument.PLAYLIST): cv.string,
+                probatio.Required(MusicAssistantServiceArgument.MEDIA_ID): probatio.All(
+                    probatio.EnsureList(), [cv.string]
+                ),
+                probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+            }
+        ),
     )
 
     # Platform entity services
@@ -558,3 +575,29 @@ async def handle_create_playlist(call: ServiceCall) -> ServiceResponse:
         media_item_dict_from_mass_item(mass, playlist)
     )
     return response
+
+
+@catch_musicassistant_error
+async def handle_add_to_playlist(call: ServiceCall) -> None:
+    """Handle add_to_playlist action."""
+    mass = get_music_assistant_client(
+        call.hass, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+    )
+    playlist_uri = call.data[MusicAssistantServiceArgument.PLAYLIST]
+    library_prefix = f"library://{MediaType.PLAYLIST.value}/"
+    # the server only edits playlists in the library, which it addresses by library id
+    if not playlist_uri.startswith(library_prefix):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="playlist_not_in_library",
+            translation_placeholders={"playlist": playlist_uri},
+        )
+    username = call.data.get(MusicAssistantServiceArgument.USERNAME)
+    with catch_user_not_found(username):
+        await mass.music.add_playlist_tracks(
+            playlist_uri.removeprefix(library_prefix),
+            call.data[MusicAssistantServiceArgument.MEDIA_ID],
+            user=(
+                username if username is not None else user_from_context(call.context)
+            ),
+        )

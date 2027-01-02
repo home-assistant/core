@@ -417,6 +417,9 @@
     "offset_needs_limit": {
       "message": "An offset requires a limit greater than 0."
     },
+    "playlist_not_in_library": {
+      "message": "{playlist} is not a playlist in the Music Assistant library. Use the URI of a library playlist, starting with library://playlist/."
+    },
     "server_too_old": {
       "message": "This action requires a newer Music Assistant server version."
     },
@@ -498,6 +501,28 @@
     }
   },
   "services": {
+    "add_to_playlist": {
+      "description": "Adds items to a playlist in the Music Assistant library. Only playlists the user may edit can be changed. Items the playlist can't hold are skipped. The items are added in the background, so errors while adding them are not reported back.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Select the Music Assistant instance the playlist is in.",
+          "name": "[%key:component::music_assistant::services::search::fields::config_entry_id::name%]"
+        },
+        "media_id": {
+          "description": "URI or URIs of the items to add, for example from the 'Search Music Assistant' or 'Get library items' actions. An album or playlist adds its tracks; artists and podcasts are skipped.",
+          "name": "Media URI"
+        },
+        "playlist": {
+          "description": "URI of a playlist in the Music Assistant library, for example from the 'Get library items' action.",
+          "name": "Playlist"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Add to playlist"
+    },
     "clear_sleep_timer": {
       "description": "Clears the sleep timer of a Music Assistant player.",
       "fields": {
