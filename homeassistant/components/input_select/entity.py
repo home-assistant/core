@@ -10,7 +10,7 @@ from homeassistant.components.select import (
 )
 from homeassistant.const import CONF_ICON, CONF_ID, CONF_NAME, CONF_OPTIONS
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import collection
+from homeassistant.helpers import collection, entity_registry as er
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import ConfigType
 
@@ -124,4 +124,12 @@ class InputSelect(collection.CollectionEntity, SelectEntity, RestoreEntity):
         self._attr_icon = config.get(CONF_ICON)
         self._attr_name = config.get(CONF_NAME)
         self._attr_options = config[CONF_OPTIONS]
+        if self.editable and (entry := self.registry_entry):
+            object_id_base = self.suggested_object_id
+            if entry.object_id_base != object_id_base:
+                self.registry_entry = er.async_get(self.hass).async_update_entity(
+                    self.entity_id,
+                    object_id_base=object_id_base,
+                    original_name=self._attr_name,
+                )
         self.async_write_ha_state()
