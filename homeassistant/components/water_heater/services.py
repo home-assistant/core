@@ -6,6 +6,7 @@ import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.temperature import snap_temperature_to_step
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.util.unit_conversion import TemperatureConverter
 
@@ -59,11 +60,16 @@ async def _async_service_temperature_set(
 
     for value, temp in service.data.items():
         if value in CONVERTIBLE_ATTRIBUTE:
-            kwargs[value] = TemperatureConverter.convert(
+            converted = TemperatureConverter.convert(
                 temp,
                 hass.config.units.temperature_unit,
                 entity.native_temperature_unit,
             )
+            if hass.config.units.temperature_unit != entity.native_temperature_unit:
+                converted = snap_temperature_to_step(
+                    converted, entity.target_temperature_step
+                )
+            kwargs[value] = converted
         else:
             kwargs[value] = temp
 

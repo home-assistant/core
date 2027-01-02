@@ -667,6 +667,8 @@ async def test_set_temperature_service_converts_to_native_unit(
     entity = MockWaterHeaterEntity()
     entity.hass = hass
     entity._attr_native_temperature_unit = native_unit
+    entity._attr_min_temp = 0.0
+    entity._attr_max_temp = 100.0
     entity.async_set_temperature = AsyncMock()
 
     await _async_service_temperature_set(
@@ -681,6 +683,71 @@ async def test_set_temperature_service_converts_to_native_unit(
 
     assert entity.async_set_temperature.mock_calls == [
         call(temperature=expected_temperature)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("step", "expected_temperature"),
+    [
+        pytest.param(0.5, 24.5, id="step-halves"),
+        pytest.param(0.1, 24.4, id="step-tenths"),
+        pytest.param(None, 24.444444444444443, id="no-step"),
+    ],
+)
+async def test_set_temperature_service_snaps_converted_to_step(
+    hass: HomeAssistant, step: float | None, expected_temperature: float
+) -> None:
+    """Test a converted setpoint is snapped to target_temperature_step."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entity = MockWaterHeaterEntity()
+    entity.hass = hass
+    entity._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    entity._attr_min_temp = 10.0
+    entity._attr_max_temp = 70.0
+    entity._attr_target_temperature_step = step
+    entity.async_set_temperature = AsyncMock()
+
+    await _async_service_temperature_set(
+        entity,
+        ServiceCall(
+            hass,
+            DOMAIN,
+            WaterHeaterService.SET_TEMPERATURE,
+            {WaterHeaterServiceArgument.TEMPERATURE: 76.0},
+        ),
+    )
+
+    assert entity.async_set_temperature.mock_calls == [
+        call(temperature=expected_temperature)
+    ]
+
+
+async def test_set_temperature_service_passes_out_of_range_to_entity(
+    hass: HomeAssistant,
+) -> None:
+    """Test an out-of-range setpoint reaches the entity, which validates it."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entity = MockWaterHeaterEntity()
+    entity.hass = hass
+    entity._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    entity._attr_min_temp = 40.0
+    entity._attr_max_temp = 60.0
+    entity.async_set_temperature = AsyncMock()
+
+    await _async_service_temperature_set(
+        entity,
+        ServiceCall(
+            hass,
+            DOMAIN,
+            WaterHeaterService.SET_TEMPERATURE,
+            {WaterHeaterServiceArgument.TEMPERATURE: 145.0},
+        ),
+    )
+
+    # 145 °F converts to 62.777... °C and is not clamped to max_temp, so
+    # integrations that validate the range themselves still see it.
+    assert entity.async_set_temperature.mock_calls == [
+        call(temperature=62.77777777777778)
     ]
 
 

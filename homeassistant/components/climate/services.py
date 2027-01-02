@@ -8,7 +8,7 @@ import probatio
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.temperature import display_temp
+from homeassistant.helpers.temperature import display_temp, snap_temperature_to_step
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
@@ -172,6 +172,10 @@ async def _async_service_temperature_set(
                         "min_temp": str(shown_min_temp),
                         "max_temp": str(shown_max_temp),
                     },
+                )
+            if hass.config.units.temperature_unit != temp_unit:
+                check_temp = snap_temperature_to_step(
+                    check_temp, entity.target_temperature_step
                 )
             kwargs[value] = min(max(check_temp, min_temp), max_temp)
         else:
