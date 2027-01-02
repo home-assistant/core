@@ -39,6 +39,9 @@
     'managed': list([
       dict({
         'border_agent_id': '230c6a1ac57f6f4be262acf32e5ef52c',
+        'can_reset': False,
+        'can_set_active_dataset': False,
+        'can_set_pending_dataset': False,
         'channel': 15,
         'extended_address': 'aeeb2f594b570bbf',
         'extended_pan_id': '1111111122222222',

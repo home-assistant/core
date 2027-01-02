@@ -98,7 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
         await async_notify_firmware_info(hass, DOMAIN, fw_info)
 
     entry.async_on_unload(
-        async_register_border_router(hass, DOMAIN, OTBRBorderRouter(otbrdata))
+        async_register_border_router(hass, DOMAIN, OTBRBorderRouter(hass, otbrdata))
     )
 
 
