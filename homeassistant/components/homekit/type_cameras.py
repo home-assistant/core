@@ -213,7 +213,10 @@ def _video_filters(
             if option.split(":", 1)[0]
             in ("-hwaccel", "-hwaccel_device", "-hwaccel_output_format")
         ]
-        if decode_options and decode_options != [("-hwaccel", "none")]:
+        if any(
+            option.split(":", 1)[0] != "-hwaccel" or value != "none"
+            for option, value in decode_options
+        ):
             raise ValueError(
                 "h264_vaapi manages hardware decoding; remove explicit hardware "
                 "decode options from stream_source or use '-hwaccel none'"
@@ -276,7 +279,6 @@ def _stream_video_args(
     encoder_args = ""
     if video_codec == VIDEO_CODEC_LIBX264:
         level = H264_LEVELS[int.from_bytes(stream_config["v_level"], byteorder="big")]
-        # Only libx264 gets these encoder-specific arguments.
         encoder_args = f"-level:v {level} -preset veryfast -tune zerolatency "
     input_args, filters = _extract_video_filters(input_args)
     width = stream_config["width"]
@@ -318,7 +320,6 @@ def recording_ffmpeg_args(
         iframe_seconds = video.iframe_interval_ms / 1000
         encoder_args = ""
         if video_codec == VIDEO_CODEC_LIBX264:
-            # Only libx264 gets these encoder-specific arguments.
             encoder_args = (
                 f"-level:v {H264_LEVELS[int(video.level)]} "
                 "-preset veryfast -tune zerolatency "
