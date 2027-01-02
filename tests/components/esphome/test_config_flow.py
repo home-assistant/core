@@ -1153,6 +1153,64 @@ async def test_discovery_updates_unique_id(hass: HomeAssistant) -> None:
     assert entry.unique_id == "11:22:33:44:55:aa"
 
 
+@pytest.mark.parametrize(
+    ("client_method", "exception", "discovered_host", "reason", "expected_host"),
+    [
+        pytest.param(
+            "connect",
+            APIConnectionError,
+            "fd00::1",
+            "already_configured_detailed",
+            "192.168.43.183",
+            id="connection_fails",
+        ),
+        pytest.param(
+            "device_info",
+            InvalidEncryptionKeyAPIError("Wrong key", "test8266", "1122334455aa"),
+            "192.168.43.184",
+            "already_configured_updates",
+            "192.168.43.184",
+            id="bad_key_same_mac",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry", "mock_zeroconf")
+async def test_discovery_updates_host_only_when_device_reports_mac(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    client_method: str,
+    exception: Exception | type[Exception],
+    discovered_host: str,
+    reason: str,
+    expected_host: str,
+) -> None:
+    """Test zeroconf discovery updates the host only if the device answers there."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "192.168.43.183", CONF_PORT: 6053, CONF_PASSWORD: ""},
+        unique_id="11:22:33:44:55:aa",
+    )
+    entry.add_to_hass(hass)
+    getattr(mock_client, client_method).side_effect = exception
+
+    service_info = ZeroconfServiceInfo(
+        ip_address=ip_address(discovered_host),
+        ip_addresses=[ip_address(discovered_host)],
+        hostname="test8266.local.",
+        name="mock_name",
+        port=6053,
+        properties={"mac": "1122334455aa"},
+        type="mock_type",
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=service_info
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert entry.data[CONF_HOST] == expected_host
+
+
 @pytest.mark.usefixtures("mock_client", "mock_setup_entry", "mock_zeroconf")
 async def test_discovery_abort_without_update_same_host_port(
     hass: HomeAssistant,
