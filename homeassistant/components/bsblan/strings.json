@@ -132,6 +132,9 @@
     "end_time_before_start_time": {
       "message": "End time ({end_time}) must be after start time ({start_time})"
     },
+    "invalid_schedule": {
+      "message": "Schedule intervals must not overlap and must use minute-precision times."
+    },
     "nominal_below_reduced": {
       "message": "The nominal hot water temperature ({temperature}) cannot be lower than the reduced hot water temperature ({limit})"
     },
@@ -186,7 +189,7 @@
   },
   "services": {
     "set_heating_schedule": {
-      "description": "Sets the heating schedule for a BSB-LAN heating circuit.",
+      "description": "Sets the heating schedule for a BSB-LAN heating circuit. Time slots must not overlap and must use whole-minute times.",
       "fields": {
         "device_id": {
           "description": "The heating circuit sub-device to configure.",
@@ -224,7 +227,7 @@
       "name": "Set heating schedule"
     },
     "set_hot_water_schedule": {
-      "description": "Set the hot water heating schedule for a BSB-LAN device.",
+      "description": "Set the hot water heating schedule for a BSB-LAN device. Time slots must not overlap and must use whole-minute times.",
       "fields": {
         "device_id": {
           "description": "The BSB-LAN device to configure.",
