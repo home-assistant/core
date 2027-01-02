@@ -38,7 +38,6 @@ from homeassistant.components.google_generative_ai_conversation.const import (
 from homeassistant.components.google_generative_ai_conversation.entity import (
     ERROR_GETTING_RESPONSE,
     GoogleGenerativeAILLMBaseEntity,
-    _create_google_tool_response_parts,
     _create_thinking_config,
     _format_schema,
 )
@@ -313,8 +312,41 @@ async def test_function_call(
     assert mock_create.call_args[1].get("history") == snapshot
 
 
-def test_tool_response_objects() -> None:
-    """Test values that are not JSON are converted in a tool response."""
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.usefixtures("mock_ulid_tools")
+async def test_tool_result_objects(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test times and objects in a tool result are sent as JSON."""
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [
+                                {"function_call": {"name": "test_tool", "args": {}}}
+                            ],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {"parts": [{"text": "Done"}], "role": "model"},
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+    ]
     album = BrowseMedia(
         media_class=MediaClass.ALBUM,
         media_content_id="album_1",
@@ -323,23 +355,24 @@ def test_tool_response_objects() -> None:
         can_play=True,
         can_expand=False,
     )
-
-    [part] = _create_google_tool_response_parts(
-        [
-            ToolResultContent(
-                agent_id="conversation.google_ai_conversation",
-                tool_call_id="mock-tool-call",
-                tool_name="test_tool",
-                result=llm.ToolResult(
-                    data={
-                        "time": dt.time(16, 24, 17),
-                        "response": {"media_player.test": SearchMedia(result=[album])},
-                    }
-                ),
-            )
-        ]
+    mock_chat_log.mock_tool_results(
+        {
+            "mock-tool-call": {
+                "time": dt.time(16, 24, 17),
+                "response": {"media_player.test": SearchMedia(result=[album])},
+            }
+        }
     )
 
+    await conversation.async_converse(
+        hass,
+        "Please search for an album",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.google_ai_conversation",
+    )
+
+    [part] = mock_send_message_stream.mock_calls[1][2]["message"]
     data = part.function_response.response["data"]
     assert data["time"] == "16:24:17"
     [result] = data["response"]["media_player.test"]["result"]
