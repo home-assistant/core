@@ -1351,57 +1351,6 @@ async def test_parallel_tool_call_thought_signatures(
             [Part(text="", thought_signature=b"_only_sig")],
             id="empty_only_signed_text",
         ),
-        pytest.param(
-            [
-                {
-                    "content": {
-                        "parts": [{"text": "All done."}],
-                        "role": "model",
-                    },
-                },
-                {
-                    "content": {
-                        "parts": [{"thought_signature": b"_sig_only"}],
-                        "role": "model",
-                    },
-                    "finish_reason": "STOP",
-                },
-            ],
-            "All done.",
-            [
-                Part(text="All done."),
-                Part(text="", thought_signature=b"_sig_only"),
-            ],
-            id="signature_only_without_text_field",
-        ),
-        pytest.param(
-            [
-                {
-                    "content": {
-                        "parts": [{"text": "All done."}],
-                        "role": "model",
-                    },
-                },
-                {
-                    "content": {
-                        "parts": [
-                            {
-                                "inline_data": {
-                                    "mime_type": "image/png",
-                                    "data": b"png",
-                                },
-                                "thought_signature": b"_inline_sig",
-                            },
-                        ],
-                        "role": "model",
-                    },
-                    "finish_reason": "STOP",
-                },
-            ],
-            "All done.",
-            [Part(text="All done.")],
-            id="non_text_payload_signature_ignored",
-        ),
     ],
 )
 async def test_empty_part_thought_signatures(

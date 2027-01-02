@@ -479,34 +479,52 @@ def _convert_content(
     )
     details: PartDetails | None = None
 
-    for part_type, text_value, is_thought in (
-        ("text", content.content, False),
-        ("thought", content.thinking_content, True),
+    if (text := content.content or "") or any(
+        d.part_type == "text" for d in part_details
     ):
-        typed_details = [d for d in part_details if d.part_type == part_type]
-        if not text_value and not typed_details:
-            continue
-        text = text_value or ""
         index = 0
-        for details in typed_details:
-            if index < details.index:
-                part = Part.from_text(text=text[index : details.index])
-                if is_thought:
-                    part.thought = True
-                parts.append(part)
-                index = details.index
-            part = Part.from_text(text=text[index : index + details.length])
-            if is_thought:
-                part.thought = True
-            if details.thought_signature:
-                part.thought_signature = base64.b64decode(details.thought_signature)
-            parts.append(part)
-            index += details.length
+        for details in part_details:
+            if details.part_type == "text":
+                if index < details.index:
+                    parts.append(Part.from_text(text=text[index : details.index]))
+                    index = details.index
+                parts.append(
+                    Part.from_text(
+                        text=text[index : index + details.length],
+                    )
+                )
+                if details.thought_signature:
+                    parts[-1].thought_signature = base64.b64decode(
+                        details.thought_signature
+                    )
+                index += details.length
         if index < len(text):
-            part = Part.from_text(text=text[index:])
-            if is_thought:
-                part.thought = True
-            parts.append(part)
+            parts.append(Part.from_text(text=text[index:]))
+
+    if (thinking := content.thinking_content or "") or any(
+        d.part_type == "thought" for d in part_details
+    ):
+        index = 0
+        for details in part_details:
+            if details.part_type == "thought":
+                if index < details.index:
+                    parts.append(Part.from_text(text=thinking[index : details.index]))
+                    parts[-1].thought = True
+                    index = details.index
+                parts.append(
+                    Part.from_text(
+                        text=thinking[index : index + details.length],
+                    )
+                )
+                parts[-1].thought = True
+                if details.thought_signature:
+                    parts[-1].thought_signature = base64.b64decode(
+                        details.thought_signature
+                    )
+                index += details.length
+        if index < len(thinking):
+            parts.append(Part.from_text(text=thinking[index:]))
+            parts[-1].thought = True
 
     if content.tool_calls:
         for index, tool_call in enumerate(content.tool_calls):
@@ -607,21 +625,6 @@ def get_device_info(subentry: ConfigSubentry) -> dr.DeviceInfo:
     )
 
 
-def _has_non_text_payload(part: Part) -> bool:
-    """Return whether a Part carries a non-text content payload."""
-    return any(
-        (
-            part.inline_data,
-            part.file_data,
-            part.executable_code,
-            part.code_execution_result,
-            part.function_response,
-            part.tool_call,
-            part.tool_response,
-        )
-    )
-
-
 async def _transform_stream(
     chat_log: conversation.ChatLog,
     result: AsyncIterator[GenerateContentResponse],
@@ -697,17 +700,19 @@ async def _transform_stream(
             for part in response_parts:
                 chunk: conversation.AssistantContentDeltaDict = {}
 
-                if part.text:
+                if part.text is not None:
                     if part.thought:
-                        chunk["thinking_content"] = part.text
                         part_type: Literal["thought", "text"] = "thought"
                         part_index = thinking_content_index
                         thinking_content_index += len(part.text)
                     else:
-                        chunk["content"] = part.text
                         part_type = "text"
                         part_index = content_index
                         content_index += len(part.text)
+                    if part.text and part.thought:
+                        chunk["thinking_content"] = part.text
+                    elif part.text:
+                        chunk["content"] = part.text
                     if part.thought_signature:
                         part_details.append(
                             PartDetails(
@@ -720,7 +725,7 @@ async def _transform_stream(
                             )
                         )
 
-                elif part.function_call:
+                if part.function_call:
                     tool_call = part.function_call
                     tool_name = tool_call.name or ""
                     tool_args = tool_call.args or {}
@@ -738,21 +743,6 @@ async def _transform_stream(
                             )
                         )
                     tool_call_index += 1
-                elif part.thought_signature and not _has_non_text_payload(part):
-                    part_type = "thought" if part.thought else "text"
-                    part_index = (
-                        thinking_content_index if part.thought else content_index
-                    )
-                    part_details.append(
-                        PartDetails(
-                            part_type=part_type,
-                            index=part_index,
-                            length=0,
-                            thought_signature=base64.b64encode(
-                                part.thought_signature
-                            ).decode("utf-8"),
-                        )
-                    )
 
                 if chunk:
                     yield chunk
