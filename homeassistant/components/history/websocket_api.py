@@ -202,6 +202,7 @@ def _async_send_empty_response(
     connection: ActiveConnection, msg_id: int, start_time: dt, end_time: dt | None
 ) -> None:
     """Send an empty response when we know all results are filtered away."""
+    connection.subscriptions[msg_id] = async_noop
     connection.send_result(msg_id)
     stream_end_time = end_time or dt_util.utcnow()
     connection.send_message(
