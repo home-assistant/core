@@ -766,6 +766,48 @@ async def test_extra_js(
     assert '"/local/my_es5_2.js"' not in text
 
 
+async def test_extra_js_integrations(
+    hass: HomeAssistant, ws_client: MockHAClientWebSocket
+) -> None:
+    """Test the integration that registered an extra module is exposed."""
+
+    def register_from(domain: str, url: str) -> None:
+        namespace: dict[str, Any] = {}
+        exec(  # noqa: S102
+            compile(
+                "def register(hass, url, add):\n    add(hass, url)\n",
+                f"/config/custom_components/{domain}/__init__.py",
+                "exec",
+            ),
+            namespace,
+        )
+        namespace["register"](hass, url, add_extra_js_url)
+
+    async def get_integrations() -> dict[str, str]:
+        await ws_client.send_json_auto_id(
+            {"type": "frontend/get_extra_js_integrations"}
+        )
+        msg = await ws_client.receive_json()
+        assert msg["success"]
+        return msg["result"]
+
+    register_from("my_integration", "/my_integration/card.js")
+    add_extra_js_url(hass, "/local/other.js")
+    assert await get_integrations() == {"/my_integration/card.js": "my_integration"}
+
+    # Another integration registering the same URL replaces the owner
+    register_from("other_integration", "/my_integration/card.js")
+    assert await get_integrations() == {"/my_integration/card.js": "other_integration"}
+
+    # Registering it again outside an integration clears the owner
+    add_extra_js_url(hass, "/my_integration/card.js")
+    assert await get_integrations() == {}
+
+    register_from("my_integration", "/my_integration/card.js")
+    remove_extra_js_url(hass, "/my_integration/card.js")
+    assert await get_integrations() == {}
+
+
 async def test_get_panels(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
