@@ -12,9 +12,11 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
+    Platform,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -43,6 +45,13 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
 )
 
 
+def _attribute_key(description: SensorEntityDescription) -> str:
+    """Return the camera attribute backing a sensor description."""
+    if description.key == TYPE_TEMPERATURE:
+        return "temperature_calibrated"
+    return description.key
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: BlinkConfigEntry,
@@ -51,11 +60,24 @@ async def async_setup_entry(
     """Initialize a Blink sensor."""
 
     coordinator = config_entry.runtime_data
-    entities = [
-        BlinkSensor(coordinator, camera, description)
-        for camera in coordinator.api.cameras
-        for description in SENSOR_TYPES
-    ]
+    entity_registry = er.async_get(hass)
+    entities = []
+    for name, camera in coordinator.api.cameras.items():
+        for description in SENSOR_TYPES:
+            if camera.attributes.get(_attribute_key(description)) is not None or (
+                not camera.online
+                and entity_registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{camera.serial}-{description.key}"
+                )
+                is not None
+            ):
+                entities.append(BlinkSensor(coordinator, name, description))
+            elif camera.online and (
+                entity_id := entity_registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{camera.serial}-{description.key}"
+                )
+            ):
+                entity_registry.async_remove(entity_id)
 
     async_add_entities(entities)
 
@@ -78,11 +100,7 @@ class BlinkSensor(CoordinatorEntity[BlinkUpdateCoordinator], SensorEntity):
         self._camera = coordinator.api.cameras[camera]
         serial = self._camera.serial
         self._attr_unique_id = f"{serial}-{description.key}"
-        self._sensor_key = (
-            "temperature_calibrated"
-            if description.key == "temperature"
-            else description.key
-        )
+        self._sensor_key = _attribute_key(description)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, serial)},
             serial_number=serial,

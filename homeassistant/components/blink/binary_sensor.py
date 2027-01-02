@@ -115,12 +115,31 @@ async def async_setup_entry(
     deferred: list[str] = []
 
     entities = [
-        BlinkBinarySensor(coordinator, camera, description)
-        for camera in coordinator.api.cameras
+        BlinkBinarySensor(coordinator, name, description)
+        for name, camera in coordinator.api.cameras.items()
         for description in BINARY_SENSORS_TYPES
+        if description.key != TYPE_BATTERY
+        or camera.attributes.get(TYPE_BATTERY) is not None
+        or (
+            not camera.online
+            and entity_registry.async_get_entity_id(
+                Platform.BINARY_SENSOR, DOMAIN, f"{camera.serial}-{TYPE_BATTERY}"
+            )
+            is not None
+        )
     ]
     for name, camera in coordinator.api.cameras.items():
         serial = camera.serial
+        if (
+            camera.online
+            and camera.attributes.get(TYPE_BATTERY) is None
+            and (
+                entity_id := entity_registry.async_get_entity_id(
+                    Platform.BINARY_SENSOR, DOMAIN, f"{serial}-{TYPE_BATTERY}"
+                )
+            )
+        ):
+            entity_registry.async_remove(entity_id)
         if starting:
             create = (
                 entity_registry.async_get_entity_id(
@@ -205,6 +224,6 @@ class BlinkBinarySensor(CoordinatorEntity[BlinkUpdateCoordinator], BinarySensorE
             self.entity_description.key,
             is_on,
         )
-        if self.entity_description.key == TYPE_BATTERY:
+        if self.entity_description.key == TYPE_BATTERY and is_on is not None:
             is_on = is_on != "ok"
         self._attr_is_on = is_on
