@@ -204,13 +204,15 @@ def _parse_log_records(lines: list[str]) -> list[_LogRecord]:
     against other sources.
     """
     records: list[_LogRecord] = []
-    record: _LogRecord | None = None
+    # Joined once per record, a record can have thousands of lines
+    messages: list[list[str]] = []
+    message_lines: list[str] | None = None
     for line in lines:
         line = mask_secrets_in_text(line)
         if match := _RECORD_START.match(line):
             time = datetime.fromisoformat(match[1])
             if time.tzinfo is None:
-                record = None
+                message_lines = None
                 continue
             message = line[match.end() :]
             level = (
@@ -218,10 +220,13 @@ def _parse_log_records(lines: list[str]) -> list[_LogRecord]:
                 if (level_match := _RECORD_LEVEL.match(message))
                 else None
             )
-            record = _LogRecord(time, message, level)
-            records.append(record)
-        elif record is not None:
-            record.message += f"\n{line}"
+            records.append(_LogRecord(time, message, level))
+            message_lines = [message]
+            messages.append(message_lines)
+        elif message_lines is not None:
+            message_lines.append(line)
+    for record, message_lines in zip(records, messages, strict=True):
+        record.message = "\n".join(message_lines)
     return records
 
 
