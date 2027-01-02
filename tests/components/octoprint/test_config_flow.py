@@ -688,6 +688,25 @@ async def test_duplicate_zerconf_ignored(hass: HomeAssistant) -> None:
     assert result["reason"] == "already_configured"
 
 
+async def test_zeroconf_without_uuid(hass: HomeAssistant) -> None:
+    """Test that a zeroconf discovery without a UUID is aborted."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address("192.168.1.123"),
+            ip_addresses=[ip_address("192.168.1.123")],
+            hostname="prusalink.local.",
+            name="PrusaLink at prusalink._octoprint._tcp.local.",
+            port=80,
+            properties={"path": "/"},
+            type="_octoprint._tcp.local.",
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_uuid"
+
+
 async def test_duplicate_ssdp_ignored(hass: HomeAssistant) -> None:
     """Test that duplicate ssdp form is note shown."""
     MockConfigEntry(

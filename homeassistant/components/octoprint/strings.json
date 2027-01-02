@@ -4,6 +4,7 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "auth_failed": "Failed to retrieve API key",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "no_uuid": "The discovered device did not provide a unique ID, so it can't be identified as an OctoPrint instance.",
       "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]",
       "unique_id_mismatch": "The OctoPrint instance at this address is not the one that was originally set up.",
       "unknown": "[%key:common::config_flow::error::unknown%]"

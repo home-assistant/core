@@ -240,7 +240,9 @@ class OctoPrintConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
         """Handle discovery flow."""
-        uuid = discovery_info.properties["uuid"]
+        # PrusaLink also advertises itself as OctoPrint, but without a UUID
+        if not (uuid := discovery_info.properties.get("uuid")):
+            return self.async_abort(reason="no_uuid")
         await self.async_set_unique_id(uuid)
         self._abort_if_unique_id_configured()
 
