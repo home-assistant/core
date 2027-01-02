@@ -1,7 +1,15 @@
 """Test the EnergyZero config flow."""
 
-from unittest.mock import MagicMock, patch
+from datetime import date
+from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
+from energyzero import (
+    EnergyZeroConnectionError,
+    EnergyZeroError,
+    EnergyZeroNoDataError,
+    Interval,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -15,11 +23,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 
+@pytest.mark.freeze_time("2026-04-09 22:30:00+00:00")
+@patch(
+    "homeassistant.components.energyzero.config_flow.EnergyZero.get_electricity_prices"
+)
 async def test_full_user_flow(
+    get_prices: AsyncMock,
     hass: HomeAssistant,
-    mock_setup_entry: MagicMock,
+    mock_setup_entry: AsyncMock,
 ) -> None:
     """Test the full user configuration flow."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -27,6 +41,8 @@ async def test_full_user_flow(
     assert result.get("type") is FlowResultType.FORM
     assert result.get("step_id") == "user"
     assert "flow_id" in result
+
+    get_prices.assert_not_awaited()
 
     result2 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -38,7 +54,48 @@ async def test_full_user_flow(
     assert result2.get("data") == {}
     assert result2["result"].unique_id is None
 
-    assert len(mock_setup_entry.mock_calls) == 1
+    get_prices.assert_awaited_once_with(
+        start_date=date(2026, 4, 10),
+        interval=Interval.HOUR,
+        local_tz=ZoneInfo("Europe/Amsterdam"),
+    )
+    mock_setup_entry.assert_awaited_once()
+
+
+@patch(
+    "homeassistant.components.energyzero.config_flow.EnergyZero.get_electricity_prices"
+)
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (EnergyZeroConnectionError, "cannot_connect"),
+        (EnergyZeroNoDataError, "cannot_fetch_prices"),
+    ],
+)
+async def test_user_flow_error(
+    get_prices: AsyncMock,
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    error: type[EnergyZeroError],
+    reason: str,
+) -> None:
+    """Test that the user can retry after a failed price request."""
+    get_prices.side_effect = [error, get_prices.return_value]
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": reason}
+    mock_setup_entry.assert_not_awaited()
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id is None
+    assert get_prices.await_count == 2
+    mock_setup_entry.assert_awaited_once()
 
 
 async def test_single_instance(
@@ -76,6 +133,7 @@ async def test_options_flow(
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     schema = result["data_schema"]
+    assert schema is not None
     assert schema({}) == {CONF_ELECTRICITY_PRICE_INTERVAL: "hourly"}
     key = next(iter(schema.schema))
     assert (key.description or {}).get("suggested_value", "hourly") == (

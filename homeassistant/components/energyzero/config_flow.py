@@ -2,6 +2,7 @@
 
 from typing import Any, override
 
+from energyzero import EnergyZero, EnergyZeroConnectionError, EnergyZeroError
 import probatio
 
 from homeassistant.config_entries import (
@@ -10,7 +11,9 @@ from homeassistant.config_entries import (
     OptionsFlowWithReload,
 )
 from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ELECTRICITY_PRICE_INTERVAL,
@@ -40,13 +43,24 @@ class EnergyZeroFlowHandler(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step."""
-        if user_input is None:
-            return self.async_show_form(step_id="user")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            client = EnergyZero(session=async_get_clientsession(self.hass))
+            now = dt_util.now()
+            try:
+                await client.get_electricity_prices(
+                    start_date=now.date(),
+                    interval=ELECTRICITY_INTERVALS[DEFAULT_ELECTRICITY_PRICE_INTERVAL],
+                    local_tz=now.tzinfo,
+                )
+            except EnergyZeroConnectionError:
+                errors["base"] = "cannot_connect"
+            except EnergyZeroError:
+                errors["base"] = "cannot_fetch_prices"
+            else:
+                return self.async_create_entry(title="EnergyZero", data={})
 
-        return self.async_create_entry(
-            title="EnergyZero",
-            data={},
-        )
+        return self.async_show_form(step_id="user", errors=errors)
 
 
 class EnergyZeroOptionsFlow(OptionsFlowWithReload):
