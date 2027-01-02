@@ -1,8 +1,15 @@
 """Test the EnergyZero config flow."""
 
+from datetime import date
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
-from energyzero import EnergyZeroConnectionError, EnergyZeroError, EnergyZeroNoDataError
+from energyzero import (
+    EnergyZeroConnectionError,
+    EnergyZeroError,
+    EnergyZeroNoDataError,
+    Interval,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -16,6 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 
+@pytest.mark.freeze_time("2026-04-09 22:30:00+00:00")
 @patch(
     "homeassistant.components.energyzero.config_flow.EnergyZero.get_electricity_prices"
 )
@@ -25,6 +33,7 @@ async def test_full_user_flow(
     mock_setup_entry: AsyncMock,
 ) -> None:
     """Test the full user configuration flow."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -45,7 +54,11 @@ async def test_full_user_flow(
     assert result2.get("data") == {}
     assert result2["result"].unique_id is None
 
-    get_prices.assert_awaited_once()
+    get_prices.assert_awaited_once_with(
+        start_date=date(2026, 4, 10),
+        interval=Interval.HOUR,
+        local_tz=ZoneInfo("Europe/Amsterdam"),
+    )
     mock_setup_entry.assert_awaited_once()
 
 
