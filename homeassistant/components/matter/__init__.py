@@ -53,6 +53,7 @@ from .helpers import (
     get_node_from_device_entry,
     node_from_ha_device_id,
 )
+from .llm_api import async_register_llm_api
 from .models import MatterDeviceInfo
 from .services import async_setup_services
 
@@ -86,8 +87,9 @@ def get_matter_device_info(
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the Matter integration services."""
+    """Set up the Matter integration services and LLM API."""
     async_setup_services(hass)
+    async_register_llm_api(hass)
     return True
 
 

@@ -21,20 +21,12 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import (
-    ATTR_STATION,
-    ATTR_UPDATED,
-    ATTRIBUTION,
-    CONF_STATION_ID,
-    DOMAIN,
-    MANUFACTURER_URL,
-)
+from .const import ATTR_STATION, ATTR_UPDATED
 from .coordinator import ZamgConfigEntry, ZamgDataUpdateCoordinator
+from .entity import ZamgEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -179,37 +171,24 @@ async def async_setup_entry(
     coordinator = entry.runtime_data.coordinator
 
     async_add_entities(
-        ZamgSensor(coordinator, entry.title, entry.data[CONF_STATION_ID], description)
-        for description in SENSOR_TYPES
+        ZamgSensor(coordinator, description) for description in SENSOR_TYPES
     )
 
 
-class ZamgSensor(CoordinatorEntity[ZamgDataUpdateCoordinator], SensorEntity):
+class ZamgSensor(ZamgEntity, SensorEntity):
     """Implementation of a ZAMG sensor."""
 
-    _attr_attribution = ATTRIBUTION
     entity_description: ZamgSensorEntityDescription
 
     def __init__(
         self,
         coordinator: ZamgDataUpdateCoordinator,
-        name: str,
-        station_id: str,
         description: ZamgSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_name = f"{name} {description.name}"
-        self._attr_unique_id = f"{station_id}_{description.key}"
-        self.station_id = f"{station_id}"
-        self._attr_device_info = DeviceInfo(
-            entry_type=DeviceEntryType.SERVICE,
-            identifiers={(DOMAIN, station_id)},
-            manufacturer=ATTRIBUTION,
-            configuration_url=MANUFACTURER_URL,
-            name=name,
-        )
+        self._attr_unique_id = f"{self.station_id}_{description.key}"
         coordinator.api_fields = API_FIELDS
 
     @property

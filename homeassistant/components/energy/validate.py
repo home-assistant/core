@@ -65,8 +65,6 @@ def _get_placeholders(hass: HomeAssistant, issue_type: str) -> dict[str, str] | 
                 f"{currency}{unit}" for unit in ENERGY_RESOURCES["water"].price_units
             ),
         }
-    if issue_type == FIXED_COST_UNIT_ERROR:
-        return {"currency": currency}
     if issue_type == VOLUME_FLOW_RATE_UNIT_ERROR:
         return {"flow_rate_units": ", ".join(VOLUME_FLOW_RATE_UNITS.units)}
     return None
@@ -99,11 +97,14 @@ class ValidationIssues:
         issue_type: str,
         affected_entity: str,
         detail: float | str | None = None,
+        translation_placeholders: dict[str, str] | None = None,
     ) -> None:
         """Add an issue for an entity."""
         if not (issue := self.issues.get(issue_type)):
             self.issues[issue_type] = issue = ValidationIssue(issue_type)
-            issue.translation_placeholders = _get_placeholders(hass, issue_type)
+            issue.translation_placeholders = (
+                translation_placeholders or _get_placeholders(hass, issue_type)
+            )
         issue.affected_entities.add((affected_entity, detail))
 
 
@@ -392,8 +393,15 @@ def _async_validate_fixed_cost_entity(
     currency = hass.config.currency
     unit = state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
     # The amount is added as is, so the unit must be the currency itself
-    if unit not in (currency, f"{currency}/{period}"):
-        issues.add_issue(hass, FIXED_COST_UNIT_ERROR, entity_id, unit)
+    currency_per_period = f"{currency}/{period}"
+    if unit not in (currency, currency_per_period):
+        issues.add_issue(
+            hass,
+            FIXED_COST_UNIT_ERROR,
+            entity_id,
+            unit,
+            {"currency": currency, "currency_per_period": currency_per_period},
+        )
 
 
 @callback

@@ -21,12 +21,19 @@ from . import (
     TEST_UUID,
 )
 
-INVALID_HOST = "test.host.com"
+INVALID_HOST = "vallox.local:abc"
 
 
 @pytest.mark.usefixtures("mock_vallox_client")
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param(TEST_HOST, id="ip_address"),
+        pytest.param("vallox.local", id="hostname"),
+    ],
+)
 async def test_form_create_entry(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, host: str
 ) -> None:
     """Test that an entry is created with valid input."""
     result = await hass.config_entries.flow.async_init(
@@ -37,12 +44,12 @@ async def test_form_create_entry(
     assert result["errors"] is None
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: TEST_HOST}
+        result["flow_id"], {CONF_HOST: host}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_NAME
-    assert result["data"] == {CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
+    assert result["data"] == {CONF_HOST: host, CONF_NAME: TEST_NAME}
     assert result["result"].unique_id == TEST_UUID
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -140,6 +147,7 @@ async def test_form_already_configured(
     "host",
     [
         pytest.param(OTHER_HOST, id="new_host"),
+        pytest.param("vallox.local", id="hostname"),
         # Resubmitting the current host is expected to succeed as well.
         pytest.param(TEST_HOST, id="unchanged_host"),
     ],

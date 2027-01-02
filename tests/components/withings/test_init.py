@@ -956,22 +956,24 @@ async def test_oauth_implementation_not_available(
     assert webhook_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize(
+    "error",
+    [WithingsError, WithingsInvalidParamsError],
+)
 async def test_webhook_subscription_retry_on_failure(
     hass: HomeAssistant,
     withings: AsyncMock,
     webhook_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    error: type[WithingsError],
 ) -> None:
     """Test webhook subscription is retried on failure."""
-    call_count = 0
-
-    async def subscribe_side_effect(*args, **kwargs):
-        nonlocal call_count
-        call_count += 1
-        if call_count <= 2:
-            raise WithingsError("The callback URL is either absent or incorrect")
-
-    withings.subscribe_notification.side_effect = subscribe_side_effect
+    invalid_url = error("The callback URL is either absent or incorrect")
+    withings.subscribe_notification.side_effect = [
+        invalid_url,
+        invalid_url,
+        *[None] * 7,
+    ]
 
     await setup_integration(hass, webhook_config_entry)
     await prepare_webhook_setup(hass, freezer)
@@ -986,7 +988,14 @@ async def test_webhook_subscription_retry_on_failure(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert withings.subscribe_notification.call_count >= 7
+    # Two failed attempts plus seven successful subscriptions.
+    assert withings.subscribe_notification.call_count == 9
+
+    # No further retries are scheduled once subscribed.
+    freezer.tick(timedelta(seconds=120))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert withings.subscribe_notification.call_count == 9
 
 
 async def test_webhook_subscription_continues_retrying(
@@ -1087,7 +1096,7 @@ async def test_webhook_subscription_invalid_params(
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test invalid params error stops retrying."""
+    """Test invalid params error is retried a limited number of times."""
     withings.subscribe_notification.side_effect = WithingsInvalidParamsError(
         "Invalid callback URL"
     )
@@ -1095,7 +1104,43 @@ async def test_webhook_subscription_invalid_params(
     await setup_integration(hass, webhook_config_entry)
     await prepare_webhook_setup(hass, freezer)
 
+    # Retry with exponential backoff: 30, 60, 120 seconds, then give up.
+    for delay in (30, 60, 120):
+        freezer.tick(timedelta(seconds=delay))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
     assert "Webhook URL rejected by Withings" in caplog.text
+    # Initial attempt + 3 retries.
+    assert withings.subscribe_notification.call_count == 4
+
+    # No further retries are scheduled after the limit is reached.
+    freezer.tick(timedelta(seconds=240))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert withings.subscribe_notification.call_count == 4
+
+
+async def test_unload_cancels_pending_webhook_retry(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    webhook_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test unloading cancels a pending webhook subscription retry."""
+    withings.subscribe_notification.side_effect = WithingsError(
+        "The callback URL is either absent or incorrect"
+    )
+
+    await setup_integration(hass, webhook_config_entry)
+    await prepare_webhook_setup(hass, freezer)
+    assert withings.subscribe_notification.call_count == 1
+
+    assert await hass.config_entries.async_unload(webhook_config_entry.entry_id)
+
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     assert withings.subscribe_notification.call_count == 1
 
 

@@ -33,6 +33,7 @@ def _make_climate_data(
     cool_setpoint: float = 75.0,
     heat_setpoint: float = 68.0,
     scale: str = "FAHRENHEIT",
+    fan_state: str = "Off",
 ) -> dict[int, dict[str, Any]]:
     """Build mock climate variable data for item ID 123 (Fahrenheit)."""
     return {
@@ -44,6 +45,7 @@ def _make_climate_data(
             "COOL_SETPOINT_F": cool_setpoint,
             "HEAT_SETPOINT_F": heat_setpoint,
             "SCALE": scale,
+            "FAN_STATE": fan_state,
         }
     }
 
@@ -89,7 +91,17 @@ async def test_climate_entities(
             id="off",
         ),
         pytest.param(
-            _make_climate_data(hvac_state="Heat"),
+            _make_climate_data(hvac_state="Off"),
+            HVACAction.IDLE,
+            id="on_but_not_running",
+        ),
+        pytest.param(
+            _make_climate_data(hvac_state="Off", fan_state="On"),
+            HVACAction.FAN,
+            id="only_fan_running",
+        ),
+        pytest.param(
+            _make_climate_data(hvac_state="Heat", fan_state="On"),
             HVACAction.HEATING,
             id="heat",
         ),

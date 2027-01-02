@@ -112,7 +112,9 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     @override
     def hvac_mode(self) -> HVACMode | None:
         """Return current operation ie. heat, cool, fan."""
-        if not self._appliance.get_power_on():
+        if (power_on := self._appliance.get_power_on()) is None:
+            return None
+        if not power_on:
             return HVACMode.OFF
 
         if (mode := self._appliance.get_mode()) is None:
@@ -144,11 +146,11 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
 
     @property
     @override
-    def fan_mode(self) -> str:
+    def fan_mode(self) -> str | None:
         """Return the fan setting."""
         if (fanspeed := self._appliance.get_fanspeed()) is None:
-            return FAN_OFF
-        return AIRCON_FANSPEED_MAP.get(fanspeed, FAN_OFF)
+            return None
+        return AIRCON_FANSPEED_MAP.get(fanspeed)
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -160,9 +162,11 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
 
     @property
     @override
-    def swing_mode(self) -> str:
+    def swing_mode(self) -> str | None:
         """Return the swing setting."""
-        return SWING_HORIZONTAL if self._appliance.get_h_louver_swing() else SWING_OFF
+        if (swing := self._appliance.get_h_louver_swing()) is None:
+            return None
+        return SWING_HORIZONTAL if swing else SWING_OFF
 
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:

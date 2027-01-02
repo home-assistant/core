@@ -4,6 +4,7 @@ import asyncio
 from collections import UserDict, defaultdict
 from collections.abc import (
     Callable,
+    Container,
     Coroutine,
     Generator,
     Hashable,
@@ -4207,6 +4208,42 @@ class ConfigFlow(ConfigEntryBaseFlow):
         preview: str | None = None,
     ) -> ConfigFlowResult:
         """Return the definition of a form to gather user input."""
+        return super().async_show_form(
+            step_id=step_id,
+            data_schema=data_schema,
+            errors=errors,
+            description_placeholders=self._add_reauth_name_placeholder(
+                description_placeholders
+            ),
+            last_step=last_step,
+            preview=preview,
+        )
+
+    @callback
+    @override
+    def async_show_menu(
+        self,
+        *,
+        step_id: str | None = None,
+        menu_options: Container[str],
+        sort: bool = False,
+        description_placeholders: Mapping[str, str] | None = None,
+    ) -> ConfigFlowResult:
+        """Show a navigation menu to the user."""
+        return super().async_show_menu(
+            step_id=step_id,
+            menu_options=menu_options,
+            sort=sort,
+            description_placeholders=self._add_reauth_name_placeholder(
+                description_placeholders
+            ),
+        )
+
+    @callback
+    def _add_reauth_name_placeholder(
+        self, description_placeholders: Mapping[str, str] | None
+    ) -> Mapping[str, str] | None:
+        """Add the entry title as name placeholder to reauth steps."""
         if self.source == SOURCE_REAUTH and "entry_id" in self.context:
             # If the integration does not provide a name for the reauth title,
             # we append it to the description placeholders.
@@ -4215,14 +4252,7 @@ class ConfigFlow(ConfigEntryBaseFlow):
             description_placeholders = dict(description_placeholders or {})
             if description_placeholders.get(CONF_NAME) is None:
                 description_placeholders[CONF_NAME] = self._get_reauth_entry().title
-        return super().async_show_form(
-            step_id=step_id,
-            data_schema=data_schema,
-            errors=errors,
-            description_placeholders=description_placeholders,
-            last_step=last_step,
-            preview=preview,
-        )
+        return description_placeholders
 
     def is_matching(self, other_flow: Self) -> bool:
         """Return True if other_flow is matching this flow."""

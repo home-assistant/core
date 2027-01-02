@@ -1,6 +1,6 @@
 """Support for Z-Wave controls using the number platform."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast, override
 
@@ -53,9 +53,18 @@ from .models import (
 PARALLEL_UPDATES = 0
 
 
+def _reserved_values(value: Value) -> dict[str, Any] | None:
+    """Return the metadata states as the reserved values state attribute."""
+    if not value.metadata.states:
+        return None
+    return {ATTR_RESERVED_VALUES: {int(k): v for k, v in value.metadata.states.items()}}
+
+
 @dataclass(frozen=True, kw_only=True)
 class ZWaveNumberEntityDescription(NumberEntityDescription, ZWaveEntityDescription):
     """Describe a Z-Wave number entity."""
+
+    attributes_fn: Callable[[Value], dict[str, Any] | None] = lambda value: None
 
 
 async def async_setup_entry(
@@ -84,6 +93,8 @@ async def async_setup_entry(
 
 class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
     """Representation of a Z-Wave number entity."""
+
+    entity_description: ZWaveNumberEntityDescription
 
     def __init__(
         self,
@@ -134,21 +145,11 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
             raise HomeAssistantError("Missing target value on device.")
         await self._async_set_value(target_value, value)
 
-
-class ZWaveConfigParameterNumberEntity(ZwaveNumberEntity):
-    """Representation of a Z-Wave config parameter number."""
-
     @property
     @override
     def extra_state_attributes(self) -> Mapping[str, Any] | None:
         """Return extra state attributes for entity."""
-        if not self.info.primary_value.metadata.states:
-            return None
-        return {
-            ATTR_RESERVED_VALUES: {
-                int(k): v for k, v in self.info.primary_value.metadata.states.items()
-            }
-        }
+        return self.entity_description.attributes_fn(self.info.primary_value)
 
 
 class ZwaveVolumeNumberEntity(ZWaveBaseEntity, NumberEntity):
@@ -326,8 +327,9 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
             name_source=ZWaveNameSource.PROPERTY,
+            attributes_fn=_reserved_values,
         ),
-        entity_class=ZWaveConfigParameterNumberEntity,
+        entity_class=ZwaveNumberEntity,
     ),
 ]
 
@@ -338,7 +340,7 @@ GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
         platform=Platform.NUMBER,
         device_class_generic={"Thermostat"},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        entity_description=NumberEntityDescription(
+        entity_description=ZWaveNumberEntityDescription(
             key="valve_control", name="Valve control"
         ),
         entity_class=ZwaveNumberEntity,

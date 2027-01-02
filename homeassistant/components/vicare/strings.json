@@ -25,6 +25,9 @@
     }
   },
   "device": {
+    "compressor": {
+      "name": "Compressor {compressor}"
+    },
     "heating_circuit": {
       "name": "Heating circuit {circuit}"
     },
@@ -45,9 +48,6 @@
       },
       "circulation_pump": {
         "name": "Circulation pump"
-      },
-      "compressor": {
-        "name": "Compressor"
       },
       "condensation_risk": {
         "name": "Condensation risk"
@@ -319,40 +319,40 @@
         "name": "[%key:component::vicare::entity::number::comfort_heating_temperature::name%]"
       },
       "compressor_hours": {
-        "name": "Compressor hours"
+        "name": "Hours"
       },
       "compressor_hours_loadclass1": {
-        "name": "Compressor hours load class 1"
+        "name": "Hours load class 1"
       },
       "compressor_hours_loadclass2": {
-        "name": "Compressor hours load class 2"
+        "name": "Hours load class 2"
       },
       "compressor_hours_loadclass3": {
-        "name": "Compressor hours load class 3"
+        "name": "Hours load class 3"
       },
       "compressor_hours_loadclass4": {
-        "name": "Compressor hours load class 4"
+        "name": "Hours load class 4"
       },
       "compressor_hours_loadclass5": {
-        "name": "Compressor hours load class 5"
+        "name": "Hours load class 5"
       },
       "compressor_inlet_pressure": {
-        "name": "Compressor inlet pressure"
+        "name": "Inlet pressure"
       },
       "compressor_inlet_temperature": {
-        "name": "Compressor inlet temperature"
+        "name": "Inlet temperature"
       },
       "compressor_modulation": {
-        "name": "Compressor modulation"
+        "name": "Modulation"
       },
       "compressor_outlet_pressure": {
-        "name": "Compressor outlet pressure"
+        "name": "Outlet pressure"
       },
       "compressor_outlet_temperature": {
-        "name": "Compressor outlet temperature"
+        "name": "Outlet temperature"
       },
       "compressor_phase": {
-        "name": "Compressor phase",
+        "name": "Phase",
         "state": {
           "cooling": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::cooling%]",
           "defrost": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::defrosting%]",
@@ -365,14 +365,11 @@
           "ready": "[%key:common::state::idle%]"
         }
       },
-      "compressor_power": {
-        "name": "Compressor power"
-      },
       "compressor_speed": {
-        "name": "Compressor speed"
+        "name": "Speed"
       },
       "compressor_starts": {
-        "name": "Compressor starts"
+        "name": "Starts"
       },
       "condenser_liquid_temperature": {
         "name": "Condenser liquid temperature"

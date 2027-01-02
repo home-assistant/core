@@ -24,16 +24,25 @@ from pyicloud.exceptions import (
 from requests import HTTPError
 
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     SOURCE_USER,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.helpers.storage import Store
 
-from .account import IcloudConfigEntry, is_2fa_status, is_auth_error, is_server_error
+from .account import (
+    IcloudConfigEntry,
+    is_2fa_status,
+    is_auth_error,
+    is_server_error,
+    stop_find_my_monitor,
+)
 from .const import (
     CONF_GPS_ACCURACY_THRESHOLD,
     CONF_INCLUDE_COMPLETED,
@@ -98,6 +107,52 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         self._existing_entry_data: dict[str, Any] | None = None
         self._description_placeholders: dict[str, str] | None = None
+        self._removed = False
+        self._stop_keep_alive = False
+
+    @callback
+    @override
+    def async_remove(self) -> None:
+        """Stop the keep-alive of a service the reauth flow reused.
+
+        The flow reads the devices of the entry's service, which starts its
+        Find My keep-alive thread. A loaded entry stops that thread when it is
+        unloaded; one whose setup failed, or that was deleted, has no unload to
+        do it, so the flow does.
+        """
+        if self.source != SOURCE_REAUTH:
+            return
+        self._removed = True
+        # A deleted entry is gone from the registry before its reauth flows are
+        # aborted, so it can be missing here, and nothing will unload it then.
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if entry is not None and entry.state is ConfigEntryState.LOADED:
+            return
+        self._stop_keep_alive = True
+        if self.api is not None:
+            self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
+
+    def _read_devices(self, api: PyiCloudService) -> None:
+        """Read devices off the loop, stopping the monitor if the flow owns it.
+
+        A flow removed during this read has no entry left to unload, so it has
+        to stop the monitor the read just started. Both the read and stopping
+        the monitor can block on an in-flight iCloud request.
+        """
+        try:
+            if not api.devices:
+                raise PyiCloudNoDevicesException
+        finally:
+            if self._stop_keep_alive:
+                stop_find_my_monitor(api)
+
+    async def _async_read_devices(self, api: PyiCloudService) -> None:
+        """Validate devices and reject results from a removed flow."""
+        try:
+            await self.hass.async_add_executor_job(self._read_devices, api)
+        finally:
+            if self._removed:
+                raise UnknownFlow
 
     @property
     def _requires_2fa(self) -> bool:
@@ -401,6 +456,12 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 if result is not None:
                     return result
 
+        if self._removed and self.api is not None:
+            # The entry was deleted while the service was still being built.
+            if self._stop_keep_alive:
+                await self.hass.async_add_executor_job(stop_find_my_monitor, self.api)
+            raise UnknownFlow
+
         if self._requires_2fa:
             self._use_existing_code_route()
             return await self.async_step_verification_code()
@@ -409,11 +470,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return await self.async_step_trusted_device()
 
         try:
-            devices = await self.hass.async_add_executor_job(
-                getattr, self.api, "devices"
-            )
-            if not devices:
-                raise PyiCloudNoDevicesException  # noqa: TRY301
+            await self._async_read_devices(self.api)
         except PyiCloudServiceNotActivatedException, PyiCloudNoDevicesException:
             _LOGGER.error("No device found in the iCloud account: %s", self._username)
             self.api = None

@@ -30,7 +30,7 @@ from .const import (
     PREF_REMOTE_ALLOW_REMOTE_ENABLE,
     PREF_TTS_DEFAULT_VOICE,
 )
-from .http_api import validate_language_voice
+from .http_api import async_update_prefs, validate_language_voice
 
 _ALEXA_TOKEN_TIMEOUT = 10
 
@@ -81,6 +81,8 @@ class GetStatusTool(Tool):
         google_config = await client.get_google_config()
         disconnect = cloud.iot.last_disconnect_reason
         certificate = remote.certificate
+        # The saved domain is used while the remote backend is not loaded
+        remote_domain = remote.instance_domain or prefs.remote_domain
         return ToolResult(
             data={
                 "logged_in": True,
@@ -91,9 +93,7 @@ class GetStatusTool(Tool):
                 "remote": {
                     "enabled": prefs.remote_enabled,
                     "connected": remote.is_connected,
-                    "url": f"https://{remote.instance_domain}"
-                    if remote.instance_domain
-                    else None,
+                    "url": f"https://{remote_domain}" if remote_domain else None,
                     "allow_remote_enable": prefs.remote_allow_remote_enable,
                     "certificate_status": remote.certificate_status,
                     "certificate_expire_date": certificate.expire_date.isoformat()
@@ -234,8 +234,8 @@ class UpdatePreferencesTool(Tool):
                 ) from err
             await alexa_config.set_authorized(True)
 
+        await async_update_prefs(cloud, changes)
         prefs = cloud.client.prefs
-        await prefs.async_update(**changes)
         language, voice = prefs.tts_default_voice
         return ToolResult(
             data={

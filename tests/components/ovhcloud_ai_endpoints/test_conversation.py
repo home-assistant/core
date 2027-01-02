@@ -735,14 +735,34 @@ async def test_streamed_tool_call(
     assert tool_results.ran == ["call_1"]
 
 
+@pytest.mark.parametrize(
+    "first_fragments",
+    [
+        pytest.param(
+            [
+                _tool_call(0, call_id="call_1", name="HassTurnOn"),
+                _tool_call(1, call_id="call_2", name="HassTurnOff"),
+            ],
+            id="in_order",
+        ),
+        pytest.param(
+            [
+                _tool_call(1, call_id="call_2", name="HassTurnOff"),
+                _tool_call(0, call_id="call_1", name="HassTurnOn"),
+            ],
+            id="second_call_first",
+        ),
+    ],
+)
 @pytest.mark.parametrize("enable_assist", [True])
 async def test_several_streamed_tool_calls(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_openai_client: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
+    first_fragments: list[ChoiceDeltaToolCall],
 ) -> None:
-    """Tool calls streamed side by side are all made, in their order."""
+    """Tool calls streamed side by side are all made, in the order of their index."""
     await setup_integration(hass, mock_config_entry, mock_openai_client)
     mock_chat_log.mock_tool_results({"call_1": "on", "call_2": "off"})
 
@@ -751,12 +771,7 @@ async def test_several_streamed_tool_calls(
         stream_chunks(
             [
                 chunk("", role="assistant"),
-                chunk(
-                    tool_calls=[
-                        _tool_call(0, call_id="call_1", name="HassTurnOn"),
-                        _tool_call(1, call_id="call_2", name="HassTurnOff"),
-                    ]
-                ),
+                chunk(tool_calls=first_fragments),
                 chunk(tool_calls=[_tool_call(0, '{"name": "Kitchen"}')]),
                 # The last fragment comes with the finish reason
                 chunk(
@@ -848,6 +863,23 @@ async def test_several_streamed_tool_calls(
             ],
             id="at_the_token_limit_after_a_tool_call",
         ),
+        pytest.param(
+            [
+                chunk("", role="assistant"),
+                chunk(
+                    tool_calls=[
+                        _tool_call(
+                            0,
+                            '{"name": "Kitchen"}',
+                            call_id="call_1",
+                            name="HassTurnOn",
+                        )
+                    ]
+                ),
+                chunk("", finish_reason="content_filter"),
+            ],
+            id="filtered_after_a_tool_call",
+        ),
     ],
 )
 @pytest.mark.parametrize("enable_assist", [True])
@@ -860,9 +892,10 @@ async def test_stream_ending_early(
 ) -> None:
     """A cut stream fails the turn and runs no tool.
 
-    A stream is cut when it ends without a finish reason, or when it stops at the
-    token limit with tool calls: a call may lack its arguments, or the next call
-    may be missing.
+    A stream is cut when it ends without a finish reason, or when it has tool
+    calls and ends for another reason than "stop" or "tool_calls", such as the
+    token limit or a content filter: a call may lack its arguments, or the next
+    call may be missing.
     """
     await setup_integration(hass, mock_config_entry, mock_openai_client)
     tool_results = _RecordingResults({"call_1": "on"})

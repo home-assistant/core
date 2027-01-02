@@ -390,9 +390,10 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
         # especially when the device is controlled physically.
         # OPENING/CLOSING states must not be used for these devices,
         # because they will become stale/incorrect.
-        if (
-            self.info.primary_value.command_class == CommandClass.SWITCH_MULTILEVEL
-            and self.info.primary_value.cc_version < 4
+        # The CC version is unknown for values created from a value event.
+        cc_version = self.info.primary_value.cc_version
+        if self.info.primary_value.command_class == CommandClass.SWITCH_MULTILEVEL and (
+            cc_version is None or cc_version < 4
         ):
             self._moving_state_disabled = True
 

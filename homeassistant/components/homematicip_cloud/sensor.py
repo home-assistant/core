@@ -430,6 +430,44 @@ WATER_FLOW_DESC = HmipSensorDescription(
 )
 
 
+def _supports(feature: str) -> Callable[[FunctionalChannel], bool]:
+    # a water meter reports currentGasFlow as well, only the optional features
+    # tell what is connected
+    return lambda channel: channel.supportedOptionalFeatures.get(feature, False)
+
+
+INDUCTIVE_SENSOR_DESCRIPTIONS = (
+    HmipSensorDescription(
+        key="gas_volume",
+        translation_key="gas_volume",
+        device_class=SensorDeviceClass.GAS,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda channel: channel.gasVolume,
+        exists_fn=_supports("IOptionalFeatureGasVolume"),
+    ),
+    HmipSensorDescription(
+        key="gas_flow",
+        translation_key="gas_flow",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda channel: channel.currentGasFlow,
+        exists_fn=_supports("IOptionalFeatureCurrentGasFlow"),
+    ),
+    HmipSensorDescription(
+        key="water_volume",
+        translation_key="water_volume",
+        device_class=SensorDeviceClass.WATER,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda channel: channel.waterVolume,
+        exists_fn=_supports("IOptionalFeatureWaterVolume"),
+    ),
+)
+
+
 # Keyed by channel type, so devices without a class in the library get these too.
 SENSOR_DESCRIPTIONS_BY_CHANNEL: dict[
     FunctionalChannelType, tuple[HmipSensorDescription, ...]
@@ -498,6 +536,9 @@ SENSOR_DESCRIPTIONS_BY_CHANNEL: dict[
         ABSOLUTE_HUMIDITY_DESC,
     ),
     FunctionalChannelType.SWITCH_MEASURING_CHANNEL: (POWER_DESC, ENERGY_DESC),
+    FunctionalChannelType.ENERGY_SENSORS_INTERFACE_INDUCTIVE_CHANNEL: (
+        INDUCTIVE_SENSOR_DESCRIPTIONS
+    ),
 }
 
 

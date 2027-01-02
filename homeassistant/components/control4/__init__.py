@@ -1,13 +1,12 @@
 """The Control4 integration."""
 
 from dataclasses import dataclass
-import logging
 from typing import Any
 
 from aiohttp import client_exceptions
 from pyControl4.account import C4Account
 from pyControl4.director import C4Director
-from pyControl4.error_handling import BadCredentials
+from pyControl4.error_handling import C4Exception, NotFound, Unauthorized
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -17,12 +16,19 @@ from homeassistant.const import (
     CONF_USERNAME,
     Platform,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import aiohttp_client, device_registry as dr
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
+from homeassistant.helpers import (
+    aiohttp_client,
+    device_registry as dr,
+    entity_registry as er,
+)
 
 from .const import (
-    API_RETRY_TIMES,
     CLIMATE_VARIABLES,
     CONF_CONTROLLER_UNIQUE_ID,
     CONTROL4_DIMMER_VARS,
@@ -32,8 +38,6 @@ from .const import (
     ROOM_VARIABLES,
 )
 from .coordinator import Control4DataUpdateCoordinator
-
-_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [
     Platform.CLIMATE,
@@ -65,25 +69,23 @@ class Control4RuntimeData:
 type Control4ConfigEntry = ConfigEntry[Control4RuntimeData]
 
 
-async def call_c4_api_retry(func, *func_args):
-    """Call C4 API function and retry on failure."""
-    exc = None
-    for i in range(API_RETRY_TIMES):
-        try:
-            return await func(*func_args)
-        except client_exceptions.ClientError as exception:
-            _LOGGER.debug(
-                "Attempt %d/%d failed connecting to Control4 account API: %s",
-                i + 1,
-                API_RETRY_TIMES,
-                exception,
-            )
-            exc = exception
+async def async_migrate_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> None:
+    """Migrate old config entries."""
+    if entry.minor_version < 2:
 
-    raise ConfigEntryNotReady(
-        "Failed to connect to Control4 account API after"
-        f" {API_RETRY_TIMES} attempts: {exc}"
-    ) from exc
+        @callback
+        def add_controller_id(entity_entry: er.RegistryEntry) -> dict[str, str] | None:
+            # Sensors already include the controller ID
+            if not entity_entry.unique_id.isdecimal():
+                return None
+            return {
+                "new_unique_id": (
+                    f"{entry.data[CONF_CONTROLLER_UNIQUE_ID]}_{entity_entry.unique_id}"
+                )
+            }
+
+        await er.async_migrate_entries(hass, entry.entry_id, add_controller_id)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> None:
@@ -92,32 +94,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
 
     config = entry.data
     account = C4Account(config[CONF_USERNAME], config[CONF_PASSWORD], account_session)
+    controller_unique_id: str = config[CONF_CONTROLLER_UNIQUE_ID]
     try:
         await account.get_account_bearer_token()
-    except client_exceptions.ClientError as exception:
-        raise ConfigEntryNotReady(
-            f"Error connecting to Control4 account API to get bearer token: {exception}"
-        ) from exception
-    except BadCredentials as exception:
+        director_token_dict = await account.get_director_bearer_token(
+            controller_unique_id
+        )
+        controller = await account.get_account_controllers()
+        director_sw_version = await account.get_controller_os_version(
+            controller["href"]
+        )
+    except Unauthorized as exception:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="invalid_credentials",
         ) from exception
-
-    controller_unique_id: str = config[CONF_CONTROLLER_UNIQUE_ID]
-
-    director_token_dict = await call_c4_api_retry(
-        account.get_director_bearer_token, controller_unique_id
-    )
+    except NotFound as exception:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="controller_not_found",
+        ) from exception
+    except (TimeoutError, client_exceptions.ClientError, C4Exception) as exception:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="account_communication_error",
+        ) from exception
 
     director_session = aiohttp_client.async_get_clientsession(hass, verify_ssl=False)
     director = C4Director(
         config[CONF_HOST], director_token_dict[CONF_TOKEN], director_session
-    )
-
-    controller_href = (await call_c4_api_retry(account.get_account_controllers))["href"]
-    director_sw_version = await call_c4_api_retry(
-        account.get_controller_os_version, controller_href
     )
 
     _, model, mac_address = controller_unique_id.split("_", 3)
@@ -137,9 +142,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
     # Store all items found on controller for platforms to use
     try:
         director_all_items: list[dict[str, Any]] = await director.get_all_item_info()
-    except (TimeoutError, client_exceptions.ClientError) as err:
+    except (TimeoutError, client_exceptions.ClientError, C4Exception) as err:
         raise ConfigEntryNotReady(
-            f"Timeout connecting to Control4 controller at {config[CONF_HOST]}"
+            translation_domain=DOMAIN,
+            translation_key="controller_communication_error",
+            translation_placeholders={"host": config[CONF_HOST]},
         ) from err
 
     # Check if OS version is 3 or higher to get UI configuration
@@ -147,10 +154,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
     if int(director_sw_version.split(".")[0]) >= 3:
         try:
             ui_configuration = await director.get_ui_configuration()
-        except (TimeoutError, client_exceptions.ClientError) as err:
+        except (TimeoutError, client_exceptions.ClientError, C4Exception) as err:
             raise ConfigEntryNotReady(
-                "Timeout getting UI configuration from"
-                f" Control4 controller at {config[CONF_HOST]}"
+                translation_domain=DOMAIN,
+                translation_key="controller_communication_error",
+                translation_placeholders={"host": config[CONF_HOST]},
             ) from err
 
     climate_coordinator = Control4DataUpdateCoordinator(

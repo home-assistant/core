@@ -132,19 +132,27 @@ class GetBackupsTool(Tool):
 
 
 class GetConfigTool(Tool):
-    """LLM Tool to get the backup settings and the state of automatic backups."""
+    """LLM Tool to get the backup settings and the state of backups."""
 
     name = "backup__get_config"
     title = "Get backup settings"
     description = (
-        "Get the backup settings and the state of automatic backups: the schedule, "
+        "Get the backup settings and the state of automatic and manual backups: "
+        "the schedule, "
         "what automatic backups hold, the locations they are stored in, how many "
         "are kept, and when the last automatic backup was attempted and completed. "
         "When 'state' is idle and the last attempt is later than the last "
-        "completion, the last automatic backup failed. A completed backup can "
-        "still miss a location, an app or a folder: the 'failed_locations', "
-        "'failed_apps' and 'failed_folders' of the newest automatic backup in "
-        "backup__get_backups tell. 'locations' lists every available location by "
+        "completion, or there is an attempt but no completion, the last "
+        "automatic backup failed. "
+        "'last_attempted_manual_backup', 'last_completed_manual_backup' and "
+        "'last_completed_manual_backup_size' tell the same for manual backups "
+        "that hold Home Assistant, like those that automations start. A completed "
+        "backup can still miss a location, an app or a folder: the "
+        "'failed_locations', 'failed_apps' and 'failed_folders' in "
+        "backup__get_backups tell: for an automatic backup those of the newest "
+        "backup with 'automatic' true, for a manual backup those of the newest "
+        "backup with 'automatic' false and 'homeassistant_included' true. 'locations' lists every "
+        "available location by "
         "its ID, with its name, if its backups are encrypted, and its own "
         "retention. A retention with null copies "
         "and days keeps all backups, and the retention of a location replaces the "
@@ -198,6 +206,15 @@ class GetConfigTool(Tool):
                 ),
                 "last_completed_automatic_backup_size": (
                     config.last_completed_automatic_backup_size
+                ),
+                "last_attempted_manual_backup": _isoformat(
+                    config.last_attempted_manual_backup
+                ),
+                "last_completed_manual_backup": _isoformat(
+                    config.last_completed_manual_backup
+                ),
+                "last_completed_manual_backup_size": (
+                    config.last_completed_manual_backup_size
                 ),
                 "automatic_backup": {
                     "locations": list[JsonValueType](create_backup.agent_ids),

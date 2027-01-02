@@ -337,7 +337,7 @@ class AbstractConfig(ABC):
                 webhook.async_register(
                     self.hass,
                     DOMAIN,
-                    "Local Support for " + user_agent_id,
+                    "Local Support",
                     webhook_id,
                     self._handle_local_webhook,
                     local_only=True,

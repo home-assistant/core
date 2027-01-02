@@ -61,6 +61,7 @@ from .helpers import (
     get_config_entry_unique_id,
     get_zha_data,
 )
+from .llm_api import async_register_llm_api
 from .radio_manager import ZhaRadioManager
 from .repairs.network_settings_inconsistent import warn_on_inconsistent_network_settings
 from .repairs.wrong_silabs_firmware import (
@@ -137,6 +138,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_register_firmware_info_provider(hass, DOMAIN, homeassistant_hardware)
 
     async_setup_services(hass)
+    async_register_llm_api(hass)
 
     @callback
     def async_port_event_callback(

@@ -22,7 +22,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -77,6 +77,10 @@ async def test_dynamic_attributes(
     assert state is not None
     assert state.state == HVACMode.COOL
 
+    mock_instance.get_power_on.return_value = None
+    state = await update_ac_state(hass, entity_id, mock_instance)
+    assert state.state == STATE_UNKNOWN
+
     mock_instance.get_power_on.return_value = False
     state = await update_ac_state(hass, entity_id, mock_instance)
     assert state.state == HVACMode.OFF
@@ -90,6 +94,10 @@ async def test_dynamic_attributes(
     state = await update_ac_state(hass, entity_id, mock_instance)
     assert state.state == HVACMode.COOL
 
+    mock_instance.get_mode.return_value = None
+    state = await update_ac_state(hass, entity_id, mock_instance)
+    assert state.state == STATE_UNKNOWN
+
     mock_instance.get_mode.return_value = whirlpool.aircon.Mode.Heat
     state = await update_ac_state(hass, entity_id, mock_instance)
     assert state.state == HVACMode.HEAT
@@ -97,6 +105,13 @@ async def test_dynamic_attributes(
     mock_instance.get_mode.return_value = whirlpool.aircon.Mode.Fan
     state = await update_ac_state(hass, entity_id, mock_instance)
     assert state.state == HVACMode.FAN_ONLY
+
+    mock_instance.get_fanspeed.return_value = None
+    mock_instance.get_h_louver_swing.return_value = None
+    state = await update_ac_state(hass, entity_id, mock_instance)
+    assert state.state == HVACMode.FAN_ONLY
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] is None
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] is None
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Auto
     state = await update_ac_state(hass, entity_id, mock_instance)

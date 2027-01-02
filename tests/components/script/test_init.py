@@ -64,6 +64,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
     selector,
 )
+from homeassistant.helpers.config_editor import ACTION_DELETE
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.script import (
     SCRIPT_MODE_CHOICES,
@@ -3258,3 +3259,14 @@ def test_deprecated_constants(
         "ATTR_",
         "2028.2.0",
     )
+
+
+async def test_config_editor_delete_without_integration(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the delete hook removes the entity when script is not set up."""
+    entry = entity_registry.async_get_or_create(DOMAIN, DOMAIN, "moon")
+
+    await script.async_get_config_editor(hass).post_write_hook(ACTION_DELETE, "moon")
+
+    assert entity_registry.async_get(entry.entity_id) is None

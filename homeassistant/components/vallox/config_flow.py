@@ -8,9 +8,8 @@ from vallox_websocket_api import Vallox, ValloxApiException
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_NAME
-from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.util.network import is_ip_address
+from homeassistant.util.network import is_host_valid
 
 from .const import DEFAULT_NAME, DOMAIN
 
@@ -23,11 +22,10 @@ CONFIG_SCHEMA = probatio.Schema(
 )
 
 
-async def validate_host(hass: HomeAssistant, host: str) -> str:
+async def validate_host(host: str) -> str:
     """Validate that the user input allows us to connect, and return the unit's UUID."""
-
-    if not is_ip_address(host):
-        raise InvalidHost(f"Invalid IP address: {host}")
+    if not is_host_valid(host):
+        raise InvalidHost(f"Invalid hostname or IP address: {host}")
 
     client = Vallox(host)
     data = await client.fetch_metric_data()
@@ -58,7 +56,7 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
         self._async_abort_entries_match({CONF_HOST: host})
 
         try:
-            uuid = await validate_host(self.hass, host)
+            uuid = await validate_host(host)
         except InvalidHost:
             errors[CONF_HOST] = "invalid_host"
         except ValloxApiException:
@@ -94,7 +92,7 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="reconfigure",
                 data_schema=self.add_suggested_values_to_schema(
-                    CONFIG_SCHEMA, {CONF_HOST: reconfigure_entry.data.get(CONF_HOST)}
+                    CONFIG_SCHEMA, {CONF_HOST: reconfigure_entry.data[CONF_HOST]}
                 ),
             )
 
@@ -103,7 +101,7 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         try:
-            uuid = await validate_host(self.hass, updated_host)
+            uuid = await validate_host(updated_host)
         except InvalidHost:
             errors[CONF_HOST] = "invalid_host"
         except ValloxApiException:

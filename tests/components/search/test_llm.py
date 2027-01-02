@@ -249,6 +249,26 @@ async def test_search(
     assert _ordered(result.data, setup_items) == snapshot
 
 
+async def test_incomplete_before_results(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    setup_items: dict[str, str],
+) -> None:
+    """Test the incomplete message comes first, as models overlook it later."""
+    tool = SearchTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"query": "kitchen", "type": "entity"}),
+        llm_context,
+    )
+    assert list(result.data["entity"]) == [
+        "incomplete",
+        "next_offset",
+        "total",
+        "results",
+    ]
+
+
 async def test_offset_without_type(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:

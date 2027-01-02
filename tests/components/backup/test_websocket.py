@@ -81,6 +81,9 @@ DEFAULT_STORAGE_DATA: dict[str, Any] = {
         "last_attempted_automatic_backup": None,
         "last_completed_automatic_backup": None,
         "last_completed_automatic_backup_size": None,
+        "last_attempted_manual_backup": None,
+        "last_completed_manual_backup": None,
+        "last_completed_manual_backup_size": None,
         "retention": {
             "copies": None,
             "days": None,
@@ -1001,6 +1004,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": "2024-10-26T04:45:00+01:00",
                         "last_completed_automatic_backup": "2024-10-26T04:45:00+01:00",
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": "2024-10-27T04:45:00+01:00",
+                        "last_completed_manual_backup": "2024-10-27T04:45:00+01:00",
+                        "last_completed_manual_backup_size": 1024,
                         "schedule": {
                             "days": DAILY,
                             "recurrence": "custom_days",
@@ -1033,6 +1039,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -1065,6 +1074,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": "2024-10-27T04:45:00+01:00",
                         "last_completed_automatic_backup": "2024-10-26T04:45:00+01:00",
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -1097,6 +1109,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": ["mon"],
                             "recurrence": "custom_days",
@@ -1129,6 +1144,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -1161,6 +1179,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": ["mon", "sun"],
                             "recurrence": "custom_days",
@@ -1196,6 +1217,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": ["mon", "sun"],
                             "recurrence": "custom_days",
@@ -1228,6 +1252,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -1260,6 +1287,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -1301,6 +1331,9 @@ async def test_agents_info(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": ["mon", "sun"],
                             "recurrence": "custom_days",
@@ -1952,6 +1985,9 @@ async def test_config_schedule_logic(
             "last_attempted_automatic_backup": last_completed_automatic_backup,
             "last_completed_automatic_backup": last_completed_automatic_backup,
             "last_completed_automatic_backup_size": None,
+            "last_attempted_manual_backup": None,
+            "last_completed_manual_backup": None,
+            "last_completed_manual_backup_size": None,
             "schedule": {
                 "days": [],
                 "recurrence": "daily",
@@ -2069,6 +2105,9 @@ async def test_config_schedule_logic_dst_change(
             "last_attempted_automatic_backup": last_completed_automatic_backup,
             "last_completed_automatic_backup": last_completed_automatic_backup,
             "last_completed_automatic_backup_size": None,
+            "last_attempted_manual_backup": None,
+            "last_completed_manual_backup": None,
+            "last_completed_manual_backup_size": None,
             "schedule": {
                 "days": [],
                 "recurrence": "daily",
@@ -2192,6 +2231,9 @@ async def test_config_schedule_restart_without_time(
             "last_attempted_automatic_backup": last_attempted,
             "last_completed_automatic_backup": last_completed,
             "last_completed_automatic_backup_size": None,
+            "last_attempted_manual_backup": None,
+            "last_completed_manual_backup": None,
+            "last_completed_manual_backup_size": None,
             "schedule": {"days": days, "recurrence": recurrence, "time": None},
         },
     }
@@ -2295,6 +2337,9 @@ async def test_config_schedule_due_while_starting(
                 "last_attempted_automatic_backup": "2024-11-12T05:10:00+01:00",
                 "last_completed_automatic_backup": "2024-11-12T05:10:00+01:00",
                 "last_completed_automatic_backup_size": None,
+                "last_attempted_manual_backup": None,
+                "last_completed_manual_backup": None,
+                "last_completed_manual_backup_size": None,
                 "schedule": {"days": [], "recurrence": "daily", "time": time},
             },
         },
@@ -3518,6 +3563,9 @@ async def test_config_retention_copies_logic(
             "last_attempted_automatic_backup": None,
             "last_completed_automatic_backup": last_backup_time,
             "last_completed_automatic_backup_size": None,
+            "last_attempted_manual_backup": None,
+            "last_completed_manual_backup": None,
+            "last_completed_manual_backup_size": None,
             "schedule": {
                 "days": [],
                 "recurrence": "daily",
@@ -3800,6 +3848,9 @@ async def test_config_retention_copies_logic_manual_backup(
             "last_attempted_automatic_backup": None,
             "last_completed_automatic_backup": None,
             "last_completed_automatic_backup_size": None,
+            "last_attempted_manual_backup": None,
+            "last_completed_manual_backup": None,
+            "last_completed_manual_backup_size": None,
             "schedule": {
                 "days": [],
                 "recurrence": "daily",
@@ -4714,6 +4765,9 @@ async def test_config_retention_days_logic(
             "last_attempted_automatic_backup": None,
             "last_completed_automatic_backup": last_backup_time,
             "last_completed_automatic_backup_size": None,
+            "last_attempted_manual_backup": None,
+            "last_completed_manual_backup": None,
+            "last_completed_manual_backup_size": None,
             "schedule": {
                 "days": [],
                 "recurrence": "never",
@@ -4756,6 +4810,87 @@ async def test_config_retention_days_logic(
     await hass.async_block_till_done()
 
 
+async def test_config_retention_days_after_start(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+    get_backups: AsyncMock,
+) -> None:
+    """Test expired backups are deleted soon after loading, and then daily.
+
+    Home Assistant may be restarted before it has run for a day.
+    """
+    hass_storage[DOMAIN] = {
+        "data": {
+            "backups": [],
+            "config": {
+                "agents": {},
+                "automatic_backups_configured": False,
+                "create_backup": {
+                    "agent_ids": ["test.test-agent"],
+                    "include_addons": None,
+                    "include_all_addons": False,
+                    "include_database": True,
+                    "include_folders": None,
+                    "name": None,
+                    "password": None,
+                },
+                "retention": {"copies": None, "days": 2},
+                "last_attempted_automatic_backup": None,
+                "last_completed_automatic_backup": None,
+                "last_completed_automatic_backup_size": None,
+                "schedule": {"days": [], "recurrence": "never", "time": None},
+            },
+        },
+        "key": DOMAIN,
+        "version": store.STORAGE_VERSION,
+        "minor_version": store.STORAGE_VERSION_MINOR,
+    }
+    get_backups.return_value = (
+        {
+            backup_id: replace(
+                TEST_MANAGER_BACKUP,
+                agents={"test.test-agent": MagicMock(spec=AgentBackupStatus)},
+                backup_id=backup_id,
+                date=date,
+                with_automatic_settings=True,
+            )
+            for backup_id, date in (
+                ("backup-1", "2024-11-08T04:45:00+01:00"),
+                ("backup-2", "2024-11-11T04:45:00+01:00"),
+            )
+        },
+        {},
+    )
+    freezer.move_to("2024-11-11T12:00:00+01:00")
+    mock_agents = await setup_backup_integration(
+        hass, remote_agents=["test.test-agent"]
+    )
+    await hass.async_block_till_done()
+    delete_backup = mock_agents["test.test-agent"].async_delete_backup
+
+    freezer.tick(timedelta(minutes=14, seconds=59))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    delete_backup.assert_not_called()
+
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    delete_backup.assert_called_once_with("backup-1")
+    assert get_backups.call_count == 1
+
+    freezer.tick(timedelta(days=1) - timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert get_backups.call_count == 1
+
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert get_backups.call_count == 2
+
+
 async def test_configured_agents_unavailable_repair(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -4786,6 +4921,9 @@ async def test_configured_agents_unavailable_repair(
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
                         "last_completed_automatic_backup_size": None,
+                        "last_attempted_manual_backup": None,
+                        "last_completed_manual_backup": None,
+                        "last_completed_manual_backup_size": None,
                         "schedule": {
                             "days": ["mon"],
                             "recurrence": "custom_days",
@@ -4961,6 +5099,9 @@ async def test_configured_agents_unavailable_repair_keeps_ignore(
                 "last_attempted_automatic_backup": None,
                 "last_completed_automatic_backup": None,
                 "last_completed_automatic_backup_size": None,
+                "last_attempted_manual_backup": None,
+                "last_completed_manual_backup": None,
+                "last_completed_manual_backup_size": None,
                 "schedule": {"days": [], "recurrence": "never", "time": None},
             },
         },

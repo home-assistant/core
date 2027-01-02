@@ -3,6 +3,7 @@
 from asyncio import Future, sleep as asyncio_sleep
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 from typing import override
 
@@ -54,6 +55,8 @@ from .const import (
     BSH_OPERATION_STATE_PAUSE,
     BSH_OPERATION_STATE_READY,
     DOMAIN,
+    FAILED_REFRESH_RETRY_INITIAL_INTERVAL,
+    FAILED_REFRESH_RETRY_MAX_INTERVAL,
     FAVORITE_PROGRAMS,
     PROGRAM_PROGRESS_EVENT_KEYS,
     UNKNOWN_APPLIANCE_RETRY_AFTER,
@@ -412,9 +415,9 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         appliance: HomeAppliance,
     ) -> None:
         """Initialize."""
-        # Don't set config_entry attribute to avoid default behavior.
-        # HomeConnectApplianceCoordinator doesn't follow the
-        # config entry lifecycle so we can't use the default behavior.
+        # Don't pass the config entry to the base class. It would register the
+        # shutdown of this coordinator on the config entry, which would then keep
+        # the coordinator of a removed appliance in memory until the entry unloads.
         self._config_entry = config_entry
         super().__init__(
             hass,
@@ -752,8 +755,34 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             listener()
 
     @override
+    async def _handle_refresh_interval(self, _now: datetime | None = None) -> None:
+        """Refresh in a task that is cancelled when the config entry unloads.
+
+        The base class uses a task that isn't tied to the config entry,
+        as it doesn't get the config entry.
+        """
+        self._config_entry.async_create_background_task(
+            self.hass,
+            super()._handle_refresh_interval(_now),
+            name=f"{self.name} - refresh",
+        )
+
+    @override
+    @callback
+    def _async_refresh_finished(self) -> None:
+        """Update the entities also after repeated failures.
+
+        An event can have made them available again after the previous failure.
+        """
+        if not self.last_update_success:
+            self.async_update_listeners()
+
+    @override
     async def _async_update_data(self) -> HomeConnectApplianceData:
         """Fetch data from Home Connect."""
+        # Events keep the data up to date, so only a failed refresh is retried
+        retry_interval = self.update_interval
+        self.update_interval = None
         while True:
             try:
                 try:
@@ -783,6 +812,12 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     translation_placeholders=get_dict_from_home_connect_error(error),
                 ) from error
             except HomeConnectError as error:
+                if not self._config_entry.pref_disable_polling:
+                    self.update_interval = (
+                        min(retry_interval * 2, FAILED_REFRESH_RETRY_MAX_INTERVAL)
+                        if retry_interval
+                        else FAILED_REFRESH_RETRY_INITIAL_INTERVAL
+                    )
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="fetch_api_error",

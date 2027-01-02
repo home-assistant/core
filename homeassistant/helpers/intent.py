@@ -16,7 +16,7 @@ from propcache.api import cached_property
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant, State, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.util.hass_dict import HassKey
 
 from . import (
@@ -143,6 +143,8 @@ async def async_handle(
         raise InvalidSlotInfo(f"Received invalid slot info for {intent_type}") from err
     except IntentError:
         raise  # bubble up intent related errors
+    except Unauthorized as err:
+        raise IntentHandleError(f"Not authorized to handle {intent_type}") from err
     except Exception as err:
         _LOGGER.exception("Error handling %s", intent_type)
         raise IntentUnexpectedError(f"Error handling {intent_type}") from err

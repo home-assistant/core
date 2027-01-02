@@ -228,9 +228,12 @@ async def _transform_stream(
         raise HomeAssistantError("API returned empty response")
 
     # Every answer ends with a finish reason: a stream without one is treated as cut.
-    # At the token limit, a tool call may lack its arguments, or the next call
-    # may be missing.
-    if finish_reason is None or (finish_reason == "length" and tool_calls):
+    # Tool calls only run after a normal ending. At the token limit, a call may
+    # lack its arguments, or the next call may be missing, and other endings,
+    # such as a content filter or an aborted request, can stop them as early.
+    if finish_reason is None or (
+        tool_calls and finish_reason not in ("stop", "tool_calls")
+    ):
         raise HomeAssistantError("API returned an incomplete response")
 
     data = {}
@@ -249,7 +252,7 @@ async def _transform_stream(
                 if call["arguments"]
                 else {},
             )
-            for call in tool_calls.values()
+            for _, call in sorted(tool_calls.items())
         ]
     if not data and not has_output:
         # An empty answer is a silent response

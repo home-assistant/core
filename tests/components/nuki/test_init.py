@@ -50,7 +50,7 @@ async def test_update_stops_on_connection_error(
 
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_nuki_requests.call_count == calls + 1
     assert hass.states.get("lock.home").state == STATE_UNAVAILABLE

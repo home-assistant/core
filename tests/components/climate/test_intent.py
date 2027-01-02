@@ -389,7 +389,7 @@ async def test_set_temperature_read_only_user(
     climate._attr_native_target_temperature = 18
     await create_mock_platform(hass, [climate])
 
-    with pytest.raises(intent.IntentUnexpectedError) as err:
+    with pytest.raises(intent.IntentHandleError) as err:
         await intent.async_handle(
             hass,
             "test",

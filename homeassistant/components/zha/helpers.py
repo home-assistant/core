@@ -626,7 +626,7 @@ class ZHADeviceProxy(EventBase):
         """Forward a cluster bind result to the reconfigure websocket."""
         async_dispatcher_send(
             self.gateway_proxy.hass,
-            SIGNAL_DEVICE_RECONFIGURE_EVENT,
+            f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{self.device.ieee}",
             {
                 "type": "zha_channel_bind",
                 "zha_channel_msg_data": {
@@ -644,7 +644,7 @@ class ZHADeviceProxy(EventBase):
         """Forward a cluster reporting-configured result to the reconfigure websocket."""
         async_dispatcher_send(
             self.gateway_proxy.hass,
-            SIGNAL_DEVICE_RECONFIGURE_EVENT,
+            f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{self.device.ieee}",
             {
                 "type": "zha_channel_configure_reporting",
                 "zha_channel_msg_data": {
@@ -660,7 +660,7 @@ class ZHADeviceProxy(EventBase):
         """Forward the device configuration-complete signal to the reconfigure websocket."""
         async_dispatcher_send(
             self.gateway_proxy.hass,
-            SIGNAL_DEVICE_RECONFIGURE_EVENT,
+            f"{SIGNAL_DEVICE_RECONFIGURE_EVENT}_{self.device.ieee}",
             {"type": "zha_channel_cfg_done"},
         )
 
