@@ -849,6 +849,29 @@ class MatterAuxiliaryLoadSensor(MatterSensor):
             )
 
 
+class MatterCommodityTariffPeriodSensor(MatterSensor):
+    """Representation of a Matter Commodity Tariff period label sensor."""
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update tariff period label from device."""
+        self._attr_native_value = None
+        day_entry = self.get_matter_attribute_value(self._entity_info.primary_attribute)
+        tariff_periods = self.get_matter_attribute_value(
+            clusters.CommodityTariff.Attributes.TariffPeriods
+        )
+        if day_entry in (None, NullValue) or tariff_periods in (None, NullValue):
+            return
+        for period in tariff_periods:
+            if (
+                period.label not in (None, NullValue)
+                and day_entry.dayEntryID in period.dayEntryIDs
+            ):
+                self._attr_native_value = period.label
+                return
+
+
 class MatterConcentrationSensor(MatterSensor):
     """Representation of a Matter concentration measurement sensor."""
 
@@ -2674,6 +2697,49 @@ DISCOVERY_SCHEMAS = [
         ),
         featuremap_contains=clusters.CommodityTariff.Bitmaps.Feature.kAuxiliaryLoad,
         allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="CommodityTariffCurrentPeriod",
+            translation_key="commodity_tariff_current_period",
+        ),
+        entity_class=MatterCommodityTariffPeriodSensor,
+        required_attributes=(
+            clusters.CommodityTariff.Attributes.CurrentDayEntry,
+            clusters.CommodityTariff.Attributes.TariffPeriods,
+        ),
+        allow_none_value=True,
+        # TariffPeriods is shared by the current and next period sensors
+        allow_multi=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="CommodityTariffCurrentPeriodStartTime",
+            translation_key="commodity_tariff_current_period_start_time",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            device_to_ha=matter_epoch_seconds_to_utc,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.CommodityTariff.Attributes.CurrentDayEntryDate,),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="CommodityTariffNextPeriod",
+            translation_key="commodity_tariff_next_period",
+        ),
+        entity_class=MatterCommodityTariffPeriodSensor,
+        required_attributes=(
+            clusters.CommodityTariff.Attributes.NextDayEntry,
+            clusters.CommodityTariff.Attributes.TariffPeriods,
+        ),
+        allow_none_value=True,
+        # TariffPeriods is shared by the current and next period sensors
+        allow_multi=True,
     ),
     # Aqara ambient sensing / radar sensors
     MatterDiscoverySchema(

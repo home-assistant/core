@@ -976,6 +976,15 @@
       "commodity_price": {
         "name": "Current price"
       },
+      "commodity_tariff_current_period": {
+        "name": "Current tariff period"
+      },
+      "commodity_tariff_current_period_start_time": {
+        "name": "Current tariff period start time"
+      },
+      "commodity_tariff_next_period": {
+        "name": "Next tariff period"
+      },
       "contamination_state": {
         "name": "Contamination state",
         "state": {
