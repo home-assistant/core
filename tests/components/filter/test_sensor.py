@@ -1,6 +1,6 @@
 """The test for the data filter sensor platform."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -23,6 +23,7 @@ from homeassistant.components.filter.const import (
     TIME_SMA_LAST,
 )
 from homeassistant.components.filter.sensor import (
+    PLATFORM_SCHEMA,
     LowPassFilter,
     OutlierFilter,
     RangeFilter,
@@ -70,6 +71,76 @@ async def test_setup_fail(hass: HomeAssistant) -> None:
             "platform": "filter",
             "entity_id": "sensor.test_monitored",
             "filters": [{"filter": "nonexisting"}],
+        }
+    }
+    with assert_setup_component(0):
+        assert await async_setup_component(hass, "sensor", config)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    "filter_config",
+    [
+        pytest.param({"filter": "lowpass"}, id="lowpass"),
+        pytest.param(
+            {"filter": "time_simple_moving_average", "window_size": "00:05:00"},
+            id="time_simple_moving_average",
+        ),
+        pytest.param(
+            {"filter": "time_throttle", "window_size": "00:05:00"}, id="time_throttle"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("max_sub_interval", "expected"),
+    [
+        pytest.param("00:01:30", timedelta(minutes=1, seconds=30), id="string"),
+        pytest.param({"seconds": 30}, timedelta(seconds=30), id="dict"),
+        pytest.param("00:00:00", None, id="zero_turns_off"),
+    ],
+)
+def test_max_sub_interval_yaml(
+    filter_config: dict[str, str],
+    max_sub_interval: str | dict[str, int],
+    expected: timedelta | None,
+) -> None:
+    """Test the time-based filters accept max_sub_interval in YAML."""
+    config = PLATFORM_SCHEMA(
+        {
+            "platform": "filter",
+            "entity_id": "sensor.test_monitored",
+            "filters": [{**filter_config, "max_sub_interval": max_sub_interval}],
+        }
+    )
+
+    assert config["filters"][0]["max_sub_interval"] == expected
+
+
+@pytest.mark.parametrize(
+    "filter_config",
+    [
+        pytest.param(
+            {"filter": "lowpass", "max_sub_interval": "-00:01:00"},
+            id="negative",
+        ),
+        pytest.param(
+            {"filter": "outlier", "max_sub_interval": "00:01:00"}, id="outlier"
+        ),
+        pytest.param({"filter": "range", "max_sub_interval": "00:01:00"}, id="range"),
+        pytest.param(
+            {"filter": "throttle", "max_sub_interval": "00:01:00"}, id="throttle"
+        ),
+    ],
+)
+async def test_max_sub_interval_yaml_invalid(
+    hass: HomeAssistant, filter_config: dict[str, str]
+) -> None:
+    """Test an invalid max_sub_interval or one on another filter is rejected."""
+    config = {
+        "sensor": {
+            "platform": "filter",
+            "entity_id": "sensor.test_monitored",
+            "filters": [filter_config],
         }
     }
     with assert_setup_component(0):
@@ -834,3 +905,41 @@ async def test_reload(recorder_mock: Recorder, hass: HomeAssistant) -> None:
 
     assert hass.states.get("sensor.test") is None
     assert hass.states.get("sensor.filtered_realistic_humidity")
+
+
+def _state_at(value: float, start: datetime, minutes: float) -> State:
+    """Return a source state with the given value at start + minutes."""
+    return State(
+        "sensor.test_monitored",
+        str(value),
+        last_updated=start + timedelta(minutes=minutes),
+    )
+
+
+def test_time_sma_repeated_value_reaches_steady_value() -> None:
+    """Test repeating an unchanged value later lets the time SMA converge."""
+    filt = TimeSMAFilter(
+        window_size=timedelta(hours=1), precision=2, entity=None, type="last"
+    )
+    start = dt_util.utcnow()
+
+    assert filt.filter_state(_state_at(20, start, 0)).state == 20
+    assert filt.filter_state(_state_at(25, start, 10)).state == 20
+    # Half the window is 20 and half is 25
+    assert filt.filter_state(_state_at(25, start, 40)).state == 22.5
+    assert filt.filter_state(_state_at(25, start, 70)).state == 25
+
+
+def test_lowpass_repeated_value_moves_toward_steady_value() -> None:
+    """Test repeating an unchanged value moves the lowpass toward it."""
+    filt = LowPassFilter(window_size=10, precision=2, entity=None, time_constant=10)
+    start = dt_util.utcnow()
+
+    filt.filter_state(_state_at(20, start, 0))
+    previous = 20.0
+    for refresh in range(1, 50):
+        current = filt.filter_state(_state_at(25, start, refresh * 5)).state
+        assert previous <= current <= 25
+        previous = current
+    # The rounded value is fed back, so it settles just below 25
+    assert previous >= 24.9
