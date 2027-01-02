@@ -48,6 +48,9 @@ def make_mock_module(zones: list) -> MagicMock:
     module.version = "1.0"
     module.zones = AsyncMock(return_value=zones)
     module.schedules = AsyncMock(return_value=[])
+    module.writable_operating_modes = AsyncMock(return_value=())
+    module.operating_mode = AsyncMock(return_value=None)
+    module.set_operating_mode = AsyncMock()
     return module
 
 

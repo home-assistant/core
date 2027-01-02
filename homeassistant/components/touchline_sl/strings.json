@@ -39,6 +39,22 @@
           }
         }
       }
+    },
+    "select": {
+      "operating_mode": {
+        "name": "Operating mode",
+        "state": {
+          "comfort": "Comfort",
+          "economy": "Economy",
+          "holiday": "Holiday",
+          "normal": "Normal"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "set_operating_mode_failed": {
+      "message": "Could not set the operating mode."
     }
   }
 }

@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "select": {
+      "operating_mode": {
+        "default": "mdi:home-thermometer"
+      }
+    }
+  }
+}
