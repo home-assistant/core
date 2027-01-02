@@ -621,6 +621,7 @@ FLOWS = {
         "open_router",
         "openai_conversation",
         "opendisplay",
+        "openerz",
         "openevse",
         "openexchangerates",
         "opengarage",
