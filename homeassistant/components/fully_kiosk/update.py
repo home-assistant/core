@@ -1,6 +1,6 @@
 """Fully Kiosk Browser update platform."""
 
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from aiohttp import ClientError
 from fullykiosk import (
@@ -11,11 +11,10 @@ from fullykiosk import (
 )
 from fullykiosk.exceptions import FullyKioskError
 from fullykiosk.releases import (
-    EDITION_PLAY,
     Release,
+    canInstallApk,
     canInstallApkSilently,
     getApp,
-    getEdition,
     getRelease,
     versionKey,
 )
@@ -161,11 +160,10 @@ class FullyKioskUpdateEntity(FullyKioskEntity, UpdateEntity):
     @override
     def supported_features(self) -> UpdateEntityFeature:
         """Flag supported features."""
-        if getEdition(self.coordinator.data) == EDITION_PLAY:
+        if not canInstallApk(self.coordinator.data):
             return UpdateEntityFeature(0)
         return (
             UpdateEntityFeature.INSTALL
-            | UpdateEntityFeature.SPECIFIC_VERSION
             | UpdateEntityFeature.PROGRESS
             | UpdateEntityFeature.RELEASE_NOTES
         )
@@ -175,31 +173,22 @@ class FullyKioskUpdateEntity(FullyKioskEntity, UpdateEntity):
         """Return True if latest_version is newer than installed_version."""
         return cast(bool, versionKey(latest_version) > versionKey(installed_version))
 
-    def _get_release(self, version: str | None = None) -> Release | None:
-        """Get the requested or latest release for the device."""
-        return getRelease(
-            self.releases_coordinator.data, self.coordinator.data, version
-        )
+    def _get_release(self) -> Release | None:
+        """Get the latest release for the device."""
+        return getRelease(self.releases_coordinator.data, self.coordinator.data)
 
     @override
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
-        """Install an update and wait until it is running."""
-        if (release := self._get_release(version)) is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="version_not_found",
-                translation_placeholders={"version": str(version)},
-            )
-        if self.version_is_newer(self.installed_version, release.versionName):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="downgrade_not_supported",
-                translation_placeholders={"version": release.versionName},
-            )
+        """Install the latest release and wait until it is running."""
+        release = self._get_release()
+        if TYPE_CHECKING:
+            # The update action is refused without a latest version
+            assert release is not None
 
         self._attr_in_progress = True
+        self._attr_install_phase = None
         self.async_write_ha_state()
         try:
             await self.coordinator.fully.installRelease(

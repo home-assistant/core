@@ -43,7 +43,6 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
     UpdateEntityStateAttribute,
     UpdateService,
-    UpdateServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -66,10 +65,12 @@ APK_URL = f"{FILES_URL}/10/Fully-Kiosk-Browser-v1.61.4.apk"
 def device_info(
     request: pytest.FixtureRequest, mock_fully_kiosk: MagicMock
 ) -> dict[str, Any]:
-    """Make the mocked device run an Android version that gets updates."""
+    """Make the mocked device one that gets updates and installs them silently."""
     info: dict[str, Any] = {
         **load_json_object_fixture("deviceinfo.json", DOMAIN),
         "androidSdk": 30,
+        "isRooted": False,
+        "isDeviceOwner": True,
         **getattr(request, "param", {}),
     }
     mock_fully_kiosk.getDeviceInfo.return_value = info
@@ -90,11 +91,9 @@ async def setup_integration(
     return setup
 
 
-async def install(hass: HomeAssistant, version: str | None = None) -> None:
+async def install(hass: HomeAssistant) -> None:
     """Install an update."""
     data = {ATTR_ENTITY_ID: ENTITY_ID}
-    if version is not None:
-        data[UpdateServiceArgument.VERSION] = version
     await hass.services.async_call(
         UPDATE_DOMAIN, UpdateService.INSTALL, data, blocking=True
     )
@@ -186,7 +185,6 @@ async def test_install_latest(
     assert entity_state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
     assert entity_state.attributes[ATTR_SUPPORTED_FEATURES] == (
         UpdateEntityFeature.INSTALL
-        | UpdateEntityFeature.SPECIFIC_VERSION
         | UpdateEntityFeature.PROGRESS
         | UpdateEntityFeature.RELEASE_NOTES
     )
@@ -260,74 +258,6 @@ async def test_no_entity(
     assert hass.states.get(ENTITY_ID) is None
 
 
-@pytest.mark.parametrize(
-    ("device_info", "version", "apk"),
-    [
-        pytest.param({}, "1.61.3", "Fully-Kiosk-Browser-v1.61.3.apk", id="regular"),
-        pytest.param(
-            {"appVersionName": "1.61.2-emm"},
-            "1.61.3",
-            "Fully-Kiosk-Browser-v1.61.3-emm.apk",
-            id="emm",
-        ),
-        pytest.param(
-            {"appVersionName": "1.61.2-emm"},
-            "1.61.3-emm",
-            "Fully-Kiosk-Browser-v1.61.3-emm.apk",
-            id="emm_with_suffix",
-        ),
-    ],
-    indirect=["device_info"],
-)
-async def test_install_specific_version(
-    hass: HomeAssistant,
-    mock_fully_kiosk: MagicMock,
-    setup_integration: Callable[[], Awaitable[None]],
-    version: str,
-    apk: str,
-) -> None:
-    """Test installing a specific version."""
-    await setup_integration()
-
-    await install(hass, version)
-    mock_fully_kiosk.installRelease.assert_called_once()
-    assert mock_fully_kiosk.installRelease.call_args.args[0].url == (
-        f"{FILES_URL}/09/{apk}"
-    )
-
-
-@pytest.mark.parametrize(
-    ("device_info", "version", "translation_key", "placeholder"),
-    [
-        pytest.param({}, "9.9.9", "version_not_found", "9.9.9", id="unknown"),
-        pytest.param(
-            {"appVersionName": "1.61.4-emm"},
-            "1.61.3",
-            "downgrade_not_supported",
-            "1.61.3-emm",
-            id="downgrade",
-        ),
-    ],
-    indirect=["device_info"],
-)
-async def test_install_unavailable_version(
-    hass: HomeAssistant,
-    mock_fully_kiosk: MagicMock,
-    setup_integration: Callable[[], Awaitable[None]],
-    version: str,
-    translation_key: str,
-    placeholder: str,
-) -> None:
-    """Test installing a version that is not in the feed or older."""
-    await setup_integration()
-
-    with pytest.raises(HomeAssistantError) as excinfo:
-        await install(hass, version)
-    assert excinfo.value.translation_key == translation_key
-    assert excinfo.value.translation_placeholders == {"version": placeholder}
-    mock_fully_kiosk.installRelease.assert_not_called()
-
-
 async def test_release_notes(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -358,27 +288,20 @@ async def test_release_notes(
 @pytest.mark.parametrize(
     ("device_info", "manual_action"),
     [
-        pytest.param({}, None, id="rooted"),
+        pytest.param({}, None, id="device_owner"),
         pytest.param(
-            {"isRooted": False, "isDeviceOwner": True}, None, id="device_owner"
+            {"appVersionName": "62", "isRooted": True, "isDeviceOwner": False},
+            None,
+            id="rooted",
         ),
         pytest.param(
-            {"isRooted": False},
+            {"isDeviceOwner": False},
             {
                 "translation_domain": DOMAIN,
                 "translation_key": "confirm_update",
                 "translation_placeholders": {},
             },
             id="confirmation_required",
-        ),
-        pytest.param(
-            {
-                "appVersionName": "1.54.1-play",
-                "installerSource": "com.android.vending",
-                "isRooted": False,
-            },
-            None,
-            id="google_play",
         ),
     ],
     indirect=["device_info"],
@@ -397,22 +320,31 @@ async def test_manual_action(
 
 @pytest.mark.parametrize(
     "device_info",
-    [{"appVersionName": "1.54.1-play", "installerSource": "com.android.vending"}],
+    [
+        pytest.param(
+            {"appVersionName": "1.54.1-play", "installerSource": "com.android.vending"},
+            id="google_play",
+        ),
+        pytest.param({"isRooted": True}, id="rooted_before_62"),
+    ],
     indirect=True,
 )
-async def test_google_play_edition(
+async def test_informational_only(
     hass: HomeAssistant,
     setup_integration: Callable[[], Awaitable[None]],
+    device_info: dict[str, Any],
 ) -> None:
-    """Test the Google Play edition is informational only."""
+    """Test no install is offered when Fully cannot install APK files."""
     await setup_integration()
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
     assert (
-        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.54.1-play"
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == device_info["appVersionName"]
     )
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.61.4"
+    assert state.attributes[UpdateEntityStateAttribute.MANUAL_ACTION] is None
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
 
     with pytest.raises(
@@ -454,7 +386,7 @@ async def test_install_error(
     assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
-@pytest.mark.parametrize("device_info", [{"isRooted": False}], indirect=True)
+@pytest.mark.parametrize("device_info", [{"isDeviceOwner": False}], indirect=True)
 async def test_install_status(
     hass: HomeAssistant,
     mock_fully_kiosk: MagicMock,
@@ -465,7 +397,18 @@ async def test_install_status(
     await setup_integration()
     phases: list[str | None] = []
 
+    async def cancelled_install(release: Release, **kwargs: Any) -> None:
+        kwargs["onStatus"](INSTALL_STATUS_AWAITING_CONFIRMATION)
+        raise FullyKioskError("failed", "Cancelled by user")
+
+    mock_fully_kiosk.installRelease.side_effect = cancelled_install
+    with pytest.raises(HomeAssistantError):
+        await install(hass)
+
     async def install_release(release: Release, **kwargs: Any) -> None:
+        # The phase of the cancelled install is gone
+        attributes = hass.states.get(ENTITY_ID).attributes
+        assert attributes[UpdateEntityStateAttribute.INSTALL_PHASE] is None
         for status in (
             INSTALL_STATUS_DOWNLOADING,
             INSTALL_STATUS_AWAITING_CONFIRMATION,
