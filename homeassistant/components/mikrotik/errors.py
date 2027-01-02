@@ -9,3 +9,7 @@ class CannotConnect(HomeAssistantError):
 
 class LoginError(HomeAssistantError):
     """Component got logged out."""
+
+
+class InvalidCertificate(HomeAssistantError):
+    """The router TLS certificate could not be verified."""
