@@ -103,6 +103,7 @@ class ViCareSensorEntityDescription(SensorEntityDescription, ViCareRequiredKeysM
     """Describes ViCare sensor entity."""
 
     unit_getter: Callable[[PyViCareDevice], str | None] | None = None
+    domestic_hot_water: bool = False
 
 
 SUPPLY_TEMPERATURE_SENSOR: ViCareSensorEntityDescription = (
@@ -280,6 +281,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_out_temperature",
         translation_key="hotwater_out_temperature",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_getter=lambda api: api.getDomesticHotWaterOutletTemperature(),
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -288,6 +290,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_max_temperature",
         translation_key="hotwater_max_temperature",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_getter=lambda api: api.getDomesticHotWaterMaxTemperature(),
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -297,6 +300,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_min_temperature",
         translation_key="hotwater_min_temperature",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_getter=lambda api: api.getDomesticHotWaterMinTemperature(),
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -306,6 +310,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="dhw_storage_temperature",
         translation_key="dhw_storage_temperature",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_getter=lambda api: api.getDomesticHotWaterStorageTemperature(),
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -314,6 +319,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="dhw_storage_top_temperature",
         translation_key="dhw_storage_top_temperature",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_getter=lambda api: api.getHotWaterStorageTemperatureTop(),
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -322,6 +328,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="dhw_storage_middle_temperature",
         translation_key="dhw_storage_middle_temperature",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_getter=lambda api: api.getDomesticHotWaterStorageTemperatureMiddle(),
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -331,6 +338,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="dhw_storage_bottom_temperature",
         translation_key="dhw_storage_bottom_temperature",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_getter=lambda api: api.getHotWaterStorageTemperatureBottom(),
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -339,6 +347,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_consumption_today",
         translation_key="hotwater_gas_consumption_today",
+        domestic_hot_water=True,
         value_getter=lambda api: api.getGasConsumptionDomesticHotWaterToday(),
         unit_getter=lambda api: api.getGasConsumptionDomesticHotWaterUnit(),
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -346,6 +355,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_consumption_heating_this_week",
         translation_key="hotwater_gas_consumption_heating_this_week",
+        domestic_hot_water=True,
         value_getter=lambda api: api.getGasConsumptionDomesticHotWaterThisWeek(),
         unit_getter=lambda api: api.getGasConsumptionDomesticHotWaterUnit(),
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -354,6 +364,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_consumption_heating_this_month",
         translation_key="hotwater_gas_consumption_heating_this_month",
+        domestic_hot_water=True,
         value_getter=lambda api: api.getGasConsumptionDomesticHotWaterThisMonth(),
         unit_getter=lambda api: api.getGasConsumptionDomesticHotWaterUnit(),
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -362,6 +373,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_consumption_heating_this_year",
         translation_key="hotwater_gas_consumption_heating_this_year",
+        domestic_hot_water=True,
         value_getter=lambda api: api.getGasConsumptionDomesticHotWaterThisYear(),
         unit_getter=lambda api: api.getGasConsumptionDomesticHotWaterUnit(),
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -497,6 +509,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_summary_consumption_heating_currentday",
         translation_key="hotwater_gas_summary_consumption_heating_currentday",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         value_getter=lambda api: (
             api.getGasSummaryConsumptionDomesticHotWaterCurrentDay()
@@ -507,6 +520,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_summary_consumption_heating_currentmonth",
         translation_key="hotwater_gas_summary_consumption_heating_currentmonth",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         value_getter=lambda api: (
             api.getGasSummaryConsumptionDomesticHotWaterCurrentMonth()
@@ -518,6 +532,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_summary_consumption_heating_currentyear",
         translation_key="hotwater_gas_summary_consumption_heating_currentyear",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         value_getter=lambda api: (
             api.getGasSummaryConsumptionDomesticHotWaterCurrentYear()
@@ -529,6 +544,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="hotwater_gas_summary_consumption_heating_lastsevendays",
         translation_key="hotwater_gas_summary_consumption_heating_lastsevendays",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         value_getter=lambda api: (
             api.getGasSummaryConsumptionDomesticHotWaterLastSevenDays()
@@ -599,6 +615,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="energy_dhw_summary_consumption_heating_currentday",
         translation_key="energy_dhw_summary_consumption_heating_currentday",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: (
             api.getPowerSummaryConsumptionDomesticHotWaterCurrentDay()
@@ -609,6 +626,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="energy_dhw_summary_consumption_heating_currentmonth",
         translation_key="energy_dhw_summary_consumption_heating_currentmonth",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: (
             api.getPowerSummaryConsumptionDomesticHotWaterCurrentMonth()
@@ -620,6 +638,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="energy_dhw_summary_consumption_heating_currentyear",
         translation_key="energy_dhw_summary_consumption_heating_currentyear",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: (
             api.getPowerSummaryConsumptionDomesticHotWaterCurrentYear()
@@ -631,6 +650,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="energy_summary_dhw_consumption_heating_lastsevendays",
         translation_key="energy_summary_dhw_consumption_heating_lastsevendays",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: (
             api.getPowerSummaryConsumptionDomesticHotWaterLastSevenDays()
@@ -659,6 +679,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="heat_production_dhw_today",
         translation_key="heat_production_dhw_today",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: (
             api.getHeatProductionSummaryDomesticHotWaterCurrentDay()
@@ -834,6 +855,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="energy_consumption_dhw_this_year",
         translation_key="energy_consumption_dhw_this_year",
+        domestic_hot_water=True,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_getter=lambda api: api.getPowerConsumptionDomesticHotWaterThisYear(),
         unit_getter=lambda api: api.getPowerConsumptionDomesticHotWaterUnit(),
@@ -1241,6 +1263,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="spf_dhw",
         translation_key="spf_dhw",
+        domestic_hot_water=True,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_getter=lambda api: api.getSeasonalPerformanceFactorDHW(),
@@ -1262,6 +1285,7 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="cop_dhw",
         translation_key="cop_dhw",
+        domestic_hot_water=True,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_getter=lambda api: api.getCoefficientOfPerformanceDHW(),
@@ -2110,6 +2134,7 @@ class ViCareSensor(ViCareCoordinatorEntity, SensorEntity):
             description.key,
             device,
             component,
+            domestic_hot_water=description.domestic_hot_water,
         )
         self.entity_description = description
         if description.unit_getter is not None:

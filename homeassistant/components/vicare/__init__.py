@@ -8,6 +8,7 @@ import os
 from aiohttp import ClientError
 from PyViCare.PyViCare import PyViCare
 from PyViCare.PyViCareDeviceConfig import PyViCareDeviceConfig
+from PyViCare.PyViCareHeatingDevice import HeatingDevice
 from PyViCare.PyViCareOAuthManager import obtain_token_via_basic_auth_pkce
 from PyViCare.PyViCareRoomControl import RoomControl
 from PyViCare.PyViCareUtils import (
@@ -66,6 +67,7 @@ from .utils import (
     get_device_name,
     get_device_serial,
     get_rooms,
+    has_domestic_hot_water,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -267,10 +269,10 @@ async def _async_register_zigbee_gateway_devices(
 
 
 def _has_child_devices(device: ViCareDevice) -> bool:
-    """Return whether the device has rooms, heating circuits or compressors."""
+    """Return whether the device can have child devices."""
     if isinstance(device.api, RoomControl):
         return bool(get_rooms(device.api))
-    return bool(get_circuits(device.api) or get_compressors(device.api))
+    return isinstance(device.api, HeatingDevice)
 
 
 async def _async_register_parent_devices(
@@ -361,6 +363,8 @@ def _current_device_identifiers(devices: list[ViCareDevice]) -> set[tuple[str, s
             (DOMAIN, f"{identifier}_compressor_{compressor.id}")
             for compressor in get_compressors(device.api)
         )
+        if has_domestic_hot_water(device.api):
+            identifiers.add((DOMAIN, f"{identifier}_dhw"))
     return identifiers
 
 

@@ -100,7 +100,7 @@
     'state': 'unavailable',
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_dhw_charging-entry]
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_charging-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -110,11 +110,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_dhw')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': None,
-    'entity_id': 'binary_sensor.model0_dhw_charging',
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_charging',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -122,12 +122,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'DHW charging',
+    'object_id_base': 'Charging',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
     'original_icon': None,
-    'original_name': 'DHW charging',
+    'original_name': 'Charging',
     'platform': 'vicare',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -137,21 +137,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_dhw_charging-state]
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_charging-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 DHW charging',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic hot water Charging',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_dhw_charging',
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_charging',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_dhw_circulation_pump-entry]
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_circulation_pump-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -161,11 +161,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_dhw')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': None,
-    'entity_id': 'binary_sensor.model0_dhw_circulation_pump',
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_circulation_pump',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -173,12 +173,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'DHW circulation pump',
+    'object_id_base': 'Circulation pump',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
     'original_icon': None,
-    'original_name': 'DHW circulation pump',
+    'original_name': 'Circulation pump',
     'platform': 'vicare',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -188,21 +188,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_dhw_circulation_pump-state]
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_circulation_pump-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 DHW circulation pump',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic hot water Circulation pump',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_dhw_circulation_pump',
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_circulation_pump',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_dhw_pump-entry]
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_one_time_charge-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -212,11 +212,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_dhw')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': None,
-    'entity_id': 'binary_sensor.model0_dhw_pump',
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_one_time_charge',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -224,12 +224,63 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'DHW pump',
+    'object_id_base': 'One-time charge',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
     'original_icon': None,
-    'original_name': 'DHW pump',
+    'original_name': 'One-time charge',
+    'platform': 'vicare',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'one_time_charge',
+    'unique_id': 'gateway0_deviceSerialVitodens300W-one_time_charge',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_one_time_charge-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic hot water One-time charge',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_one_time_charge',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unavailable',
+  })
+# ---
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_pump-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_dhw')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_pump',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Pump',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
+    'original_icon': None,
+    'original_name': 'Pump',
     'platform': 'vicare',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -239,14 +290,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_dhw_pump-state]
+# name: test_all_entities[binary_sensor.model0_domestic_hot_water_pump-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 DHW pump',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic hot water Pump',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_dhw_pump',
+    'entity_id': 'binary_sensor.model0_domestic_hot_water_pump',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -449,57 +500,6 @@
     }),
     'context': <ANY>,
     'entity_id': 'binary_sensor.model0_heating_circuit_1_frost_protection',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unavailable',
-  })
-# ---
-# name: test_all_entities[binary_sensor.model0_one_time_charge-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
-    'disabled_by': None,
-    'domain': 'binary_sensor',
-    'entity_category': None,
-    'entity_id': 'binary_sensor.model0_one_time_charge',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'One-time charge',
-    'options': dict({
-    }),
-    'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
-    'original_icon': None,
-    'original_name': 'One-time charge',
-    'platform': 'vicare',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'one_time_charge',
-    'unique_id': 'gateway0_deviceSerialVitodens300W-one_time_charge',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities[binary_sensor.model0_one_time_charge-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 One-time charge',
-    }),
-    'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_one_time_charge',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

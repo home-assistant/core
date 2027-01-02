@@ -162,7 +162,7 @@ async def test_dhw_hygiene(
     ):
         await setup_integration(hass, mock_config_entry)
 
-    entity_id = "binary_sensor.model0_dhw_legionella_protection"
+    entity_id = "binary_sensor.model0_domestic_hot_water_legionella_protection"
     await async_update_entity(hass, entity_id)
 
     assert hass.states.get(entity_id).state == expected_state

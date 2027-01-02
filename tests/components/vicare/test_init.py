@@ -1260,6 +1260,7 @@ async def _setup_devices_with_children(
         Fixture({"type:boiler"}, "vicare/Vitodens300W.json"),
         Fixture({"type:boiler"}, "vicare/Vitodens300W.json", gateway_id="gwU"),
         Fixture({"type:heatpump"}, "vicare/Vitocal250A.json"),
+        Fixture({"type:heatpump"}, "vicare/Vitocal262A.json"),
     ]
     with (
         patch(
@@ -1295,6 +1296,9 @@ async def test_remove_reported_device(
         "gateway0_deviceId0_room_0",
         "gateway1_deviceSerialVitodens300W_circuit_1",
         "gateway3_deviceSerialVitocal250A_compressor_0",
+        "gateway3_deviceSerialVitocal250A_dhw",
+        # has hot water but no heating circuit
+        "gateway4_################_dhw",
     ],
 )
 async def test_remove_reported_child_device(
@@ -1324,6 +1328,7 @@ async def test_remove_reported_child_device(
         "gateway0_deviceId1",
         "gateway1_deviceSerialVitodens300W_circuit_9",
         "gateway3_deviceSerialVitocal250A_compressor_9",
+        "gateway0_deviceId0_dhw",
         # the gateway only reports a device the integration does not support
         "gwU_deviceSerialVitodens300W",
     ],

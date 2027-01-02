@@ -91,7 +91,7 @@ class ViCareDHWOperatingModeSelect(ViCareEntity, SelectEntity):
         device: ViCareDevice,
     ) -> None:
         """Initialize the DHW operating mode select entity."""
-        super().__init__("dhw_operating_mode", device)
+        super().__init__("dhw_operating_mode", device, domestic_hot_water=True)
         self._attr_options = [
             DHW_MODE_API_TO_HA.get(mode, mode)
             for mode in device.api.getDomesticHotWaterOperatingModes()

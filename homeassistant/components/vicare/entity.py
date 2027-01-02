@@ -45,6 +45,8 @@ class ViCareEntity(Entity):
         unique_id_suffix: str,
         device: ViCareDevice,
         component: PyViCareHeatingDeviceComponent | None = None,
+        *,
+        domestic_hot_water: bool = False,
     ) -> None:
         """Initialize the entity."""
         gateway_serial = device.config.getConfig().serial
@@ -91,6 +93,12 @@ class ViCareEntity(Entity):
                 identifiers={(DOMAIN, f"{identifier}_compressor_{component.id}")},
                 translation_key="compressor",
                 translation_placeholders={"compressor": component.id},
+            )
+        elif domestic_hot_water:
+            self._child_device_info = partial(
+                ChildDeviceInfo,
+                identifiers={(DOMAIN, f"{identifier}_dhw")},
+                translation_key="domestic_hot_water",
             )
 
     @contextmanager
@@ -192,10 +200,18 @@ class ViCareCoordinatorEntity(CoordinatorEntity[ViCareCoordinator], ViCareEntity
         unique_id_suffix: str,
         device: ViCareDevice,
         component: PyViCareHeatingDeviceComponent | None = None,
+        *,
+        domestic_hot_water: bool = False,
     ) -> None:
         """Initialize the entity."""
         CoordinatorEntity.__init__(self, coordinator)
-        ViCareEntity.__init__(self, unique_id_suffix, device, component)
+        ViCareEntity.__init__(
+            self,
+            unique_id_suffix,
+            device,
+            component,
+            domestic_hot_water=domestic_hot_water,
+        )
 
     @override
     async def async_added_to_hass(self) -> None:

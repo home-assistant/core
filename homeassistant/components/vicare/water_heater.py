@@ -111,7 +111,7 @@ class ViCareWater(ViCareEntity, WaterHeaterEntity):
     _attr_min_temp = VICARE_TEMP_WATER_MIN
     _attr_max_temp = VICARE_TEMP_WATER_MAX
     _attr_operation_list = list(HA_TO_VICARE_HVAC_DHW)
-    _attr_translation_key = "domestic_hot_water"
+    _attr_name = None
     _current_mode: str | None = None
     _dhw_active: bool | None = None
 
@@ -121,7 +121,7 @@ class ViCareWater(ViCareEntity, WaterHeaterEntity):
         circuit: PyViCareHeatingCircuit,
     ) -> None:
         """Initialize the DHW water_heater device."""
-        super().__init__(circuit.id, device)
+        super().__init__(circuit.id, device, domestic_hot_water=True)
         self._circuit = circuit
         self._attributes: dict[str, Any] = {}
 

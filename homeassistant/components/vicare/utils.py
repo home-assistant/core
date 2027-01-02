@@ -170,6 +170,14 @@ def get_compressors(device: PyViCareDevice) -> list[PyViCareHeatingDeviceCompone
     return []
 
 
+def has_domestic_hot_water(device: PyViCareDevice) -> bool:
+    """Return whether the device has domestic hot water entities."""
+    # Every heating circuit gets a water heater entity.
+    return bool(get_circuits(device)) or is_supported(
+        "domestic_hot_water", lambda api: api.getDomesticHotWaterActive(), device
+    )
+
+
 def get_rooms(device: PyViCareDevice) -> list[PyViCareHeatingDeviceComponent]:
     """Return the list of rooms."""
     try:

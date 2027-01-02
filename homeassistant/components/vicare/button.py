@@ -25,11 +25,14 @@ class ViCareButtonEntityDescription(
 ):
     """Describes ViCare button entity."""
 
+    domestic_hot_water: bool = False
+
 
 BUTTON_DESCRIPTIONS: tuple[ViCareButtonEntityDescription, ...] = (
     ViCareButtonEntityDescription(
         key="activate_onetimecharge",
         translation_key="activate_onetimecharge",
+        domestic_hot_water=True,
         entity_category=EntityCategory.CONFIG,
         value_getter=lambda api: api.getOneTimeCharge(),
         value_setter=lambda api: api.activateOneTimeCharge(),
@@ -37,6 +40,7 @@ BUTTON_DESCRIPTIONS: tuple[ViCareButtonEntityDescription, ...] = (
     ViCareButtonEntityDescription(
         key="deactivate_onetimecharge",
         translation_key="deactivate_onetimecharge",
+        domestic_hot_water=True,
         entity_category=EntityCategory.CONFIG,
         value_getter=lambda api: api.getOneTimeCharge(),
         value_setter=lambda api: api.deactivateOneTimeCharge(),
@@ -85,7 +89,9 @@ class ViCareButton(ViCareEntity, ButtonEntity):
         device: ViCareDevice,
     ) -> None:
         """Initialize the button."""
-        super().__init__(description.key, device)
+        super().__init__(
+            description.key, device, domestic_hot_water=description.domestic_hot_water
+        )
         self.entity_description = description
 
     @override

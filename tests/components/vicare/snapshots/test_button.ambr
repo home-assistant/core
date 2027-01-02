@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_all_entities[button.model0_activate_one_time_charge-entry]
+# name: test_all_entities[button.model0_domestic_hot_water_activate_one_time_charge-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -9,11 +9,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_dhw')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'button.model0_activate_one_time_charge',
+    'entity_id': 'button.model0_domestic_hot_water_activate_one_time_charge',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -36,20 +36,20 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[button.model0_activate_one_time_charge-state]
+# name: test_all_entities[button.model0_domestic_hot_water_activate_one_time_charge-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Activate one-time charge',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic hot water Activate one-time charge',
     }),
     'context': <ANY>,
-    'entity_id': 'button.model0_activate_one_time_charge',
+    'entity_id': 'button.model0_domestic_hot_water_activate_one_time_charge',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_all_entities[button.model0_deactivate_one_time_charge-entry]
+# name: test_all_entities[button.model0_domestic_hot_water_deactivate_one_time_charge-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -59,11 +59,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_dhw')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'button.model0_deactivate_one_time_charge',
+    'entity_id': 'button.model0_domestic_hot_water_deactivate_one_time_charge',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -86,13 +86,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[button.model0_deactivate_one_time_charge-state]
+# name: test_all_entities[button.model0_domestic_hot_water_deactivate_one_time_charge-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Deactivate one-time charge',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic hot water Deactivate one-time charge',
     }),
     'context': <ANY>,
-    'entity_id': 'button.model0_deactivate_one_time_charge',
+    'entity_id': 'button.model0_domestic_hot_water_deactivate_one_time_charge',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
