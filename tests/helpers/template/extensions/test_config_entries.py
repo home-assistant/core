@@ -5,13 +5,19 @@ import json
 import logging
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockEntity, MockEntityPlatform
 
 from homeassistant import config_entries
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import entity, entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.helpers.event import (
+    TrackTemplate,
+    TrackTemplateResult,
+    async_track_template_result,
+)
+from homeassistant.helpers.template import Template
 
 from tests.helpers.template.helpers import assert_result_info, render, render_to_info
 
@@ -79,6 +85,56 @@ async def test_integration_entities(
     info = render_to_info(hass, "{{ integration_entities('abc123') }}")
     assert_result_info(info, [])
     assert info.rate_limit is None
+
+
+async def test_integration_entities_not_added_yet(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test registered entities are tracked, but not returned, until they are added."""
+    entity_entry = entity_registry.async_get_or_create("update", "mock", "enabled")
+    entity_registry.async_get_or_create(
+        "update", "mock", "disabled", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    entity_registry.async_get_or_create("update", "other", "other")
+
+    info = render_to_info(hass, "{{ integration_entities('mock') }}")
+    assert_result_info(info, [], entities=[entity_entry.entity_id])
+    assert info.rate_limit is None
+
+    platform = MockEntityPlatform(hass, domain="update", platform_name="mock")
+    await platform.async_add_entities([MockEntity(unique_id="enabled")])
+    info = render_to_info(hass, "{{ integration_entities('mock') }}")
+    assert_result_info(info, [entity_entry.entity_id])
+
+
+async def test_integration_entities_tracks_entities_not_added_yet(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a template updates when the entities are added after the first render."""
+    entity_registry.async_get_or_create("update", "mock", "test")
+    results: list[int] = []
+
+    @callback
+    def template_result(
+        event: Event[EventStateChangedData] | None,
+        updates: list[TrackTemplateResult],
+    ) -> None:
+        results.append(updates[0].result)
+
+    template = Template("{{ integration_entities('mock') | count }}", hass)
+    track_info = async_track_template_result(
+        hass, [TrackTemplate(template, None)], template_result
+    )
+    track_info.async_refresh()
+    await hass.async_block_till_done()
+    assert results == [0]
+
+    platform = MockEntityPlatform(hass, domain="update", platform_name="mock")
+    await platform.async_add_entities([MockEntity(unique_id="test")])
+    await hass.async_block_till_done()
+    assert results == [0, 1]
+
+    track_info.async_remove()
 
 
 async def test_config_entry_id(
