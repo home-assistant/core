@@ -429,10 +429,9 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
     @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level."""
-        await async_device_command(
-            self._device.set_volume(round(volume * self._max_volume))
-        )
-        self._attr_volume_level = volume
+        device_volume = round(volume * self._max_volume)
+        await async_device_command(self._device.set_volume(device_volume))
+        self._attr_volume_level = device_volume / self._max_volume
         self.async_write_ha_state()
 
     @override

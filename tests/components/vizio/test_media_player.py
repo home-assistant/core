@@ -584,7 +584,7 @@ async def test_services(
         pytest.param(
             "Off",
             MediaPlayerService.VOLUME_SET,
-            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.35},
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.354},
             MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             0.35,
             id="volume_set",
