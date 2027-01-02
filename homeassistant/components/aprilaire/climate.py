@@ -17,9 +17,11 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import PRECISION_HALVES, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    DOMAIN,
     FAN_CIRCULATE,
     PRESET_PERMANENT_HOLD,
     PRESET_TEMPORARY_HOLD,
@@ -50,6 +52,12 @@ PRESET_MODE_MAP = {
     2: PRESET_PERMANENT_HOLD,
     3: PRESET_AWAY,
     4: PRESET_VACATION,
+}
+
+SETTABLE_PRESET_HOLD_MAP = {
+    PRESET_NONE: 0,
+    PRESET_AWAY: 3,
+    PRESET_VACATION: 4,
 }
 
 FAN_MODE_MAP = {
@@ -261,6 +269,7 @@ class AprilaireClimate(BaseAprilaireEntity, ClimateEntity):
         if cool_setpoint == 0 and heat_setpoint == 0:
             return
 
+        self._raise_if_not_connected()
         await self.coordinator.client.update_setpoint(cool_setpoint, heat_setpoint)
 
         await self.coordinator.client.read_control()
@@ -269,19 +278,17 @@ class AprilaireClimate(BaseAprilaireEntity, ClimateEntity):
     async def async_set_humidity(self, humidity: int) -> None:
         """Set the target humidification setpoint."""
 
+        self._raise_if_not_connected()
         await self.coordinator.client.set_humidification_setpoint(humidity)
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set the fan mode."""
 
-        try:
-            fan_mode_value_index = list(FAN_MODE_MAP.values()).index(fan_mode)
-        except ValueError as exc:
-            raise ValueError(f"Unsupported fan mode {fan_mode}") from exc
-
+        fan_mode_value_index = list(FAN_MODE_MAP.values()).index(fan_mode)
         fan_mode_value = list(FAN_MODE_MAP.keys())[fan_mode_value_index]
 
+        self._raise_if_not_connected()
         await self.coordinator.client.update_fan_mode(fan_mode_value)
 
         await self.coordinator.client.read_control()
@@ -290,13 +297,10 @@ class AprilaireClimate(BaseAprilaireEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the HVAC mode."""
 
-        try:
-            mode_value_index = list(HVAC_MODE_MAP.values()).index(hvac_mode)
-        except ValueError as exc:
-            raise ValueError(f"Unsupported HVAC mode {hvac_mode}") from exc
-
+        mode_value_index = list(HVAC_MODE_MAP.values()).index(hvac_mode)
         mode_value = list(HVAC_MODE_MAP.keys())[mode_value_index]
 
+        self._raise_if_not_connected()
         await self.coordinator.client.update_mode(mode_value)
 
         await self.coordinator.client.read_control()
@@ -305,13 +309,15 @@ class AprilaireClimate(BaseAprilaireEntity, ClimateEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode."""
 
-        if preset_mode == PRESET_AWAY:
-            await self.coordinator.client.set_hold(3)
-        elif preset_mode == PRESET_VACATION:
-            await self.coordinator.client.set_hold(4)
-        elif preset_mode == PRESET_NONE:
-            await self.coordinator.client.set_hold(0)
-        else:
-            raise ValueError(f"Unsupported preset mode {preset_mode}")
+        # The hold presets are listed while active but can't be set
+        if (hold := SETTABLE_PRESET_HOLD_MAP.get(preset_mode)) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="preset_mode_not_settable",
+                translation_placeholders={"preset_mode": preset_mode},
+            )
+
+        self._raise_if_not_connected()
+        await self.coordinator.client.set_hold(hold)
 
         await self.coordinator.client.read_scheduling()

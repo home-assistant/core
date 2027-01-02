@@ -202,6 +202,7 @@ class AprilaireHumidifierEntity(BaseAprilaireEntity, HumidifierEntity):
     async def async_set_humidity(self, humidity: int) -> None:
         """Set the humidity."""
 
+        self._raise_if_not_connected()
         await self.entity_description.set_humidity_fn(humidity)
 
     @override
@@ -213,10 +214,12 @@ class AprilaireHumidifierEntity(BaseAprilaireEntity, HumidifierEntity):
         else:
             target_humidity = self.last_target_humidity
 
+        self._raise_if_not_connected()
         await self.entity_description.set_humidity_fn(target_humidity)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
 
+        self._raise_if_not_connected()
         await self.entity_description.set_humidity_fn(0)

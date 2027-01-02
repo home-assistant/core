@@ -148,4 +148,5 @@ class AprilaireSelectEntity(BaseAprilaireEntity, SelectEntity):
                 int, self.coordinator.data.get(self.entity_description.event_value_key)
             )
 
+        self._raise_if_not_connected()
         await self.entity_description.select_option_fn(mode_value, event_value)

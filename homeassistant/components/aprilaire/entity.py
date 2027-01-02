@@ -5,8 +5,10 @@ from typing import override
 
 from pyaprilaire.const import Attribute
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import BaseCoordinatorEntity
 
+from .const import DOMAIN
 from .coordinator import AprilaireCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +42,14 @@ class BaseAprilaireEntity(BaseCoordinatorEntity[AprilaireCoordinator]):
         stopped: bool = self.coordinator.data.get(Attribute.STOPPED, None)
 
         self._attr_available = connected and not stopped
+
+    def _raise_if_not_connected(self) -> None:
+        """Raise if the thermostat is not connected."""
+        # The client queues writes and drops them while the socket is down.
+        if not self.coordinator.data.get(Attribute.CONNECTED):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="not_connected"
+            )
 
     @override
     async def async_update(self) -> None:

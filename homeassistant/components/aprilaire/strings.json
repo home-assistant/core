@@ -129,6 +129,14 @@
       }
     }
   },
+  "exceptions": {
+    "not_connected": {
+      "message": "The thermostat is not connected."
+    },
+    "preset_mode_not_settable": {
+      "message": "The {preset_mode} preset can't be set from Home Assistant."
+    }
+  },
   "issues": {
     "wrong_device": {
       "fix_flow": {
