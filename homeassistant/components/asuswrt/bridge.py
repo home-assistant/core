@@ -78,7 +78,6 @@ class WrtDevice(NamedTuple):
 
     ip: str | None
     name: str | None
-    conneted_to: str | None
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -222,7 +221,6 @@ class AsusWrtLegacyBridge(AsusWrtBridge):
     ) -> None:
         """Initialize Bridge."""
         super().__init__(conf[CONF_HOST])
-        self._protocol: str = conf[CONF_PROTOCOL]
         self._api: AsusWrtLegacy = self._get_api(conf, options)
 
     @staticmethod
@@ -273,7 +271,7 @@ class AsusWrtLegacyBridge(AsusWrtBridge):
         """Get list of connected devices."""
         api_devices = await self._api.async_get_connected_devices()
         return {
-            format_mac(mac): WrtDevice(dev.ip, dev.name, None)
+            format_mac(mac): WrtDevice(dev.ip, dev.name)
             for mac, dev in api_devices.items()
         }
 
@@ -465,11 +463,7 @@ class AsusWrtHttpBridge(AsusWrtBridge):
         if clients is None:
             raise AsusRouterError("No client data received")
         return {
-            format_mac(str(mac)): WrtDevice(
-                str(client.connection.ip),
-                client.name,
-                str(client.connection.node) if client.connection.node else None,
-            )
+            format_mac(str(mac)): WrtDevice(str(client.connection.ip), client.name)
             for mac, client in clients.items()
             if client.online
             and client.connection is not None
