@@ -166,8 +166,17 @@
       }
     },
     "sensor": {
+      "signal_bit_depth": {
+        "name": "Bit depth"
+      },
+      "signal_bitrate": {
+        "name": "Bitrate"
+      },
       "signal_format": {
         "name": "Audio format"
+      },
+      "signal_sample_rate": {
+        "name": "Sample rate"
       },
       "wifi_signal": {
         "name": "Wi-Fi signal"

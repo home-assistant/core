@@ -8,14 +8,23 @@ from aiomusiccast.features import DeviceFeature, ZoneFeature
 from aiomusiccast.musiccast_data import MusicCastData, MusicCastZoneData
 
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfDataRate,
+    UnitOfFrequency,
+    UnitOfInformation,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util.unit_conversion import FrequencyConverter
 
 from .coordinator import MusicCastConfigEntry, MusicCastDataUpdateCoordinator
 from .entity import MusicCastDeviceEntity
@@ -47,6 +56,37 @@ def _signal_format(zone: MusicCastZoneData) -> str | None:
     return zone.signal_info.format
 
 
+def _signal_sample_rate(zone: MusicCastZoneData) -> float | None:
+    """Return the sample rate in kHz, None without a signal."""
+    if zone.signal_info is None or not zone.signal_info.sample_rate:
+        return None
+    # The device reports it as text, e.g. "44.1 kHz"
+    value, _, unit = zone.signal_info.sample_rate.partition(" ")
+    try:
+        return FrequencyConverter.convert(float(value), unit, UnitOfFrequency.KILOHERTZ)
+    except ValueError, HomeAssistantError:
+        return None
+
+
+def _signal_bit_depth(zone: MusicCastZoneData) -> int | None:
+    """Return the bit depth, None if the device doesn't report it."""
+    if zone.signal_info is None or not zone.signal_info.bit_depth:
+        return None
+    # The device reports it as text, e.g. "16 bit"
+    try:
+        return int(zone.signal_info.bit_depth.partition(" ")[0])
+    except ValueError:
+        return None
+
+
+def _signal_bitrate(zone: MusicCastZoneData) -> int | None:
+    """Return the bitrate in kbit/s, None if the device doesn't report it."""
+    if zone.signal_info is None:
+        return None
+    # The device reports it in kbit/s, and 0 when it is unknown
+    return zone.signal_info.bitrate or None
+
+
 WIFI_SIGNAL = MusicCastDeviceSensorEntityDescription(
     key="wifi_signal",
     translation_key="wifi_signal",
@@ -57,11 +97,42 @@ WIFI_SIGNAL = MusicCastDeviceSensorEntityDescription(
     value_fn=lambda data: data.wlan_strength,
 )
 
-SIGNAL_FORMAT = MusicCastZoneSensorEntityDescription(
-    key="signal_format",
-    translation_key="signal_format",
-    entity_category=EntityCategory.DIAGNOSTIC,
-    value_fn=_signal_format,
+SIGNAL_SENSORS: tuple[MusicCastZoneSensorEntityDescription, ...] = (
+    MusicCastZoneSensorEntityDescription(
+        key="signal_format",
+        translation_key="signal_format",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_signal_format,
+    ),
+    MusicCastZoneSensorEntityDescription(
+        key="signal_sample_rate",
+        translation_key="signal_sample_rate",
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement=UnitOfFrequency.KILOHERTZ,
+        suggested_display_precision=1,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_signal_sample_rate,
+    ),
+    MusicCastZoneSensorEntityDescription(
+        key="signal_bit_depth",
+        translation_key="signal_bit_depth",
+        native_unit_of_measurement=UnitOfInformation.BITS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_signal_bit_depth,
+    ),
+    MusicCastZoneSensorEntityDescription(
+        key="signal_bitrate",
+        translation_key="signal_bitrate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_signal_bitrate,
+    ),
 )
 
 
@@ -77,9 +148,10 @@ async def async_setup_entry(
     if DeviceFeature.WIRELESS_LAN in coordinator.musiccast.features:
         entities.append(MusicCastDeviceSensor(coordinator, WIFI_SIGNAL))
     entities.extend(
-        MusicCastZoneSensor(coordinator, SIGNAL_FORMAT, zone_id)
+        MusicCastZoneSensor(coordinator, description, zone_id)
         for zone_id, zone in coordinator.data.zones.items()
         if ZoneFeature.SIGNAL_INFO in zone.features
+        for description in SIGNAL_SENSORS
     )
 
     async_add_entities(entities)
