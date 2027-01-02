@@ -53,7 +53,7 @@ rules:
   log-when-unavailable:
     status: todo
     comment: This integration logs at error level and once per coordinator instead of once at info level.
-  parallel-updates: todo
+  parallel-updates: done
   reauthentication-flow: todo
   test-coverage: done
 
