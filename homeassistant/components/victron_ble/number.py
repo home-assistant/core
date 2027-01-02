@@ -85,6 +85,5 @@ class VictronChargeCurrentLimit(
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="write_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
         self.async_write_ha_state()

@@ -4,27 +4,44 @@ from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from home_assistant_bluetooth import BluetoothServiceInfo
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from victron_ble_control import PairingError, VictronNotPaired, VictronSmartError
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.victron_ble.const import CONF_ALLOW_CONTROL
 from homeassistant.components.victron_ble.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
-from homeassistant.const import ATTR_ENTITY_ID, CONF_PIN, STATE_UNAVAILABLE
+from homeassistant.const import CONF_PIN, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from .fixtures import VICTRON_SOLAR_CHARGER_SERVICE_INFO, VICTRON_SOLAR_CHARGER_TOKEN
+
 PIN = "123456"
+
+
+@pytest.fixture
+def service_info() -> BluetoothServiceInfo:
+    """Return the service info of a charger."""
+    return VICTRON_SOLAR_CHARGER_SERVICE_INFO
+
+
+@pytest.fixture
+def access_token() -> str:
+    """Return the key of a charger."""
+    return VICTRON_SOLAR_CHARGER_TOKEN
 
 
 @pytest.fixture(autouse=True)
@@ -109,11 +126,13 @@ async def test_change_limit(
 ) -> None:
     """Test reading and changing the limit."""
     await setup_entry(hass, mock_config_entry, True)
+    inject_bluetooth_service_info(hass, VICTRON_SOLAR_CHARGER_SERVICE_INFO)
+    await hass.async_block_till_done()
 
     entity_id = number_entity(hass)
     state = hass.states.get(entity_id)
     assert state.state == "20.0"
-    assert state.attributes[ATTR_MAX] == 70
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 70
     assert (
         entity_registry.async_get(entity_id).unique_id
         == f"{mock_config_entry.unique_id}-charge_current_limit"
@@ -121,21 +140,22 @@ async def test_change_limit(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: 15},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 15},
         blocking=True,
     )
     mock_charger.set_charge_current_limit.assert_awaited_once_with(15)
     assert hass.states.get(entity_id).state == "15.0"
 
-    assert (
-        len(
-            dr.async_entries_for_config_entry(
-                device_registry, mock_config_entry.entry_id
-            )
-        )
-        == 1
+    # The broadcast sensors and the number are on the same device
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
     )
+    assert {
+        entity.domain
+        for entity in er.async_entries_for_device(entity_registry, device.id)
+    } == {NUMBER_DOMAIN, SENSOR_DOMAIN}
+
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
@@ -148,13 +168,14 @@ async def test_refused_change(
     entity_id = number_entity(hass)
     mock_charger.set_charge_current_limit.side_effect = VictronSmartError("refused")
 
-    with pytest.raises(HomeAssistantError, match="refused"):
+    with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: 15},
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 15},
             blocking=True,
         )
+    assert exc_info.value.translation_key == "write_failed"
     assert hass.states.get(entity_id).state == "20.0"
 
 

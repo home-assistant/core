@@ -318,7 +318,7 @@
   },
   "exceptions": {
     "write_failed": {
-      "message": "Could not change the setting: {error}"
+      "message": "Could not change the setting. The charger may be out of range, or a phone may be connected to it."
     }
   },
   "options": {
