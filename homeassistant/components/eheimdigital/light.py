@@ -39,22 +39,15 @@ async def async_setup_entry(
         device_address: dict[str, EheimDigitalDevice],
     ) -> None:
         """Set up the light entities for one or multiple devices."""
-        entities: list[EheimDigitalClassicLEDControlLight] = []
-        for device in device_address.values():
-            if isinstance(device, EheimDigitalClassicLEDControl):
-                for channel in range(2):
-                    if len(device.tankconfig[channel]) > 0:
-                        entities.append(
-                            EheimDigitalClassicLEDControlLight(
-                                coordinator, device, channel
-                            )
-                        )
-                        coordinator.known_devices.add(device.mac_address)
-
-        async_add_entities(entities)
+        async_add_entities(
+            EheimDigitalClassicLEDControlLight(coordinator, device, channel)
+            for device in device_address.values()
+            if isinstance(device, EheimDigitalClassicLEDControl)
+            for channel in range(2)
+            if len(device.tankconfig[channel]) > 0
+        )
 
     coordinator.add_platform_callback(async_setup_device_entities)
-    async_setup_device_entities(coordinator.hub.devices)
 
 
 class EheimDigitalClassicLEDControlLight(
