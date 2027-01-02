@@ -179,7 +179,6 @@ class DaikinClimate(DaikinEntity, ClimateEntity):
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = list(HA_STATE_TO_DAIKIN)
-    _attr_target_temperature_step = 1
     _attr_fan_modes: list[str]
     _attr_swing_modes: list[str]
 
@@ -238,6 +237,19 @@ class DaikinClimate(DaikinEntity, ClimateEntity):
         if values:
             await self.device.set(values)
             await self.coordinator.async_refresh()
+
+    @property
+    @override
+    def target_temperature_step(self) -> float:
+        """Return the target temperature step reported by pydaikin.
+
+        The step is not converted to the configured unit. Half a degree
+        Fahrenheit is less than the half degree Celsius a setpoint is rounded
+        to, so Fahrenheit keeps whole degrees.
+        """
+        if self.hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+            return 1.0
+        return self.device.target_temperature_step
 
     @property
     @override
