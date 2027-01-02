@@ -682,7 +682,7 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @override
     def entity_picture(self) -> str | None:
         """Return image of the media playing."""
-        if self.state == MediaPlayerState.OFF:
+        if not self.available or self.state == MediaPlayerState.OFF:
             return None
 
         if self.media_image_remotely_accessible:

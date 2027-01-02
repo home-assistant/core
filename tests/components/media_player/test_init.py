@@ -33,13 +33,19 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
     SearchMedia,
     SearchMediaQuery,
     entity as media_player_entity,
 )
 from homeassistant.components.media_player.const import DATA_COMPONENT
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import STATE_OFF, EntityStateAttribute, TargetKey
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -857,6 +863,29 @@ async def test_group_members_without_grouping_support(hass: HomeAssistant) -> No
     entity._attr_group_members = ["media_player.kitchen"]
 
     assert entity.state_attributes["group_members"] == ["media_player.kitchen"]
+
+
+async def test_state_not_read_when_unavailable(hass: HomeAssistant) -> None:
+    """Test an unavailable media player is added without reading its state."""
+
+    class UnavailableMediaPlayer(MediaPlayerEntity):
+        """Media player which has no data while unavailable."""
+
+        _attr_available = False
+        _attr_media_image_url = "http://example.com/image.jpg"
+        entity_id = "media_player.test"
+
+        @property
+        def state(self) -> MediaPlayerState:
+            """Raise as there is no data to read the state from."""
+            raise KeyError
+
+    platform = MockEntityPlatform(hass, domain=DOMAIN)
+    await platform.async_add_entities([UnavailableMediaPlayer()])
+
+    state = hass.states.get("media_player.test")
+    assert state.state == STATE_UNAVAILABLE
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.parametrize(
