@@ -198,6 +198,11 @@ def get_entity_unique_id(
     )
 
 
+def get_deprecated_entity_issue_id(unique_id: str) -> str:
+    """Return the id of the repair issue for a deprecated entity."""
+    return f"deprecated_entity_{unique_id}"
+
+
 def get_child_device_id(
     server_info: ServerInfoMessage,
     endpoint: MatterEndpoint,

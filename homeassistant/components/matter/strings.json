@@ -1574,6 +1574,10 @@
     }
   },
   "issues": {
+    "deprecated_battery_alert": {
+      "description": "The battery alert binary sensor `{entity_id}` is deprecated and will be removed. The **Battery** binary sensor of the same device now also turns on when the alarm reports a battery alert.\n\nTo fix this issue:\n1. Check that the **Battery** binary sensor of the same device is enabled, and enable it if it is not. It can have a different name if you renamed it.\n2. Update any dashboards, templates, automations and scripts that use `{entity_id}` to use the **Battery** binary sensor instead.\n3. Disable `{entity_id}`.\n\nThis issue then disappears, and the disabled entity is removed the next time Home Assistant starts.",
+      "title": "The Matter battery alert binary sensor is deprecated"
+    },
     "ipv6_disabled": {
       "description": "Matter relies on IPv6 to communicate with some devices, but IPv6 is disabled on all of your connected network interfaces. Locally connected Wi-Fi and Ethernet devices may still work, but features such as using an external Thread border router need IPv6 enabled. Select \"Learn more\" to open the network settings.",
       "title": "IPv6 is disabled but required by Matter"

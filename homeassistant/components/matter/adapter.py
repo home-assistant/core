@@ -11,6 +11,11 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.issue_registry import (
+    async_delete_issue,
+    async_keep_issue,
+    async_refresh_issues,
+)
 from homeassistant.helpers.typing import Undefined
 
 from .const import DOMAIN, ID_TYPE_DEVICE_ID, ID_TYPE_SERIAL, LOGGER
@@ -21,6 +26,7 @@ from .helpers import (
     get_child_device_identifier,
     get_child_device_names,
     get_child_device_owner,
+    get_deprecated_entity_issue_id,
     get_device_endpoint,
     get_device_id,
     get_device_id_from_identifiers,
@@ -371,6 +377,7 @@ class MatterAdapter:
         node_prefix = (
             f"{ID_TYPE_DEVICE_ID}_{get_operational_instance_id(server_info, node)}-"
         )
+        endpoints_gone = False
         for device in dr.async_entries_for_config_entry(
             device_registry, self.config_entry.entry_id
         ):
@@ -384,6 +391,7 @@ class MatterAdapter:
             }
             if not gone_identifiers:
                 continue
+            endpoints_gone = True
             remaining_identifiers = device.identifiers - gone_identifiers
             if not any(
                 value.startswith(f"{ID_TYPE_DEVICE_ID}_")
@@ -413,6 +421,28 @@ class MatterAdapter:
             device_registry.async_update_device(
                 device.id, new_identifiers=remaining_identifiers
             )
+        if endpoints_gone:
+            self._delete_removed_entity_issues()
+
+    def _delete_removed_entity_issues(self) -> None:
+        """Delete the deprecation issues of entities that no longer exist.
+
+        An entity removed while it is not loaded can't delete its own issue.
+        """
+        with async_refresh_issues(
+            self.hass,
+            DOMAIN,
+            issue_id_pattern=get_deprecated_entity_issue_id(""),
+            config_entry_id=self.config_entry.entry_id,
+        ):
+            for entity_entry in er.async_entries_for_config_entry(
+                er.async_get(self.hass), self.config_entry.entry_id
+            ):
+                async_keep_issue(
+                    self.hass,
+                    DOMAIN,
+                    get_deprecated_entity_issue_id(entity_entry.unique_id),
+                )
 
     def _prune_node_child_devices(
         self, node: MatterNode, node_was_set_up: bool
@@ -822,6 +852,13 @@ class MatterAdapter:
                 self._migrate_legacy_unique_id(
                     endpoint, entity_info, legacy_device_id, device_id
                 )
+            if (
+                entity_info.discovery_schema.deprecated
+                and not self._should_keep_deprecated_entity(
+                    endpoint, entity_info, device_id
+                )
+            ):
+                continue
             LOGGER.debug(
                 "Creating %s entity for %s",
                 entity_info.platform,
@@ -835,6 +872,28 @@ class MatterAdapter:
                 self.matter_client, endpoint, entity_info
             )
             self.platform_handlers[entity_info.platform]([new_entity])
+
+    def _should_keep_deprecated_entity(
+        self, endpoint: MatterEndpoint, entity_info: MatterEntityInfo, device_id: str
+    ) -> bool:
+        """Return if a deprecated entity is still in use, remove it if disabled."""
+        entity_registry = er.async_get(self.hass)
+        unique_id = get_entity_unique_id(device_id, endpoint, entity_info)
+        entity_id = entity_registry.async_get_entity_id(
+            entity_info.platform, DOMAIN, unique_id
+        )
+        entity_entry = entity_registry.async_get(entity_id) if entity_id else None
+        if entity_entry is None or entity_entry.disabled:
+            # The entity can be disabled or removed while it is not loaded
+            async_delete_issue(
+                self.hass, DOMAIN, get_deprecated_entity_issue_id(unique_id)
+            )
+        if entity_entry is None:
+            return False
+        if entity_entry.disabled_by is er.RegistryEntryDisabler.USER:
+            entity_registry.async_remove(entity_entry.entity_id)
+            return False
+        return True
 
     def _migrate_legacy_unique_id(
         self,

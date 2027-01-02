@@ -186,6 +186,10 @@ class MatterDiscoverySchema:
     # [optional] the primary attribute value may not be null/None
     allow_none_value: bool = False
 
+    # [optional] only set up the entity if it already exists in the entity registry
+    # and the user did not disable it
+    deprecated: bool = False
+
     # [optional] the primary attribute value must contain this value
     # for example for the AcceptedCommandList
     # NOTE: only works for list values

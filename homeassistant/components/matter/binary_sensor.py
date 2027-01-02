@@ -16,9 +16,15 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.issue_registry import (
+    IssueSeverity,
+    async_create_issue,
+    async_delete_issue,
+)
 
+from .const import DOMAIN
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry
+from .helpers import MatterConfigEntry, get_deprecated_entity_issue_id
 from .models import MatterDiscoverySchema
 
 
@@ -57,6 +63,73 @@ class MatterBinarySensor(MatterEntity, BinarySensorEntity):
         if TYPE_CHECKING:
             value = cast(bool | None, value)
         self._attr_is_on = value
+
+
+class MatterBatterySensor(MatterBinarySensor):
+    """Representation of a Matter low battery sensor.
+
+    Also turns on for the battery alert of a smoke/CO alarm.
+    """
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        super()._update_from_device()
+        if self.get_matter_attribute_value(
+            clusters.SmokeCoAlarm.Attributes.BatteryAlert
+        ) in (
+            clusters.SmokeCoAlarm.Enums.AlarmStateEnum.kWarning,
+            clusters.SmokeCoAlarm.Enums.AlarmStateEnum.kCritical,
+        ):
+            self._attr_is_on = True
+
+
+class MatterDeprecatedBatteryAlertSensor(MatterBinarySensor):
+    """Battery alert of a smoke/CO alarm that also has a battery sensor."""
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Create the deprecation issue."""
+        await super().async_added_to_hass()
+        self._async_create_issue()
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Update the entity ID in the deprecation issue."""
+        super().async_entity_id_changed(old_entity_id)
+        self._async_create_issue()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Delete the deprecation issue if the entity is disabled or removed."""
+        await super().async_will_remove_from_hass()
+        # Deleting the issue on unload would undo the user ignoring it
+        if self.registry_entry is None or self.registry_entry.disabled:
+            async_delete_issue(self.hass, DOMAIN, self._issue_id)
+
+    @property
+    def _issue_id(self) -> str:
+        """Return the id of the deprecation issue."""
+        return get_deprecated_entity_issue_id(cast(str, self.unique_id))
+
+    @callback
+    def _async_create_issue(self) -> None:
+        """Create or update the deprecation issue."""
+        async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._issue_id,
+            breaks_in_ha_version="2027.8.0",
+            config_entry_id=cast(
+                MatterConfigEntry, self.platform.config_entry
+            ).entry_id,
+            is_fixable=False,
+            severity=IssueSeverity.WARNING,
+            translation_key="deprecated_battery_alert",
+            translation_placeholders={"entity_id": self.entity_id},
+        )
 
 
 class MatterContactSensor(MatterBinarySensor):
@@ -116,8 +189,11 @@ DISCOVERY_SCHEMAS = [
                 x != clusters.PowerSource.Enums.BatChargeLevelEnum.kOk
             ),
         ),
-        entity_class=MatterBinarySensor,
+        entity_class=MatterBatterySensor,
         required_attributes=(clusters.PowerSource.Attributes.BatChargeLevel,),
+        optional_attributes=(clusters.SmokeCoAlarm.Attributes.BatteryAlert,),
+        # the battery alert can be known while the charge level is not
+        allow_none_value=True,
     ),
     # BooleanState sensors (tied to device type)
     MatterDiscoverySchema(
@@ -231,6 +307,23 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterBinarySensor,
         required_attributes=(clusters.SmokeCoAlarm.Attributes.BatteryAlert,),
+        absent_attributes=(clusters.PowerSource.Attributes.BatChargeLevel,),
+    ),
+    # Deprecated in HA 2027.2, remove in 2027.8
+    MatterDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        entity_description=MatterBinarySensorEntityDescription(
+            key="SmokeCoAlarmBatteryAlertSensor",
+            device_to_ha=lambda x: (
+                x != clusters.SmokeCoAlarm.Enums.AlarmStateEnum.kNormal
+            ),
+            translation_key="battery_alert",
+            device_class=BinarySensorDeviceClass.BATTERY,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterDeprecatedBatteryAlertSensor,
+        required_attributes=(clusters.SmokeCoAlarm.Attributes.BatteryAlert,),
+        deprecated=True,
     ),
     MatterDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
