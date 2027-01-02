@@ -24,6 +24,11 @@
         "default": "mdi:lightbulb"
       }
     },
+    "number": {
+      "count_down_switch": {
+        "default": "mdi:timer"
+      }
+    },
     "select": {
       "collection_point": {
         "default": "mdi:crosshairs-gps"

@@ -5,6 +5,7 @@ from pyimouapi.const import (
     PARAM_BATTERY,
     PARAM_COLLECTION_POINT,
     PARAM_COLLECTION_POINT_PROMPT,
+    PARAM_COUNT_DOWN_SWITCH,
     PARAM_CURRENT_OPTION,
     PARAM_DEVICE_VOLUME,
     PARAM_MOTION_DETECT,
@@ -38,6 +39,8 @@ from homeassistant.components.imou.const import (
     PARAM_SMART_TRACK,
     PARAM_WIDE_DYNAMIC,
 )
+
+UNKNOWN_TEXT_KEY = "unknown_text_key"
 
 TEST_APP_ID = "test_app_id"
 TEST_APP_SECRET = "test_app_secret"
@@ -131,6 +134,7 @@ def create_online_device(
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
     bulb: dict[str, int | bool] | None = None,
+    texts: dict[str, dict] | None = None,
 ) -> ImouHaDevice:
     """Build an online ImouHaDevice for tests."""
     return create_device(
@@ -147,6 +151,7 @@ def create_online_device(
         selects=selects,
         binary_sensors=binary_sensors,
         bulb=bulb,
+        texts=texts,
     )
 
 
@@ -184,6 +189,7 @@ def create_device(
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
     bulb: dict[str, int | bool] | None = None,
+    texts: dict[str, dict] | None = None,
 ) -> ImouHaDevice:
     """Build an ImouHaDevice for tests."""
     device = ImouHaDevice(device_id, name, "Imou", "m1", "1.0")
@@ -213,6 +219,8 @@ def create_device(
         )
     if bulb is not None:
         device.bulb_light = dict(bulb)
+    if texts:
+        device._texts.update({key: dict(value) for key, value in texts.items()})
     return device
 
 
@@ -226,6 +234,18 @@ def light_mock_devices() -> list[ImouHaDevice]:
             "Device 1",
             button_keys=(),
             bulb=state,
+        ),
+    ]
+
+
+def number_mock_devices() -> list[ImouHaDevice]:
+    """Return a fresh number-focused device list for tests."""
+    return [
+        create_online_device(
+            "d1",
+            "Device 1",
+            button_keys=(),
+            texts={PARAM_COUNT_DOWN_SWITCH: {PARAM_STATE: "15"}},
         ),
     ]
 

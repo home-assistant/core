@@ -77,6 +77,11 @@
         "name": "Light"
       }
     },
+    "number": {
+      "count_down_switch": {
+        "name": "Countdown timer"
+      }
+    },
     "select": {
       "collection_point": {
         "name": "Go to collection point",
@@ -201,6 +206,9 @@
     "invalid_auth": {
       "message": "Imou rejected the App ID and App secret"
     },
+    "invalid_countdown_minutes": {
+      "message": "Countdown duration must be a whole number of minutes, got {value}"
+    },
     "press_button_failed": {
       "message": "Imou rejected the button press"
     },
@@ -212,6 +220,9 @@
     },
     "set_bulb_light_failed": {
       "message": "Imou rejected the light change"
+    },
+    "set_text_value_failed": {
+      "message": "Imou rejected the new value"
     },
     "siren_operation_failed": {
       "message": "Imou rejected the siren change"
