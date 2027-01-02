@@ -33,9 +33,9 @@ class BalboaEntity(Entity):
 
     @property
     @override
-    def assumed_state(self) -> bool:
-        """Return whether the state is based on actual reading from device."""
-        return not self._client.available
+    def available(self) -> bool:
+        """Return True while the spa is connected and reporting."""
+        return self._client.available
 
     @override
     async def async_added_to_hass(self) -> None:
