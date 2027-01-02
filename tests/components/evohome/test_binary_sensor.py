@@ -122,6 +122,18 @@ async def test_setup_platform(
         ),
         pytest.param(
             "controller",
+            "DHWSensorCommunicationLost",
+            {"3933910_sensor_connection": STATE_OFF},
+            id="dhw_sensor_connection_on_controller",
+        ),
+        pytest.param(
+            "gateway",
+            "DHWSensorCommunicationLost",
+            {"3933910_sensor_connection": STATE_OFF},
+            id="dhw_sensor_connection_on_gateway",
+        ),
+        pytest.param(
+            "controller",
             "BoilerCommunicationLost",
             {"3432522_boiler_connection": STATE_OFF},
             id="boiler_connection",
@@ -135,8 +147,26 @@ async def test_setup_platform(
         pytest.param(
             "dhw",
             "DHWSensorFailure",
-            {},
-            id="other_fault",
+            {"3933910_problem": STATE_ON},
+            id="dhw_problem",
+        ),
+        pytest.param(
+            "zone",
+            "SomeNewFault",
+            {"3432576_problem": STATE_ON},
+            id="zone_problem_unknown_type",
+        ),
+        pytest.param(
+            "controller",
+            "BoilerServiceRequired",
+            {"3432522_controller_problem": STATE_ON},
+            id="controller_problem",
+        ),
+        pytest.param(
+            "gateway",
+            "SomeNewFault",
+            {"3432522_controller_problem": STATE_ON},
+            id="gateway_fault_unknown_type",
         ),
         pytest.param(
             "dhw",
@@ -171,7 +201,9 @@ async def test_binary_sensors_follow_faults(
     [
         pytest.param(
             {"gateway": "GatewayCommunicationLost"},
-            {"3432522_gateway_connection": STATE_OFF},
+            {
+                "3432522_gateway_connection": STATE_OFF,
+            },
             id="gateway",
         ),
         pytest.param(
@@ -179,6 +211,7 @@ async def test_binary_sensors_follow_faults(
             {
                 "3432522_gateway_connection": STATE_ON,
                 "3432522_controller_connection": STATE_OFF,
+                "3432522_controller_problem": STATE_OFF,
             },
             id="controller",
         ),
@@ -187,7 +220,9 @@ async def test_binary_sensors_follow_faults(
                 "gateway": "GatewayCommunicationLost",
                 "controller": "TempControlSystemCommunicationLost",
             },
-            {"3432522_gateway_connection": STATE_OFF},
+            {
+                "3432522_gateway_connection": STATE_OFF,
+            },
             id="gateway_and_controller",
         ),
         pytest.param(
@@ -198,8 +233,19 @@ async def test_binary_sensors_follow_faults(
             {
                 "3432522_gateway_connection": STATE_ON,
                 "3432522_controller_connection": STATE_OFF,
+                "3432522_controller_problem": STATE_OFF,
             },
             id="controller_and_zone_connection",
+        ),
+        pytest.param(
+            {
+                "gateway": "GatewayCommunicationLost",
+                "dhw": "DHWSensorFailure",
+            },
+            {
+                "3432522_gateway_connection": STATE_OFF,
+            },
+            id="gateway_and_dhw_problem",
         ),
         pytest.param(
             {
@@ -222,14 +268,14 @@ async def test_children_of_lost_parent(
     faults: dict[str, str],
     expected: dict[str, str],
 ) -> None:
-    """Test connections below a lost gateway/controller are unknown, but not batteries."""
+    """Test sensors below a lost gateway/controller are unknown, except batteries."""
 
     poll = partial(_poll_with_faults, hass, entity_registry, freezer, install)
 
     normal = await poll({})
     assert STATE_UNKNOWN not in normal.values()
-    connections = [k for k in normal if k.endswith("_connection")]
+    not_batteries = [k for k in normal if not k.endswith("_battery")]
     assert await poll(faults) == (
-        normal | dict.fromkeys(connections, STATE_UNKNOWN) | expected
+        normal | dict.fromkeys(not_batteries, STATE_UNKNOWN) | expected
     )
     assert await poll({}) == normal

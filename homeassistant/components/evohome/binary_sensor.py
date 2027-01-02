@@ -34,6 +34,17 @@ class EvoBinarySensorDescription(BinarySensorEntityDescription):
     parent_faults: frozenset[FaultType] = frozenset()
 
 
+@dataclass(frozen=True, kw_only=True)
+class EvoProblemSensorDescription(BinarySensorEntityDescription):
+    """Describes a binary sensor that follows the other faults of an evohome device."""
+
+    device_class: BinarySensorDeviceClass = BinarySensorDeviceClass.PROBLEM
+    # these have a sensor of their own
+    excluded_faults: frozenset[FaultType]
+    # the state is unknown while there is any of these
+    parent_faults: frozenset[FaultType] = frozenset()
+
+
 # there is no known low battery fault for a controller
 CONTROLLER_SENSORS: Final = (
     EvoBinarySensorDescription(
@@ -115,6 +126,29 @@ DHW_SENSORS: Final = (
     ),
 )
 
+# The vendor's list of faults isn't documented, so any fault without a sensor of its own
+# is a problem, even if its type is unknown. All the other sensors also follow the faults
+# of the gateway and the controller.
+_ALL_SENSOR_FAULTS: Final = frozenset(
+    d.fault_type for d in CONTROLLER_SENSORS + ZONE_SENSORS + DHW_SENSORS
+)
+CONTROLLER_PROBLEM: Final = EvoProblemSensorDescription(
+    key="controller_problem",
+    translation_key="controller_problem",
+    excluded_faults=_ALL_SENSOR_FAULTS,
+    parent_faults=frozenset({FaultType.GWY_X_CL}),
+)
+ZONE_PROBLEM: Final = EvoProblemSensorDescription(
+    key="problem",
+    excluded_faults=frozenset(d.fault_type for d in ZONE_SENSORS),
+    parent_faults=LOST_PARENT_FAULTS,
+)
+DHW_PROBLEM: Final = EvoProblemSensorDescription(
+    key="problem",
+    excluded_faults=frozenset(d.fault_type for d in DHW_SENSORS),
+    parent_faults=LOST_PARENT_FAULTS,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -123,7 +157,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the binary sensor platform for Evohome."""
 
-    entities: list[EvoBinarySensor] = []
+    entities: list[EvoBinarySensor | EvoProblemSensor] = []
 
     for coordinator in entry.runtime_data.locations:
         tcs = coordinator.tcs
@@ -132,34 +166,46 @@ async def async_setup_entry(
             EvoBinarySensor(coordinator, tcs, description)
             for description in CONTROLLER_SENSORS
         )
-        entities.extend(
-            EvoBinarySensor(coordinator, z, description)
-            for z in tcs.zones
-            if is_valid_zone(z)
-            for description in ZONE_SENSORS
-        )
+        entities.append(EvoProblemSensor(coordinator, tcs, CONTROLLER_PROBLEM))
+        for zone in tcs.zones:
+            if is_valid_zone(zone):
+                entities.extend(
+                    EvoBinarySensor(coordinator, zone, description)
+                    for description in ZONE_SENSORS
+                )
+                entities.append(EvoProblemSensor(coordinator, zone, ZONE_PROBLEM))
         if tcs.hotwater:
             entities.extend(
                 EvoBinarySensor(coordinator, tcs.hotwater, description)
                 for description in DHW_SENSORS
             )
+            entities.append(EvoProblemSensor(coordinator, tcs.hotwater, DHW_PROBLEM))
 
     async_add_entities(entities)
 
 
-class EvoBinarySensor(CoordinatorEntity[EvoLocationCoordinator], BinarySensorEntity):
-    """Binary sensor that follows a fault of an evohome device."""
+def _fault_types(
+    *devices: evo.ControlSystem | evo.Gateway | evo.HotWater | evo.Zone,
+) -> set[FaultType | str]:
+    """Return the types of the active faults of these devices."""
+    return {fault[SZ_FAULT_TYPE] for d in devices for fault in d.active_faults}
+
+
+class EvoFaultSensorBase[
+    _DescriptionT: EvoBinarySensorDescription | EvoProblemSensorDescription
+](CoordinatorEntity[EvoLocationCoordinator], BinarySensorEntity):
+    """Base for a binary sensor that follows the faults of an evohome device."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_has_entity_name = True
 
-    entity_description: EvoBinarySensorDescription
+    entity_description: _DescriptionT
 
     def __init__(
         self,
         coordinator: EvoLocationCoordinator,
         evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
-        description: EvoBinarySensorDescription,
+        description: _DescriptionT,
     ) -> None:
         """Initialize an Evohome binary sensor."""
         super().__init__(coordinator, context=evo_device.id)
@@ -176,21 +222,49 @@ class EvoBinarySensor(CoordinatorEntity[EvoLocationCoordinator], BinarySensorEnt
         self._attr_unique_id = f"{evo_id}_{description.key}"
 
     @property
+    def _is_parent_lost(self) -> bool:
+        """Return True if a parent is lost, so the state can't be known.
+
+        The vendor's API keeps serving the last known faults of its children.
+        """
+        tcs = self.coordinator.tcs
+        return not self.entity_description.parent_faults.isdisjoint(
+            _fault_types(tcs.gateway, tcs)
+        )
+
+
+class EvoBinarySensor(EvoFaultSensorBase[EvoBinarySensorDescription]):
+    """Binary sensor that follows a fault of an evohome device."""
+
+    @property
     @override
     def is_on(self) -> bool | None:
         """Return the state of the battery/connection, or None if it can't be known."""
-        tcs = self.coordinator.tcs
-        faults = {
-            fault[SZ_FAULT_TYPE]
-            for device in (tcs.gateway, tcs, self._evo_device)
-            for fault in device.active_faults
-        }
-
-        # the vendor's API keeps serving the last known faults of the children
-        if not self.entity_description.parent_faults.isdisjoint(faults):
+        if self._is_parent_lost:
             return None
+
+        tcs = self.coordinator.tcs
+        faults = _fault_types(tcs.gateway, tcs, self._evo_device)
 
         has_fault = self.entity_description.fault_type in faults
         if self.device_class is BinarySensorDeviceClass.CONNECTIVITY:
             return not has_fault
         return has_fault
+
+
+class EvoProblemSensor(EvoFaultSensorBase[EvoProblemSensorDescription]):
+    """Binary sensor that follows any fault that has no sensor of its own."""
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return True if there is such a fault, or None if it can't be known."""
+        if self._is_parent_lost:
+            return None
+
+        faults = _fault_types(self._evo_device)
+        if isinstance(self._evo_device, evo.ControlSystem):
+            # the gateway has no device of its own
+            faults |= _fault_types(self._evo_device.gateway)
+
+        return bool(faults - self.entity_description.excluded_faults)

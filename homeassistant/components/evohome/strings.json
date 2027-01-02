@@ -62,6 +62,9 @@
       "controller_connection": {
         "name": "Controller connection"
       },
+      "controller_problem": {
+        "name": "Controller problem"
+      },
       "gateway_connection": {
         "name": "Gateway connection"
       },
