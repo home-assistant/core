@@ -1,5 +1,6 @@
 """Tests for the AsusWrt config flow."""
 
+from pathlib import Path
 from socket import gaierror
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -83,15 +84,6 @@ def mock_controller_patch_get_host():
         f"{ASUSWRT_BASE}.config_flow.socket.gethostbyname", return_value="192.168.1.1"
     ) as get_host_mock:
         yield get_host_mock
-
-
-@pytest.fixture(name="patch_is_file", autouse=True)
-def mock_controller_patch_is_file():
-    """Mock the config flow _is_file helper."""
-    with patch(
-        f"{ASUSWRT_BASE}.config_flow._is_file", return_value=True
-    ) as is_file_mock:
-        yield is_file_mock
 
 
 @pytest.mark.parametrize(
@@ -256,17 +248,12 @@ async def test_error_password_and_ssh(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("connect_legacy", "patch_setup_entry")
-async def test_error_invalid_ssh(hass: HomeAssistant, patch_is_file) -> None:
+async def test_error_invalid_ssh(hass: HomeAssistant, tmp_path: Path) -> None:
     """Test we abort if invalid ssh file is provided."""
+    ssh_key = tmp_path / SSH_KEY
     config_data = {k: v for k, v in CONFIG_SCHEMA_SSH.items() if k != CONF_PASSWORD}
-    config_data[CONF_MORE_OPTIONS] = {CONF_SSH_KEY: SSH_KEY}
+    config_data[CONF_MORE_OPTIONS] = {CONF_SSH_KEY: str(ssh_key)}
 
-    def mock_is_file(file) -> bool:
-        if str(file).endswith(SSH_KEY):
-            return False
-        return True
-
-    patch_is_file.side_effect = mock_is_file
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -282,7 +269,7 @@ async def test_error_invalid_ssh(hass: HomeAssistant, patch_is_file) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_BASE: "ssh_not_file"}
 
-    patch_is_file.side_effect = None
+    ssh_key.touch()
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input=config_data,
@@ -622,9 +609,22 @@ async def test_reconfigure(hass: HomeAssistant, connect_http: MagicMock) -> None
     assert connect_http.return_value.async_connect.await_count == 2
 
 
+@pytest.mark.parametrize(
+    ("more_options", "error"),
+    [
+        pytest.param({}, "pwd_or_ssh", id="pwd_or_ssh"),
+        pytest.param(
+            {CONF_SSH_KEY: "/missing/ssh_key"}, "ssh_not_file", id="ssh_not_file"
+        ),
+    ],
+)
 @pytest.mark.usefixtures("connect_legacy", "patch_setup_entry")
-async def test_reconfigure_password_to_ssh_key(hass: HomeAssistant) -> None:
-    """Test reconfiguring a legacy router from a password to an SSH key."""
+async def test_reconfigure_password_to_ssh_key(
+    hass: HomeAssistant, tmp_path: Path, more_options: dict[str, Any], error: str
+) -> None:
+    """Test reconfiguring from a password to an SSH key shows errors and can recover."""
+    ssh_key = tmp_path / SSH_KEY
+    ssh_key.touch()
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={**CONFIG_DATA, CONF_PROTOCOL: PROTOCOL_SSH, CONF_MODE: MODE_AP},
@@ -632,15 +632,21 @@ async def test_reconfigure_password_to_ssh_key(hass: HomeAssistant) -> None:
         minor_version=3,
     )
     entry.add_to_hass(hass)
+    user_input = {CONF_HOST: HOST, CONF_USERNAME: "user"}
 
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={
-            CONF_HOST: HOST,
-            CONF_USERNAME: "user",
-            CONF_MORE_OPTIONS: {CONF_SSH_KEY: SSH_KEY},
-        },
+        user_input={**user_input, CONF_MORE_OPTIONS: more_options},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {CONF_BASE: error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**user_input, CONF_MORE_OPTIONS: {CONF_SSH_KEY: str(ssh_key)}},
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -648,7 +654,7 @@ async def test_reconfigure_password_to_ssh_key(hass: HomeAssistant) -> None:
     assert entry.data == {
         CONF_HOST: HOST,
         CONF_USERNAME: "user",
-        CONF_SSH_KEY: SSH_KEY,
+        CONF_SSH_KEY: str(ssh_key),
         CONF_PROTOCOL: PROTOCOL_SSH,
         CONF_MODE: MODE_AP,
     }
@@ -699,6 +705,37 @@ async def test_reconfigure_invalid_input(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data == CONFIG_DATA_HTTP
+
+
+@pytest.mark.usefixtures("connect_http", "patch_setup_entry")
+async def test_reconfigure_invalid_host(
+    hass: HomeAssistant, patch_get_host: MagicMock
+) -> None:
+    """Test reconfigure shows an invalid host error and can recover."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR, minor_version=3
+    )
+    entry.add_to_hass(hass)
+    patch_get_host.side_effect = gaierror
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**CONFIG_DATA, CONF_MORE_OPTIONS: {CONF_PORT: 8443}},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {CONF_BASE: "invalid_host"}
+
+    patch_get_host.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**CONFIG_DATA, CONF_MORE_OPTIONS: {CONF_PORT: 8443}},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
 
 
 @pytest.mark.parametrize(

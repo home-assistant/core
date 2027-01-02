@@ -8,7 +8,7 @@ rules:
   common-modules:
     status: todo
     comment: This integration creates its coordinators in router.py and has no base entity in entity.py.
-  config-flow-test-coverage: todo
+  config-flow-test-coverage: done
   config-flow: done
   dependency-transparency: done
   docs-actions:
