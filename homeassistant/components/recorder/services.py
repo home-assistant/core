@@ -1,5 +1,6 @@
 """Support for recorder services."""
 
+import asyncio
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import cast
@@ -15,7 +16,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entityfilter import generate_filter
 from homeassistant.helpers.recorder import DATA_INSTANCE
@@ -28,8 +29,9 @@ from homeassistant.util.json import JsonArrayType, JsonObjectType
 
 from .const import DOMAIN
 from .history import state_changes_during_period
+from .purge import is_statistics_only
 from .statistics import statistics_during_period
-from .tasks import PurgeEntitiesTask, PurgeTask
+from .tasks import PurgeEntitiesTask, PurgeTask, SynchronizeTask
 
 
 class RecorderService(StrEnum):
@@ -149,6 +151,8 @@ SERVICE_GET_HISTORY_SCHEMA = probatio.Schema(
 MAX_GET_HISTORY_ENTITIES = 100
 MAX_GET_HISTORY_RECORDS_PER_ENTITY = 1000
 
+PURGE_ENTITIES_SYNC_TIMEOUT = 10
+
 
 async def _async_handle_purge_service(service: ServiceCall) -> None:
     """Handle calls to the purge service."""
@@ -170,9 +174,31 @@ async def _async_handle_purge_entities_service(service: ServiceCall) -> None:
     entity_globs = service.data.get(RecorderServiceArgument.ENTITY_GLOBS, [])
     entity_filter = generate_filter(domains, list(entity_ids), [], [], entity_globs)
     purge_before = dt_util.utcnow() - timedelta(days=keep_days)
-    service.hass.data[DATA_INSTANCE].queue_task(
-        PurgeEntitiesTask(entity_filter, purge_before)
-    )
+    instance = service.hass.data[DATA_INSTANCE]
+    # Until the recorder is ready it does not process its queue, so only queue
+    # the purge then; waiting would hold up startup.
+    if instance.async_recorder_ready.is_set():
+        # Commit pending writes first, so states of a new entity are seen
+        future = service.hass.loop.create_future()
+        instance.queue_task(SynchronizeTask(future))
+        try:
+            async with asyncio.timeout(PURGE_ENTITIES_SYNC_TIMEOUT):
+                await future
+        except TimeoutError as err:
+            # The recorder is busy, or a database error dropped the task and its
+            # future never resolves
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="purge_entities_timeout",
+            ) from err
+        if await instance.async_add_executor_job(
+            is_statistics_only, instance, entity_filter
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="purge_entities_statistics_only",
+            )
+    instance.queue_task(PurgeEntitiesTask(entity_filter, purge_before))
 
 
 async def _async_handle_enable_service(service: ServiceCall) -> None:
