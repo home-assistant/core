@@ -25,6 +25,7 @@ from homeassistant.util.location import vincenty
 
 from . import RadioBrowserConfigEntry
 from .const import DOMAIN
+from .continents import CONTINENT_BY_COUNTRY
 
 CODEC_TO_MIMETYPE = {
     "MP3": "audio/mpeg",
@@ -34,6 +35,16 @@ CODEC_TO_MIMETYPE = {
 }
 
 MAX_SEARCH_RESULTS = 100
+
+CONTINENTS = {
+    "africa": "Africa",
+    "asia": "Asia",
+    "europe": "Europe",
+    "north_america": "North America",
+    "oceania": "Oceania",
+    "south_america": "South America",
+    "other": "Other",
+}
 
 
 async def async_get_media_source(hass: HomeAssistant) -> RadioMediaSource:
@@ -220,6 +231,25 @@ class RadioMediaSource(MediaSource):
 
         if category == "country":
             countries = await radios.countries(order=Order.NAME)
+            continents = {
+                CONTINENT_BY_COUNTRY.get(country.code, "other") for country in countries
+            }
+            return [
+                BrowseMediaSource(
+                    domain=DOMAIN,
+                    identifier=f"continent/{continent}",
+                    media_class=MediaClass.DIRECTORY,
+                    media_content_type=MediaType.MUSIC,
+                    title=title,
+                    can_play=False,
+                    can_expand=True,
+                )
+                for continent, title in CONTINENTS.items()
+                if continent in continents
+            ]
+
+        if category == "continent":
+            countries = await radios.countries(order=Order.NAME)
             return [
                 BrowseMediaSource(
                     domain=DOMAIN,
@@ -232,6 +262,7 @@ class RadioMediaSource(MediaSource):
                     thumbnail=country.favicon,
                 )
                 for country in countries
+                if CONTINENT_BY_COUNTRY.get(country.code, "other") == country_code
             ]
 
         if not item.identifier:
