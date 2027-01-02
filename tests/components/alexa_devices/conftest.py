@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aioamazondevices.structures import AmazonDevice, AmazonSchedule
+from aioamazondevices.structures import AmazonDevice, AmazonSchedule, AmazonTimer
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -32,6 +32,7 @@ from .const import (
     TEST_DEVICE_THERMOSTAT_SN,
     TEST_NOTIFICATIONS,
     TEST_PASSWORD,
+    TEST_TIMERS,
     TEST_USER_ID,
     TEST_USERNAME,
     TEST_VOCAL_RECORD_INITIAL,
@@ -94,12 +95,20 @@ def mock_amazon_devices_client() -> Generator[AsyncMock]:
         client.on_notification_event.append.side_effect = (
             notification_event_handler.append
         )
+        client.on_timers_event = MagicMock()
+        timers_event_handler: list[
+            Callable[[dict[str, list[AmazonTimer]]], Awaitable[None]]
+        ] = []
+        client.on_timers_event.append.side_effect = timers_event_handler.append
 
         async def _sync_notifications() -> None:
+            # One fetch feeds both the notification and the timer event
             assert notification_event_handler, (
                 "on_notification_event handler was not registered"
             )
+            assert timers_event_handler, "on_timers_event handler was not registered"
             await notification_event_handler[0](deepcopy(TEST_NOTIFICATIONS))
+            await timers_event_handler[0](deepcopy(TEST_TIMERS))
 
         client.sync_notifications = AsyncMock(side_effect=_sync_notifications)
         client.on_dnd_event = MagicMock()

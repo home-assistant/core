@@ -141,6 +141,11 @@
         "name": "Do not disturb"
       }
     },
+    "timer_list": {
+      "timers": {
+        "name": "Timers"
+      }
+    },
     "todo": {
       "shop": {
         "name": "Shopping list"
