@@ -1,9 +1,11 @@
 """The INKBIRD Bluetooth integration."""
 
+import asyncio
 from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
+from bleak.exc import BleakError
 from inkbird_ble import INKBIRDBluetoothDeviceData, SensorUpdate
 
 from homeassistant.components.bluetooth import (
@@ -20,7 +22,7 @@ from homeassistant.components.bluetooth.active_update_processor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import CONF_DEVICE_DATA, CONF_DEVICE_TYPE, DOMAIN
@@ -29,7 +31,7 @@ type INKBIRDConfigEntry = ConfigEntry[INKBIRDActiveBluetoothProcessorCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-FALLBACK_POLL_INTERVAL = timedelta(seconds=180)
+FALLBACK_POLL_INTERVAL = timedelta(seconds=60)
 
 # IBS-TH2 broadcasts every ~20-30s and only carries sensor data in the scan
 # response, so the default 10s active window misses the device most cycles.
@@ -56,6 +58,8 @@ class INKBIRDActiveBluetoothProcessorCoordinator(
         self._entry = entry
         self._device_type = device_type
         self._device_data = device_data
+        # The device takes one connection at a time: polls and writes take turns.
+        self._connection_lock = asyncio.Lock()
         address = entry.unique_id
         assert address is not None
         super().__init__(
@@ -106,7 +110,32 @@ class INKBIRDActiveBluetoothProcessorCoordinator(
         self, last_service_info: BluetoothServiceInfoBleak
     ) -> SensorUpdate:
         """Poll the device."""
-        return await self._data.async_poll(last_service_info.device)
+        async with self._connection_lock:
+            return await self._data.async_poll(last_service_info.device)
+
+    async def async_set_sampling_interval(self, minutes: int) -> None:
+        """Set the device's sampling interval."""
+        ble_device = async_ble_device_from_address(
+            self.hass, self.address, connectable=True
+        )
+        if ble_device is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_connectable",
+                translation_placeholders={"address": self.address},
+            )
+        try:
+            async with self._connection_lock:
+                update = await self._data.async_set_sampling_interval(
+                    ble_device, minutes
+                )
+        except (BleakError, TimeoutError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="set_sampling_interval_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        self.async_set_updated_data(update)
 
     @callback
     def _async_needs_poll(

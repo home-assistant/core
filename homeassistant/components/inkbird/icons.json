@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "select": {
+      "sampling_interval": {
+        "default": "mdi:timer-refresh-outline"
+      }
+    }
+  }
+}
