@@ -2,11 +2,12 @@
 
 from unittest.mock import MagicMock, call
 
-from androidtvremote2 import ConnectionClosed
+from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components.androidtv_remote.const import CONF_WAKE_PORT
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -99,7 +100,7 @@ async def test_media_player_toggles(
     )
     mock_api._on_is_on_updated(True)
 
-    mock_api.send_key_command.assert_called_with("POWER", "SHORT")
+    mock_api.async_turn_on.assert_awaited_once()
 
 
 async def test_media_player_volume(
@@ -423,3 +424,66 @@ async def test_media_player_connection_closed(
             },
             blocking=True,
         )
+
+
+async def test_media_player_wake_port_stays_off_on_disconnect(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_api: MagicMock
+) -> None:
+    """Test media_player stays off (available) on disconnect when wake_port is set."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_WAKE_PORT: 6465},
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    mock_api._on_is_on_updated(True)
+    assert hass.states.is_state(MEDIA_PLAYER_ENTITY, STATE_ON)
+
+    mock_api._on_is_available_updated(False)
+    assert hass.states.is_state(MEDIA_PLAYER_ENTITY, STATE_OFF)
+
+    await hass.services.async_call(
+        "media_player",
+        "turn_on",
+        {"entity_id": MEDIA_PLAYER_ENTITY},
+        blocking=True,
+    )
+    mock_api.async_turn_on.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("exc", "starts_reauth"),
+    [
+        pytest.param(CannotConnect(), False, id="cannot_connect"),
+        pytest.param(ConnectionClosed(), False, id="connection_closed"),
+        pytest.param(InvalidAuth(), True, id="invalid_auth"),
+    ],
+)
+async def test_media_player_turn_on_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: MagicMock,
+    exc: Exception,
+    starts_reauth: bool,
+) -> None:
+    """Test media_player turn_on error handling and reauth on InvalidAuth."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    mock_api.async_turn_on.side_effect = exc
+    with pytest.raises(
+        HomeAssistantError, match="Connection to the Android TV device is closed"
+    ):
+        await hass.services.async_call(
+            "media_player",
+            "turn_on",
+            {"entity_id": MEDIA_PLAYER_ENTITY},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+    assert (
+        any(mock_config_entry.async_get_active_flows(hass, {"reauth"})) is starts_reauth
+    )

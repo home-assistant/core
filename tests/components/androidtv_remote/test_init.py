@@ -244,3 +244,74 @@ async def test_disconnect_on_stop(
     await hass.async_block_till_done()
 
     assert mock_api.disconnect.call_count == 1
+
+
+async def test_setup_entry_with_wake_port_asleep(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_api: MagicMock,
+) -> None:
+    """Test setup succeeds in off state when wake_port is configured and device is asleep."""
+    mock_api.async_connect = AsyncMock(side_effect=CannotConnect())
+    mock_api.device_info = None
+    mock_api.is_on = None
+
+    entry = MockConfigEntry(
+        title="My Android TV",
+        domain="androidtv_remote",
+        data={
+            "host": "1.2.3.4",
+            "name": "My Android TV",
+            "mac": "1A:2B:3C:4D:5E:6F",
+            "wake_port": 6465,
+        },
+        unique_id="1a:2b:3c:4d:5e:6f",
+        state=ConfigEntryState.NOT_LOADED,
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert mock_api.keep_reconnecting.call_count == 1
+    assert hass.states.is_state("media_player.my_android_tv", "off")
+    assert hass.states.is_state("remote.my_android_tv", "off")
+
+    device = device_registry.async_get_device_by_identifier(
+        ("androidtv_remote", "1a:2b:3c:4d:5e:6f"), entry.entry_id
+    )
+    assert device is not None
+    assert device.manufacturer is None
+    assert device.model is None
+
+    mock_api.device_info = {
+        "manufacturer": "TCL",
+        "model": "Smart TV Pro",
+    }
+    mock_api._on_is_available_updated(True)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        ("androidtv_remote", "1a:2b:3c:4d:5e:6f"), entry.entry_id
+    )
+    assert device is not None
+    assert device.manufacturer == "TCL"
+    assert device.model == "Smart TV Pro"
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert mock_api.disconnect.call_count == 1
+
+    mock_api.device_info = None
+    mock_api.is_on = None
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    device = device_registry.async_get_device_by_identifier(
+        ("androidtv_remote", "1a:2b:3c:4d:5e:6f"), entry.entry_id
+    )
+    assert device is not None
+    assert device.manufacturer == "TCL"
+    assert device.model == "Smart TV Pro"

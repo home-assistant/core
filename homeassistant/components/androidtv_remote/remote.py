@@ -94,8 +94,7 @@ class AndroidTVRemoteEntity(AndroidTVRemoteBaseEntity, RemoteEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the Android TV on."""
-        if not self.is_on:
-            self._send_key_command("POWER")
+        await self._async_turn_on()
         activity = kwargs.get(RemoteServiceArgument.ACTIVITY, "")
         if activity:
             activity = next(
