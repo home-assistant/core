@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import ServerDisconnectedError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -24,6 +25,7 @@ from homeassistant.components.backup import (
 )
 from homeassistant.components.dropbox.backup import (
     METADATA_DOWNLOAD_CONCURRENCY,
+    UPLOAD_CHECK_ATTEMPTS,
     DropboxFileOrFolderNotFoundException,
     DropboxUnknownException,
     async_register_backup_agents_listener,
@@ -563,6 +565,145 @@ async def test_agents_upload_fail(
     assert resp.status == 201
     assert "Backup operation failed" in caplog.text
     mock_dropbox_client.delete_file.assert_awaited_once()
+
+
+def _mock_tar_upload_error(
+    mock_dropbox_client: Mock, cause: Exception | None
+) -> dict[str, bytes]:
+    """Make the client fail after sending the whole tar, and record the uploads."""
+    uploaded: dict[str, bytes] = {}
+
+    async def _upload_file(
+        path: str,
+        stream: AsyncIterator[bytes],
+        progress_callback: Callable[[int], None] | None = None,
+    ) -> None:
+        uploaded[path] = b"".join([chunk async for chunk in stream])
+        if progress_callback:
+            progress_callback(len(uploaded[path]))
+            # The client wraps every error like this
+            raise DropboxUnknownException(str(cause)) from cause
+
+    mock_dropbox_client.upload_file = AsyncMock(side_effect=_upload_file)
+    return uploaded
+
+
+@pytest.mark.parametrize("cause", [TimeoutError(), ServerDisconnectedError()])
+@pytest.mark.parametrize(
+    "earlier_checks",
+    [
+        [],
+        [DropboxFileOrFolderNotFoundException("not found")],
+        [DropboxUnknownException("boom")],
+    ],
+    ids=["stored", "stored_later", "check_failed_once"],
+)
+@patch("homeassistant.components.dropbox.backup.UPLOAD_CHECK_INTERVAL", 0)
+async def test_agents_upload_response_lost(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_dropbox_client: Mock,
+    cause: Exception,
+    earlier_checks: list[Exception],
+) -> None:
+    """Test the upload continues if Dropbox stored the tar but the response was lost."""
+    tar_name, metadata_name = _suggested_filenames(TEST_AGENT_BACKUP)
+    uploaded = _mock_tar_upload_error(mock_dropbox_client, cause)
+    mock_dropbox_client.get_metadata = AsyncMock(
+        side_effect=[*earlier_checks, SimpleNamespace(size=len(b"test"))]
+    )
+
+    resp = await upload_backup_via_http(
+        await hass_client(), TEST_AGENT_ID, TEST_AGENT_BACKUP
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == 201
+    assert uploaded == {
+        f"/{tar_name}": b"test",
+        f"/{metadata_name}": json.dumps(TEST_AGENT_BACKUP.as_dict()).encode(),
+    }
+    mock_dropbox_client.get_metadata.assert_awaited_with(f"/{tar_name}")
+    mock_dropbox_client.delete_file.assert_not_awaited()
+    assert "Backup operation failed" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("cause", "check_result", "expected_checks"),
+    [
+        (
+            TimeoutError(),
+            DropboxFileOrFolderNotFoundException("not found"),
+            UPLOAD_CHECK_ATTEMPTS,
+        ),
+        # Another file with the same name, it must not be deleted
+        (TimeoutError(), SimpleNamespace(size=3), 1),
+        # Dropbox rejected the upload, so there is nothing to look for
+        (None, SimpleNamespace(size=4), 0),
+    ],
+    ids=["not_stored", "other_file", "rejected"],
+)
+@patch("homeassistant.components.dropbox.backup.UPLOAD_CHECK_INTERVAL", 0)
+async def test_agents_upload_not_stored(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_dropbox_client: Mock,
+    cause: Exception | None,
+    check_result: Any,
+    expected_checks: int,
+) -> None:
+    """Test the upload fails if Dropbox did not store the tar."""
+    tar_name, _ = _suggested_filenames(TEST_AGENT_BACKUP)
+    uploaded = _mock_tar_upload_error(mock_dropbox_client, cause)
+    mock_dropbox_client.get_metadata = AsyncMock(
+        side_effect=[check_result] * UPLOAD_CHECK_ATTEMPTS
+    )
+
+    await upload_backup_via_http(await hass_client(), TEST_AGENT_ID, TEST_AGENT_BACKUP)
+    await hass.async_block_till_done()
+
+    assert uploaded == {f"/{tar_name}": b"test"}
+    assert mock_dropbox_client.get_metadata.await_count == expected_checks
+    mock_dropbox_client.delete_file.assert_not_awaited()
+    assert "Backup operation failed" in caplog.text
+
+
+async def test_agents_upload_interrupted(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_dropbox_client: Mock,
+) -> None:
+    """Test a partial upload is not mistaken for a stored file of the same size."""
+    tar_name, _ = _suggested_filenames(TEST_AGENT_BACKUP)
+
+    async def _upload_file(
+        path: str,
+        stream: AsyncIterator[bytes],
+        progress_callback: Callable[[int], None] | None = None,
+    ) -> None:
+        chunk = await anext(stream)
+        if progress_callback:
+            progress_callback(len(chunk))
+            raise DropboxUnknownException("") from TimeoutError()
+
+    mock_dropbox_client.upload_file = AsyncMock(side_effect=_upload_file)
+    mock_dropbox_client.get_metadata = AsyncMock(
+        return_value=SimpleNamespace(size=len(b"test"))
+    )
+
+    await upload_backup_via_http(
+        await hass_client(), TEST_AGENT_ID, TEST_AGENT_BACKUP, [b"test", b"more"]
+    )
+    await hass.async_block_till_done()
+
+    assert [call.args[0] for call in mock_dropbox_client.upload_file.mock_calls] == [
+        f"/{tar_name}"
+    ]
+    mock_dropbox_client.get_metadata.assert_not_awaited()
+    assert "Backup operation failed" in caplog.text
 
 
 async def test_agents_upload_progress(
