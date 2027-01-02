@@ -16,3 +16,4 @@ class OWDeviceDescription:
     path: str
     type: str | None
     parent_id: str | None = None
+    powered: bool | None = None
