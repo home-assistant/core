@@ -24,6 +24,7 @@ from homeassistant.helpers.entity import (
     EntityInfo,
     entity_sources as get_entity_sources,
 )
+from homeassistant.helpers.group import get_group_entities
 from homeassistant.helpers.typing import ConfigType
 
 DOMAIN = "search"
@@ -272,10 +273,9 @@ class Searcher:
 
             # For an automation, we want to unwrap the groups, to ensure we
             # relate this automation to all those members as well.
-            if domain == GROUP_DOMAIN:
-                for group_entity_id in group.get_entity_ids(self.hass, entity_id):
-                    self._add(ItemType.ENTITY, group_entity_id)
-                    self._async_resolve_up_entity(group_entity_id)
+            for group_entity_id in self._async_get_group_members(entity_id):
+                self._add(ItemType.ENTITY, group_entity_id)
+                self._async_resolve_up_entity(group_entity_id)
 
             # For an automation, we want to unwrap the scenes, to ensure we
             # relate this automation to all referenced entities as well.
@@ -416,6 +416,12 @@ class Searcher:
             # Add labels of this entity
             self._add(ItemType.LABEL, entity_entry.labels)
 
+        if entry_point:
+            # Entities in this entity, when it is a group
+            for member_entity_id in self._async_get_group_members(entity_id):
+                self._add(ItemType.ENTITY, member_entity_id)
+                self._async_resolve_up_entity(member_entity_id)
+
         if not entry_point:
             # If this entity also exists as a resource, we add it.
             domain = split_entity_id(entity_id)[0]
@@ -478,9 +484,33 @@ class Searcher:
         self._add(ItemType.SCENE, scene.scenes_with_entity(self.hass, group_entity_id))
 
         # Entities in this group
-        for entity_id in group.get_entity_ids(self.hass, group_entity_id):
+        for entity_id in self._async_get_group_members(group_entity_id, is_group=True):
             self._add(ItemType.ENTITY, entity_id)
             self._async_resolve_up_entity(entity_id)
+
+    @callback
+    def _async_get_group_members(
+        self, entity_id: str, *, is_group: bool = False
+    ) -> list[str]:
+        """Return the members of a group entity of any domain."""
+        if (
+            entity := get_group_entities(self.hass).get(entity_id)
+        ) is not None and entity.group is not None:
+            return [
+                member
+                for member in entity.group.member_entity_ids
+                if member != entity_id
+            ]
+        # Other groups have their members in the state. Entities that are
+        # not a group, like a scene, can have the same state attribute.
+        source = self._entity_sources.get(entity_id)
+        if (
+            is_group
+            or entity_id.startswith(f"{GROUP_DOMAIN}.")
+            or (source is not None and source["domain"] == GROUP_DOMAIN)
+        ):
+            return group.get_entity_ids(self.hass, entity_id)
+        return []
 
     @callback
     def _async_search_label(self, label_id: str) -> None:
@@ -619,10 +649,9 @@ class Searcher:
 
             # For an script, we want to unwrap the groups, to ensure we
             # relate this script to all those members as well.
-            if domain == GROUP_DOMAIN:
-                for group_entity_id in group.get_entity_ids(self.hass, entity_id):
-                    self._add(ItemType.ENTITY, group_entity_id)
-                    self._async_resolve_up_entity(group_entity_id)
+            for group_entity_id in self._async_get_group_members(entity_id):
+                self._add(ItemType.ENTITY, group_entity_id)
+                self._async_resolve_up_entity(group_entity_id)
 
             # For an script, we want to unwrap the scenes, to ensure we
             # relate this script to all referenced entities as well.

@@ -92,7 +92,7 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="reconfigure",
                 data_schema=self.add_suggested_values_to_schema(
-                    CONFIG_SCHEMA, {CONF_HOST: reconfigure_entry.data.get(CONF_HOST)}
+                    CONFIG_SCHEMA, {CONF_HOST: reconfigure_entry.data[CONF_HOST]}
                 ),
             )
 

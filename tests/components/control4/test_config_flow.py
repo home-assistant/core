@@ -209,7 +209,7 @@ async def test_reauth_flow(
         CONF_HOST: MOCK_HOST,
         CONF_USERNAME: MOCK_USERNAME,
         CONF_PASSWORD: "new-password",
-        "controller_unique_id": "control4_test_123",
+        "controller_unique_id": "control4_model_00AA00AA00AA",
     }
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_c4_account.get_account_bearer_token.await_count == 3

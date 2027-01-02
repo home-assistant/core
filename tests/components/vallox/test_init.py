@@ -13,7 +13,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 from vallox_websocket_api import MetricData, ValloxApiException
 
-from homeassistant.components.vallox.const import DOMAIN, STATE_SCAN_INTERVAL
+from homeassistant.components.vallox.const import DOMAIN
+from homeassistant.components.vallox.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_NAME, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -383,7 +384,7 @@ async def test_unit_unavailable_after_setup(
     ]
 
     mock_vallox_client.fetch_metric_data.side_effect = [fetch_result]
-    freezer.tick(STATE_SCAN_INTERVAL)
+    freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -392,7 +393,7 @@ async def test_unit_unavailable_after_setup(
     }
 
     mock_vallox_client.fetch_metric_data.side_effect = None
-    freezer.tick(STATE_SCAN_INTERVAL)
+    freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 

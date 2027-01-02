@@ -111,6 +111,26 @@ safe-outputs:
     footer: " "
   needs:
     - prepare
+  steps:
+    - name: Mark the submitted review as complete
+      if: steps.setup-agent-output-env.outputs.GH_AW_AGENT_OUTPUT != ''
+      env:
+        AGENT_OUTPUT: ${{ steps.setup-agent-output-env.outputs.GH_AW_AGENT_OUTPUT }}
+        METADATA: |
+          <details><summary>Metadata</summary>
+
+          completed-review: true
+          model: ${{ needs.activation.outputs.model }}
+          commit: ${{ needs.prepare.outputs.head_sha }}
+          </details>
+      run: |
+        set -euo pipefail
+        jq '(
+          .items[]?
+          | select(.type == "submit_pull_request_review").body
+          | select(. != null and . != "")
+        ) += "\n\n" + env.METADATA' "${AGENT_OUTPUT}" > "${RUNNER_TEMP}/agent_output.json"
+        mv "${RUNNER_TEMP}/agent_output.json" "${AGENT_OUTPUT}"
 jobs:
   prepare:
     # Resolves the pull request from the trigger run's name (or the dispatch
@@ -274,13 +294,3 @@ When `task.review` is false, post nothing, call `noop` with a one-line reason, a
   - Suggestions and nits, new and open, not in a new inline comment or a thread someone else started go next, in a list, each starting with `suggestion: ` or `nit: `, with file and line.
   - The `ha-pr-comment-audit` summary goes next, under `Review threads:`, grouped by its categories, with each comment's `url`. Start the blocking ones with `[CRITICAL]` or `[PROBLEM]`. Leave out threads you started and points already in a list above. Nothing flagged: no section.
   - Findings tagged `[PRE-EXISTING]`, go last, under `Pre-existing (for a separate PR):`, in a list with file and line. Word them as follow-ups for another PR, not as changes to make here.
-  - Close it with this block, without the code fence, with `<model>` replaced by the ID of the model you run on. It marks the review as finished:
-
-    ```markdown
-    <details><summary>Metadata</summary>
-
-    completed-review: true
-    model: <model>
-    commit: ${{ needs.prepare.outputs.head_sha }}
-    </details>
-    ```

@@ -1543,7 +1543,7 @@ kiwiki-client==0.1.2
 knocki==0.4.2
 
 # homeassistant.components.knx
-knx-frontend==2026.12.30.151101
+knx-frontend==2027.1.1.204531
 
 # homeassistant.components.knx
 knx-telegram-store[sqlite,postgres]==0.16.0
@@ -1669,7 +1669,7 @@ mbddns==0.1.2
 
 # homeassistant.components.mcp
 # homeassistant.components.mcp_server
-mcp==2.3.0
+mcp==2.4.1
 
 # homeassistant.components.minecraft_server
 mcstatus==15.0.2
@@ -2633,7 +2633,7 @@ pyprobeplus==2.1.0
 pyprof2calltree==1.4.5
 
 # homeassistant.components.prosegur
-pyprosegur==0.0.14
+pyprosegur==0.0.15
 
 # homeassistant.components.prusalink
 pyprusalink==3.0.0

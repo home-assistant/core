@@ -1,5 +1,6 @@
 """Representation of Z-Wave switches."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast, override
 
@@ -56,9 +57,26 @@ from .models import (
 PARALLEL_UPDATES = 0
 
 
+def _target_value_property(value: ZwaveValue) -> tuple[int | str, int | str | None]:
+    """Return the property and property key of the target value."""
+    return TARGET_VALUE_PROPERTY, None
+
+
+def _primary_value_property(value: ZwaveValue) -> tuple[int | str, int | str | None]:
+    """Return the property and property key of the primary value."""
+    return value.property_, value.property_key
+
+
 @dataclass(frozen=True, kw_only=True)
 class ZWaveSwitchEntityDescription(SwitchEntityDescription, ZWaveEntityDescription):
     """Describe a Z-Wave switch entity."""
+
+    # Return the property and property key of the value to write to.
+    target_property_fn: Callable[[ZwaveValue], tuple[int | str, int | str | None]] = (
+        _target_value_property
+    )
+    on_value: bool | int = True
+    off_value: bool | int = False
 
 
 async def async_setup_entry(
@@ -103,6 +121,8 @@ async def async_setup_entry(
 class ZWaveSwitch(ZWaveBaseEntity, SwitchEntity):
     """Representation of a Z-Wave switch."""
 
+    entity_description: ZWaveSwitchEntityDescription
+
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
@@ -112,7 +132,12 @@ class ZWaveSwitch(ZWaveBaseEntity, SwitchEntity):
         """Initialize the switch."""
         super().__init__(config_entry, driver, info)
 
-        self._target_value = self.get_zwave_value(TARGET_VALUE_PROPERTY)
+        target_property, target_property_key = (
+            self.entity_description.target_property_fn(self.info.primary_value)
+        )
+        self._target_value = self.get_zwave_value(
+            target_property, value_property_key=target_property_key
+        )
 
     @property
     @override
@@ -127,27 +152,17 @@ class ZWaveSwitch(ZWaveBaseEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         if self._target_value is not None:
-            await self._async_set_value(self._target_value, True)
+            await self._async_set_value(
+                self._target_value, self.entity_description.on_value
+            )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         if self._target_value is not None:
-            await self._async_set_value(self._target_value, False)
-
-
-class ZWaveIndicatorSwitch(ZWaveSwitch):
-    """Representation of a Z-Wave Indicator CC switch."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize the switch."""
-        super().__init__(config_entry, driver, info)
-        self._target_value = self.info.primary_value
+            await self._async_set_value(
+                self._target_value, self.entity_description.off_value
+            )
 
 
 class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
@@ -204,20 +219,6 @@ class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
             self._state = (
                 self.info.primary_value.value == BarrierEventSignalingSubsystemState.ON
             )
-
-
-class ZWaveConfigParameterSwitch(ZWaveSwitch):
-    """Representation of a Z-Wave config parameter switch."""
-
-    @override
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn the switch on."""
-        await self._async_set_value(self.info.primary_value, 1)
-
-    @override
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn the switch off."""
-        await self._async_set_value(self.info.primary_value, 0)
 
 
 class ZWaveBetaFirmwareSwitch(ZWaveNodeBaseEntity, SwitchEntity, RestoreEntity):
@@ -289,7 +290,7 @@ def _is_boolean_config_parameter(value: ZwaveValue) -> bool:
     )
 
 
-BINARY_SWITCH_ENTITY_DESCRIPTION = SwitchEntityDescription(key="binary_switch")
+BINARY_SWITCH_ENTITY_DESCRIPTION = ZWaveSwitchEntityDescription(key="binary_switch")
 
 DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Vision Security ZL7432 In Wall Dual Relay Switch
@@ -338,8 +339,9 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
             name_source=ZWaveNameSource.VALUE_LABEL,
+            target_property_fn=_primary_value_property,
         ),
-        entity_class=ZWaveIndicatorSwitch,
+        entity_class=ZWaveSwitch,
     ),
     # Barrier Operator CC signaling states
     ZWaveDiscoverySchema(
@@ -365,8 +367,11 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
             name_source=ZWaveNameSource.PROPERTY,
+            target_property_fn=_primary_value_property,
+            on_value=1,
+            off_value=0,
         ),
-        entity_class=ZWaveConfigParameterSwitch,
+        entity_class=ZWaveSwitch,
     ),
 ]
 

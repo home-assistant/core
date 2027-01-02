@@ -20,7 +20,7 @@ from . import mock_director_variables
 MOCK_HOST = "192.168.1.100"
 MOCK_USERNAME = "test-username"
 MOCK_PASSWORD = "test-password"
-MOCK_CONTROLLER_UNIQUE_ID = "control4_test_123"
+MOCK_CONTROLLER_UNIQUE_ID = "control4_model_00AA00AA00AA"
 
 
 @pytest.fixture

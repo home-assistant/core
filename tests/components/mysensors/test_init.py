@@ -184,6 +184,41 @@ async def test_remove_config_entry_device(
     assert hass.states.get(battery_entity_id)
 
 
+@pytest.mark.usefixtures("cover_node_binary")
+async def test_remove_config_entry_device_cover(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    integration: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    receive_message: Callable[[str], None],
+) -> None:
+    """Test that a cover is discovered again after its device was removed."""
+    entity_id = "cover.cover_node_1_1"
+    assert await async_setup_component(hass, "config", {})
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{integration.entry_id}-1"), integration.entry_id
+    )
+    assert device_entry
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device_entry.id)
+    assert response["success"]
+    await hass.async_block_till_done()
+    assert not hass.states.get(entity_id)
+
+    receive_message("1;255;0;0;17;2.3.2\n")
+    receive_message("1;255;3;0;11;Cover Node\n")
+    receive_message("1;1;0;0;5;\n")
+    receive_message("1;1;1;0;2;1\n")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "open"
+
+
 async def test_remove_config_entry_device_rejects_child_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

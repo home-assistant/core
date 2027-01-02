@@ -42,6 +42,12 @@ class TessieDeviceTrackerEntity(TessieEntity, TrackerEntity):
         """Initialize the device tracker."""
         super().__init__(vehicle, self.key)
 
+    @property
+    @override
+    def force_update(self) -> bool:
+        """Return False so unchanged coordinator polls do not force state writes."""
+        return False
+
 
 class TessieDeviceTrackerLocationEntity(TessieDeviceTrackerEntity):
     """Vehicle Location Device Tracker Class."""
