@@ -39,8 +39,9 @@ async def test_service_registration(
     """Test the adguard services be registered."""
     services = hass.services.async_services_for_domain(DOMAIN)
 
-    assert len(services) == 6
+    assert len(services) == 7
     assert AdGuardHomeService.ADD_URL in services
+    assert AdGuardHomeService.CLEAR_CACHE in services
     assert AdGuardHomeService.PAUSE_PROTECTION in services
     assert AdGuardHomeService.DISABLE_URL in services
     assert AdGuardHomeService.ENABLE_URL in services
@@ -65,6 +66,11 @@ async def test_service_registration(
             lambda mock: mock.disable_protection.assert_called_once_with(
                 timedelta(minutes=30)
             ),
+        ),
+        (
+            AdGuardHomeService.CLEAR_CACHE,
+            {},
+            lambda mock: mock.dns.clear_cache.assert_called_once(),
         ),
         (
             AdGuardHomeService.DISABLE_URL,

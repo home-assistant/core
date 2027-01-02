@@ -148,6 +148,10 @@
       },
       "name": "Add URL"
     },
+    "clear_cache": {
+      "description": "Clears the DNS cache in AdGuard Home.",
+      "name": "Clear DNS cache"
+    },
     "disable_url": {
       "description": "Disables a filter subscription in AdGuard Home.",
       "fields": {

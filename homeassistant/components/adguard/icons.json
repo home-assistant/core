@@ -72,6 +72,9 @@
     "add_url": {
       "service": "mdi:link-plus"
     },
+    "clear_cache": {
+      "service": "mdi:delete-sweep"
+    },
     "disable_url": {
       "service": "mdi:link-variant-off"
     },
