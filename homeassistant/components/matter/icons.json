@@ -369,6 +369,9 @@
     }
   },
   "services": {
+    "cancel_messages": {
+      "service": "mdi:message-off"
+    },
     "clear_holiday_schedule": {
       "service": "mdi:calendar-remove"
     },
@@ -407,6 +410,9 @@
     },
     "get_year_day_schedule": {
       "service": "mdi:calendar-search"
+    },
+    "present_message": {
+      "service": "mdi:message-arrow-right"
     },
     "set_holiday_schedule": {
       "service": "mdi:calendar-clock"

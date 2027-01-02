@@ -483,6 +483,18 @@ class MatterEntity(Entity):
         )
 
     @catch_matter_error
+    async def refresh_attribute(
+        self, matter_attribute: type[ClusterAttributeDescriptor]
+    ) -> None:
+        """Read an attribute of the primary endpoint and store its value."""
+        await self.matter_client.refresh_attribute(
+            self._endpoint.node.node_id,
+            create_attribute_path_from_attribute(
+                self._endpoint.endpoint_id, matter_attribute
+            ),
+        )
+
+    @catch_matter_error
     async def write_attribute(
         self,
         value: Any,
