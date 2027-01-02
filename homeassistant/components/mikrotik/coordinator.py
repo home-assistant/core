@@ -2,6 +2,8 @@
 
 from contextlib import suppress
 from datetime import timedelta
+from functools import partial
+from pathlib import Path
 import ssl
 from typing import Any, override
 
@@ -14,6 +16,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
+from homeassistant.util.ssl import create_client_context
 
 from .const import (
     ARP,
@@ -23,6 +26,7 @@ from .const import (
     CONF_ARP_PING,
     CONF_DETECTION_TIME,
     CONF_FORCE_DHCP,
+    CONF_SSL_CA,
     DEFAULT_DETECTION_TIME,
     DHCP,
     DOMAIN,
@@ -46,7 +50,14 @@ from .const import (
     WIRELESS,
 )
 from .device import Device
-from .errors import CannotConnect, LoginError
+from .errors import (
+    CannotConnect,
+    DefaultTrustStoreError,
+    InvalidCA,
+    InvalidCertificate,
+    LoginError,
+    SSLCARequiresSSL,
+)
 from .utils import calculate_uptime, mikrotik_config_entry_errors, percentage
 
 type MikrotikConfigEntry = ConfigEntry[MikrotikDataUpdateCoordinator]
@@ -352,7 +363,9 @@ class MikrotikData:
                         err,
                     )
                     self.disconnect()
-            self.api = get_api(dict(self.config_entry.data))
+            self.api = get_api(
+                dict(self.config_entry.data), self.hass.config.config_dir
+            )
             try:
                 return list(self.api(cmd, **(params or {})))
             except CONNECTION_ERRORS:
@@ -465,18 +478,33 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
         await self.hass.async_add_executor_job(self._mk_data.update_devices)
 
 
-def get_api(entry: dict[str, Any]) -> librouteros.Api:
+def get_api(entry: dict[str, Any], config_dir: str | None = None) -> librouteros.Api:
     """Connect to Mikrotik hub."""
     LOGGER.debug("Connecting to Mikrotik hub [%s]", entry[CONF_HOST])
 
     kwargs = {"port": entry["port"], "encoding": "utf8"}
 
+    if entry.get(CONF_SSL_CA) and not entry[CONF_VERIFY_SSL]:
+        raise SSLCARequiresSSL
+
     if entry[CONF_VERIFY_SSL]:
-        ssl_context = ssl.create_default_context()
-        ssl_context.check_hostname = False
-        ssl_context.verify_mode = ssl.CERT_NONE
-        _ssl_wrapper = ssl_context.wrap_socket
-        kwargs["ssl_wrapper"] = _ssl_wrapper
+        ca_file = entry.get(CONF_SSL_CA)
+        if ca_file and not Path(ca_file).is_absolute():
+            if config_dir is None:
+                raise InvalidCA
+            ca_file = str(Path(config_dir, ca_file))
+        try:
+            ssl_context = create_client_context()
+        except (OSError, ValueError) as err:
+            raise DefaultTrustStoreError from err
+        if ca_file:
+            try:
+                ssl_context.load_verify_locations(cafile=ca_file)
+            except (OSError, ValueError) as err:
+                raise InvalidCA from err
+        kwargs["ssl_wrapper"] = partial(
+            ssl_context.wrap_socket, server_hostname=entry[CONF_HOST]
+        )
 
     _error: Exception | None = None
     for method in (login_plain, login_token):
@@ -490,6 +518,11 @@ def get_api(entry: dict[str, Any]) -> librouteros.Api:
             )
             _error = None
             break
+        except ssl.SSLCertVerificationError as api_error:
+            LOGGER.debug(
+                "Mikrotik %s certificate error: %s", entry[CONF_HOST], api_error
+            )
+            raise InvalidCertificate from api_error
         except CONNECTION_ERRORS as api_error:
             LOGGER.debug("Mikrotik %s error: %s", entry[CONF_HOST], api_error)
             # Falling back to token login would mask this with a bogus auth error
