@@ -2896,14 +2896,20 @@ async def test_a_foreign_webhook_is_warned_about(
 
 
 @pytest.mark.parametrize(
-    "states",
+    ("states", "remaining_pause"),
     [
-        pytest.param([cloud.CloudConnectionState.CLOUD_CONNECTED], id="connect"),
+        pytest.param(
+            [cloud.CloudConnectionState.CLOUD_CONNECTED],
+            TEST_REARM_PAUSE - 5,
+            id="connect",
+        ),
+        # The disconnect drops the webhook again, which restarts the pause
         pytest.param(
             [
                 cloud.CloudConnectionState.CLOUD_DISCONNECTED,
                 cloud.CloudConnectionState.CLOUD_CONNECTED,
             ],
+            TEST_REARM_PAUSE,
             id="disconnect_and_connect",
         ),
     ],
@@ -2913,6 +2919,7 @@ async def test_a_reconnect_waits_out_the_re_arm_pause(
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     states: list[cloud.CloudConnectionState],
+    remaining_pause: int,
 ) -> None:
     """Test that the cloud coming back does not cut the pause of a re-arm short."""
     with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
@@ -2927,12 +2934,13 @@ async def test_a_reconnect_waits_out_the_re_arm_pause(
         await _advance(hass, freezer, TEST_REARM_GRACE + 1)
         auth.async_dropwebhook.assert_called_once()
 
+        await _advance(hass, freezer, 5)
         for state in states:
             async_dispatcher_send(hass, SIGNAL_CLOUD_CONNECTION_STATE, state)
             await hass.async_block_till_done()
         assert auth.async_addwebhook.call_count == 1
 
-        await _advance(hass, freezer, TEST_REARM_PAUSE - 2)
+        await _advance(hass, freezer, remaining_pause - 2)
         assert auth.async_addwebhook.call_count == 1
 
         await _advance(hass, freezer, 3)
