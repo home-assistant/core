@@ -3,6 +3,7 @@
 from ipaddress import ip_address
 
 from aiohttp import ContentTypeError, RequestInfo
+from jsonrpc_base import Request
 from multidict import CIMultiDict, CIMultiDictProxy
 from pykodi import TransportError
 from yarl import URL
@@ -145,3 +146,8 @@ def login_page_error() -> TransportError:
             message="Attempt to decode JSON with unexpected mimetype: text/html",
         ),
     )
+
+
+def http_error(status: int, reason: str) -> TransportError:
+    """Return the error jsonrpc-async raises for a reply that is not 200 OK."""
+    return TransportError(f"HTTP {status} {reason}", Request("Player.GetActivePlayers"))

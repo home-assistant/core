@@ -164,6 +164,60 @@ async def test_form_valid_auth(hass: HomeAssistant, user_flow: str) -> None:
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        pytest.param({CONF_USERNAME: "", CONF_PASSWORD: ""}, id="empty"),
+        pytest.param({}, id="omitted"),
+    ],
+)
+async def test_form_credentials_left_empty(
+    hass: HomeAssistant, user_flow: str, credentials: dict[str, str]
+) -> None:
+    """Test credentials cleared after a rejected login are stored as None."""
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=InvalidAuthError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+    ):
+        await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
+        result = await hass.config_entries.flow.async_configure(
+            user_flow, TEST_CREDENTIALS
+        )
+    assert result["step_id"] == "credentials"
+    assert result["errors"] == {"base": "invalid_auth"}
+
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ) as connection,
+        patch(
+            "homeassistant.components.kodi.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], credentials
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_USERNAME] is None
+    assert result["data"][CONF_PASSWORD] is None
+    for request in connection.call_args_list:
+        assert request.args[3:5] == (None, None)
+
+
 async def test_form_valid_ws_port(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle valid websocket port."""
     with (

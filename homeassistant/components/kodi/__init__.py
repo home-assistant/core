@@ -1,6 +1,6 @@
 """The Kodi integration."""
 
-from pykodi import InvalidAuthError, Kodi, get_kodi_connection
+from pykodi import Kodi, get_kodi_connection
 
 from homeassistant.const import (
     CONF_HOST,
@@ -58,8 +58,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: KodiConfigEntry) -> None
         entry.data[CONF_SSL],
         session=async_get_clientsession(hass),
     )
+    # The WebSocket server of Kodi does not check credentials
+    http_conn = get_kodi_connection(
+        entry.data[CONF_HOST],
+        entry.data[CONF_PORT],
+        None,
+        entry.data[CONF_USERNAME],
+        entry.data[CONF_PASSWORD],
+        entry.data[CONF_SSL],
+        session=async_get_clientsession(hass),
+    )
 
-    manager = KodiConnectionManager(hass, entry, conn, Kodi(conn))
+    manager = KodiConnectionManager(hass, entry, conn, Kodi(conn), Kodi(http_conn))
     # Also runs when the setup fails or is cancelled
     entry.async_on_unload(manager.async_stop)
     # Listen before the setup waits for Kodi, so a stop during it closes the connection.
@@ -67,14 +77,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: KodiConfigEntry) -> None
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, manager.async_stop)
     )
 
-    try:
-        await manager.async_setup()
-    except InvalidAuthError as error:
+    await manager.async_setup()
+    # A WebSocket that is not connected means that Kodi is most likely off
+    if (
+        conn.connected
+        and await manager.async_credentials_rejected()
+        and not hass.is_stopping
+    ):
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="login_failed",
             translation_placeholders={"host": entry.data[CONF_HOST]},
-        ) from error
+        )
 
     entry.runtime_data = manager
 
