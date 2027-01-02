@@ -131,6 +131,8 @@ _LOGGER = logging.getLogger(__name__)
 # Controls how often we clean up
 # States and Events objects
 EXPIRE_AFTER_COMMITS = 120
+MAX_PENDING_STATE_CHAIN_LENGTH = 250
+MAX_PENDING_ROWS = 1000
 
 SHUTDOWN_TASK = sentinel("SHUTDOWN_TASK")
 
@@ -209,6 +211,7 @@ class Recorder(threading.Thread):
         self.schema_version = 0
         self._commits_without_expire = 0
         self._event_session_has_pending_writes = False
+        self._event_session_pending_rows = 0
         self._processed_startup_batch = False
 
         self.recorder_runs_manager = RecorderRunsManager()
@@ -757,6 +760,7 @@ class Recorder(threading.Thread):
     def _add_to_session(self, session: Session, obj: object) -> None:
         """Add an object to the session."""
         self._event_session_has_pending_writes = True
+        self._event_session_pending_rows += 1
         session.add(obj)
 
     def _notify_migration_failed(self) -> None:
@@ -1128,8 +1132,11 @@ class Recorder(threading.Thread):
             self._process_state_changed_event_into_session(event)
         else:
             self._process_non_state_changed_event_into_session(event)
-        # Commit if the commit interval is zero
-        if not self.commit_interval:
+        # Bound pending rows even when the backlog spans many entities.
+        if (
+            not self.commit_interval
+            or self._event_session_pending_rows >= MAX_PENDING_ROWS
+        ):
             self._commit_event_session_or_retry()
 
     def _process_non_state_changed_event_into_session(self, event: Event) -> None:
@@ -1204,10 +1211,11 @@ class Recorder(threading.Thread):
                 states_manager.update_pending_last_reported(
                     old_state_id, old_state.last_reported_timestamp
                 )
+        chain_length = 0
         if entity_removed:
             dbstate.state = None
         else:
-            states_manager.add_pending(entity_id, dbstate)
+            chain_length = states_manager.add_pending(entity_id, dbstate)
 
         if entity_id is None or not (
             shared_attrs_bytes := state_attributes_manager.serialize_from_event(event)
@@ -1256,6 +1264,9 @@ class Recorder(threading.Thread):
             dbstate.state_attributes = dbstate_attributes
 
         self._add_to_session(session, dbstate)
+        # Long old_state chains make SQLAlchemy's dependency ordering expensive.
+        if chain_length >= MAX_PENDING_STATE_CHAIN_LENGTH:
+            self._commit_event_session_or_retry()
 
     def _handle_database_error(self, err: Exception, *, setup_run: bool) -> bool:
         """Handle a database error that may result in moving away the corrupt db."""
@@ -1331,6 +1342,7 @@ class Recorder(threading.Thread):
         session.commit()
 
         self._event_session_has_pending_writes = False
+        self._event_session_pending_rows = 0
         # We just committed the state attributes to the database
         # and we now know the attributes_ids.  We can save
         # many selects for matching attributes by loading them
@@ -1362,6 +1374,7 @@ class Recorder(threading.Thread):
 
     def _close_event_session(self) -> None:
         """Close the event session."""
+        self._event_session_pending_rows = 0
         self.states_manager.reset()
         self.state_attributes_manager.reset()
         self.event_data_manager.reset()
