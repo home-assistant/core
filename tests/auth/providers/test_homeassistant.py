@@ -490,6 +490,48 @@ async def test_race_condition_in_data_loading(hass: HomeAssistant) -> None:
         assert isinstance(results[1], hass_auth.InvalidAuth)
 
 
+def test_change_password_fixes_duplicate_entries(data: hass_auth.Data) -> None:
+    """Test that changing a password heals a store with duplicate entries.
+
+    Login is checked against the last matching entry, so change_password must
+    update every matching entry, or the old password keeps working.
+    """
+    data.add_auth("test-user", "old-pass")
+    data.users.append(dict(data.users[0]))
+    assert len(data.users) == 2
+
+    data.change_password("test-user", "new-pass")
+
+    assert len(data.users) == 2
+    data.validate_password(data.users[0], "new-pass")
+    data.validate_login("test-user", "new-pass")
+    with pytest.raises(hass_auth.InvalidAuth):
+        data.validate_login("test-user", "old-pass")
+
+
+def test_async_remove_auth_removes_duplicate_entries(data: hass_auth.Data) -> None:
+    """Test that removing a user's auth removes every duplicate entry."""
+    data.add_auth("test-user", "test-pass")
+    data.users.append(dict(data.users[0]))
+    assert len(data.users) == 2
+
+    data.async_remove_auth("test-user")
+
+    assert data.users == []
+
+
+def test_change_username_fixes_duplicate_entries(data: hass_auth.Data) -> None:
+    """Test that changing a username updates every duplicate entry."""
+    data.add_auth("test-user", "test-pass")
+    data.users.append(dict(data.users[0]))
+    assert len(data.users) == 2
+
+    data.change_username("test-user", "new-user")
+
+    assert len(data.users) == 2
+    assert all(user["username"] == "new-user" for user in data.users)
+
+
 def test_change_username(data: hass_auth.Data) -> None:
     """Test changing username."""
     data.add_auth("test-user", "test-pass")

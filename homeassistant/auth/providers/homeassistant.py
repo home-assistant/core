@@ -192,16 +192,16 @@ class Data:
         """Remove authentication."""
         username = self.normalize_username(username)
 
-        index = None
-        for i, user in enumerate(self.users):
-            if self.normalize_username(user["username"]) == username:
-                index = i
-                break
+        users = self.users
+        found = False
+        # Remove all duplicates in place; add_auth appends from another thread.
+        for index in reversed(range(len(users))):
+            if self.normalize_username(users[index]["username"]) == username:
+                del users[index]
+                found = True
 
-        if index is None:
+        if not found:
             raise InvalidUser(translation_key="user_not_found")
-
-        self.users.pop(index)
 
     def change_password(self, username: str, new_password: str) -> None:
         """Update the password.
@@ -209,13 +209,19 @@ class Data:
         Raises InvalidUser if user cannot be found.
         """
         username = self.normalize_username(username)
+        # Match duplicates before hashing, so a login added meanwhile is unchanged.
+        matches = [
+            user
+            for user in self.users
+            if self.normalize_username(user["username"]) == username
+        ]
 
-        for user in self.users:
-            if self.normalize_username(user["username"]) == username:
-                user["password"] = self.hash_password(new_password, True).decode()
-                break
-        else:
+        if not matches:
             raise InvalidUser(translation_key="user_not_found")
+
+        password_hash = self.hash_password(new_password, True).decode()
+        for user in matches:
+            user["password"] = password_hash
 
     @callback
     def _validate_new_username(self, new_username: str) -> None:
@@ -249,12 +255,14 @@ class Data:
         username = self.normalize_username(username)
         self._validate_new_username(new_username)
 
+        found = False
+        # Storage may hold duplicates of a username; rename all of them.
         for user in self.users:
             if self.normalize_username(user["username"]) == username:
                 user["username"] = new_username
-                assert self._data is not None
-                break
-        else:
+                found = True
+
+        if not found:
             raise InvalidUser(translation_key="user_not_found")
 
     async def async_save(self) -> None:
