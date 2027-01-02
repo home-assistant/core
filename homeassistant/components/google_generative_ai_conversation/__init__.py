@@ -25,6 +25,7 @@ from homeassistant.helpers.typing import ConfigType, Undefined
 
 from .const import (
     DEFAULT_AI_TASK_NAME,
+    DEFAULT_EVALUATION_NAME,
     DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TITLE,
@@ -33,6 +34,7 @@ from .const import (
     LOGGER,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CHAT_MODEL,
+    RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
@@ -212,12 +214,13 @@ async def async_migrate_integration(hass: HomeAssistant) -> None:
         else:
             _add_ai_task_and_stt_subentries(hass, entry)
             _add_live_subentry(hass, entry)
+            _add_ai_task_evaluate_subentry(hass, entry)
             hass.config_entries.async_update_entry(
                 entry,
                 title=DEFAULT_TITLE,
                 options={},
                 version=2,
-                minor_version=5,
+                minor_version=6,
             )
 
 
@@ -287,6 +290,10 @@ async def async_migrate_entry(
         _add_live_subentry(hass, entry)
         hass.config_entries.async_update_entry(entry, minor_version=5)
 
+    if entry.version == 2 and entry.minor_version == 5:
+        _add_ai_task_evaluate_subentry(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=6)
+
     LOGGER.debug(
         "Migration to version %s:%s successful", entry.version, entry.minor_version
     )
@@ -326,6 +333,26 @@ def _add_live_subentry(
             data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
             subentry_type="live",
             title=DEFAULT_LIVE_NAME,
+            unique_id=None,
+        ),
+    )
+
+
+def _add_ai_task_evaluate_subentry(
+    hass: HomeAssistant, entry: GoogleGenerativeAIConfigEntry
+) -> None:
+    """Add an AI Task evaluation subentry to the config entry."""
+    if any(
+        subentry.subentry_type == "ai_task_evaluate"
+        for subentry in entry.subentries.values()
+    ):
+        return
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(RECOMMENDED_EVALUATION_OPTIONS),
+            subentry_type="ai_task_evaluate",
+            title=DEFAULT_EVALUATION_NAME,
             unique_id=None,
         ),
     )

@@ -30,6 +30,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_EVALUATION_NAME,
     DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TTS_NAME,
@@ -37,6 +38,8 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_EVALUATION_MODEL,
+    RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
     RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
@@ -49,6 +52,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     RECOMMENDED_TTS_MODEL,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_USE_GOOGLE_SEARCH_TOOL,
+    TIMEOUT_MILLIS,
 )
 from homeassistant.components.google_generative_ai_conversation.entity import (
     GoogleGenerativeAILLMBaseEntity,
@@ -93,6 +97,11 @@ def get_models_pager():
     )
     model_38_flash_tts.name = "models/gemini-3.8-flash-tts"
 
+    model_decision = Mock(
+        supported_actions=["createDecision"],
+    )
+    model_decision.name = "models/gemini-decision-2"
+
     async def models_pager():
         yield model_25_flash
         yield model_20_flash
@@ -100,6 +109,7 @@ def get_models_pager():
         yield model_15_pro
         yield model_31_flash_tts
         yield model_38_flash_tts
+        yield model_decision
 
     return models_pager()
 
@@ -187,6 +197,12 @@ async def test_form(hass: HomeAssistant) -> None:
             "subentry_type": "ai_task_data",
             "data": RECOMMENDED_AI_TASK_OPTIONS,
             "title": DEFAULT_AI_TASK_NAME,
+            "unique_id": None,
+        },
+        {
+            "subentry_type": "ai_task_evaluate",
+            "data": RECOMMENDED_EVALUATION_OPTIONS,
+            "title": DEFAULT_EVALUATION_NAME,
             "unique_id": None,
         },
         {
@@ -1239,3 +1255,301 @@ async def test_tts_sampling_options_model_switch_and_reset(
     ]
     assert "temperature" not in config
     assert "thinkingConfig" not in config
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_creating_evaluation_subentry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating an ai_task_evaluate subentry filters createDecision models."""
+    extra_decision = Mock(supported_actions=["createDecision"])
+    extra_decision.name = "models/gemini-decision-1"
+
+    async def decision_models_pager() -> AsyncGenerator[Mock]:
+        async for model in get_models_pager():
+            yield model
+        yield extra_decision
+
+    old_subentries = set(mock_config_entry.subentries)
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        return_value=decision_models_pager(),
+    ) as mock_list:
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "ai_task_evaluate"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+
+    mock_list.assert_called_once_with(
+        config={"http_options": {"timeout": TIMEOUT_MILLIS}, "query_base": True}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "set_options"
+    schema = result["data_schema"].schema
+    assert {key.schema for key in schema} == {CONF_NAME, CONF_CHAT_MODEL}
+    model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+    assert model_key.description is not None
+    assert model_key.description["suggested_value"] == RECOMMENDED_EVALUATION_MODEL
+    model_selector = schema[model_key]
+    # The frontend sorts the options; they are listed in API order.
+    assert [opt["value"] for opt in model_selector.config["options"]] == [
+        "models/gemini-decision-2",
+        "models/gemini-decision-1",
+    ]
+    assert model_selector.config["custom_value"] is True
+    assert model_selector.config["sort"] is True
+
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_NAME: "Custom Eval", CONF_CHAT_MODEL: "models/gemini-decision-1"},
+    )
+    await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["title"] == "Custom Eval"
+    assert result2["data"] == {CONF_CHAT_MODEL: "models/gemini-decision-1"}
+    assert len(mock_config_entry.subentries) == len(old_subentries) + 1
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_creating_evaluation_subentry_custom_model_and_fallback(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Ensure recommended decision model fallback and custom values work."""
+
+    async def non_decision_models_pager() -> AsyncGenerator[Mock]:
+        model = Mock(supported_actions=["generateContent"])
+        model.name = "models/gemini-3.1-flash-lite"
+        yield model
+
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        return_value=non_decision_models_pager(),
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "ai_task_evaluate"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+    model_selector = schema[model_key]
+    assert [opt["value"] for opt in model_selector.config["options"]] == [
+        RECOMMENDED_EVALUATION_MODEL
+    ]
+
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_NAME: "Custom", CONF_CHAT_MODEL: "custom-decision-model"},
+    )
+    await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["title"] == "Custom"
+    assert result2["data"] == {CONF_CHAT_MODEL: "custom-decision-model"}
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_creating_evaluation_subentry_strips_model(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Ensure surrounding whitespace is stripped from a custom model."""
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        return_value=get_models_pager(),
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "ai_task_evaluate"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_NAME: "Custom", CONF_CHAT_MODEL: "  gemini-decision-2  "},
+    )
+    await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["data"] == {CONF_CHAT_MODEL: "gemini-decision-2"}
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_creating_evaluation_subentry_rejects_empty_model(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Reject blank or whitespace-only custom model names when creating."""
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        side_effect=lambda *args, **kwargs: get_models_pager(),
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "ai_task_evaluate"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+        result2 = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_NAME: "Custom", CONF_CHAT_MODEL: "   "},
+        )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["step_id"] == "set_options"
+    assert result2["errors"] == {CONF_CHAT_MODEL: "empty_model"}
+    first_schema = result["data_schema"].schema
+    first_model_key = next(key for key in first_schema if key == CONF_CHAT_MODEL)
+    schema = result2["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+    assert [opt["value"] for opt in schema[model_key].config["options"]] == [
+        opt["value"] for opt in first_schema[first_model_key].config["options"]
+    ]
+    name_key = next(key for key in schema if key == CONF_NAME)
+    assert name_key.description is not None
+    assert name_key.description["suggested_value"] == "Custom"
+
+    result3 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_NAME: "Custom", CONF_CHAT_MODEL: "gemini-decision-2"},
+    )
+    await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+    assert result3["title"] == "Custom"
+    assert result3["data"] == {CONF_CHAT_MODEL: "gemini-decision-2"}
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reconfigure_evaluation_subentry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguring an ai_task_evaluate subentry."""
+    subentry = mock_config_entry.subentries["ulid-ai-task-evaluate"]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={CONF_CHAT_MODEL: "models/gemini-decision-1"},
+    )
+    await hass.async_block_till_done()
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        return_value=get_models_pager(),
+    ):
+        result = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "set_options"
+    schema = result["data_schema"].schema
+    assert CONF_NAME not in schema
+    model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+    assert model_key.description is not None
+    assert model_key.description["suggested_value"] == "models/gemini-decision-1"
+
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_CHAT_MODEL: " custom-decision-model\n"},
+    )
+    await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "reconfigure_successful"
+    updated = mock_config_entry.subentries[subentry.subentry_id]
+    assert updated.title == subentry.title
+    assert updated.data == {CONF_CHAT_MODEL: "custom-decision-model"}
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reconfigure_evaluation_subentry_rejects_empty_model(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Reject blank or whitespace-only custom model names when reconfiguring."""
+    subentry = mock_config_entry.subentries["ulid-ai-task-evaluate"]
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        side_effect=lambda *args, **kwargs: get_models_pager(),
+    ):
+        result = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+        result2 = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_CHAT_MODEL: " \t\n "},
+        )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["step_id"] == "set_options"
+    assert result2["errors"] == {CONF_CHAT_MODEL: "empty_model"}
+    first_schema = result["data_schema"].schema
+    first_model_key = next(key for key in first_schema if key == CONF_CHAT_MODEL)
+    schema = result2["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+    assert [opt["value"] for opt in schema[model_key].config["options"]] == [
+        opt["value"] for opt in first_schema[first_model_key].config["options"]
+    ]
+    assert (
+        mock_config_entry.subentries[subentry.subentry_id].data
+        == RECOMMENDED_EVALUATION_OPTIONS
+    )
+
+    result3 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_CHAT_MODEL: "gemini-decision-2"},
+    )
+    await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.ABORT
+    assert result3["reason"] == "reconfigure_successful"
+    assert mock_config_entry.subentries[subentry.subentry_id].data == {
+        CONF_CHAT_MODEL: "gemini-decision-2"
+    }
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "side_effect", [API_ERROR_500, TimeoutError(), aiohttp.ClientError()]
+)
+async def test_evaluation_subentry_model_list_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    side_effect: Exception,
+) -> None:
+    """Show cannot_connect and fall back to the recommended model on list errors."""
+    with patch("google.genai.models.AsyncModels.list", side_effect=side_effect):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "ai_task_evaluate"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "cannot_connect"}
+        schema = result["data_schema"].schema
+        model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+        assert [opt["value"] for opt in schema[model_key].config["options"]] == [
+            RECOMMENDED_EVALUATION_MODEL
+        ]
+        result2 = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_NAME: "Custom", CONF_CHAT_MODEL: RECOMMENDED_EVALUATION_MODEL},
+        )
+        await hass.async_block_till_done()
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["data"] == {CONF_CHAT_MODEL: RECOMMENDED_EVALUATION_MODEL}
+
+
+async def test_evaluation_subentry_entry_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Require the parent integration to be loaded before configuring evaluation."""
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"

@@ -53,6 +53,7 @@ from .const import (
     CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_EVALUATION_NAME,
     DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_STT_PROMPT,
@@ -62,6 +63,8 @@ from .const import (
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_EVALUATION_MODEL,
+    RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
     RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
@@ -118,7 +121,7 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Google Generative AI Conversation."""
 
     VERSION = 2
-    MINOR_VERSION = 5
+    MINOR_VERSION = 6
 
     async def async_step_api(
         self, user_input: dict[str, Any] | None = None
@@ -163,6 +166,12 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
                             "subentry_type": "ai_task_data",
                             "data": RECOMMENDED_AI_TASK_OPTIONS,
                             "title": DEFAULT_AI_TASK_NAME,
+                            "unique_id": None,
+                        },
+                        {
+                            "subentry_type": "ai_task_evaluate",
+                            "data": RECOMMENDED_EVALUATION_OPTIONS,
+                            "title": DEFAULT_EVALUATION_NAME,
                             "unique_id": None,
                         },
                         {
@@ -229,12 +238,13 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
             "stt": LLMSubentryFlowHandler,
             "tts": LLMSubentryFlowHandler,
             "ai_task_data": LLMSubentryFlowHandler,
+            "ai_task_evaluate": EvaluationSubentryFlowHandler,
             "live": LLMSubentryFlowHandler,
         }
 
 
-class LLMSubentryFlowHandler(ConfigSubentryFlow):
-    """Flow for managing conversation subentries."""
+class _BaseSubentryFlowHandler(ConfigSubentryFlow):
+    """Base flow for Google Generative AI subentries."""
 
     @property
     def _genai_client(self) -> genai.Client:
@@ -245,6 +255,82 @@ class LLMSubentryFlowHandler(ConfigSubentryFlow):
     def _is_new(self) -> bool:
         """Return if this is a new subentry."""
         return self.source == "user"
+
+
+class EvaluationSubentryFlowHandler(_BaseSubentryFlowHandler):
+    """Flow for managing AI task evaluation subentries."""
+
+    async def async_step_set_options(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Set evaluation options."""
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            user_input[CONF_CHAT_MODEL] = user_input[CONF_CHAT_MODEL].strip()
+            if not user_input[CONF_CHAT_MODEL]:
+                errors[CONF_CHAT_MODEL] = "empty_model"
+            else:
+                if self._is_new:
+                    return self.async_create_entry(
+                        title=user_input.pop(CONF_NAME),
+                        data=user_input,
+                    )
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=user_input,
+                )
+
+        options = (
+            user_input
+            if user_input is not None
+            else (
+                RECOMMENDED_EVALUATION_OPTIONS
+                if self._is_new
+                else self._get_reconfigure_subentry().data
+            )
+        )
+        try:
+            model_names = await _async_list_model_names(
+                self._genai_client, "createDecision"
+            )
+        except APIError, TimeoutError, aiohttp.ClientError:
+            errors["base"] = "cannot_connect"
+            model_names = []
+        if RECOMMENDED_EVALUATION_MODEL not in model_names:
+            model_names.append(RECOMMENDED_EVALUATION_MODEL)
+
+        schema: dict[probatio.Required | probatio.Optional, Any] = {}
+        if self._is_new:
+            schema[probatio.Required(CONF_NAME, default=DEFAULT_EVALUATION_NAME)] = str
+        schema[probatio.Required(CONF_CHAT_MODEL)] = SelectSelector(
+            SelectSelectorConfig(
+                mode=SelectSelectorMode.DROPDOWN,
+                options=[
+                    SelectOptionDict(label=name.removeprefix("models/"), value=name)
+                    for name in model_names
+                ],
+                custom_value=True,
+                sort=True,
+            )
+        )
+        return self.async_show_form(
+            step_id="set_options",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(schema), options
+            ),
+            errors=errors,
+        )
+
+    async_step_reconfigure = async_step_set_options
+    async_step_user = async_step_set_options
+
+
+class LLMSubentryFlowHandler(_BaseSubentryFlowHandler):
+    """Flow for managing conversation subentries."""
 
     async def async_step_set_options(
         self, user_input: dict[str, Any] | None = None
@@ -306,6 +392,20 @@ class LLMSubentryFlowHandler(ConfigSubentryFlow):
 
     async_step_reconfigure = async_step_set_options
     async_step_user = async_step_set_options
+
+
+async def _async_list_model_names(genai_client: genai.Client, action: str) -> list[str]:
+    """Return the names of the API models that support the given action."""
+    api_models_pager = await genai_client.aio.models.list(
+        config={"http_options": {"timeout": TIMEOUT_MILLIS}, "query_base": True}
+    )
+    return [
+        api_model.name
+        async for api_model in api_models_pager
+        if api_model.name
+        and api_model.supported_actions
+        and action in api_model.supported_actions
+    ]
 
 
 async def google_generative_ai_config_option_schema(
@@ -407,23 +507,11 @@ async def google_generative_ai_config_option_schema(
         }
     )
 
-    api_models_pager = await genai_client.aio.models.list(config={"query_base": True})
-    api_models = [api_model async for api_model in api_models_pager]
+    model_names = await _async_list_model_names(genai_client, "generateContent")
     models = [
-        SelectOptionDict(
-            label=api_model.name.removeprefix("models/"),
-            value=api_model.name,
-        )
-        for api_model in sorted(
-            api_models, key=lambda x: (x.name or "").removeprefix("models/")
-        )
-        if (
-            api_model.name
-            and ("tts" in api_model.name) == (subentry_type == "tts")
-            and "vision" not in api_model.name
-            and api_model.supported_actions
-            and "generateContent" in api_model.supported_actions
-        )
+        SelectOptionDict(label=name.removeprefix("models/"), value=name)
+        for name in sorted(model_names, key=lambda name: name.removeprefix("models/"))
+        if ("tts" in name) == (subentry_type == "tts") and "vision" not in name
     ]
 
     harm_block_thresholds: list[SelectOptionDict] = [

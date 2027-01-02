@@ -1,23 +1,32 @@
 """Test AI Task platform of Google Generative AI Conversation integration."""
 
+from collections.abc import Generator
+import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+from google.genai._interactions_errors import APIConnectionError
+from google.genai.decisions import CreateDecisionResponse
 from google.genai.types import File, FileState, GenerateContentResponse
+import httpx2
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ai_task, media_source
 from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_CHAT_MODEL,
     CONF_RECOMMENDED,
     CONF_THINKING_LEVEL,
+    RECOMMENDED_EVALUATION_MODEL,
     RECOMMENDED_IMAGE_MODEL,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector
+from homeassistant.util.json import JsonValueType
 
 from tests.components.conversation import (
     MockChatLog,
@@ -429,3 +438,630 @@ async def test_image_wire_parameters(
     ]
     assert config == {"responseModalities": ["TEXT", "IMAGE"]}
     assert result["mime_type"] == "image/png"
+
+
+EVALUATION_ENTITY_ID = "ai_task.google_ai_evaluation"
+
+QUESTIONS: dict[str, Any] = {
+    "delivered": {"type": "noul", "instructions": "Was a package delivered?"},
+    "location": {
+        "type": "choice",
+        "instructions": "Where was it left?",
+        "criteria": {"door": "By the front door", "other": "Somewhere else"},
+    },
+    "attention": {
+        "type": "score",
+        "instructions": "How urgent is this?",
+        "criteria": ["Ignore", "Check soon", "Act now"],
+    },
+}
+
+DEFAULT_DECISION_ANSWERS: dict[str, Any] = {
+    "delivered": {"type": "noul", "noul": 0.97, "confidence": 0.97},
+    "location": {
+        "type": "choice",
+        "choice": "door",
+        "probabilities": {"door": 0.9, "other": 0.1},
+        "confidence": 0.9,
+    },
+    "attention": {
+        "type": "score",
+        "score": 0.15,
+        # Intentionally out of index order to verify sorting by numeric index.
+        "probabilities": {"2": 0.05, "0": 0.9, "1": 0.05},
+        "legend": {"0": "Ignore", "1": "Check soon", "2": "Act now"},
+        "confidence": 0.9,
+    },
+}
+
+
+def _build_decision_response(
+    answers: dict[str, Any] | None = None,
+    prompt_feedback: dict[str, Any] | None = None,
+) -> CreateDecisionResponse:
+    """Build a CreateDecisionResponse from raw dict payloads."""
+    return CreateDecisionResponse.model_validate(
+        {
+            "answers": answers,
+            "prompt_feedback": prompt_feedback,
+        }
+    )
+
+
+@pytest.fixture
+def mock_decisions() -> Generator[AsyncMock]:
+    """Mock Decisions API create endpoint."""
+    with patch(
+        "google.genai._gaos.decisions.AsyncDecisions.create",
+        return_value=_build_decision_response(DEFAULT_DECISION_ANSWERS),
+    ) as mock:
+        yield mock
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param("Delivered", id="text"),
+        pytest.param({"message": "Delivered", "count": 2}, id="json"),
+    ],
+)
+async def test_evaluate(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    state: JsonValueType,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Translate all question types and reorder score probabilities by index."""
+    result = await ai_task.async_evaluate(
+        hass,
+        task_name="Delivery",
+        entity_id=EVALUATION_ENTITY_ID,
+        state=state,
+        questions=QUESTIONS,
+    )
+    assert result.as_dict() == snapshot
+    assert mock_decisions.call_args.kwargs == snapshot
+    entity = entity_registry.async_get(EVALUATION_ENTITY_ID)
+    assert entity is not None
+    assert entity.config_subentry_id is not None
+    assert (
+        mock_config_entry.subentries[entity.config_subentry_id].subentry_type
+        == "ai_task_evaluate"
+    )
+    entity_state = hass.states.get(EVALUATION_ENTITY_ID)
+    assert entity_state is not None
+    assert entity_state.attributes["supported_features"] == (
+        ai_task.AITaskEntityFeature.EVALUATE
+        | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
+    )
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    ("filename", "mime_type", "expected_type", "expected_mime"),
+    [
+        pytest.param("snapshot.jpg", "image/jpeg", "image", "image/jpeg", id="image"),
+        pytest.param(
+            "snapshot.jpg",
+            "IMAGE/JPG; charset=binary",
+            "image",
+            "image/jpeg",
+            id="image-jpg-normalized",
+        ),
+        pytest.param("audio.wav", "audio/wav", "audio", "audio/wav", id="audio"),
+        pytest.param(
+            "audio.wav", "audio/x-wav", "audio", "audio/wav", id="audio-x-wav"
+        ),
+        pytest.param("audio.m4a", "audio/mp4", "audio", "audio/m4a", id="audio-mp4"),
+        pytest.param("clip.mp4", "video/mp4", "video", "video/mp4", id="video"),
+        pytest.param(
+            "clip.mov",
+            "video/quicktime",
+            "video",
+            "video/mov",
+            id="video-quicktime",
+        ),
+        pytest.param(
+            "report.pdf",
+            "application/pdf",
+            "document",
+            "application/pdf",
+            id="document",
+        ),
+        pytest.param(
+            "notes.txt",
+            "text/plain",
+            "document",
+            "text/plain",
+            id="other-as-document",
+        ),
+    ],
+)
+async def test_evaluate_attachments(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+    filename: str,
+    mime_type: str,
+    expected_type: str,
+    expected_mime: str,
+) -> None:
+    """Pass image, audio, video, and document attachments with normalized MIME."""
+    attachment_path = tmp_path / filename
+    attachment_path.write_bytes(b"attachment bytes")
+    with patch(
+        "homeassistant.components.media_source.async_resolve_media",
+        return_value=media_source.PlayMedia(
+            url=f"/media/{filename}",
+            mime_type=mime_type,
+            path=attachment_path,
+        ),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": f"media-source://media_source/local/{filename}",
+                    "media_content_type": mime_type,
+                }
+            ],
+        )
+
+    assert mock_decisions.call_args.kwargs["input"] == [
+        {
+            "type": expected_type,
+            "data": b"attachment bytes",
+            "mime_type": expected_mime,
+        }
+    ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_attachment_with_state(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+) -> None:
+    """Include state text block before attachment blocks when state is provided."""
+    attachment_path = tmp_path / "snapshot.jpg"
+    attachment_path.write_bytes(b"attachment bytes")
+    with patch(
+        "homeassistant.components.media_source.async_resolve_media",
+        return_value=media_source.PlayMedia(
+            url="/media/snapshot.jpg",
+            mime_type="image/jpeg",
+            path=attachment_path,
+        ),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            state="Look at the front door",
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://media_source/local/snapshot.jpg",
+                    "media_content_type": "image/jpeg",
+                }
+            ],
+        )
+
+    assert mock_decisions.call_args.kwargs["input"] == [
+        {"type": "text", "text": "Look at the front door"},
+        {"type": "image", "data": b"attachment bytes", "mime_type": "image/jpeg"},
+    ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        pytest.param([11], id="single"),
+        pytest.param([6, 5], id="combined"),
+    ],
+)
+async def test_evaluate_attachments_too_large(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+    sizes: list[int],
+) -> None:
+    """Reject attachments whose combined size exceeds the inline byte cap."""
+    paths = []
+    for idx, size in enumerate(sizes):
+        path = tmp_path / f"file_{idx}.png"
+        path.write_bytes(b"x" * size)
+        paths.append(path)
+    with (
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.ai_task.MAX_EVALUATION_ATTACHMENT_BYTES",
+            10,
+        ),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            side_effect=[
+                media_source.PlayMedia(
+                    url=f"/media/{path.name}", mime_type="image/png", path=path
+                )
+                for path in paths
+            ],
+        ),
+        pytest.raises(HomeAssistantError, match="exceed"),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": f"media-source://media_source/local/{path.name}",
+                    "media_content_type": "image/png",
+                }
+                for path in paths
+            ],
+        )
+
+    mock_decisions.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_attachments_at_limit(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+) -> None:
+    """Allow attachments whose combined size equals the inline byte cap."""
+    paths = []
+    for idx, size in enumerate([5, 5]):
+        path = tmp_path / f"file_{idx}.png"
+        path.write_bytes(b"x" * size)
+        paths.append(path)
+    with (
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.ai_task.MAX_EVALUATION_ATTACHMENT_BYTES",
+            10,
+        ),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            side_effect=[
+                media_source.PlayMedia(
+                    url=f"/media/{path.name}", mime_type="image/png", path=path
+                )
+                for path in paths
+            ],
+        ),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": f"media-source://media_source/local/{path.name}",
+                    "media_content_type": "image/png",
+                }
+                for path in paths
+            ],
+        )
+
+    assert mock_decisions.call_args.kwargs["input"] == [
+        {"type": "image", "data": b"xxxxx", "mime_type": "image/png"},
+        {"type": "image", "data": b"xxxxx", "mime_type": "image/png"},
+    ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "content_type",
+    ["image/jpeg", "image/jpg", "IMAGE/JPEG", "image/jpeg; charset=binary"],
+)
+async def test_evaluate_camera_snapshot(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    content_type: str,
+) -> None:
+    """Send camera snapshots as image blocks regardless of stream MIME type."""
+    with patch(
+        "homeassistant.components.media_source.async_get_media_image",
+        return_value=media_source.MediaImage(
+            mime_type=content_type, content=b"camera image"
+        ),
+    ) as mock_get_image:
+        await hass.services.async_call(
+            ai_task.DOMAIN,
+            "evaluate",
+            {
+                "task_name": "Delivery",
+                "entity_id": EVALUATION_ENTITY_ID,
+                "questions": QUESTIONS,
+                "attachments": [
+                    {
+                        "media_content_id": "media-source://camera/camera.front_door",
+                        "media_content_type": "application/vnd.apple.mpegurl",
+                    }
+                ],
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    mock_get_image.assert_called_once_with(
+        hass, "media-source://camera/camera.front_door"
+    )
+    assert mock_decisions.call_args.kwargs["input"] == [
+        {"type": "image", "data": b"camera image", "mime_type": "image/jpeg"}
+    ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_missing_attachment(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+) -> None:
+    """Report an unreadable or missing attachment as an action error."""
+    with (
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=media_source.PlayMedia(
+                url="/media/missing.jpg",
+                mime_type="image/jpeg",
+                path=tmp_path / "missing.jpg",
+            ),
+        ),
+        pytest.raises(HomeAssistantError, match="Unable to read evaluation attachment"),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://media_source/local/missing.jpg",
+                    "media_content_type": "image/jpeg",
+                }
+            ],
+        )
+    mock_decisions.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_api_error(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+) -> None:
+    """Translate Interactions API errors into Home Assistant errors."""
+    mock_decisions.side_effect = APIConnectionError(
+        request=httpx2.Request(
+            "POST", "https://generativelanguage.googleapis.com/v1beta/decisions"
+        )
+    )
+    with pytest.raises(HomeAssistantError, match="Error evaluating Gemini task"):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_prompt_feedback_blocked(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+) -> None:
+    """Raise HomeAssistantError when prompt_feedback reports a block_reason."""
+    mock_decisions.return_value = _build_decision_response(
+        answers=None,
+        prompt_feedback={"block_reason": "safety"},
+    )
+    with pytest.raises(
+        HomeAssistantError,
+        match="Error evaluating Gemini task due to content violations, reason: safety",
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    ("answers", "error"),
+    [
+        pytest.param(None, "Gemini returned no evaluation answers", id="none-answers"),
+        pytest.param({}, "Gemini returned no evaluation answers", id="empty-answers"),
+        pytest.param(
+            {"delivered": DEFAULT_DECISION_ANSWERS["delivered"]},
+            "Gemini evaluation answers do not match requested questions",
+            id="missing-question",
+        ),
+        pytest.param(
+            {
+                **DEFAULT_DECISION_ANSWERS,
+                "extra": {"type": "noul", "noul": 0.5, "confidence": 0.5},
+            },
+            "Gemini evaluation answers do not match requested questions",
+            id="unexpected-question",
+        ),
+        pytest.param(
+            {
+                **DEFAULT_DECISION_ANSWERS,
+                "delivered": DEFAULT_DECISION_ANSWERS["location"],
+            },
+            "Gemini returned a choice answer for noul question delivered",
+            id="mismatched-answer-type",
+        ),
+        pytest.param(
+            {
+                **DEFAULT_DECISION_ANSWERS,
+                "location": {
+                    "type": "choice",
+                    "choice": "garage",
+                    "probabilities": {"door": 0.9, "other": 0.1},
+                    "confidence": 0.9,
+                },
+            },
+            "Gemini returned an invalid choice for location",
+            id="invalid-choice-option",
+        ),
+        pytest.param(
+            {
+                **DEFAULT_DECISION_ANSWERS,
+                "location": {
+                    "type": "choice",
+                    "choice": "door",
+                    "probabilities": {"door": 1.0},
+                    "confidence": 1.0,
+                },
+            },
+            "Gemini returned an invalid choice for location",
+            id="invalid-choice-probabilities",
+        ),
+        pytest.param(
+            {
+                **DEFAULT_DECISION_ANSWERS,
+                "attention": {
+                    "type": "score",
+                    "score": 0.5,
+                    "probabilities": {"0": 0.5, "1": 0.5},
+                    "legend": {"0": "Ignore", "1": "Check soon"},
+                    "confidence": 0.5,
+                },
+            },
+            "Gemini returned invalid score levels for attention",
+            id="invalid-score-levels",
+        ),
+    ],
+)
+async def test_evaluate_invalid_responses(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    answers: dict[str, Any] | None,
+    error: str,
+) -> None:
+    """Reject empty, mismatched, or malformed evaluation responses."""
+    mock_decisions.return_value = _build_decision_response(answers=answers)
+    with pytest.raises(HomeAssistantError, match=error):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_wire_request(
+    hass: HomeAssistant,
+    tmp_path: Path,
+) -> None:
+    """Verify real SDK request hits v1beta/decisions with base64 attachments."""
+    captured: list[httpx2.Request] = []
+
+    async def send(
+        self: httpx2.AsyncClient, request: httpx2.Request, **kwargs: object
+    ) -> httpx2.Response:
+        captured.append(request)
+        return httpx2.Response(
+            200,
+            json={"answers": DEFAULT_DECISION_ANSWERS},
+            request=request,
+        )
+
+    image_path = tmp_path / "door.png"
+    image_path.write_bytes(b"png-bytes")
+    with (
+        patch("httpx2.AsyncClient.send", send),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=media_source.PlayMedia(
+                url="/media/door.png",
+                mime_type="image/png",
+                path=image_path,
+            ),
+        ),
+    ):
+        result = await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            state="Front door",
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://media_source/local/door.png",
+                    "media_content_type": "image/png",
+                }
+            ],
+        )
+
+    assert len(captured) == 1
+    assert captured[0].url.path == "/v1beta/decisions"
+    payload = json.loads(captured[0].content)
+    assert payload["model"] == RECOMMENDED_EVALUATION_MODEL
+    assert payload["input"] == [
+        {"type": "text", "text": "Front door"},
+        {"type": "image", "data": "cG5nLWJ5dGVz", "mime_type": "image/png"},
+    ]
+    assert payload["questions"] == QUESTIONS
+    assert result.answers["delivered"] == ai_task.NoulAnswer(noul=0.97)
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    ("configured_model", "expected_model"),
+    [
+        pytest.param("gemini-decision-2", "models/gemini-decision-2", id="bare-model"),
+        pytest.param(
+            "models/gemini-decision-1",
+            "models/gemini-decision-1",
+            id="prefixed-model",
+        ),
+        pytest.param(
+            "tunedModels/custom-decision",
+            "tunedModels/custom-decision",
+            id="tuned-model",
+        ),
+    ],
+)
+async def test_evaluate_model_normalization(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_decisions: AsyncMock,
+    configured_model: str,
+    expected_model: str,
+) -> None:
+    """Normalize bare custom evaluation model names without altering prefixed ones."""
+    subentry = mock_config_entry.subentries["ulid-ai-task-evaluate"]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={CONF_CHAT_MODEL: configured_model},
+    )
+    await hass.async_block_till_done()
+
+    await ai_task.async_evaluate(
+        hass,
+        task_name="Delivery",
+        entity_id=EVALUATION_ENTITY_ID,
+        state="Delivered",
+        questions=QUESTIONS,
+    )
+
+    assert mock_decisions.call_args.kwargs["model"] == expected_model
