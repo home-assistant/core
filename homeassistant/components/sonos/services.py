@@ -4,7 +4,10 @@ from enum import StrEnum
 
 import probatio
 
-from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
+from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerServiceArgument,
+)
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv, service
 
@@ -20,6 +23,7 @@ class SonosService(StrEnum):
     RESTORE = "restore"
     SET_SLEEP_TIMER = "set_sleep_timer"
     CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+    PLAY_ANNOUNCEMENT = "play_announcement"
     PLAY_QUEUE = "play_queue"
     REMOVE_FROM_QUEUE = "remove_from_queue"
     GET_QUEUE = "get_queue"
@@ -122,6 +126,21 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Optional(SonosServiceArgument.INCLUDE_LINKED_ZONES): cv.boolean,
         },
         func="set_alarm",
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SonosService.PLAY_ANNOUNCEMENT,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema={
+            probatio.Required(MediaPlayerServiceArgument.MEDIA_CONTENT_ID): cv.url,
+            probatio.Optional(SonosServiceArgument.VOLUME): probatio.All(
+                cv.positive_int, probatio.Range(min=1, max=100)
+            ),
+        },
+        func="async_play_announcement",
+        supports_response=SupportsResponse.ONLY,
     )
 
     service.async_register_platform_entity_service(

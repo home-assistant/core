@@ -72,6 +72,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+ANNOUNCEMENT_TIMEOUT = 120
 UNJOIN_SERVICE_TIMEOUT = 0.1
 VOLUME_INCREMENT = 2
 
@@ -483,6 +484,29 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
     def clear_playlist(self) -> None:
         """Clear players playlist."""
         self.coordinator.soco.clear_queue()
+
+    async def async_play_announcement(
+        self, media_content_id: str, volume: int | None = None
+    ) -> dict[str, str]:
+        """Wait for this announcement without falling back to regular playback."""
+        websocket = self.speaker.websocket
+        assert websocket is not None
+        url = async_process_play_media_url(self.hass, media_content_id)
+        try:
+            async with websocket.track_clip(url, volume=volume) as clip:
+                self.speaker.last_announce_id = clip.clip_id
+                status = await clip.wait_for_end(timeout=ANNOUNCEMENT_TIMEOUT)
+                if self.speaker.last_announce_id == clip.clip_id:
+                    self.speaker.last_announce_id = None
+                return {"clip_id": clip.clip_id, "status": status}
+        except TimeoutError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="announcement_timeout"
+            ) from err
+        except SonosWebsocketError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="websocket_error"
+            ) from err
 
     @override
     async def async_play_media(

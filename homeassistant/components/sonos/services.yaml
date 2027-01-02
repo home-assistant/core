@@ -40,6 +40,25 @@ clear_sleep_timer:
       integration: sonos
       domain: media_player
 
+play_announcement:
+  target:
+    entity:
+      integration: sonos
+      domain: media_player
+  fields:
+    media_content_id:
+      required: true
+      example: "https://example.com/doorbell.mp3"
+      selector:
+        text:
+          type: url
+    volume:
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+
 play_queue:
   target:
     entity:
