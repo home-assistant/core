@@ -437,8 +437,11 @@ class _LiveTurn:
                         yield {"role": "assistant"}
                     yield delta
         finally:
-            if last_usage is not None and self._usage_callback is not None:
-                self._usage_callback(TokenUsage.from_live_usage(last_usage))
+            if last_usage is not None:
+                token_usage = TokenUsage.from_live_usage(last_usage)
+                self._chat_log.async_trace({"stats": token_usage.as_trace_stats()})
+                if self._usage_callback is not None:
+                    self._usage_callback(token_usage)
 
     async def _async_next_message(
         self, messages: AsyncIterator[LiveServerMessage]
@@ -466,16 +469,6 @@ class _LiveTurn:
     ) -> list[conversation.AssistantContentDeltaDict]:
         """Handle a message of the model and return its chat log deltas."""
         deltas: list[conversation.AssistantContentDeltaDict] = []
-        if (usage := message.usage_metadata) is not None:
-            self._chat_log.async_trace(
-                {
-                    "stats": {
-                        "input_tokens": usage.prompt_token_count,
-                        "cached_input_tokens": usage.cached_content_token_count or 0,
-                        "output_tokens": usage.response_token_count,
-                    }
-                }
-            )
 
         if (activity := message.voice_activity) is not None:
             if activity.voice_activity_type is VoiceActivityType.ACTIVITY_START:
