@@ -2,6 +2,7 @@
 
 import asyncio
 from asyncio import Task
+from contextlib import suppress
 import json
 import logging
 from typing import override
@@ -30,6 +31,8 @@ CONF_STOPBITS = "stopbits"
 CONF_XONXOFF = "xonxoff"
 CONF_RTSCTS = "rtscts"
 CONF_DSRDTR = "dsrdtr"
+
+RECONNECT_DELAY = 5  # seconds
 
 DEFAULT_NAME = "Serial Sensor"
 DEFAULT_BAUDRATE = 9600
@@ -215,14 +218,16 @@ class SerialSensor(SensorEntity):
             finally:
                 if writer is not None:
                     writer.close()
-                    await writer.wait_closed()
+                    # Raises the error that closed the connection, if any
+                    with suppress(OSError, SerialException):
+                        await writer.wait_closed()
 
     async def _handle_error(self):
         """Handle error for serial connection."""
         self._attr_native_value = None
         self._attr_extra_state_attributes = None
         self.async_write_ha_state()
-        await asyncio.sleep(5)
+        await asyncio.sleep(RECONNECT_DELAY)
 
     @callback
     def stop_serial_read(self, event):
