@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Final, cast, override
 import probatio
 
 from homeassistant.components.recorder.statistics import UNIT_CLASS_TO_UNIT_CONVERTER
-from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor import DEVICE_CLASS_UNITS, SensorDeviceClass
 from homeassistant.const import (
     UnitOfEnergy,
     UnitOfPower,
@@ -101,12 +101,10 @@ GAS_ENERGY_UNITS: Final = replace(
 GAS_VOLUME_UNITS: Final = UnitClassSpec(
     unit_class="volume",
     device_classes=(SensorDeviceClass.GAS,),
-    units=(
-        UnitOfVolume.CENTUM_CUBIC_FEET,
-        UnitOfVolume.CUBIC_FEET,
-        UnitOfVolume.CUBIC_METERS,
-        UnitOfVolume.LITERS,
-        UnitOfVolume.MILLE_CUBIC_FEET,
+    units=tuple(
+        unit
+        for unit in UnitOfVolume
+        if unit in DEVICE_CLASS_UNITS[SensorDeviceClass.GAS]
     ),
     default_metric=UnitOfVolume.CUBIC_METERS,
     default_imperial=UnitOfVolume.CUBIC_FEET,
@@ -116,13 +114,10 @@ GAS_VOLUME_UNITS: Final = UnitClassSpec(
 WATER_VOLUME_UNITS: Final = UnitClassSpec(
     unit_class="volume",
     device_classes=(SensorDeviceClass.WATER,),
-    units=(
-        UnitOfVolume.CENTUM_CUBIC_FEET,
-        UnitOfVolume.CUBIC_FEET,
-        UnitOfVolume.CUBIC_METERS,
-        UnitOfVolume.GALLONS,
-        UnitOfVolume.LITERS,
-        UnitOfVolume.MILLE_CUBIC_FEET,
+    units=tuple(
+        unit
+        for unit in UnitOfVolume
+        if unit in DEVICE_CLASS_UNITS[SensorDeviceClass.WATER]
     ),
     default_metric=UnitOfVolume.CUBIC_METERS,
     default_imperial=UnitOfVolume.GALLONS,

@@ -1101,7 +1101,7 @@ async def test_validation_gas(
                     "affected_entities": {("sensor.gas_consumption_1", "beers")},
                     "translation_placeholders": {
                         "energy_units": ENERGY_UNITS_STRING,
-                        "gas_units": "CCF, ft³, m³, L, MCF",
+                        "gas_units": "ft³, CCF, MCF, m³, L",
                     },
                 },
                 {
@@ -1131,8 +1131,8 @@ async def test_validation_gas(
                     "translation_placeholders": {
                         "price_units": (
                             f"{ENERGY_PRICE_UNITS_STRING},"
-                            " EUR/CCF, EUR/ft³, EUR/m³,"
-                            " EUR/L, EUR/MCF"
+                            " EUR/ft³, EUR/CCF, EUR/MCF,"
+                            " EUR/m³, EUR/L"
                         )
                     },
                 },
@@ -1185,8 +1185,8 @@ async def test_validation_gas(
                     "translation_placeholders": {
                         "price_units": (
                             f"{ENERGY_PRICE_UNITS_STRING},"
-                            " EUR/CCF, EUR/ft³, EUR/m³,"
-                            " EUR/L, EUR/MCF"
+                            " EUR/ft³, EUR/CCF, EUR/MCF,"
+                            " EUR/m³, EUR/L"
                         )
                     },
                 }
@@ -1464,7 +1464,7 @@ async def test_validation_water(
                     "type": "entity_unexpected_unit_water",
                     "affected_entities": {("sensor.water_consumption_1", "beers")},
                     "translation_placeholders": {
-                        "water_units": "CCF, ft³, m³, gal, L, MCF"
+                        "water_units": "ft³, CCF, MCF, m³, L, gal, fl. oz."
                     },
                 },
                 {
@@ -1493,7 +1493,7 @@ async def test_validation_water(
                     "affected_entities": {("sensor.water_price_2", "EUR/invalid")},
                     "translation_placeholders": {
                         "price_units": (
-                            "EUR/CCF, EUR/ft³, EUR/m³, EUR/gal, EUR/L, EUR/MCF"
+                            "EUR/ft³, EUR/CCF, EUR/MCF, EUR/m³, EUR/L, EUR/gal, EUR/fl. oz."
                         )
                     },
                 },
@@ -1698,7 +1698,7 @@ async def test_validation_device_consumption_water_entity_unexpected_unit(
                     "type": "entity_unexpected_unit_water",
                     "affected_entities": {("sensor.unexpected_unit", "beers")},
                     "translation_placeholders": {
-                        "water_units": "CCF, ft³, m³, gal, L, MCF"
+                        "water_units": "ft³, CCF, MCF, m³, L, gal, fl. oz."
                     },
                 }
             ]
@@ -1710,14 +1710,23 @@ async def test_validation_device_consumption_water_entity_unexpected_unit(
 async def test_validation_device_consumption_water_valid_units(
     hass: HomeAssistant, mock_energy_manager, mock_get_metadata
 ) -> None:
-    """Test validating water device with valid water units."""
+    """Test validating water devices and a water price with valid water units."""
     await mock_energy_manager.async_update(
         {
+            "sources": [
+                {
+                    "resource": "water",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.water_fl_oz",
+                    "entity_energy_price": "sensor.water_price_fl_oz",
+                },
+            ],
             "devices": [
                 {"resource": "water", "stat_consumption": "sensor.water_m3"},
                 {"resource": "water", "stat_consumption": "sensor.water_l"},
                 {"resource": "water", "stat_consumption": "sensor.water_gal"},
-            ]
+                {"resource": "water", "stat_consumption": "sensor.water_fl_oz"},
+            ],
         }
     )
     hass.states.async_set(
@@ -1747,10 +1756,24 @@ async def test_validation_device_consumption_water_valid_units(
             "state_class": "total_increasing",
         },
     )
+    hass.states.async_set(
+        "sensor.water_fl_oz",
+        "1000.0",
+        {
+            "device_class": "water",
+            "unit_of_measurement": "fl. oz.",
+            "state_class": "total_increasing",
+        },
+    )
+    hass.states.async_set(
+        "sensor.water_price_fl_oz",
+        "0.01",
+        {"unit_of_measurement": "EUR/fl. oz.", "state_class": "measurement"},
+    )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "sources": [],
-        "devices": [[], [], []],
+        "sources": [[]],
+        "devices": [[], [], [], []],
         "fixed_costs": [],
     }
 
@@ -1832,7 +1855,7 @@ async def test_validation_device_consumption_gas_entity_unexpected_unit(
                     "affected_entities": {("sensor.unexpected_unit", "beers")},
                     "translation_placeholders": {
                         "energy_units": ENERGY_UNITS_STRING,
-                        "gas_units": "CCF, ft³, m³, L, MCF",
+                        "gas_units": "ft³, CCF, MCF, m³, L",
                     },
                 }
             ]
