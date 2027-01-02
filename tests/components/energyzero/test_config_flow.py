@@ -120,6 +120,7 @@ async def test_options_flow(
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     schema = result["data_schema"]
+    assert schema is not None
     assert schema({}) == {CONF_ELECTRICITY_PRICE_INTERVAL: "hourly"}
     key = next(iter(schema.schema))
     assert (key.description or {}).get("suggested_value", "hourly") == (
