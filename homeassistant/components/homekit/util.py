@@ -25,6 +25,7 @@ from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
 from homeassistant.components.input_number import DOMAIN as INPUT_NUMBER_DOMAIN
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -56,18 +57,21 @@ from homeassistant.core import (
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.color import color_temperature_kelvin_to_mired
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
     AUDIO_CODEC_COPY,
     AUDIO_CODEC_OPUS,
     BRIDGE_NAME,
+    CONF_ADAPTIVE_LIGHTING,
     CONF_AUDIO_CODEC,
     CONF_AUDIO_MAP,
     CONF_AUDIO_PACKET_SIZE,
     CONF_ENTRY_INDEX,
     CONF_FEATURE,
     CONF_FEATURE_LIST,
+    CONF_FLOOR_RGB_COLOR,
     CONF_LINKED_BATTERY_CHARGING_SENSOR,
     CONF_LINKED_BATTERY_SENSOR,
     CONF_LINKED_DOORBELL_SENSOR,
@@ -81,9 +85,12 @@ from .const import (
     CONF_LINKED_VALVE_DURATION,
     CONF_LINKED_VALVE_END_TIME,
     CONF_LOW_BATTERY_THRESHOLD,
+    CONF_MAX_COLOR_TEMP_KELVIN,
     CONF_MAX_FPS,
     CONF_MAX_HEIGHT,
     CONF_MAX_WIDTH,
+    CONF_MIN_COLOR_TEMP_KELVIN,
+    CONF_RGB_BELOW_KELVIN,
     CONF_STREAM_ADDRESS,
     CONF_STREAM_COUNT,
     CONF_STREAM_SOURCE,
@@ -94,6 +101,7 @@ from .const import (
     CONF_VIDEO_MAP,
     CONF_VIDEO_PACKET_SIZE,
     CONF_VIDEO_PROFILE_NAMES,
+    CONF_WARM_RGB_COLOR,
     CONFIG_OPTIONS,
     DEFAULT_AUDIO_CODEC,
     DEFAULT_AUDIO_MAP,
@@ -169,6 +177,58 @@ BASIC_INFO_SCHEMA = probatio.Schema(
             CONF_LOW_BATTERY_THRESHOLD, default=DEFAULT_LOW_BATTERY_THRESHOLD
         ): cv.positive_int,
     }
+)
+
+
+def _validate_floor_rgb_color(values: dict) -> dict:
+    """The floor colour only applies to the warm blend below rgb_below_kelvin."""
+    if CONF_FLOOR_RGB_COLOR in values and CONF_RGB_BELOW_KELVIN not in values:
+        raise probatio.Invalid(
+            f"{CONF_FLOOR_RGB_COLOR} requires {CONF_RGB_BELOW_KELVIN}"
+        )
+    return values
+
+
+def max_kelvin_to_mireds(max_kelvin: int) -> int:
+    """Return the coldest whole mired that is not above a limit in kelvin."""
+    return -(-1_000_000 // max_kelvin)
+
+
+def _validate_color_temp_range(values: dict[str, Any]) -> dict[str, Any]:
+    """HomeKit works in whole mireds, so at least one has to fit the limits."""
+    if (
+        CONF_MIN_COLOR_TEMP_KELVIN in values
+        and CONF_MAX_COLOR_TEMP_KELVIN in values
+        and max_kelvin_to_mireds(values[CONF_MAX_COLOR_TEMP_KELVIN])
+        > color_temperature_kelvin_to_mired(values[CONF_MIN_COLOR_TEMP_KELVIN])
+    ):
+        raise probatio.Invalid(
+            f"{CONF_MIN_COLOR_TEMP_KELVIN} and {CONF_MAX_COLOR_TEMP_KELVIN} "
+            "leave no colour temperature between them"
+        )
+    return values
+
+
+# Zero would read as a limit that is not set.
+_KELVIN = probatio.All(probatio.Coerce(int), probatio.Range(min=1))
+
+LIGHT_SCHEMA = probatio.All(
+    BASIC_INFO_SCHEMA.extend(
+        {
+            probatio.Optional(CONF_ADAPTIVE_LIGHTING): cv.boolean,
+            probatio.Optional(CONF_MIN_COLOR_TEMP_KELVIN): _KELVIN,
+            probatio.Optional(CONF_MAX_COLOR_TEMP_KELVIN): _KELVIN,
+            probatio.Inclusive(CONF_RGB_BELOW_KELVIN, "warm_rgb"): _KELVIN,
+            probatio.Inclusive(CONF_WARM_RGB_COLOR, "warm_rgb"): probatio.All(
+                probatio.Coerce(tuple), probatio.ExactSequence((cv.byte,) * 3)
+            ),
+            probatio.Optional(CONF_FLOOR_RGB_COLOR): probatio.All(
+                probatio.Coerce(tuple), probatio.ExactSequence((cv.byte,) * 3)
+            ),
+        }
+    ),
+    _validate_floor_rgb_color,
+    _validate_color_temp_range,
 )
 
 FEATURE_SCHEMA = BASIC_INFO_SCHEMA.extend(
@@ -445,6 +505,9 @@ def validate_entity_config(values: dict) -> dict[str, dict]:
 
         elif domain == VALVE_DOMAIN:
             config = VALVE_SCHEMA(config)
+
+        elif domain == LIGHT_DOMAIN:
+            config = LIGHT_SCHEMA(config)
 
         else:
             config = BASIC_INFO_SCHEMA(config)
