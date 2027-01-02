@@ -8,6 +8,7 @@ from aiomusiccast.musiccast_device import MusicCastDevice
 from homeassistant.components import ssdp
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
@@ -62,6 +63,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MusicCastConfigEntry) ->
     )
     coordinator = MusicCastDataUpdateCoordinator(hass, entry, client=client)
     await coordinator.async_config_entry_first_refresh()
+    if not (device_id := coordinator.data.device_id):
+        raise ConfigEntryNotReady("MusicCast device did not report a device ID")
+    coordinator.device_id = device_id
     coordinator.musiccast.build_capabilities()
 
     entry.runtime_data = coordinator
@@ -73,10 +77,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: MusicCastConfigEntry) ->
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, coordinator.data.device_id)},
+        identifiers={(DOMAIN, device_id)},
         connections={
             (dr.CONNECTION_NETWORK_MAC, mac)
-            for mac in coordinator.data.mac_addresses.values()
+            for mac in (coordinator.data.mac_addresses or {}).values()
         },
         name=coordinator.data.zones[DEFAULT_ZONE].name,
         manufacturer=BRAND,

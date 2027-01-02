@@ -381,7 +381,7 @@ aiomelcloudhome==0.3.4
 aiomodernforms==0.3.2
 
 # homeassistant.components.yamaha_musiccast
-aiomusiccast==0.16.0
+aiomusiccast==0.17.0
 
 # homeassistant.components.nanoleaf
 aionanoleaf2==1.2.1

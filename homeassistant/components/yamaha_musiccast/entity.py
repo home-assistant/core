@@ -50,11 +50,11 @@ class MusicCastDeviceEntity(MusicCastEntity):
     _zone_id: str = DEFAULT_ZONE
 
     @property
-    def device_id(self):
+    def device_id(self) -> str:
         """Return the ID of the current device."""
         if self._zone_id == DEFAULT_ZONE:
-            return self.coordinator.data.device_id
-        return f"{self.coordinator.data.device_id}_{self._zone_id}"
+            return self.coordinator.device_id
+        return f"{self.coordinator.device_id}_{self._zone_id}"
 
     @property
     def device_name(self):
@@ -83,12 +83,12 @@ class MusicCastDeviceEntity(MusicCastEntity):
         if self._zone_id == DEFAULT_ZONE:
             device_info.connections = {
                 (CONNECTION_NETWORK_MAC, mac)
-                for mac in self.coordinator.data.mac_addresses.values()
+                for mac in (self.coordinator.data.mac_addresses or {}).values()
             }
         else:
             device_info.via_device_id = dr.async_get_device_id_by_identifier(
                 self.coordinator.hass,
-                (DOMAIN, self.coordinator.data.device_id),
+                (DOMAIN, self.coordinator.device_id),
                 config_entry_id=self.coordinator.config_entry.entry_id,
             )
 

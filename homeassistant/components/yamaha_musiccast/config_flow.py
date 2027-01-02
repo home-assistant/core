@@ -148,9 +148,13 @@ class MusicCastFlowHandler(ConfigFlow, domain=DOMAIN):
         self, discovery_info: SsdpServiceInfo
     ) -> ConfigFlowResult:
         """Handle ssdp discoveries."""
+        location = discovery_info.ssdp_location
+        if not location or not (host := urlparse(location).hostname):
+            return self.async_abort(reason="yxc_control_url_missing")
+
         try:
             is_yamaha = await MusicCastDevice.check_yamaha_ssdp(
-                discovery_info.ssdp_location,
+                location,
                 async_create_clientsession(self.hass, cookie_jar=DummyCookieJar()),
             )
         except ClientError, TimeoutError:
@@ -159,11 +163,8 @@ class MusicCastFlowHandler(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="yxc_control_url_missing")
 
         self.serial_number = discovery_info.upnp[ATTR_UPNP_SERIAL]
-        self.upnp_description = discovery_info.ssdp_location
-
-        # ssdp_location and hostname have been checked in
-        # check_yamaha_ssdp so it is safe to ignore type
-        self.host = urlparse(discovery_info.ssdp_location).hostname  # type: ignore[assignment]
+        self.upnp_description = location
+        self.host = host
 
         await self.async_set_unique_id(self.serial_number)
         self._abort_if_unique_id_configured(
