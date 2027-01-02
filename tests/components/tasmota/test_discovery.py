@@ -18,8 +18,8 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
+from .common import DEFAULT_CONFIG, DEFAULT_CONFIG_9_0_0_3, remove_device
 from .conftest import setup_tasmota_helper
-from .test_common import DEFAULT_CONFIG, DEFAULT_CONFIG_9_0_0_3, remove_device
 
 
 def _get_device_for_config_entry(

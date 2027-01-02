@@ -12,7 +12,7 @@ from pytest_homeassistant.typing import MqttMockHAClient, MqttMockPahoClient
 from homeassistant.components.tasmota.const import DEFAULT_PREFIX
 from homeassistant.core import HomeAssistant
 
-from .test_common import DEFAULT_CONFIG
+from .common import DEFAULT_CONFIG
 
 
 async def test_availability_poll_state_once(

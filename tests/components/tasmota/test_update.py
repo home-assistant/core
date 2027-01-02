@@ -36,13 +36,8 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .common import DEFAULT_CONFIG, NEWER_VERSION, OLDER_VERSION, mock_github_release
 from .conftest import setup_tasmota_helper
-from .test_common import (
-    DEFAULT_CONFIG,
-    NEWER_VERSION,
-    OLDER_VERSION,
-    mock_github_release,
-)
 
 # Official release builds have "release-" in their build tag since Tasmota 14.0.0
 INSTALLED_VERSION = "14.4.0"

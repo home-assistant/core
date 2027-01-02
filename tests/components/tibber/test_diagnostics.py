@@ -16,8 +16,8 @@ from homeassistant.components.tibber.diagnostics import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
+from .common import mock_get_homes
 from .conftest import create_tibber_device
-from .test_common import mock_get_homes
 
 
 async def test_entry_diagnostics_empty(

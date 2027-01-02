@@ -17,8 +17,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from .common import CONSUMPTION_DATA_1
 from .conftest import create_tibber_device, create_tibber_home
-from .test_common import CONSUMPTION_DATA_1
 
 
 def _prices_for_days(*days: str) -> dict[str, float]:

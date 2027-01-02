@@ -28,7 +28,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .test_common import (
+from .common import (
     DEFAULT_CONFIG,
     help_test_availability,
     help_test_availability_discovery_update,

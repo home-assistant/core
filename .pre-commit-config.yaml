@@ -103,3 +103,10 @@ repos:
         language: script
         types: [text]
         files: ^(script/hassfest/mypy_config\.py|\.strict-typing|mypy\.ini)$
+      - id: test-files-have-tests
+        name: test_*.py files must contain tests
+        entry: '^\s*(async )?def test_|^class Test'
+        language: pygrep
+        args: [--negate]
+        files: ^tests/(.+/)?test_[^/]+\.py$
+        exclude: ^tests/testing_config/

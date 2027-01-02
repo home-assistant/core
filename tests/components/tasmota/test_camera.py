@@ -18,7 +18,7 @@ from homeassistant.components.tasmota.const import DEFAULT_PREFIX
 from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 
-from .test_common import (
+from .common import (
     DEFAULT_CONFIG,
     help_test_availability,
     help_test_availability_discovery_update,

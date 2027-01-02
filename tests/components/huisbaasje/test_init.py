@@ -15,7 +15,7 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_ID, CONF_PASSWORD, CONF_USERNAME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 
-from .test_data import MOCK_CURRENT_MEASUREMENTS
+from .common import MOCK_CURRENT_MEASUREMENTS
 
 
 async def test_setup_entry(hass: HomeAssistant) -> None:

@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from .test_common import get_device_discovery_payload, send_discovery_message
+from .common import get_device_discovery_payload, send_discovery_message
 
 
 async def call_service(hass: HomeAssistant, entity_id, service, **kwargs):
