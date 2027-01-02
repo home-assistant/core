@@ -246,7 +246,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "command_line",
     "compensation",
     "concord232",
-    "control4",
     "cppm_tracker",
     "cpuspeed",
     "crownstone",
