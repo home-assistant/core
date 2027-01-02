@@ -264,6 +264,26 @@ async def test_tag_removed_while_changes_are_pending(
     )
 
 
+async def test_new_tag_does_not_confirm(
+    hass: HomeAssistant,
+    api_data: dict,
+    flap_reports: Callable[[Iterable[int]], None],
+) -> None:
+    """A change is not confirmed by the profile of a tag the pet got afterwards."""
+
+    def _replace_tag() -> Generator[int]:
+        new_tag_id = PET_TAG_ID + 1
+        _cat_flap_tags(api_data).append({"id": new_tag_id, "index": 3, "profile": 3})
+        _pet(api_data)["tag_id"] = new_tag_id
+        yield from repeat(2)
+
+    flap_reports(_replace_tag())
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call_switch(hass, SwitchService.TURN_ON)
+    assert exc_info.value.translation_key == "indoor_mode_not_confirmed"
+
+
 async def test_turn_on_error(hass: HomeAssistant, surepetcare: MagicMock) -> None:
     """An API error is raised to the caller and the state is kept."""
     surepetcare.set_device_tag_profile.side_effect = SurePetcareError("boom")

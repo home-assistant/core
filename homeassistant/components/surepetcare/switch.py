@@ -126,10 +126,11 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
             self._handle_coordinator_update()
 
     async def _async_apply_profile(self, profile: int) -> None:
+        tag_id = self._tag_id
         unconfirmed_error = "indoor_mode_not_confirmed"
         try:
             await self.coordinator.surepy.sac.set_device_tag_profile(
-                self._flap_id, self._tag_id, profile
+                self._flap_id, tag_id, profile
             )
         except SurePetcareConnectionError:
             # The change may still have reached the flap.
@@ -145,7 +146,7 @@ class SurePetcareIndoorModeSwitch(SurePetcareEntity, SwitchEntity):
         while monotonic() < deadline:
             await sleep(CONFIRM_INTERVAL)
             await self.coordinator.async_refresh()
-            if self.available and self._profile == profile:
+            if self.available and self._tag_id == tag_id and self._profile == profile:
                 return
         raise HomeAssistantError(
             translation_domain=DOMAIN,
