@@ -1,6 +1,7 @@
 """Support for KNX climate entities."""
 
-from typing import Any, override
+from dataclasses import asdict, dataclass
+from typing import Any, Self, override
 
 from xknx import XKNX
 from xknx.devices import (
@@ -22,16 +23,18 @@ from homeassistant.components.climate import (
     SWING_ON,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.const import CONF_NAME, Platform, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     async_get_current_platform,
 )
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -299,7 +302,30 @@ def _create_climate_ui(
     )
 
 
-class _KnxClimate(ClimateEntity, _KnxEntityBase):
+@dataclass
+class KNXClimateExtraStoredData(ExtraStoredData):
+    """Last non-off HVAC mode of a KNX climate entity, stored for restoring."""
+
+    last_hvac_mode: HVACMode
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the extra data."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize stored data from a dict."""
+        try:
+            last_hvac_mode = HVACMode(restored["last_hvac_mode"])
+        except KeyError, ValueError:
+            return None
+        if last_hvac_mode is HVACMode.OFF:
+            return None
+        return cls(last_hvac_mode=last_hvac_mode)
+
+
+class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
     """Representation of a KNX climate device."""
 
     _device: XknxClimate
@@ -621,9 +647,77 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase):
             attr[ATTR_COMMAND_VALUE] = self._device.command_value.value
         return attr
 
+    def _restore_last_state(
+        self, last_state: State, last_hvac_mode: HVACMode | None
+    ) -> None:
+        """Restore on/off and modes until they are updated from the bus."""
+        if (mode := self._device.mode) is not None and last_hvac_mode is not None:
+            # the controller keeps this mode while turned off by the on/off address
+            self._restore_controller_mode(mode, last_hvac_mode)
+            self._set_last_hvac_mode(mode, last_hvac_mode)
+        try:
+            hvac_mode = HVACMode(last_state.state)
+        except ValueError:  # unknown, unavailable or invalid
+            return
+        if self._device.supports_on_off:
+            self._device.on.value = hvac_mode != HVACMode.OFF
+        if mode is None:
+            return
+        if hvac_mode != HVACMode.OFF or not self._device.supports_on_off:
+            self._restore_controller_mode(mode, hvac_mode)
+        # a mode turn_on can't use doesn't replace the stored last hvac mode
+        self._set_last_hvac_mode(mode, hvac_mode)
+
+        # the preset_mode state attribute only exists when operation modes are writable
+        # inverse of the preset_mode property: operation_mode.name.lower()
+        operation_mode = HVACOperationMode.__members__.get(
+            str(
+                last_state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
+            ).upper()
+        )
+        if (
+            operation_mode is not None
+            and operation_mode in mode.gather_operation_modes(only_writable=False)
+            # binary operation mode addresses can answer all zero (eg. standby without
+            # standby address), which xknx ignores - the preset would never update
+            and (
+                mode.remote_value_operation_mode.readable
+                or mode.remote_value_controller_status.readable
+                or not any(
+                    remote_value.initialized
+                    for remote_value in (
+                        mode.remote_value_operation_mode_comfort,
+                        mode.remote_value_operation_mode_economy,
+                        mode.remote_value_operation_mode_protection,
+                        mode.remote_value_operation_mode_standby,
+                    )
+                )
+            )
+        ):
+            mode.operation_mode = operation_mode
+
+    @staticmethod
+    def _restore_controller_mode(mode: XknxClimateMode, hvac_mode: HVACMode) -> None:
+        """Restore the controller mode like a value received from the bus.
+
+        hvac_mode shows any mode the state addresses can report, even if it is
+        not writable.
+        """
+        if (
+            knx_controller_mode := CONTROLLER_MODES_INV.get(hvac_mode)
+        ) in mode.gather_controller_modes(only_writable=False):
+            mode.controller_mode = knx_controller_mode
+
     @override
     async def async_added_to_hass(self) -> None:
         """Store register state change callback and start device object."""
+        if (last_state := await self.async_get_last_state()) is not None:
+            last_hvac_mode = None
+            if (extra_data := await self.async_get_last_extra_data()) is not None and (
+                stored := KNXClimateExtraStoredData.from_dict(extra_data.as_dict())
+            ) is not None:
+                last_hvac_mode = stored.last_hvac_mode
+            self._restore_last_state(last_state, last_hvac_mode)
         await super().async_added_to_hass()
         if self._device.mode is not None:
             self._device.mode.register_device_updated_cb(self.after_update_callback)
@@ -637,16 +731,41 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase):
             self._device.mode.xknx.devices.async_remove(self._device.mode)
         await super().async_will_remove_from_hass()
 
+    @property
+    @override
+    def extra_restore_state_data(self) -> KNXClimateExtraStoredData:
+        """Return the last non-off HVAC mode to be restored."""
+        return KNXClimateExtraStoredData(last_hvac_mode=self._last_hvac_mode)
+
     @override
     def after_update_callback(self, device: XknxDevice) -> None:
         """Call after device was updated."""
         if self._device.mode is not None and self._device.mode.supports_controller_mode:
-            hvac_mode = CONTROLLER_MODES.get(
-                self._device.mode.controller_mode, self.default_hvac_mode
+            self._set_last_hvac_mode(
+                self._device.mode,
+                CONTROLLER_MODES.get(
+                    self._device.mode.controller_mode, self.default_hvac_mode
+                ),
             )
-            if hvac_mode is not HVACMode.OFF:
-                self._last_hvac_mode = hvac_mode
         super().after_update_callback(device)
+
+    def _set_last_hvac_mode(self, mode: XknxClimateMode, hvac_mode: HVACMode) -> None:
+        """Remember the last non-off HVAC mode.
+
+        Without on/off address, turn_on writes it as controller mode, so only writable
+        modes are kept if there are any. With on/off address, turn_on doesn't change
+        the controller mode and any mode the state addresses can report is kept.
+        """
+        known_modes = (
+            mode.controller_modes
+            if not self._device.supports_on_off and mode.controller_modes
+            else mode.gather_controller_modes(only_writable=False)
+        )
+        if (
+            hvac_mode is not HVACMode.OFF
+            and CONTROLLER_MODES_INV.get(hvac_mode) in known_modes
+        ):
+            self._last_hvac_mode = hvac_mode
 
 
 class KnxYamlClimate(_KnxClimate, KnxYamlEntity):
