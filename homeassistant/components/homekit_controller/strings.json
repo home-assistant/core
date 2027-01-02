@@ -79,6 +79,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "ecobee_accessory_active": {
+        "name": "Accessory"
+      }
+    },
     "button": {
       "clear_hold": {
         "name": "Clear hold"
