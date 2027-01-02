@@ -2174,7 +2174,7 @@ pyasyncialarm==3.1.1
 pyatag==0.3.7.1
 
 # homeassistant.components.netatmo
-pyatmo==9.9.0
+pyatmo==9.9.4
 
 # homeassistant.components.apple_tv
 pyatv==0.18.0
