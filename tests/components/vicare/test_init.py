@@ -1260,6 +1260,7 @@ async def _setup_devices_with_children(
         Fixture({"type:boiler"}, "vicare/Vitodens300W.json"),
         Fixture({"type:boiler"}, "vicare/Vitodens300W.json", gateway_id="gwU"),
         Fixture({"type:heatpump"}, "vicare/Vitocal250A.json"),
+        Fixture({"type:heatpump"}, "vicare/Vitocal262A.json"),
     ]
     with (
         patch(
@@ -1296,6 +1297,8 @@ async def test_remove_reported_device(
         "gateway1_deviceSerialVitodens300W_circuit_1",
         "gateway3_deviceSerialVitocal250A_compressor_0",
         "gateway3_deviceSerialVitocal250A_dhw",
+        # has hot water but no heating circuit
+        "gateway4_################_dhw",
     ],
 )
 async def test_remove_reported_child_device(
