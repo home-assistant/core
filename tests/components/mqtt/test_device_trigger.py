@@ -1130,6 +1130,7 @@ async def test_topic_template_invalid_for_one_automation(
     device_registry: dr.DeviceRegistry,
     service_calls: list[ServiceCall],
     mqtt_mock_entry: MqttMockHAClientGenerator,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test an automation that could not attach does not block updates for another."""
     await mqtt_mock_entry()
@@ -1168,6 +1169,7 @@ async def test_topic_template_invalid_for_one_automation(
         },
     )
     await hass.async_block_till_done()
+    assert "Shared subscriptions ($share/) are not supported" in caplog.text
     async_fire_mqtt_message(hass, "foobar/button1", "")
     await hass.async_block_till_done()
     assert len(service_calls) == 1
