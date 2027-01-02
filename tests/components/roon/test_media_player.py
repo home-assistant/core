@@ -187,6 +187,12 @@ async def grouped_roonapi(hass: HomeAssistant) -> AsyncGenerator[MagicMock]:
             id="from_second_member",
         ),
         pytest.param(
+            "kitchen",
+            ["kitchen", "lounge", "study"],
+            ["output_Kitchen", "output_Lounge", "output_Study"],
+            id="player_itself_included",
+        ),
+        pytest.param(
             "study",
             ["lounge"],
             ["output_Study", "output_Lounge"],
