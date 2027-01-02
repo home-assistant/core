@@ -15,7 +15,8 @@ import slugify as unicode_slug
 from .dt import as_local, utcnow
 
 RE_SANITIZE_FILENAME = re.compile(r"(~|\.\.|/|\\)")
-RE_SANITIZE_PATH = re.compile(r"(~|\.(\.)+)")
+# Match "~" anywhere or a path segment consisting only of two or more dots
+RE_SANITIZE_PATH = re.compile(r"(~|(?:\A|(?<=[/\\]))\.{2,}(?=\Z|[/\\]))")
 
 
 def raise_if_invalid_filename(filename: str) -> None:
@@ -32,7 +33,7 @@ def raise_if_invalid_path(path: str) -> None:
 
     Raises a ValueError if the path is invalid.
     """
-    if RE_SANITIZE_PATH.sub("", path) != path:
+    if RE_SANITIZE_PATH.search(path):
         raise ValueError(f"{path} is not a safe path")
 
 
