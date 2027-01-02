@@ -260,6 +260,7 @@ class StreamMuxer:
     _part_start_dts: float
     # A part that is rounded up to an end the stream has not reached yet
     _held_part: Part | None
+    _held_part_media_duration: float
 
     def __init__(
         self,
@@ -567,11 +568,16 @@ class StreamMuxer:
         """Check for and mark a part segment boundary and record its duration."""
         if self._held_part:
             assert packet.dts is not None
-            if packet.dts < self._part_start_dts:
-                # A fragment that ends here goes into the next part
+            # In the playlist's three decimals
+            past_end = round(
+                float((packet.dts - self._part_start_dts) * packet.time_base), 3
+            )
+            if past_end >= 0:
+                self._output_part(self._held_part)
+                self._held_part = None
+            if past_end <= 0:
+                # A fragment that ends by now goes into the next part
                 return
-            self._output_part(self._held_part)
-            self._held_part = None
         if self._memory_file_pos == self._memory_file.tell():
             return
         if self._segment is None:
@@ -608,8 +614,10 @@ class StreamMuxer:
         some durations a bit by reporting them as being within that
         range.
         A Part that is rounded up is held until the stream reaches its
-        rounded end. If the segment ends first, the Part becomes one with
-        the last Part, so the Parts end where the segment ends.
+        rounded end. If the segment ends first, or too soon after it for a
+        Part of its own, the Part becomes one with the last Part, so the
+        Parts end where the segment ends. If the stream ends first, the
+        Part gets its real duration.
         Note that repeated adjustments may cause drift between the part
         durations in the metadata and those in the media and result in
         playback issues in some clients.
@@ -653,7 +661,8 @@ class StreamMuxer:
         )
         if last_part:
             if held_part := self._held_part:
-                if part.duration <= 0:
+                # The playlist shows a duration with three decimals
+                if round(part.duration, 3) <= 0:
                     part.duration += held_part.duration
                     part.data = held_part.data + part.data
                 else:
@@ -671,11 +680,14 @@ class StreamMuxer:
             # For the last part, these will get set again elsewhere so we can skip
             # setting them here.
             self._memory_file_pos = self._memory_file.tell()
-            self._part_start_dts = adjusted_dts
             if adjusted_dts > packet.dts:
                 self._held_part = part
+                self._held_part_media_duration = float(
+                    (packet.dts - self._part_start_dts) * packet.time_base
+                )
             else:
                 self._output_part(part)
+            self._part_start_dts = adjusted_dts
         self._part_has_keyframe = False
 
     def close(self) -> None:
@@ -684,6 +696,11 @@ class StreamMuxer:
             self._av_output.close()
         finally:
             self._memory_file.close()
+            if self._held_part:
+                # The stream ended before the rounded end
+                self._held_part.duration = self._held_part_media_duration
+                self._output_part(self._held_part)
+                self._held_part = None
 
 
 @contextlib.contextmanager

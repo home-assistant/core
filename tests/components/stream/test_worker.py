@@ -50,6 +50,7 @@ from homeassistant.components.stream.worker import (
     StreamMuxer,
     StreamState,
     StreamWorkerError,
+    closing_stream_worker,
     hevc_parameter_set_id,
     hevc_parameter_sets,
     hevc_slice_pps_id,
@@ -1510,8 +1511,9 @@ def test_known_parameter_sets_switch() -> None:
     assert muxer._parameter_sets_changed(first)
 
 
-def _rounded_part_muxer(hass: MagicMock, codec: str) -> StreamMuxer:
-    """Return a muxer with 1 s parts that outputs at once."""
+def _rounded_part_muxer(codec: str, part_target_duration: float = 1) -> StreamMuxer:
+    """Return a muxer that hands its parts over at once."""
+    hass = MagicMock()
     hass.loop.call_soon_threadsafe = lambda target, *args: target(*args)
     video_stream = MagicMock(spec=av.VideoStream)
     video_stream.name = codec
@@ -1519,19 +1521,21 @@ def _rounded_part_muxer(hass: MagicMock, codec: str) -> StreamMuxer:
     settings = StreamSettings(
         ll_hls=True,
         min_segment_duration=5.9,
-        part_target_duration=1,
+        part_target_duration=part_target_duration,
         hls_advance_part_limit=3,
         hls_part_timeout=2,
     )
     return StreamMuxer(hass, video_stream, None, None, MagicMock(), settings)
 
 
-def _video_packet(muxer: StreamMuxer, dts: int, is_keyframe: bool = False) -> MagicMock:
+def _video_packet(
+    muxer: StreamMuxer, dts: int, is_keyframe: bool = False, time_base: int = 1000
+) -> MagicMock:
     """Return a video packet of the muxer's input stream."""
     return MagicMock(
         spec=av.Packet,
         stream=muxer._input_video_stream,
-        time_base=fractions.Fraction(1, 1000),
+        time_base=fractions.Fraction(1, time_base),
         dts=dts,
         pts=dts,
         is_keyframe=is_keyframe,
@@ -1550,7 +1554,7 @@ def test_last_part_after_rounded_part(
     segment_end: int, expected: list[tuple[float, bytes]]
 ) -> None:
     """Test the parts of a segment end with it after a part that is rounded up."""
-    muxer = _rounded_part_muxer(MagicMock(), "h264")
+    muxer = _rounded_part_muxer("h264")
     with patch.object(
         muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
     ):
@@ -1589,7 +1593,7 @@ def test_fragment_before_rounded_part_end(
     keyframe: bool, segment_end: int, expected: list[tuple[float, bytes]]
 ) -> None:
     """Test a fragment that ends before the rounded up end of the part before it."""
-    muxer = _rounded_part_muxer(MagicMock(), "h264")
+    muxer = _rounded_part_muxer("h264")
     with patch.object(
         muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
     ):
@@ -1607,9 +1611,94 @@ def test_fragment_before_rounded_part_end(
     assert [(pytest.approx(part.duration), part.data) for part in parts] == expected
 
 
+@pytest.mark.parametrize(
+    ("packets", "expected"),
+    [
+        # A part of its own would show as 0.000 at the first packet
+        pytest.param((850, 900), [(0.85, b"first"), (0.05, b"second")], id="at-end"),
+        pytest.param((900,), [(0.85, b"first"), (0.05, b"second")], id="after-end"),
+    ],
+)
+def test_fragment_at_rounded_part_end(
+    packets: tuple[int, ...], expected: list[tuple[float, bytes]]
+) -> None:
+    """Test a fragment that ends by the rounded up end of the part before it."""
+    muxer = _rounded_part_muxer("h264")
+    with patch.object(
+        muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
+    ):
+        muxer.reset(0)
+        segment = muxer._segment = MagicMock()
+        muxer._memory_file.write(b"first")
+        muxer.check_flush_part(_video_packet(muxer, 800))
+        muxer._part_has_keyframe = True
+        muxer._memory_file.write(b"second")
+        for dts in packets:
+            muxer.check_flush_part(_video_packet(muxer, dts))
+
+    parts = [call.args[0] for call in segment.async_add_part.call_args_list]
+    assert [(pytest.approx(part.duration), part.data) for part in parts] == expected
+    assert [part.has_keyframe for part in parts] == [False, True]
+
+
+@pytest.mark.parametrize(
+    ("segment_end", "expected"),
+    [
+        # The rounded up end of the first part is at 57374.99999999999
+        pytest.param(57375, [(0.6375, b"firstlast")], id="float-remainder"),
+        pytest.param(57419, [(0.6375, b"firstlast")], id="shown-as-zero"),
+        pytest.param(57465, [(0.6375, b"first"), (0.001, b"last")], id="shown"),
+    ],
+)
+def test_last_part_shown_as_zero(
+    segment_end: int, expected: list[tuple[float, bytes]]
+) -> None:
+    """Test a last part too short for the playlist's three decimals."""
+    muxer = _rounded_part_muxer("h264", part_target_duration=0.75)
+    with patch.object(
+        muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
+    ):
+        muxer.reset(0)
+        segment = muxer._segment = MagicMock()
+        muxer._memory_file.write(b"first")
+        muxer.check_flush_part(_video_packet(muxer, 54000, time_base=90000))
+        muxer._memory_file.write(b"last")
+        muxer.flush(_video_packet(muxer, segment_end, time_base=90000), last_part=True)
+
+    parts = [call.args[0] for call in segment.async_add_part.call_args_list]
+    assert [
+        (pytest.approx(part.duration, abs=5e-4), part.data) for part in parts
+    ] == expected
+    assert sum(part.duration for part in parts) == pytest.approx(segment_end / 90000)
+
+
+@pytest.mark.parametrize("close_error", [None, av.ArgumentError(22, "close")])
+def test_close_outputs_rounded_part(close_error: av.FFmpegError | None) -> None:
+    """Test a part held for its rounded up end is not lost when the stream ends."""
+    muxer = _rounded_part_muxer("h264")
+    with patch.object(
+        muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
+    ):
+        muxer.reset(0)
+        segment = muxer._segment = MagicMock()
+        muxer._memory_file.write(b"first")
+        muxer.check_flush_part(_video_packet(muxer, 800))
+        muxer._av_output.close.side_effect = close_error
+        with (
+            pytest.raises(StreamWorkerError),
+            closing_stream_worker(MagicMock(), muxer),
+        ):
+            raise StreamWorkerError("Worker failed")
+
+    (call,) = segment.async_add_part.call_args_list
+    assert call.args[0].duration == pytest.approx(0.8)
+    assert call.args[0].data == b"first"
+    assert call.args[1] == 0
+
+
 def test_rounded_part_is_output_at_its_end() -> None:
     """Test a part that is rounded up waits for the packet at its end."""
-    muxer = _rounded_part_muxer(MagicMock(), "h264")
+    muxer = _rounded_part_muxer("h264")
     with patch.object(
         muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
     ):
@@ -1635,7 +1724,7 @@ def test_rounded_part_is_output_at_its_end() -> None:
 
 def test_init_change_after_rounded_part() -> None:
     """Test an init change before the rounded up end of the previous part."""
-    muxer = _rounded_part_muxer(MagicMock(), "hevc")
+    muxer = _rounded_part_muxer("hevc")
     with (
         patch.object(
             muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
