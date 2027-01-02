@@ -341,6 +341,14 @@ async def test_notify_sensor(hass: HomeAssistant) -> None:
     saved_device_data_changed_callback({"temp_unit": "C"})
     assert entry.data[CONF_DEVICE_DATA] == {"temp_unit": "C"}
 
+    # The library changes the dict in place and passes it again.
+    device_data = {"temp_unit": "F"}
+    saved_device_data_changed_callback(device_data)
+    device_data["temp_unit"] = "C"
+    assert entry.data[CONF_DEVICE_DATA] == {"temp_unit": "F"}
+    saved_device_data_changed_callback(device_data)
+    assert entry.data[CONF_DEVICE_DATA] == {"temp_unit": "C"}
+
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_ibs_p02b_sensors(
