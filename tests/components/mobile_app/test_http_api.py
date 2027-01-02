@@ -39,7 +39,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .const import REGISTER, REGISTER_CLEARTEXT, RENDER_TEMPLATE
+from .const import CUSTOM_CLOUDHOOK_URL, REGISTER, REGISTER_CLEARTEXT, RENDER_TEMPLATE
 
 
 async def test_registration(
@@ -283,6 +283,9 @@ async def test_registration_again_setup_fails(
     assert resp.status == HTTPStatus.CREATED
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     old_data = dict(entry.data)
+    mobile_app.async_register_cloudhook_url(
+        hass, old_data[CONF_WEBHOOK_ID], CUSTOM_CLOUDHOOK_URL
+    )
 
     # Only the setup with the new registration fails
     with patch.object(
@@ -304,6 +307,7 @@ async def test_registration_again_setup_fails(
         json={"type": "get_config", "data": {}},
     )
     assert resp.status == HTTPStatus.OK
+    assert (await resp.json())[CONF_CLOUDHOOK_URL] == CUSTOM_CLOUDHOOK_URL
 
 
 async def test_registration_again_disabled_entry_setup_fails(
@@ -642,10 +646,11 @@ async def test_registration_again_request_cancelled(
 async def test_webhook_command_keeps_registration(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
-    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
     hass_read_only_access_token: str,
 ) -> None:
     """Test a webhook command uses its registration if the app registers again."""
+    hass_read_only_user.local_only = True
     await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
     api_client = await hass_client()
 
@@ -654,6 +659,7 @@ async def test_webhook_command_keeps_registration(
     )
     assert resp.status == HTTPStatus.CREATED
     old_webhook_id = (await resp.json())[CONF_WEBHOOK_ID]
+    mobile_app.async_register_cloudhook_url(hass, old_webhook_id, CUSTOM_CLOUDHOOK_URL)
 
     command_started = asyncio.Event()
     continue_command = asyncio.Event()
@@ -677,10 +683,6 @@ async def test_webhook_command_keeps_registration(
             "homeassistant.components.cloud.async_remote_ui_url",
             return_value="https://remote.ui",
         ),
-        patch(
-            "homeassistant.components.mobile_app.webhook.async_is_local_only_user",
-            return_value=False,
-        ) as mock_is_local_only_user,
     ):
         command_task = asyncio.create_task(
             api_client.post(
@@ -696,12 +698,22 @@ async def test_webhook_command_keeps_registration(
             "/api/mobile_app/registrations", json=REGISTER_CLEARTEXT
         )
         assert resp.status == HTTPStatus.CREATED
+        new_webhook_id = (await resp.json())[CONF_WEBHOOK_ID]
 
         continue_command.set()
         resp = await command_task
 
     assert resp.status == HTTPStatus.OK
-    mock_is_local_only_user.assert_called_once_with(hass, hass_admin_user.id)
+    config = await resp.json()
+    assert CONF_CLOUDHOOK_URL not in config
+    assert config[CONF_REMOTE_UI_URL] == "https://remote.ui"
+
+    hass_read_only_user.local_only = False
+    resp = await read_only_client.post(
+        f"/api/webhook/{new_webhook_id}", json={"type": "get_config"}
+    )
+    assert resp.status == HTTPStatus.OK
+    assert CONF_CLOUDHOOK_URL not in await resp.json()
 
 
 @pytest.fixture

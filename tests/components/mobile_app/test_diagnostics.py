@@ -7,10 +7,11 @@ from pytest_homeassistant.components.diagnostics import get_diagnostics_for_conf
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import mobile_app
 from homeassistant.components.mobile_app.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
-from .const import REGISTER_CLEARTEXT
+from .const import CUSTOM_CLOUDHOOK_URL, REGISTER_CLEARTEXT
 
 
 async def test_entry_diagnostics(
@@ -33,6 +34,7 @@ async def test_entry_diagnostics(
     )
     assert reg_resp.status == HTTPStatus.CREATED
     webhook_id = (await reg_resp.json())["webhook_id"]
+    mobile_app.async_register_cloudhook_url(hass, webhook_id, CUSTOM_CLOUDHOOK_URL)
 
     for sensor_type, unique_id in (
         ("sensor", "battery_level"),

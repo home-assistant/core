@@ -18,9 +18,13 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
+from homeassistant.components import mobile_app
 from homeassistant.components.camera import CameraEntityFeature
 from homeassistant.components.mobile_app.const import (
+    CONF_CLOUDHOOK_URL,
+    CONF_REMOTE_UI_URL,
     CONF_SECRET,
+    CONF_USER_ID,
     DATA_DELETED_IDS,
     DATA_DEVICES,
     DOMAIN,
@@ -45,7 +49,14 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from .const import CALL_SERVICE, FIRE_EVENT, REGISTER_CLEARTEXT, RENDER_TEMPLATE, UPDATE
+from .const import (
+    CALL_SERVICE,
+    CUSTOM_CLOUDHOOK_URL,
+    FIRE_EVENT,
+    REGISTER_CLEARTEXT,
+    RENDER_TEMPLATE,
+    UPDATE,
+)
 
 from tests.components.conversation import MockAgent
 
@@ -331,21 +342,32 @@ async def test_webhook_handle_get_config(
     assert expected_dict == json
 
 
+@pytest.mark.parametrize(
+    ("cloud_data", "expected_url"),
+    [
+        pytest.param(
+            {CONF_CLOUDHOOK_URL: "https://hooks.nabu.casa/test"},
+            "https://hooks.nabu.casa/test",
+            id="cloud",
+        ),
+        pytest.param({}, CUSTOM_CLOUDHOOK_URL, id="custom"),
+    ],
+)
 async def test_webhook_handle_get_config_with_cloudhook_and_active_subscription(
     hass: HomeAssistant,
     create_registrations: tuple[dict[str, Any], dict[str, Any]],
     webhook_client: TestClient,
+    cloud_data: dict[str, str],
+    expected_url: str,
 ) -> None:
-    """Test get_config returns cloudhook_url when there's an active subscription."""
-    webhook_id = create_registrations[1]["webhook_id"]
+    """Test get_config prefers an available Cloud URL over a custom URL."""
+    webhook_id = create_registrations[1][CONF_WEBHOOK_ID]
     webhook_url = f"/api/webhook/{webhook_id}"
-
-    # Get the config entry and add cloudhook_url to it
     config_entry = hass.config_entries.async_entries(DOMAIN)[1]
     hass.config_entries.async_update_entry(
-        config_entry,
-        data={**config_entry.data, "cloudhook_url": "https://hooks.nabu.casa/test"},
+        config_entry, data={**config_entry.data, **cloud_data}
     )
+    mobile_app.async_register_cloudhook_url(hass, webhook_id, CUSTOM_CLOUDHOOK_URL)
 
     with (
         patch(
@@ -361,11 +383,8 @@ async def test_webhook_handle_get_config_with_cloudhook_and_active_subscription(
         assert resp.status == HTTPStatus.OK
         json_resp = await resp.json()
 
-        # Cloudhook should be in response
-        assert "cloudhook_url" in json_resp
-        assert json_resp["cloudhook_url"] == "https://hooks.nabu.casa/test"
-        # Remote UI should also be in response
-        assert "remote_ui_url" in json_resp
+        assert json_resp[CONF_CLOUDHOOK_URL] == expected_url
+        assert json_resp[CONF_REMOTE_UI_URL] == "https://remote.ui.url"
 
 
 async def test_webhook_handle_get_config_with_cloudhook_no_subscription(
@@ -373,54 +392,75 @@ async def test_webhook_handle_get_config_with_cloudhook_no_subscription(
     create_registrations: tuple[dict[str, Any], dict[str, Any]],
     webhook_client: TestClient,
 ) -> None:
-    """Test get_config doesn't return cloudhook_url without active subscription."""
-    webhook_id = create_registrations[1]["webhook_id"]
+    """Test only the custom URL is available without an active subscription."""
+    webhook_id = create_registrations[1][CONF_WEBHOOK_ID]
     webhook_url = f"/api/webhook/{webhook_id}"
 
-    # Get the config entry and add cloudhook_url to it
     config_entry = hass.config_entries.async_entries(DOMAIN)[1]
     hass.config_entries.async_update_entry(
         config_entry,
-        data={**config_entry.data, "cloudhook_url": "https://hooks.nabu.casa/test"},
+        data={**config_entry.data, CONF_CLOUDHOOK_URL: "https://hooks.nabu.casa/test"},
     )
 
     with patch(
         "homeassistant.components.cloud.async_active_subscription",
         return_value=False,
     ):
+        unregister = mobile_app.async_register_cloudhook_url(
+            hass, webhook_id, CUSTOM_CLOUDHOOK_URL
+        )
         resp = await webhook_client.post(webhook_url, json={"type": "get_config"})
         assert resp.status == HTTPStatus.OK
         json_resp = await resp.json()
+        assert json_resp[CONF_CLOUDHOOK_URL] == CUSTOM_CLOUDHOOK_URL
+        assert CONF_REMOTE_UI_URL not in json_resp
 
-        # Cloudhook should NOT be in response even though it exists in config entry
-        assert "cloudhook_url" not in json_resp
-        # Remote UI should also not be in response
-        assert "remote_ui_url" not in json_resp
+        unregister()
+        resp = await webhook_client.post(webhook_url, json={"type": "get_config"})
+        assert resp.status == HTTPStatus.OK
+        json_resp = await resp.json()
+        assert CONF_CLOUDHOOK_URL not in json_resp
+        assert CONF_REMOTE_UI_URL not in json_resp
+        assert config_entry.data[CONF_CLOUDHOOK_URL] == "https://hooks.nabu.casa/test"
 
 
-async def test_webhook_handle_get_config_with_cloudhook_local_only_user(
+@pytest.mark.parametrize(
+    ("local_only", "user_data"),
+    [
+        pytest.param(True, {}, id="local-only"),
+        pytest.param(False, {CONF_USER_ID: "missing"}, id="missing-user"),
+    ],
+)
+@pytest.mark.parametrize("subscribed", [True, False], ids=["cloud", "no-cloud"])
+async def test_webhook_get_config_omits_urls(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
     create_registrations: tuple[dict[str, Any], dict[str, Any]],
     webhook_client: TestClient,
+    local_only: bool,
+    user_data: dict[str, str],
+    subscribed: bool,
 ) -> None:
-    """Test get_config omits cloudhook/remote_ui_url for local users."""
-    hass_admin_user.local_only = True
-
-    webhook_id = create_registrations[1]["webhook_id"]
+    """Test local-only and missing users cannot receive either URL."""
+    hass_admin_user.local_only = local_only
+    webhook_id = create_registrations[1][CONF_WEBHOOK_ID]
+    mobile_app.async_register_cloudhook_url(hass, webhook_id, CUSTOM_CLOUDHOOK_URL)
     webhook_url = f"/api/webhook/{webhook_id}"
 
-    # Get the config entry and add cloudhook_url to it
     config_entry = hass.config_entries.async_entries(DOMAIN)[1]
     hass.config_entries.async_update_entry(
         config_entry,
-        data={**config_entry.data, "cloudhook_url": "https://hooks.nabu.casa/test"},
+        data={
+            **config_entry.data,
+            **user_data,
+            CONF_CLOUDHOOK_URL: "https://hooks.nabu.casa/test",
+        },
     )
 
     with (
         patch(
             "homeassistant.components.cloud.async_active_subscription",
-            return_value=True,
+            return_value=subscribed,
         ),
         patch(
             "homeassistant.components.cloud.async_remote_ui_url",
@@ -431,8 +471,65 @@ async def test_webhook_handle_get_config_with_cloudhook_local_only_user(
         assert resp.status == HTTPStatus.OK
         json_resp = await resp.json()
 
-        assert "cloudhook_url" not in json_resp
-        assert "remote_ui_url" not in json_resp
+        assert CONF_CLOUDHOOK_URL not in json_resp
+        assert CONF_REMOTE_UI_URL not in json_resp
+
+
+async def test_custom_cloudhook_deactivated_user(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test a deactivated user's existing webhook cannot retrieve a custom URL."""
+    webhook_id = create_registrations[1][CONF_WEBHOOK_ID]
+    mobile_app.async_register_cloudhook_url(hass, webhook_id, CUSTOM_CLOUDHOOK_URL)
+    client = await hass_client_no_auth()
+    path = f"/api/webhook/{webhook_id}"
+    resp = await client.post(path, json={"type": "get_config"})
+    assert (await resp.json())[CONF_CLOUDHOOK_URL] == CUSTOM_CLOUDHOOK_URL
+
+    await hass.auth.async_update_user(hass_admin_user, is_active=False)
+    resp = await client.post(path, json={"type": "get_config"})
+    assert resp.status == HTTPStatus.OK
+    config = await resp.json()
+    assert "instance_id" in config
+    assert CONF_CLOUDHOOK_URL not in config
+
+
+async def test_encrypted_custom_cloudhook(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test only the selected app receives the URL in its encrypted response."""
+    encrypted, other = create_registrations
+    webhook_id = encrypted[CONF_WEBHOOK_ID]
+    key = encrypted[CONF_SECRET]
+    mobile_app.async_register_cloudhook_url(hass, webhook_id, CUSTOM_CLOUDHOOK_URL)
+
+    resp = await webhook_client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "type": "get_config",
+            "encrypted": True,
+            "encrypted_data": encrypt_payload(key, {}),
+        },
+    )
+    assert resp.status == HTTPStatus.OK
+    assert CUSTOM_CLOUDHOOK_URL not in await resp.text()
+    payload = decrypt_payload(key, (await resp.json())["encrypted_data"])
+    assert payload[CONF_CLOUDHOOK_URL] == CUSTOM_CLOUDHOOK_URL
+    assert CONF_REMOTE_UI_URL not in payload
+    assert CONF_CLOUDHOOK_URL not in hass.config_entries.async_entries(DOMAIN)[0].data
+
+    resp = await webhook_client.post(
+        f"/api/webhook/{other[CONF_WEBHOOK_ID]}", json={"type": "get_config"}
+    )
+    assert resp.status == HTTPStatus.OK
+    assert CONF_CLOUDHOOK_URL not in await resp.json()
+    assert CUSTOM_CLOUDHOOK_URL not in caplog.text
 
 
 async def test_webhook_returns_error_incorrect_json(

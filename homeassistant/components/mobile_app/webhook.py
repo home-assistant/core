@@ -94,6 +94,7 @@ from .const import (
     CONF_SECRET,
     CONF_USER_ID,
     DATA_CONFIG_ENTRIES,
+    DATA_CUSTOM_CLOUDHOOK_URLS,
     DATA_DELETED_IDS,
     DATA_DEVICES,
     DATA_PENDING_UPDATES,
@@ -109,7 +110,6 @@ from .const import (
 )
 from .device_tracker import LOCATION_UPDATE_SCHEMA
 from .helpers import (
-    async_is_local_only_user,
     decrypt_payload,
     decrypt_payload_legacy,
     empty_okay_response,
@@ -747,9 +747,8 @@ async def webhook_get_config(
     registration = config_entry.data
     hass_config = hass.config.as_dict()
 
-    device: dr.DeviceEntry = hass.data[DOMAIN][DATA_DEVICES][
-        registration[CONF_WEBHOOK_ID]
-    ]
+    webhook_id = registration[CONF_WEBHOOK_ID]
+    device: dr.DeviceEntry = hass.data[DOMAIN][DATA_DEVICES][webhook_id]
 
     resp = {
         "latitude": hass_config["latitude"],
@@ -765,15 +764,17 @@ async def webhook_get_config(
         "theme_color": MANIFEST_JSON["theme_color"],
     }
 
-    if cloud.async_active_subscription(hass) and not await async_is_local_only_user(
-        hass, registration[CONF_USER_ID]
-    ):
-        if CONF_CLOUDHOOK_URL in registration:
-            resp[CONF_CLOUDHOOK_URL] = registration[CONF_CLOUDHOOK_URL]
-        with suppress(cloud.CloudNotAvailable):
-            resp[CONF_REMOTE_UI_URL] = cloud.async_remote_ui_url(hass)
-
-    webhook_id = registration[CONF_WEBHOOK_ID]
+    user = await hass.auth.async_get_user(registration[CONF_USER_ID])
+    if user is not None and not user.local_only:
+        if cloud.async_active_subscription(hass):
+            if CONF_CLOUDHOOK_URL in registration:
+                resp[CONF_CLOUDHOOK_URL] = registration[CONF_CLOUDHOOK_URL]
+            with suppress(cloud.CloudNotAvailable):
+                resp[CONF_REMOTE_UI_URL] = cloud.async_remote_ui_url(hass)
+        if user.is_active and (
+            custom_url := hass.data[DOMAIN][DATA_CUSTOM_CLOUDHOOK_URLS].get(webhook_id)
+        ):
+            resp.setdefault(CONF_CLOUDHOOK_URL, custom_url)
 
     entities = {}
     for entry in er.async_entries_for_config_entry(
