@@ -1,0 +1,194 @@
+# serializer version: 1
+# name: test_list_zones
+  dict({
+    'zones': list([
+      dict({
+        'disabled': True,
+        'editable': True,
+        'entity_id': 'zone.gym',
+        'latitude': 52.35,
+        'longitude': 4.87,
+        'name': 'Gym',
+        'passive': False,
+        'persons': list([
+        ]),
+        'radius': 50.0,
+      }),
+      dict({
+        'editable': False,
+        'entity_id': 'zone.school',
+        'latitude': 52.36,
+        'longitude': 4.88,
+        'name': 'School',
+        'passive': True,
+        'persons': list([
+        ]),
+        'radius': 100.0,
+      }),
+      dict({
+        'editable': False,
+        'entity_id': 'zone.home',
+        'icon': 'mdi:home',
+        'latitude': 32.87336,
+        'longitude': -117.22743,
+        'name': 'test home',
+        'passive': False,
+        'persons': list([
+        ]),
+        'radius': 100,
+      }),
+      dict({
+        'editable': True,
+        'entity_id': 'zone.work',
+        'icon': 'mdi:briefcase',
+        'latitude': 52.37,
+        'longitude': 4.89,
+        'name': 'Work',
+        'passive': False,
+        'persons': list([
+          'person.anna',
+        ]),
+        'radius': 200.0,
+      }),
+    ]),
+  })
+# ---
+# name: test_tool_exposure_and_schema
+  dict({
+    'zone__create_zone': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': 'Create a zone, like work or school, to use in automations and to see where persons are. Returns the settings of the new zone.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'icon': dict({
+            'description': "The icon, like 'mdi:briefcase'.",
+            'type': 'string',
+          }),
+          'latitude': dict({
+            'maximum': 90,
+            'minimum': -90,
+            'type': 'number',
+          }),
+          'longitude': dict({
+            'maximum': 180,
+            'minimum': -180,
+            'type': 'number',
+          }),
+          'name': dict({
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'passive': dict({
+            'description': 'A passive zone is only used in automations. Persons and device trackers never get it as their state.',
+            'type': 'boolean',
+          }),
+          'radius': dict({
+            'description': 'The radius of the zone in meters.',
+            'minimum': 0,
+            'type': 'number',
+          }),
+        }),
+        'required': list([
+          'name',
+          'latitude',
+          'longitude',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Create zone',
+    }),
+    'zone__delete_zone': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': 'Delete an editable zone.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'entity_id': dict({
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Delete zone',
+    }),
+    'zone__list_zones': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': 'List the zones, sorted by name, with their location, radius in meters, and the persons in each zone. A zone that is disabled, or that is enabled again but not loaded until Home Assistant restarts, has no persons. Only editable zones can be changed with the zone tools. The home zone follows the location of the home in the core config. Other zones that are not editable come from configuration.yaml.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+      'title': 'List zones',
+    }),
+    'zone__update_zone': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'description': 'Update the settings of an editable zone. Only the given settings change. Returns the new settings.',
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'entity_id': dict({
+            'type': 'string',
+          }),
+          'icon': dict({
+            'description': "The icon, like 'mdi:briefcase'.",
+            'type': 'string',
+          }),
+          'latitude': dict({
+            'maximum': 90,
+            'minimum': -90,
+            'type': 'number',
+          }),
+          'longitude': dict({
+            'maximum': 180,
+            'minimum': -180,
+            'type': 'number',
+          }),
+          'name': dict({
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'passive': dict({
+            'description': 'A passive zone is only used in automations. Persons and device trackers never get it as their state.',
+            'type': 'boolean',
+          }),
+          'radius': dict({
+            'description': 'The radius of the zone in meters.',
+            'minimum': 0,
+            'type': 'number',
+          }),
+        }),
+        'required': list([
+          'entity_id',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Update zone',
+    }),
+  })
+# ---

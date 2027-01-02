@@ -28,6 +28,7 @@ from homeassistant.const import (
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
+    UnitOfFrequency,
     UnitOfMass,
     UnitOfPower,
     UnitOfPressure,
@@ -88,6 +89,12 @@ VICARE_UNIT_TO_HA_UNIT = {
     VICARE_PERCENT: UnitOfRatio.PERCENTAGE,
     VICARE_W: UnitOfPower.WATT,
     VICARE_WH: UnitOfEnergy.WATT_HOUR,
+}
+
+NOISE_REDUCTION_LEVEL_API_TO_HA = {
+    "notReduced": "not_reduced",
+    "slightlyReduced": "slightly_reduced",
+    "maxReduced": "max_reduced",
 }
 
 
@@ -1216,6 +1223,15 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
     ViCareSensorEntityDescription(
+        key="noise_reduction_level",
+        translation_key="noise_reduction_level",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(NOISE_REDUCTION_LEVEL_API_TO_HA.values()),
+        value_getter=lambda api: NOISE_REDUCTION_LEVEL_API_TO_HA[
+            api.getNoiseReductionLevel()
+        ],
+    ),
+    ViCareSensorEntityDescription(
         key="spf_total",
         translation_key="spf_total",
         state_class=SensorStateClass.MEASUREMENT,
@@ -1307,6 +1323,32 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
         value_getter=lambda api: api.getFuelNeed(),
         unit_getter=lambda api: api.getFuelUnit(),
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_level",
+        translation_key="fuel_level",
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelCurrent(),
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_capacity",
+        translation_key="fuel_capacity",
+        device_class=SensorDeviceClass.WEIGHT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelCapacity(),
+        entity_registry_enabled_default=False,
+    ),
+    ViCareSensorEntityDescription(
+        key="fuel_minimum",
+        translation_key="fuel_minimum",
+        device_class=SensorDeviceClass.WEIGHT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        value_getter=lambda api: api.getFuelMinimal(),
+        entity_registry_enabled_default=False,
     ),
     ViCareSensorEntityDescription(
         key="ash_level",
@@ -1716,7 +1758,6 @@ BURNER_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 COMPRESSOR_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ViCareSensorEntityDescription(
         key="compressor_power",
-        translation_key="compressor_power",
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         value_getter=lambda api: api.getPower(),
         unit_getter=lambda api: api.getPowerUnit(),
@@ -1729,6 +1770,15 @@ COMPRESSOR_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         value_getter=lambda api: api.getModulation(),
         unit_getter=lambda api: api.getModulationUnit(),
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    ViCareSensorEntityDescription(
+        key="compressor_speed",
+        translation_key="compressor_speed",
+        # ViCare reports revolutions per second, i.e. the rotational frequency
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        device_class=SensorDeviceClass.FREQUENCY,
+        value_getter=lambda api: api.getSpeed(),
         state_class=SensorStateClass.MEASUREMENT,
     ),
     ViCareSensorEntityDescription(
@@ -1907,6 +1957,30 @@ INVERTER_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 ROOM_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ROOM_TEMPERATURE_SENSOR,
     ROOM_HUMIDITY_SENSOR,
+    ViCareSensorEntityDescription(
+        key="room_comfort_heating_temperature",
+        translation_key="comfort_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointComfortHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_normal_heating_temperature",
+        translation_key="normal_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointNormalHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_reduced_heating_temperature",
+        translation_key="reduced_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointReducedHeating(api.id),
+    ),
 )
 
 

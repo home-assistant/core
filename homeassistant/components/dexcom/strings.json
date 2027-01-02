@@ -53,6 +53,9 @@
     "account_error": {
       "message": "Failed to log in to Dexcom, the account credentials are invalid"
     },
+    "account_rejected": {
+      "message": "Dexcom rejected the account credentials, retrying"
+    },
     "session_error": {
       "message": "Failed to fetch data from Dexcom, the session could not be established"
     }

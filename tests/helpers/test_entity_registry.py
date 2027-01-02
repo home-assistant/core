@@ -36,6 +36,7 @@ from homeassistant.core import (
     callback,
     valid_entity_id,
 )
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import MaxLengthExceeded
 from homeassistant.helpers import (
     area_registry as ar,
@@ -2340,6 +2341,7 @@ async def test_migration_1_1(hass: HomeAssistant, hass_storage: dict[str, Any]) 
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2544,6 +2546,7 @@ async def test_migration_1_11(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2717,6 +2720,7 @@ async def test_migration_1_18(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -2965,6 +2969,7 @@ async def test_migration_1_21(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -4393,6 +4398,49 @@ async def test_restore_states(
     assert hass.states.get("light.simple") is None
     assert hass.states.get("light.disabled") is None
     assert hass.states.get("light.all_info_set") is None
+
+
+@pytest.mark.parametrize(
+    ("customize_key", "customize_match"),
+    [
+        pytest.param("customize", "sensor.simple", id="entity"),
+        pytest.param("customize_domain", "sensor", id="domain"),
+        pytest.param("customize_glob", "sensor.sim*", id="glob"),
+    ],
+)
+async def test_restore_states_applies_customize(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    customize_key: str,
+    customize_match: str,
+) -> None:
+    """Test customizations are applied to restored states."""
+    await async_process_ha_core_config(
+        hass,
+        {customize_key: {customize_match: {"state_class": None, "icon": "mdi:custom"}}},
+    )
+    hass.set_state(CoreState.not_running)
+    entity_registry.async_get_or_create(
+        "sensor",
+        "hue",
+        "1234",
+        suggested_object_id="simple",
+        capabilities={"state_class": "measurement"},
+        original_icon="mdi:original",
+    )
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START, {})
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.simple")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert state.attributes == {
+        "icon": "mdi:custom",
+        "restored": True,
+        "state_class": None,
+        "supported_features": 0,
+    }
 
 
 @pytest.mark.parametrize(
@@ -8621,6 +8669,7 @@ async def test_migration_1_23(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {
@@ -8774,6 +8823,7 @@ async def test_migration_1_24(
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
         "key": er.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entities": [
                 {**entity_with_unit, "original_unit_of_measurement": "°C"},

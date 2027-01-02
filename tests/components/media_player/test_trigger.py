@@ -7,18 +7,12 @@ from pytest_homeassistant.components.common import (
     TargetSupport,
     TriggerStateDescription,
     arm_trigger,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
     assert_trigger_ignores_limit_entities_with_wrong_unit,
-    assert_trigger_options_supported,
-    assert_triggers_target_support,
     parametrize_numerical_attribute_changed_trigger_states,
     parametrize_numerical_attribute_crossed_threshold_trigger_states,
-    parametrize_target_entities,
     parametrize_trigger_states,
-    target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components.media_player import (
     MediaPlayerEntityStateAttribute,
@@ -30,12 +24,6 @@ from homeassistant.core import HomeAssistant
 
 _VOLUME_CHANGED_THRESHOLD = {"threshold": {"type": "any"}}
 _VOLUME_CROSSED_THRESHOLD = {"threshold": {"type": "above", "value": {"number": 50}}}
-
-
-@pytest.fixture
-async def target_media_players(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple media player entities associated with different targets."""
-    return await target_entities(hass, "media_player")
 
 
 # is_muted=True states (mute attr True OR volume_level == 0)
@@ -112,22 +100,22 @@ def parametrize_muted_trigger_states(
     )
 
 
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "muted": TargetSupport.STANDARD,
-    "unmuted": TargetSupport.STANDARD,
-    "volume_changed": TargetSupport.STANDARD,
-    "volume_crossed_threshold": TargetSupport.STANDARD,
-    "paused_playing": TargetSupport.STANDARD,
-    "started_playing": TargetSupport.STANDARD,
-    "stopped_playing": TargetSupport.STANDARD,
-    "turned_off": TargetSupport.STANDARD,
-    "turned_on": TargetSupport.STANDARD,
-}
+class TestMediaPlayerTriggers(EntityTriggerTests):
+    """Test the media player triggers."""
 
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "muted": TargetSupport.STANDARD,
+        "unmuted": TargetSupport.STANDARD,
+        "volume_changed": TargetSupport.STANDARD,
+        "volume_crossed_threshold": TargetSupport.STANDARD,
+        "paused_playing": TargetSupport.STANDARD,
+        "started_playing": TargetSupport.STANDARD,
+        "stopped_playing": TargetSupport.STANDARD,
+        "turned_off": TargetSupport.STANDARD,
+        "turned_on": TargetSupport.STANDARD,
+    }
+    TRIGGER_OPTIONS = [
         ("media_player.muted", {}, True, True),
         ("media_player.unmuted", {}, True, True),
         ("media_player.paused_playing", {}, True, True),
@@ -142,342 +130,91 @@ _TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
             True,
             True,
         ),
-    ],
-)
-async def test_media_player_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that media_player triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("media_player"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_muted_trigger_states("media_player.muted", target_muted=True),
-        *parametrize_muted_trigger_states("media_player.unmuted", target_muted=False),
-        *parametrize_trigger_states(
-            trigger="media_player.paused_playing",
-            target_states=[
-                MediaPlayerState.PAUSED,
-            ],
-            other_states=[
-                MediaPlayerState.BUFFERING,
+    ]
+    TRIGGER_STATES = {
+        "media_player": [
+            *parametrize_muted_trigger_states("media_player.muted", target_muted=True),
+            *parametrize_muted_trigger_states(
+                "media_player.unmuted", target_muted=False
+            ),
+            *parametrize_trigger_states(
+                trigger="media_player.paused_playing",
+                target_states=[
+                    MediaPlayerState.PAUSED,
+                ],
+                other_states=[
+                    MediaPlayerState.BUFFERING,
+                    MediaPlayerState.PLAYING,
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="media_player.started_playing",
+                target_states=[
+                    MediaPlayerState.BUFFERING,
+                    MediaPlayerState.PLAYING,
+                ],
+                other_states=[
+                    MediaPlayerState.IDLE,
+                    MediaPlayerState.OFF,
+                    MediaPlayerState.ON,
+                    MediaPlayerState.PAUSED,
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="media_player.stopped_playing",
+                target_states=[
+                    MediaPlayerState.IDLE,
+                    MediaPlayerState.OFF,
+                    MediaPlayerState.ON,
+                ],
+                other_states=[
+                    MediaPlayerState.BUFFERING,
+                    MediaPlayerState.PAUSED,
+                    MediaPlayerState.PLAYING,
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="media_player.turned_off",
+                target_states=[
+                    MediaPlayerState.OFF,
+                ],
+                other_states=[
+                    MediaPlayerState.BUFFERING,
+                    MediaPlayerState.IDLE,
+                    MediaPlayerState.ON,
+                    MediaPlayerState.PAUSED,
+                    MediaPlayerState.PLAYING,
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="media_player.turned_on",
+                target_states=[
+                    MediaPlayerState.BUFFERING,
+                    MediaPlayerState.IDLE,
+                    MediaPlayerState.ON,
+                    MediaPlayerState.PAUSED,
+                    MediaPlayerState.PLAYING,
+                ],
+                other_states=[
+                    MediaPlayerState.OFF,
+                ],
+            ),
+            *parametrize_numerical_attribute_changed_trigger_states(
+                "media_player.volume_changed",
                 MediaPlayerState.PLAYING,
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="media_player.started_playing",
-            target_states=[
-                MediaPlayerState.BUFFERING,
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
+                attribute_value_scale=0.01,
+                attribute_required=True,
+            ),
+            *parametrize_numerical_attribute_crossed_threshold_trigger_states(
+                "media_player.volume_crossed_threshold",
                 MediaPlayerState.PLAYING,
-            ],
-            other_states=[
-                MediaPlayerState.IDLE,
-                MediaPlayerState.OFF,
-                MediaPlayerState.ON,
-                MediaPlayerState.PAUSED,
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="media_player.stopped_playing",
-            target_states=[
-                MediaPlayerState.IDLE,
-                MediaPlayerState.OFF,
-                MediaPlayerState.ON,
-            ],
-            other_states=[
-                MediaPlayerState.BUFFERING,
-                MediaPlayerState.PAUSED,
-                MediaPlayerState.PLAYING,
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="media_player.turned_off",
-            target_states=[
-                MediaPlayerState.OFF,
-            ],
-            other_states=[
-                MediaPlayerState.BUFFERING,
-                MediaPlayerState.IDLE,
-                MediaPlayerState.ON,
-                MediaPlayerState.PAUSED,
-                MediaPlayerState.PLAYING,
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="media_player.turned_on",
-            target_states=[
-                MediaPlayerState.BUFFERING,
-                MediaPlayerState.IDLE,
-                MediaPlayerState.ON,
-                MediaPlayerState.PAUSED,
-                MediaPlayerState.PLAYING,
-            ],
-            other_states=[
-                MediaPlayerState.OFF,
-            ],
-        ),
-    ],
-)
-async def test_media_player_state_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_media_players: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test media player state trigger fires for any state change."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_media_players,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("media_player"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_muted_trigger_states("media_player.muted", target_muted=True),
-        *parametrize_muted_trigger_states("media_player.unmuted", target_muted=False),
-        *parametrize_trigger_states(
-            trigger="media_player.stopped_playing",
-            target_states=[
-                MediaPlayerState.IDLE,
-                MediaPlayerState.OFF,
-                MediaPlayerState.ON,
-            ],
-            other_states=[
-                MediaPlayerState.BUFFERING,
-                MediaPlayerState.PAUSED,
-                MediaPlayerState.PLAYING,
-            ],
-        ),
-    ],
-)
-async def test_media_player_state_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_media_players: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test media player state trigger fires on first entity change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_media_players,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("media_player"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_muted_trigger_states("media_player.muted", target_muted=True),
-        *parametrize_muted_trigger_states("media_player.unmuted", target_muted=False),
-        *parametrize_trigger_states(
-            trigger="media_player.stopped_playing",
-            target_states=[
-                MediaPlayerState.IDLE,
-                MediaPlayerState.OFF,
-                MediaPlayerState.ON,
-            ],
-            other_states=[
-                MediaPlayerState.BUFFERING,
-                MediaPlayerState.PAUSED,
-                MediaPlayerState.PLAYING,
-            ],
-        ),
-    ],
-)
-async def test_media_player_state_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_media_players: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test media player state trigger fires when all entities have changed."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_media_players,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("media_player"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_changed_trigger_states(
-            "media_player.volume_changed",
-            MediaPlayerState.PLAYING,
-            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
-            attribute_value_scale=0.01,
-            attribute_required=True,
-        ),
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "media_player.volume_crossed_threshold",
-            MediaPlayerState.PLAYING,
-            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
-            attribute_value_scale=0.01,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_media_player_volume_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_media_players: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test the media_player volume triggers fire when any entity matches."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_media_players,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("media_player"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "media_player.volume_crossed_threshold",
-            MediaPlayerState.PLAYING,
-            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
-            attribute_value_scale=0.01,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_media_player_volume_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_media_players: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test volume crossed threshold trigger fires for first entity."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_media_players,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("media_player"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "media_player.volume_crossed_threshold",
-            MediaPlayerState.PLAYING,
-            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
-            attribute_value_scale=0.01,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_media_player_volume_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_media_players: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test volume crossed threshold trigger fires for last entity."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_media_players,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
+                attribute_value_scale=0.01,
+                attribute_required=True,
+            ),
+        ],
+    }
 
 
 @pytest.mark.parametrize(

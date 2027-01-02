@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from functools import partial
+from http.client import HTTPException
 import logging
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -15,7 +16,7 @@ from homeassistant.components.media_player import MediaPlayerState, MediaType
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME, CONF_PORT, Platform
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.script import Script, async_validate_actions_config
@@ -201,27 +202,33 @@ class Remote:
         self.source_list: list[str] | None = None
         self.source: str | None = None
 
-    async def async_create_remote_control(self, during_setup: bool = False) -> None:
-        """Create remote control."""
+    async def async_create_remote_control(
+        self, during_setup: bool = False, *, preserve_state: bool = False
+    ) -> None:
+        """Create a client, keeping the current one if command recovery fails."""
+        previous = self._control
         try:
             params = {}
             if self._app_id and self._encryption_key:
                 params["app_id"] = self._app_id
                 params["encryption_key"] = self._encryption_key
 
-            self._control = await self._hass.async_add_executor_job(
+            control = await self._hass.async_add_executor_job(
                 partial(RemoteControl, self._host, self._port, **params)
             )
-
+            if preserve_state and self._control is not previous:
+                return
+            self._control = control
             if during_setup:
                 await self.async_update()
         except (URLError, SOAPError, OSError) as err:
             _LOGGER.debug("Could not establish remote connection: %s", err)
-            self._control = None
-            self.state = MediaPlayerState.OFF
-            self.available = self._on_action is not None
         except Exception:
             _LOGGER.exception("An unknown error occurred")
+        else:
+            return
+
+        if not preserve_state:
             self._control = None
             self.state = MediaPlayerState.OFF
             self.available = self._on_action is not None
@@ -257,8 +264,14 @@ class Remote:
     async def async_select_source(self, source: str) -> None:
         """Select the input of the TV."""
         assert self._control is not None
-        await self._handle_errors(self._control.set_input, source)
-        self.source = source
+        try:
+            self.source = await self._async_command(self._control.set_input, source)
+        except ValueError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_source",
+                translation_placeholders={"source": source},
+            ) from err
 
     async def async_send_key(self, key: Keys | str) -> None:
         """Send a key to the TV and handle exceptions."""
@@ -268,7 +281,11 @@ class Remote:
             key = getattr(key, "value", key)
 
         assert self._control is not None
-        await self._handle_errors(self._control.send_key, key)
+        if key in (Keys.POWER, Keys.POWER.value):
+            # A TV entering standby can close the connection before replying.
+            await self._handle_errors(self._control.send_key, key)
+            return
+        await self._async_command(self._control.send_key, key)
 
     async def async_turn_on(self, context: Context | None) -> None:
         """Turn on the TV."""
@@ -289,19 +306,19 @@ class Remote:
     async def async_set_mute(self, enable: bool) -> None:
         """Set mute based on 'enable'."""
         assert self._control is not None
-        await self._handle_errors(self._control.set_mute, enable)
+        await self._async_command(self._control.set_mute, enable)
 
     async def async_set_volume(self, volume: float) -> None:
         """Set volume level, range 0..1."""
         assert self._control is not None
         volume = int(volume * 100)
-        await self._handle_errors(self._control.set_volume, volume)
+        await self._async_command(self._control.set_volume, volume)
 
     async def async_play_media(self, media_type: MediaType, media_id: str) -> None:
         """Play media."""
         assert self._control is not None
         _LOGGER.debug("Play media: %s (%s)", media_id, media_type)
-        await self._handle_errors(self._control.open_webpage, media_id)
+        await self._async_command(self._control.open_webpage, media_id)
 
     async def async_get_device_info(self) -> dict[str, Any] | None:
         """Return device info."""
@@ -330,6 +347,26 @@ class Remote:
             return None
         else:
             return device_info
+
+    async def _async_command[_R, *_Ts](
+        self, func: Callable[[*_Ts], _R], *args: *_Ts
+    ) -> _R:
+        """Run a command without inferring power state from its response."""
+        control = self._control
+        try:
+            return await self._hass.async_add_executor_job(func, *args)
+        except EncryptionRequired as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="encryption_required"
+            ) from err
+        except (HTTPException, OSError, SOAPError) as err:
+            # Paired TVs can reject an expired session even while polling works.
+            # Reconnect for the next command, but never replay this one.
+            if self._control is control:
+                await self.async_create_remote_control(preserve_state=True)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="command_failed"
+            ) from err
 
     async def _handle_errors[_R, *_Ts](
         self, func: Callable[[*_Ts], _R], *args: *_Ts

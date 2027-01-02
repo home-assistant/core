@@ -56,6 +56,7 @@ from homeassistant.components.telegram_bot.const import (
     ATTR_MESSAGE_THREAD_ID,
     ATTR_PARSER,
     ATTR_REPLY_TO_MSGID,
+    CONF_CHAT_ID,
     DOMAIN,
     PLATFORM_BROADCAST,
     SECTION_ADDITIONAL_SETTINGS,
@@ -66,7 +67,7 @@ from homeassistant.components.telegram_bot.const import (
     TelegramBotServiceResponse,
 )
 from homeassistant.components.telegram_bot.webhooks import TELEGRAM_WEBHOOK_URL
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_API_KEY,
@@ -82,6 +83,7 @@ from homeassistant.core import (
     HomeAssistant,
     ServiceResponse,
 )
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.httpx_client import get_async_client
@@ -468,6 +470,54 @@ async def test_send_sticker_error(hass: HomeAssistant, webhook_bot) -> None:
     assert "mock network error" in str(err.value)
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == "action_failed"
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    "config_entry_fixture",
+    [
+        pytest.param("mock_broadcast_config_entry", id="broadcast"),
+        pytest.param("mock_webhooks_config_entry", id="webhooks"),
+    ],
+)
+@pytest.mark.usefixtures("mock_external_calls", "mock_register_webhook")
+async def test_action_invalid_token_starts_reauth(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    config_entry_fixture: str,
+) -> None:
+    """Test that an action that finds an invalid token starts one reauth flow."""
+    config_entry: MockConfigEntry = request.getfixturevalue(config_entry_fixture)
+    chat_id = next(iter(config_entry.subentries.values())).data[CONF_CHAT_ID]
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.send_message",
+        side_effect=InvalidToken("Unauthorized"),
+    ) as mock_send_message:
+        for _ in range(2):
+            with pytest.raises(HomeAssistantError) as err:
+                await hass.services.async_call(
+                    DOMAIN,
+                    TelegramBotService.SEND_MESSAGE,
+                    {
+                        TelegramBotServiceArgument.MESSAGE: "mock message",
+                        TelegramBotServiceArgument.CHAT_ID: chat_id,
+                    },
+                    blocking=True,
+                )
+            await hass.async_block_till_done()
+            assert err.value.translation_domain == DOMAIN
+            assert err.value.translation_key == "invalid_api_key"
+
+    assert mock_send_message.call_count == 2
+    assert config_entry.state is ConfigEntryState.LOADED
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == config_entry.entry_id
 
 
 async def test_send_message_with_invalid_inline_keyboard(
@@ -1074,6 +1124,132 @@ async def test_polling_platform_start_polling_error_callback(
         assert log_message in caplog.text
 
 
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_polling_invalid_token_starts_reauth(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an invalid token while polling starts reauth and the entry unloads."""
+    with patch(
+        "telegram.Bot.get_updates", side_effect=InvalidToken("Unauthorized")
+    ) as mock_get_updates:
+        mock_polling_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_polling_config_entry.state is ConfigEntryState.LOADED
+        flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        assert len(flows) == 1
+        assert flows[0]["context"]["source"] == SOURCE_REAUTH
+        assert flows[0]["context"]["entry_id"] == mock_polling_config_entry.entry_id
+        assert "Polling stopped because the API key is not valid" in caplog.text
+        assert "Aborting retry loop" not in caplog.text
+        assert "Traceback" not in caplog.text
+
+        assert await hass.config_entries.async_unload(
+            mock_polling_config_entry.entry_id
+        )
+        await hass.async_block_till_done()
+
+    assert mock_polling_config_entry.state is ConfigEntryState.NOT_LOADED
+    # The last call to confirm the offset on stop does not reach the API.
+    mock_get_updates.assert_awaited_once()
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_reauth_after_invalid_token_while_polling_reloads_entry(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test a reauth after polling found an invalid token reloads the entry."""
+    with patch("telegram.Bot.get_updates", side_effect=InvalidToken("Unauthorized")):
+        mock_polling_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        assert len(flows) == 1
+
+    with patch("telegram.Bot.get_updates", return_value=()) as mock_get_updates:
+        result = await hass.config_entries.flow.async_configure(
+            flows[0]["flow_id"], {CONF_API_KEY: "new mock api key"}
+        )
+        await hass.async_block_till_done()
+
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reauth_successful"
+        assert mock_polling_config_entry.state is ConfigEntryState.LOADED
+        # The reloaded entry polls again.
+        mock_get_updates.assert_awaited()
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_reauth_after_invalid_token_on_setup_reloads_entry(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test a reauth after setup failed on an invalid token sets up the entry."""
+    mock_polling_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.get_me",
+        side_effect=InvalidToken("Unauthorized"),
+    ):
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_polling_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"], {CONF_API_KEY: "new mock api key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_polling_config_entry.data[CONF_API_KEY] == "new mock api key"
+    assert mock_polling_config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_polling_invalid_token_found_on_stop(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an invalid token found by the last call on stop does not block unload."""
+    calls = 0
+
+    async def get_updates(*args: Any, **kwargs: Any) -> tuple[Update, ...]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # The long poll is still open when polling stops.
+            await asyncio.Event().wait()
+        raise InvalidToken("Unauthorized")
+
+    with patch("telegram.Bot.get_updates", side_effect=get_updates):
+        mock_polling_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_polling_config_entry.state is ConfigEntryState.LOADED
+
+        assert await hass.config_entries.async_unload(
+            mock_polling_config_entry.entry_id
+        )
+        await hass.async_block_till_done()
+
+    assert mock_polling_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert calls == 2
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert "Traceback" not in caplog.text
+
+
 async def test_webhook_endpoint_unauthorized_update_doesnt_generate_telegram_text_event(
     hass: HomeAssistant,
     webhook_bot,
@@ -1570,7 +1746,7 @@ async def test_async_setup_entry_failed(
     mock_broadcast_config_entry.add_to_hass(hass)
 
     with patch(
-        "homeassistant.components.telegram_bot.Bot.get_me",
+        "homeassistant.components.telegram_bot.bot.Bot.get_me",
     ) as mock_bot:
         mock_bot.side_effect = InvalidToken("mock invalid token error")
 

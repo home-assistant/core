@@ -17,7 +17,13 @@ from homeassistant.helpers import config_validation as cv, service
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.util.dt import as_timestamp, utcnow
 
-from .const import DATA_PROGRAMS, DATA_ZONES, DEFAULT_ZONE_RUN, DOMAIN
+from .const import (
+    DATA_PROGRAMS,
+    DATA_WATERING_QUEUE,
+    DATA_ZONES,
+    DEFAULT_ZONE_RUN,
+    DOMAIN,
+)
 
 if TYPE_CHECKING:
     from . import RainMachineConfigEntry
@@ -161,7 +167,7 @@ SERVICE_RESTRICT_WATERING_SCHEMA = SERVICE_SCHEMA.extend(
 async def async_update_programs_and_zones(
     hass: HomeAssistant, entry: RainMachineConfigEntry
 ) -> None:
-    """Update program and zone DataUpdateCoordinators.
+    """Update program, zone, and watering queue coordinators.
 
     Program and zone updates always go together because of how linked they are:
     programs affect zones and certain combinations of zones affect programs.
@@ -171,6 +177,7 @@ async def async_update_programs_and_zones(
     # the connection for each coordinator.
     await data.coordinators[DATA_PROGRAMS].async_refresh()
     await data.coordinators[DATA_ZONES].async_refresh()
+    await data.coordinators[DATA_WATERING_QUEUE].async_refresh()
 
 
 @callback

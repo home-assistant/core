@@ -1,3 +1,19 @@
+get_final_prices:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            - integration: ecosmart
+    start_date:
+      required: true
+      selector:
+        date:
+    end_date:
+      required: true
+      selector:
+        date:
 get_forecasts:
   fields:
     device_id:

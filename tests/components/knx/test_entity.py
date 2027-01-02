@@ -287,7 +287,13 @@ async def test_disabled_yaml_entity(
     assert res["success"], res
     assert res["result"] == {
         "1/2/3": [
-            {"platform": "switch", "unique_id": "1/2/3", "ui": False, "disabled": True}
+            {
+                "platform": "switch",
+                "unique_id": "1/2/3",
+                "entity_id": "switch.knx_1_2_3",
+                "ui": False,
+                "disabled": True,
+            }
         ]
     }
     # only entities added to Home Assistant are in the live map
@@ -305,7 +311,12 @@ async def test_disable_entity_at_runtime(
         {Platform.SWITCH: {"name": "test", KNX_ADDRESS: "1/2/3"}}
     )
     client = await hass_ws_client(hass)
-    identifier = {"platform": "switch", "unique_id": "1/2/3", "ui": False}
+    identifier = {
+        "platform": "switch",
+        "unique_id": "1/2/3",
+        "entity_id": "switch.test",
+        "ui": False,
+    }
 
     await client.send_json_auto_id({"type": "knx/get_entities_by_group"})
     res = await client.receive_json()

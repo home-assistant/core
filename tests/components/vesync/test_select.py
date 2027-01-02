@@ -459,3 +459,53 @@ def test_auto_preference_unsupported_device() -> None:
         )
 
     assert exc_info.value.translation_key == "auto_preference_not_supported"
+
+
+BASKET_1_NUMBERS = (
+    "number.dual_air_fryer_basket_1_cooking_temperature",
+    "number.dual_air_fryer_basket_1_cooking_time",
+)
+BASKET_2_NUMBERS = (
+    "number.dual_air_fryer_basket_2_cooking_temperature",
+    "number.dual_air_fryer_basket_2_cooking_time",
+)
+
+
+async def test_fryer_cook_mode(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a new cooking mode sets its default temperature and time."""
+    mock_devices_response(aioclient_mock, "Dual Air Fryer")
+
+    with patch(
+        "homeassistant.components.vesync.PLATFORMS", [Platform.NUMBER, Platform.SELECT]
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    entity_id = "select.dual_air_fryer_basket_2_cooking_mode"
+    assert hass.states.get(entity_id).state == "airfry"
+    basket_1 = [hass.states.get(number).state for number in BASKET_1_NUMBERS]
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "dry"},
+        blocking=True,
+    )
+
+    assert hass.states.get(entity_id).state == "dry"
+    # The numbers show the defaults of the new mode
+    assert [hass.states.get(number).state for number in BASKET_2_NUMBERS] == [
+        "55",
+        "360",
+    ]
+    coordinator = config_entry.runtime_data
+    fryer = coordinator.manager.devices.air_fryers[0]
+    recipe = coordinator.fryer_recipe(fryer, 2)
+    assert (recipe.target_temp, recipe.temp_unit, recipe.cook_time) == (55, "c", 21600)
+    # The other basket keeps its settings
+    assert [hass.states.get(number).state for number in BASKET_1_NUMBERS] == basket_1
+    assert coordinator.fryer_recipe(fryer, 1) == fryer.get_mode_recipe("airfry")

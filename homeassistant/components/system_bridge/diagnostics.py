@@ -72,6 +72,33 @@ async def async_get_config_entry_diagnostics(
         data["commands"] = async_redact_data(
             data["commands"], {"arguments", "command", "workingDir"}
         )
+    if data["services"] is not None:
+        # Free text and the IDs providers choose can be private, such as backup paths
+        for item in data["services"]["items"]:
+            item["lists"] = async_redact_data(item["lists"], {"value"})
+            item["actions"] = async_redact_data(
+                item["actions"], {"confirm", "disabled"}
+            )
+            item["stats"] = [
+                async_redact_data(stat, {"value"})
+                if isinstance(stat["value"], str)
+                else stat
+                for stat in item["stats"]
+            ]
+        data["services"] = async_redact_data(
+            data["services"],
+            {
+                "error",
+                "id",
+                "item",
+                "label",
+                "message",
+                "notes",
+                "provider",
+                "source",
+                "summary",
+            },
+        )
     if data["system"] is not None and data["system"]["failed_units"] is not None:
         # Unit names and descriptions can hold paths, such as for mount units
         data["system"]["failed_units"] = async_redact_data(

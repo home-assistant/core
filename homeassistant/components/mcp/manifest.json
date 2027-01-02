@@ -9,5 +9,5 @@
   "documentation": "https://www.home-assistant.io/integrations/mcp",
   "iot_class": "local_polling",
   "quality_scale": "silver",
-  "requirements": ["mcp==2.3.0"]
+  "requirements": ["mcp==2.4.1"]
 }

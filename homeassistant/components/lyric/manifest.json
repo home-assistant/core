@@ -24,5 +24,6 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["aiolyric"],
+  "quality_scale": "bronze",
   "requirements": ["aiolyric==2.5.0"]
 }

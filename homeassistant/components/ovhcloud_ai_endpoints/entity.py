@@ -1,21 +1,22 @@
 """Base entity for OVHcloud AI Endpoints."""
 
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Callable
+from contextlib import aclosing
 import json
-import re
 from typing import Any, Literal
 
 import openai
 from openai.types.chat import (
     ChatCompletionAssistantMessageParam,
+    ChatCompletionChunk,
     ChatCompletionFunctionToolParam,
-    ChatCompletionMessage,
     ChatCompletionMessageFunctionToolCallParam,
     ChatCompletionMessageParam,
     ChatCompletionSystemMessageParam,
     ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
+from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.chat.chat_completion_message_function_tool_call_param import Function
 from openai.types.shared_params import FunctionDefinition
 from probatio import to_openapi
@@ -33,7 +34,8 @@ from .const import DOMAIN, LOGGER
 
 MAX_TOOL_ITERATIONS = 10
 
-_THINK_PATTERN = re.compile(r"<think>(.*?)</think>", re.DOTALL)
+_THINK_START = "<think>"
+_THINK_END = "</think>"
 
 
 def _format_tool(
@@ -105,62 +107,158 @@ def _decode_tool_arguments(arguments: str) -> Any:
         raise HomeAssistantError(f"Unexpected tool argument response: {err}") from err
 
 
-def _split_thinking(content: str | None) -> tuple[str | None, str | None]:
-    """Return (cleaned_content, thinking_content) extracted from ``<think>`` tags."""
-    if not content:
-        return content, None
-    thinking_parts = [m.group(1).strip() for m in _THINK_PATTERN.finditer(content)]
-    if not thinking_parts:
-        return content, None
-    cleaned = _THINK_PATTERN.sub("", content).strip() or None
-    thinking = "\n\n".join(part for part in thinking_parts if part) or None
-    return cleaned, thinking
+def _reasoning_text(delta: ChoiceDelta) -> str | None:
+    """Return the reasoning text that the server keeps out of the content.
 
-
-def _extract_thinking(
-    message: ChatCompletionMessage,
-) -> tuple[str | None, str | None]:
-    """Return (cleaned_content, thinking_content) for an assistant message.
-
-    Priority order:
-    1. ``message.reasoning`` (OpenRouter, and vLLM >= 0.16.0 with a
-       ``reasoning_parser`` configured, following OpenAI's recommendation
-       for gpt-oss).
-    2. ``message.reasoning_content`` (DeepSeek API, and vLLM < 0.16.0
-       with a ``reasoning_parser`` configured).
-    3. Inline ``<think>…</think>`` markup in ``message.content`` (any
-       reasoning model on vLLM without a ``reasoning_parser`` set).
+    ``reasoning`` comes from OpenRouter, and vLLM >= 0.16.0 with a
+    ``reasoning_parser`` configured, following OpenAI's recommendation for
+    gpt-oss. ``reasoning_content`` comes from the DeepSeek API, and vLLM < 0.16.0
+    with a ``reasoning_parser`` configured.
     """
-    extras = message.model_extra or {}
+    extras = delta.model_extra or {}
     for key in ("reasoning", "reasoning_content"):
         value = extras.get(key)
-        if isinstance(value, str) and value.strip():
-            return message.content, value.strip()
-    return _split_thinking(message.content)
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
-async def _transform_response(
-    message: ChatCompletionMessage,
+class _ThinkBlockSplitter:
+    """Split the ``<think>…</think>`` block that opens streamed content.
+
+    Reasoning models on vLLM without a ``reasoning_parser`` set write their
+    reasoning first in the content, between these tags. The content is held
+    back while it can still open such a block, and the block until it closes.
+    """
+
+    def __init__(self) -> None:
+        """Initialize the splitter."""
+        self._held: str | None = ""
+        self._strip = False
+
+    def feed(self, text: str) -> tuple[str, str]:
+        """Return the content and the thinking text that can be emitted."""
+        if self._held is None:
+            # Drop the whitespace between the block and the answer
+            if self._strip:
+                text = text.lstrip()
+                self._strip = not text
+            return text, ""
+        self._held += text
+        opening = self._held.lstrip()
+        if not opening.startswith(_THINK_START):
+            if _THINK_START.startswith(opening):
+                return "", ""
+            return self.flush()
+        end = opening.find(_THINK_END)
+        if end == -1:
+            return "", ""
+        self._held = None
+        content = opening[end + len(_THINK_END) :].lstrip()
+        self._strip = not content
+        return content, opening[len(_THINK_START) : end].strip()
+
+    def flush(self, *, raw: bool = False) -> tuple[str, str]:
+        """Stop splitting, and return the content and thinking text held back.
+
+        With ``raw``, the text held back is returned as content, as it is.
+        """
+        held, self._held = self._held or "", None
+        opening = held.lstrip()
+        if not raw and opening.startswith(_THINK_START):
+            # The answer ended in its reasoning, for example at a token limit
+            return "", opening[len(_THINK_START) :].strip()
+        return held, ""
+
+
+async def _transform_stream(
+    chunks: AsyncIterable[ChatCompletionChunk],
 ) -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
-    """Transform the OVHcloud AI Endpoints message to a ChatLog format."""
-    cleaned_content, thinking_content = _extract_thinking(message)
-    data: conversation.AssistantContentDeltaDict = {
-        "role": message.role,
-        "content": cleaned_content,
-    }
-    if thinking_content:
-        data["thinking_content"] = thinking_content
-    if message.tool_calls:
+    """Transform the streamed completion chunks to the ChatLog format."""
+    think_block = _ThinkBlockSplitter()
+    tool_calls: dict[int, dict[str, str]] = {}
+    has_choices = False
+    has_output = False
+    finish_reason: str | None = None
+
+    yield {"role": "assistant"}
+
+    async for chunk in chunks:
+        LOGGER.debug("Received chunk: %s", chunk)
+        if not chunk.choices:
+            continue
+        has_choices = True
+        choice = chunk.choices[0]
+        if choice.finish_reason is not None:
+            finish_reason = choice.finish_reason
+
+        for tool_call in choice.delta.tool_calls or ():
+            current = tool_calls.setdefault(
+                tool_call.index, {"id": "", "name": "", "arguments": ""}
+            )
+            if tool_call.id:
+                current["id"] = tool_call.id
+            if tool_call.function and tool_call.function.name:
+                current["name"] = tool_call.function.name
+            if tool_call.function and tool_call.function.arguments:
+                current["arguments"] += tool_call.function.arguments
+
+        content = thinking = ""
+        if reasoning := _reasoning_text(choice.delta):
+            # The server keeps the reasoning out of the content, so the
+            # content is taken as it is, including the text held back
+            content, thinking = think_block.flush(raw=True)
+            thinking += reasoning
+        if choice.delta.content:
+            content_part, thinking_part = think_block.feed(choice.delta.content)
+            content += content_part
+            thinking += thinking_part
+        data: conversation.AssistantContentDeltaDict = {}
+        if content:
+            data["content"] = content
+        if thinking:
+            data["thinking_content"] = thinking
+        if data:
+            has_output = True
+            yield data
+
+    if not has_choices:
+        # pylint: disable-next=home-assistant-log-and-raise
+        LOGGER.error("API returned empty choices")
+        raise HomeAssistantError("API returned empty response")
+
+    # Every answer ends with a finish reason: a stream without one is treated as cut.
+    # Tool calls only run after a normal ending. At the token limit, a call may
+    # lack its arguments, or the next call may be missing, and other endings,
+    # such as a content filter or an aborted request, can stop them as early.
+    if finish_reason is None or (
+        tool_calls and finish_reason not in ("stop", "tool_calls")
+    ):
+        raise HomeAssistantError("API returned an incomplete response")
+
+    data = {}
+    content, thinking = think_block.flush()
+    if content:
+        data["content"] = content
+    if thinking:
+        data["thinking_content"] = thinking
+    # The tool calls run only once the whole answer has arrived
+    if tool_calls:
         data["tool_calls"] = [
             llm.ToolInput(
-                id=tool_call.id,
-                tool_name=tool_call.function.name,
-                tool_args=_decode_tool_arguments(tool_call.function.arguments),
+                id=call["id"],
+                tool_name=call["name"],
+                tool_args=_decode_tool_arguments(call["arguments"])
+                if call["arguments"]
+                else {},
             )
-            for tool_call in message.tool_calls
-            if tool_call.type == "function"
+            for _, call in sorted(tool_calls.items())
         ]
-    yield data
+    if not data and not has_output:
+        # An empty answer is a silent response
+        data["content"] = ""
+    if data:
+        yield data
 
 
 class OVHcloudAIEndpointsEntity(Entity):
@@ -209,28 +307,25 @@ class OVHcloudAIEndpointsEntity(Entity):
         client = self.entry.runtime_data
 
         for _iteration in range(MAX_TOOL_ITERATIONS):
+            # The stream raises API errors while it is read, not only when
+            # the request is sent
             try:
-                result = await client.chat.completions.create(**model_args)
+                stream = await client.chat.completions.create(**model_args, stream=True)
+                # Close the response even when the turn stops reading it early
+                async with aclosing(stream):
+                    model_args["messages"].extend(
+                        [
+                            msg
+                            async for content in chat_log.async_add_delta_content_stream(
+                                self.entity_id, _transform_stream(stream)
+                            )
+                            if (msg := _convert_content_to_chat_message(content))
+                        ]
+                    )
             except openai.OpenAIError as err:
                 # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Error talking to API: %s", err)
                 raise HomeAssistantError("Error talking to API") from err
 
-            if not result.choices:
-                # pylint: disable-next=home-assistant-log-and-raise
-                LOGGER.error("API returned empty choices")
-                raise HomeAssistantError("API returned empty response")
-
-            result_message = result.choices[0].message
-
-            model_args["messages"].extend(
-                [
-                    msg
-                    async for content in chat_log.async_add_delta_content_stream(
-                        self.entity_id, _transform_response(result_message)
-                    )
-                    if (msg := _convert_content_to_chat_message(content))
-                ]
-            )
             if not chat_log.unresponded_tool_results:
                 break

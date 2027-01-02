@@ -100,6 +100,7 @@ def get_mock_remote(
 
     def set_input(input_name, timeout=5):
         mock_remote.get_input.return_value = input_name
+        return input_name
 
     mock_remote.set_input = Mock(side_effect=set_input)
 

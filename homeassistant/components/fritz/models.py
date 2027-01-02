@@ -48,6 +48,9 @@ class Device:
     ssid: str | None
     wan_access: bool | None = None
     link_info: LinkInfo | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+    firmware_version: str | None = None
 
 
 class Interface(TypedDict):
@@ -105,6 +108,7 @@ class FritzDevice:
     _connected: bool
     _connected_to: str
     _connection_type: str
+    _firmware_version: str | None
     _ip_address: str
     _last_activity: datetime | None
     _link_info: LinkInfo | None
@@ -116,6 +120,7 @@ class FritzDevice:
     def __init__(self, mac: str, dev_info: Device, consider_home: float) -> None:
         """Initialize device info."""
         self._mac = mac
+        self._firmware_version = None
         self._last_activity = None
         self.update(dev_info, consider_home)
 
@@ -139,6 +144,7 @@ class FritzDevice:
 
         self._connected_to = dev_info.connected_to
         self._connection_type = dev_info.connection_type
+        self._firmware_version = dev_info.firmware_version
         self._ip_address = dev_info.ip_address
         self._link_info = dev_info.link_info
         self._ssid = dev_info.ssid
@@ -153,6 +159,11 @@ class FritzDevice:
     def connection_type(self) -> str:
         """Return connected status."""
         return self._connection_type
+
+    @property
+    def firmware_version(self) -> str | None:
+        """Return last known firmware version."""
+        return self._firmware_version
 
     @property
     def is_connected(self) -> bool:

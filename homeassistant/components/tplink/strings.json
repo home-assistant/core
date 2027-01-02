@@ -206,7 +206,13 @@
         "name": "Alarm sound"
       },
       "alarm_volume": {
-        "name": "Alarm volume"
+        "name": "Alarm volume",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "mute": "Mute",
+          "normal": "[%key:common::state::normal%]"
+        }
       },
       "light_preset": {
         "name": "Light preset"

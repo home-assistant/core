@@ -47,6 +47,47 @@
         "name": "Night vision"
       }
     },
+    "event": {
+      "motion": {
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "motion": "[%key:component::event::entity_component::motion::name%]"
+            }
+          }
+        }
+      },
+      "recognized_sound": {
+        "name": "Recognized sound",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "cough": "Cough",
+              "cry": "Cry",
+              "laugh": "Laugh",
+              "scream": "Scream",
+              "talk": "Talk"
+            }
+          },
+          "volume_decibels": {
+            "name": "[%key:component::harbor::entity::event::sound::state_attributes::volume_decibels::name%]"
+          }
+        }
+      },
+      "sound": {
+        "name": "Sound",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "sound": "Sound"
+            }
+          },
+          "volume_decibels": {
+            "name": "Volume (dB)"
+          }
+        }
+      }
+    },
     "select": {
       "night_mode_preference": {
         "name": "Night mode",

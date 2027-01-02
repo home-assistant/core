@@ -1,5 +1,6 @@
 """Class to hold all switch accessories."""
 
+from functools import partial
 import logging
 from typing import Any, Final, NamedTuple, override
 
@@ -603,15 +604,24 @@ class SelectSwitch(HomeAccessory):
             self.select_chars[option] = serv_option.configure_char(
                 CHAR_ON,
                 value=False,
-                setter_callback=lambda value, option=option: self.select_option(option),
+                setter_callback=partial(self.select_option, option),
             )
         self.set_primary_service(self.select_chars[options[0]])
         # Set the state so it is in sync on initial
         # GET to avoid an event storm after homekit startup
         self.async_update_state(state)
 
-    def select_option(self, option: str) -> None:
-        """Set option from HomeKit."""
+    def select_option(self, option: str, value: bool) -> None:
+        """Select an option if its outlet is switched on from HomeKit."""
+        if not value:
+            # An option can't be deselected, so if no outlet is left on,
+            # switch the one of the current option back on
+            _LOGGER.debug("%s: Ignoring turn off of %s", self.entity_id, option)
+            state = self.hass.states.get(self.entity_id)
+            if state and not any(char.value for char in self.select_chars.values()):
+                self.async_update_state(state)
+            return
+
         _LOGGER.debug("%s: Set option to %s", self.entity_id, option)
         service, option_argument = SELECT_OPTION_SERVICES[self.domain]
         self.async_call_service(

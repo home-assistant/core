@@ -6,12 +6,11 @@ import time
 from home_assistant_bluetooth import BluetoothServiceInfoBleak
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.bluetooth import (
-    generate_advertisement_data,
     generate_ble_device,
-    inject_bluetooth_service_info_bleak,
     patch_bluetooth_time,
 )
 
+from homeassistant.components.bluetooth import async_get_advertisement_callback
 from homeassistant.components.private_ble_device.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -46,10 +45,12 @@ async def async_inject_broadcast(
     mac: str = MAC_RPA_VALID_1,
     mfr_data: bytes = b"",
     broadcast_time: float | None = None,
+    tx_power: int | None = -127,
 ) -> None:
     """Inject an advertisement."""
-    inject_bluetooth_service_info_bleak(
-        hass,
+    # Feed the manager directly: inject_bluetooth_service_info_bleak drops tx_power.
+    # advertisement=None lets habluetooth derive it, as it does for real scanners.
+    async_get_advertisement_callback(hass)(
         BluetoothServiceInfoBleak(
             name="Test Test Test",
             address=mac,
@@ -59,10 +60,10 @@ async def async_inject_broadcast(
             service_uuids=[],
             source="local",
             device=generate_ble_device(mac, "Test Test Test"),
-            advertisement=generate_advertisement_data(local_name="Not it"),
+            advertisement=None,
             time=broadcast_time or time.monotonic(),
             connectable=False,
-            tx_power=-127,
+            tx_power=tx_power,
         ),
     )
     await hass.async_block_till_done()

@@ -87,6 +87,7 @@ def mock_meteoalert() -> Generator[MagicMock]:
         autospec=True,
     ) as mock_class:
         mock_class.return_value.async_get_alert.return_value = dict(ALERT)
+        mock_class.return_value.async_get_alerts.return_value = [dict(ALERT)]
         # Set by the client after each fetch (meteoalarmapi 0.9.0)
         mock_class.return_value.partial = False
         mock_class.return_value.province_matched = True

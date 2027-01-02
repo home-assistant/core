@@ -330,13 +330,19 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
-            await self.async_handle_set_hvac_mode_service(hvac_mode)
-            # The setpoint is picked from the mode that is read back
-            if not self.coordinator.last_update_success:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="failed_to_set_temperature",
-                )
+            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
+        elif self.hvac_mode == HVACMode.OFF:
+            return
+        await self._async_update_and_refresh(
+            self._async_set_temperature(**kwargs), "failed_to_set_temperature"
+        )
+
+    async def _async_set_temperature(self, **kwargs: Any) -> None:
+        """Set the mode if one is given, then the setpoint that goes with it."""
+        hvac_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE)
+        if hvac_mode is not None and not self._keeps_emergency_heat(hvac_mode):
+            # aiolyric stores the accepted mode, which picks the setpoint below
+            await self._async_set_hvac_mode(hvac_mode)
 
         if self.hvac_mode == HVACMode.OFF:
             return
@@ -344,17 +350,19 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
         device = self.device
         target_temp_low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
         target_temp_high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        device_in_auto = device.changeable_values.mode == LYRIC_HVAC_MODE_HEAT_COOL
 
-        if device.changeable_values.mode == LYRIC_HVAC_MODE_HEAT_COOL:
+        # A TCC device is sent Heat or Cool for auto, and only reads Auto later
+        if device_in_auto or hvac_mode == HVACMode.HEAT_COOL:
             if target_temp_low is None or target_temp_high is None:
                 raise HomeAssistantError(
                     "Could not find target_temp_low and/or target_temp_high in"
                     " arguments"
                 )
 
-            # If TCC device pass the heatCoolMode value, otherwise
-            # if LCC device can skip the mode altogether
-            if self._attr_thermostat_type is LyricThermostatType.TCC:
+            # A TCC device that reads Auto needs the heatCoolMode value,
+            # the others can skip the mode altogether
+            if device_in_auto and self._attr_thermostat_type is LyricThermostatType.TCC:
                 mode = device.changeable_values.heat_cool_mode
             else:
                 mode = None
@@ -378,23 +386,32 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
                 update = self._update_thermostat(
                     self.location, device, heat_setpoint=temp
                 )
-        await self._async_update_and_refresh(update, "failed_to_set_temperature")
+        await update
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set hvac mode."""
-        _LOGGER.debug("HVAC mode: %s", hvac_mode)
-        if (
+        if self._keeps_emergency_heat(hvac_mode):
+            return
+        await self._async_update_and_refresh(
+            self._async_set_hvac_mode(hvac_mode), "failed_to_set_hvac_mode"
+        )
+
+    def _keeps_emergency_heat(self, hvac_mode: HVACMode) -> bool:
+        """Return if heat is asked for in emergency heat, which changes nothing."""
+        return (
             hvac_mode == HVACMode.HEAT
             and self.device.changeable_values.mode == LYRIC_HVAC_MODE_EMERGENCY_HEAT
-        ):
-            return
+        )
+
+    async def _async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set hvac mode without a refresh."""
+        _LOGGER.debug("HVAC mode: %s", hvac_mode)
         match self._attr_thermostat_type:
             case LyricThermostatType.TCC:
-                update = self._async_set_hvac_mode_tcc(hvac_mode)
+                await self._async_set_hvac_mode_tcc(hvac_mode)
             case LyricThermostatType.LCC:
-                update = self._async_set_hvac_mode_lcc(hvac_mode)
-        await self._async_update_and_refresh(update, "failed_to_set_hvac_mode")
+                await self._async_set_hvac_mode_lcc(hvac_mode)
 
     async def _async_set_hvac_mode_tcc(self, hvac_mode: HVACMode) -> None:
         """Set hvac mode for TCC devices (e.g., Lyric round)."""

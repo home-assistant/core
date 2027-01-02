@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -18,8 +18,10 @@ from homeassistant.components.backup import (
     ManagerBackup,
     store,
 )
+from homeassistant.components.backup.const import DATA_MANAGER
 from homeassistant.components.backup.manager import AgentBackupStatus
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
@@ -32,6 +34,7 @@ from .common import (
 
 GET_BACKUPS_TOOL = "backup__get_backups"
 GET_CONFIG_TOOL = "backup__get_config"
+CREATE_BACKUP_TOOL = "backup__create_backup"
 REMOTE_AGENT_ID = "test.remote"
 FAILED_BACKUP = ManagerBackup(
     addons=[AddonInfo(name="Test", slug="test", version="1.0.0")],
@@ -194,6 +197,9 @@ async def test_get_config(
                 "last_attempted_automatic_backup": "2024-11-13T04:45:00+01:00",
                 "last_completed_automatic_backup": "2024-11-12T04:45:00+01:00",
                 "last_completed_automatic_backup_size": 1024,
+                "last_attempted_manual_backup": "2024-11-14T02:00:00+01:00",
+                "last_completed_manual_backup": "2024-11-13T02:00:00+01:00",
+                "last_completed_manual_backup_size": 2048,
                 "schedule": {
                     "days": ["mon", "thu"],
                     "recurrence": "custom_days",
@@ -244,6 +250,94 @@ async def test_get_backups_agent_error(
     result = await _call(llm_api, GET_BACKUPS_TOOL)
 
     assert result["location_errors"] == {REMOTE_AGENT_ID: "Boom!"}
+
+
+def _storage(agent_ids: list[str]) -> dict[str, Any]:
+    """Return stored backup settings for automatic backups to the given agents.
+
+    The frontend setup of automatic backups is not done.
+    """
+    return {
+        "data": {
+            "backups": [],
+            "config": {
+                "agents": {},
+                "automatic_backups_configured": False,
+                "create_backup": {
+                    "agent_ids": agent_ids,
+                    "include_addons": None,
+                    "include_all_addons": False,
+                    "include_database": True,
+                    "include_folders": None,
+                    "name": "Automatic",
+                    "password": "hunter2",
+                },
+                "retention": {"copies": None, "days": None},
+                "last_attempted_automatic_backup": None,
+                "last_completed_automatic_backup": None,
+                "last_completed_automatic_backup_size": None,
+                "last_attempted_manual_backup": None,
+                "last_completed_manual_backup": None,
+                "last_completed_manual_backup_size": None,
+                "schedule": {"days": [], "recurrence": "never", "time": None},
+            },
+        },
+        "key": DOMAIN,
+        "version": store.STORAGE_VERSION,
+        "minor_version": store.STORAGE_VERSION_MINOR,
+    }
+
+
+async def test_create_backup(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    hass_storage: dict[str, Any],
+    create_backup: AsyncMock,
+) -> None:
+    """Test a backup is started with the automatic backup settings."""
+    # The settings have a password, so the new backup is encrypted
+    create_backup.return_value[1].result().backup.protected = True
+    hass_storage[DOMAIN] = _storage([REMOTE_AGENT_ID])
+    await setup_backup_integration(hass, remote_agents=[REMOTE_AGENT_ID])
+    llm_api = await _async_get_api(hass, hass_admin_user, llm_context)
+
+    assert await _call(llm_api, CREATE_BACKUP_TOOL) == {"backup_job_id": "abc123"}
+
+    create_backup.assert_called_once_with(
+        agent_ids=[REMOTE_AGENT_ID],
+        backup_name="Automatic",
+        extra_metadata={"instance_id": "our_uuid", "with_automatic_settings": True},
+        include_addons=None,
+        include_all_addons=False,
+        include_database=True,
+        include_folders=None,
+        include_homeassistant=True,
+        on_progress=ANY,
+        password="hunter2",
+    )
+    await hass.async_block_till_done()
+    assert hass.data[DATA_MANAGER].config.data.last_completed_automatic_backup
+
+
+async def test_create_backup_not_configured(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    hass_storage: dict[str, Any],
+    create_backup: AsyncMock,
+) -> None:
+    """Test no backup is started without a location for automatic backups."""
+    hass_storage[DOMAIN] = _storage([])
+    await setup_backup_integration(hass, remote_agents=[REMOTE_AGENT_ID])
+    llm_api = await _async_get_api(hass, hass_admin_user, llm_context)
+
+    with pytest.raises(
+        HomeAssistantError, match="No location is selected for automatic backups"
+    ):
+        await _call(llm_api, CREATE_BACKUP_TOOL)
+
+    create_backup.assert_not_called()
 
 
 async def test_get_backups_newest_first(
@@ -311,6 +405,9 @@ async def test_get_config_protected(
                 "last_attempted_automatic_backup": None,
                 "last_completed_automatic_backup": None,
                 "last_completed_automatic_backup_size": None,
+                "last_attempted_manual_backup": None,
+                "last_completed_manual_backup": None,
+                "last_completed_manual_backup_size": None,
                 "schedule": {"days": [], "recurrence": "never", "time": None},
             },
         },

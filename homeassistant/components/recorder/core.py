@@ -601,7 +601,7 @@ class Recorder(threading.Thread):
         statistic_id: str,
         start_time: datetime,
         sum_adjustment: float,
-        adjustment_unit: str,
+        adjustment_unit: str | None,
     ) -> None:
         """Adjust statistics."""
         self.queue_task(
@@ -665,8 +665,8 @@ class Recorder(threading.Thread):
         self,
         statistic_id: str,
         *,
-        new_unit_of_measurement: str,
-        old_unit_of_measurement: str,
+        new_unit_of_measurement: str | None,
+        old_unit_of_measurement: str | None,
     ) -> None:
         """Change statistics unit for a statistic_id."""
         self.queue_task(
@@ -887,6 +887,7 @@ class Recorder(threading.Thread):
         # with a commit every time the event time
         # has changed. This reduces the disk io.
         queue_ = self._queue
+        self.stop_requested = False
         startup_task_or_events: list[RecorderTask | Event] = []
         while not queue_.empty():
             startup_task_or_events.append(queue_.get_nowait())
@@ -899,7 +900,6 @@ class Recorder(threading.Thread):
         # and we don't want to hold them in memory
         del startup_task_or_events
 
-        self.stop_requested = False
         while not self.stop_requested:
             self._guarded_process_one_task_or_event_or_recover(queue_.get())
 

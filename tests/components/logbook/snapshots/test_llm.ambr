@@ -1,0 +1,83 @@
+# serializer version: 1
+# name: test_get_events[all]
+  dict({
+    'entries': list([
+      dict({
+        'entity_id': 'light.kitchen',
+        'name': 'kitchen',
+        'state': 'off',
+        'when': '2026-12-28T19:02:00-08:00',
+      }),
+      dict({
+        'context_user': 'Mock User',
+        'entity_id': 'light.kitchen',
+        'name': 'kitchen',
+        'state': 'on',
+        'when': '2026-12-28T19:01:00-08:00',
+      }),
+    ]),
+  })
+# ---
+# name: test_get_events[entity]
+  dict({
+    'entries': list([
+      dict({
+        'entity_id': 'light.kitchen',
+        'name': 'kitchen',
+        'state': 'off',
+        'when': '2026-12-28T19:02:00-08:00',
+      }),
+      dict({
+        'context_user': 'Mock User',
+        'entity_id': 'light.kitchen',
+        'name': 'kitchen',
+        'state': 'on',
+        'when': '2026-12-28T19:01:00-08:00',
+      }),
+    ]),
+  })
+# ---
+# name: test_tool_exposure_and_schema
+  dict({
+    'logbook__get_events': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': "Get the logbook entries for a time span, newest first: the changes of entities, and the runs of automations and scripts. The context_* fields tell what caused an entry: context_user is the user, context_name and context_source the automation or script and its trigger, context_domain and context_service the action, and context_entity_id and context_state the change of another entity. The logbook skips counters, images, proximity entities, and sensors with a unit of measurement, a state class or a numeric device class. history__get_history gives the statistics of these sensors, when they are recorded. Without entity_ids or device_ids, the time span can be at most 25 hours. Returns at most 200 entries. When truncated is set, use the 'when' of the oldest entry as end_time to get older entries. Also pass start_time then, because its default moves with end_time.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'device_ids': dict({
+            'description': 'Only get the entries of these devices and their entities.',
+            'items': dict({
+              'type': 'string',
+            }),
+            'minItems': 1,
+            'type': 'array',
+          }),
+          'end_time': dict({
+            'description': 'End of the time span as an ISO 8601 datetime. Local time is used when no UTC offset is given (default: now).',
+            'type': 'string',
+          }),
+          'entity_ids': dict({
+            'description': 'Only get the entries of these entities.',
+            'items': dict({
+              'type': 'string',
+            }),
+            'minItems': 1,
+            'type': 'array',
+          }),
+          'start_time': dict({
+            'description': 'Start of the time span as an ISO 8601 datetime. Local time is used when no UTC offset is given (default: 24 hours before end_time).',
+            'type': 'string',
+          }),
+        }),
+        'type': 'object',
+      }),
+      'title': 'Get logbook entries',
+    }),
+  })
+# ---

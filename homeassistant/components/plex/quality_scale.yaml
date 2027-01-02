@@ -1,0 +1,112 @@
+rules:
+  # Bronze
+  action-setup:
+    status: todo
+    comment: An unknown server or library name does not raise a ServiceValidationError.
+  appropriate-polling: done
+  brands: done
+  common-modules:
+    status: todo
+    comment: There is no base entity, the server device info is repeated per platform.
+  config-flow-test-coverage:
+    status: todo
+    comment: |
+      Adding an already configured server is not tested, and the discovery tests
+      do not finish the flow.
+  config-flow:
+    status: todo
+    comment: The data descriptions are missing.
+  dependency-transparency:
+    status: todo
+    comment: plexauth is not published from a public CI pipeline.
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: This integration does not have any conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: todo
+  docs-triggers:
+    status: exempt
+    comment: This integration does not have any triggers.
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name:
+    status: todo
+    comment: The media players and library sensors do not use has_entity_name.
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup:
+    status: todo
+    comment: A read timeout during setup fails the entry instead of retrying.
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: todo
+    comment: |
+      Refreshing an unknown library only logs an error, and the media player
+      controls do not handle library exceptions.
+  config-entry-unloading:
+    status: todo
+    comment: The debouncers are not shut down when the entry is unloaded.
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: todo
+    comment: Not all entities become unavailable when the server can't be reached.
+  integration-owner: done
+  log-when-unavailable:
+    status: todo
+    comment: An error is logged on every failed update, and recovery is not logged.
+  parallel-updates: todo
+  reauthentication-flow: done
+  test-coverage:
+    status: todo
+    comment: |
+      The init, cast, media_browser, media_player, models, server and view modules
+      are not above 95%.
+
+  # Gold
+  devices:
+    status: todo
+    comment: The server device is not marked as a service.
+  diagnostics: done
+  discovery-update-info:
+    status: todo
+    comment: Discovery does not update the address of a configured server.
+  discovery: done
+  docs-data-update: todo
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: todo
+  docs-use-cases: todo
+  dynamic-devices: done
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations:
+    status: todo
+    comment: The library sensor names and the sensor units are not translated.
+  exception-translations: todo
+  icon-translations:
+    status: todo
+    comment: The library sensors set their icon in code.
+  reconfiguration-flow: done
+  repair-issues:
+    status: exempt
+    comment: This integration does not have any cases where a repair issue is needed.
+  stale-devices:
+    status: todo
+    comment: Players that no longer exist are not removed and can't be deleted by the user.
+
+  # Platinum
+  async-dependency:
+    status: todo
+    comment: PlexAPI is a synchronous library.
+  inject-websession:
+    status: todo
+    comment: PlexAPI uses requests and does not support an aiohttp or httpx session.
+  strict-typing: todo

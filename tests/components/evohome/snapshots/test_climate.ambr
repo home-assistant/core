@@ -1003,748 +1003,49 @@
     'state': 'heat',
   })
 # ---
-# name: test_setup_platform[botched][climate.bathroom_dn-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Dn',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 16.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 20.0,
-        }),
-        'zone_id': '3432579',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 16.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.bathroom_dn',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[botched][climate.dead_zone-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dead Zone',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': False,
-        }),
-        'zone_id': '3432521',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.dead_zone',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[botched][climate.front_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Front Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'temporary',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-          dict({
-            'fault_type': 'TempZoneActuatorLowBattery',
-            'since': '2022-03-02T04:50:20-03:00',
-          }),
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'TemporaryOverride',
-          'target_heat_temperature': 21.0,
-          'until': '2022-03-07T16:00:00-03:00',
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.0,
-        }),
-        'zone_id': '3432577',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 21.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.front_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[botched][climate.kids_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kids Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.5,
-        }),
-        'zone_id': '3449703',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.kids_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[botched][climate.kitchen-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kitchen',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 20.0,
-        }),
-        'zone_id': '3432578',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.kitchen',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[botched][climate.main_bedroom-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 21.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Bedroom',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 16.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 21.0,
-        }),
-        'zone_id': '3432580',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 16.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.main_bedroom',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[botched][climate.main_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'permanent',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-          dict({
-            'fault_type': 'TempZoneActuatorCommunicationLost',
-            'since': '2022-03-02T15:56:01-03:00',
-          }),
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.0,
-        }),
-        'zone_id': '3432576',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.main_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[botched][climate.my_home-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.8,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home',
+# name: test_setup_platform[h032585][climate.my_home-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
         <HVACMode.OFF: 'off'>,
         <HVACMode.HEAT: 'heat'>,
       ]),
       <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
       <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'eco',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-        'home',
-        'Custom',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-        ),
-        'system_id': '3432522',
-        'system_mode_status': dict({
-          'is_permanent': True,
-          'mode': 'AutoWithEco',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
       <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
-    'context': <ANY>,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '416856')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
     'entity_id': 'climate.my_home',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.bathroom_dn-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Dn',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 16.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 20.0,
-        }),
-        'zone_id': '3432579',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 16.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
     }),
-    'context': <ANY>,
-    'entity_id': 'climate.bathroom_dn',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.dead_zone-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dead Zone',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': False,
-        }),
-        'zone_id': '3432521',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
     }),
-    'context': <ANY>,
-    'entity_id': 'climate.dead_zone',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.front_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Front Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'temporary',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'TemporaryOverride',
-          'target_heat_temperature': 21.0,
-          'until': '2022-03-07T19:00:00+00:00',
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.0,
-        }),
-        'zone_id': '3432577',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 21.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.front_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.kids_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kids Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.5,
-        }),
-        'zone_id': '3449703',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.kids_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.kitchen-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kitchen',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 20.0,
-        }),
-        'zone_id': '3432578',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.kitchen',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.main_bedroom-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 21.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Bedroom',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 16.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 21.0,
-        }),
-        'zone_id': '3432580',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 16.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.main_bedroom',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.main_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'permanent',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.0,
-        }),
-        'zone_id': '3432576',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.main_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.my_home-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.7,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'eco',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-        'home',
-        'Custom',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-        ),
-        'system_id': '3432522',
-        'system_mode_status': dict({
-          'is_permanent': True,
-          'mode': 'AutoWithEco',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.my_home',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[default][climate.spare_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Spare Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'permanent',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 14.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.5,
-        }),
-        'zone_id': '3450733',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 14.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.spare_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 384>,
+    'translation_key': 'controller',
+    'unique_id': '416856',
+    'unit_of_measurement': None,
   })
 # ---
 # name: test_setup_platform[h032585][climate.my_home-state]
@@ -1776,6 +1077,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'heat',
+  })
+# ---
+# name: test_setup_platform[h032585][climate.thermostat-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
+        <HVACMode.OFF: 'off'>,
+        <HVACMode.HEAT: 'heat'>,
+      ]),
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 32.0,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 4.5,
+      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
+        'none',
+        'temporary',
+        'permanent',
+      ]),
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '416856z')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
+    'entity_id': 'climate.thermostat',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 401>,
+    'translation_key': None,
+    'unique_id': '416856z',
+    'unit_of_measurement': None,
   })
 # ---
 # name: test_setup_platform[h032585][climate.thermostat-state]
@@ -1822,128 +1173,54 @@
     'state': 'heat',
   })
 # ---
-# name: test_setup_platform[h099625][climate.my_home-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 21.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: None,
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-        ),
-        'system_id': '8557535',
-        'system_mode_status': dict({
-          'is_permanent': True,
-          'mode': 'Auto',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.my_home',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[h099625][climate.thermostat-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 21.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'THERMOSTAT',
+# name: test_setup_platform[h139906][climate.thermostat-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
         <HVACMode.OFF: 'off'>,
         <HVACMode.HEAT: 'heat'>,
       ]),
       <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
       <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
       <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
         'none',
         'temporary',
         'permanent',
       ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 21.5,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 21.5,
-        }),
-        'zone_id': '8557539',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 21.5,
       <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
-    'context': <ANY>,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '3454854')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
     'entity_id': 'climate.thermostat',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[h099625][climate.thermostat_2-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 21.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'THERMOSTAT',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 21.5,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 21.5,
-        }),
-        'zone_id': '8557541',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 21.5,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
     }),
-    'context': <ANY>,
-    'entity_id': 'climate.thermostat_2',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 401>,
+    'translation_key': None,
+    'unique_id': '3454854',
+    'unit_of_measurement': None,
   })
 # ---
 # name: test_setup_platform[h139906][climate.thermostat-state]
@@ -1994,6 +1271,56 @@
     'state': 'off',
   })
 # ---
+# name: test_setup_platform[h139906][climate.thermostat_2-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
+        <HVACMode.OFF: 'off'>,
+        <HVACMode.HEAT: 'heat'>,
+      ]),
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
+      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
+        'none',
+        'temporary',
+        'permanent',
+      ]),
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '3454855')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
+    'entity_id': 'climate.thermostat_2',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 401>,
+    'translation_key': None,
+    'unique_id': '3454855',
+    'unit_of_measurement': None,
+  })
+# ---
 # name: test_setup_platform[h139906][climate.thermostat_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -2038,6 +1365,55 @@
     'state': 'heat',
   })
 # ---
+# name: test_setup_platform[h139906][climate.vr-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
+        <HVACMode.OFF: 'off'>,
+        <HVACMode.HEAT: 'heat'>,
+      ]),
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
+      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
+        'eco',
+        'away',
+      ]),
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '3454856')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
+    'entity_id': 'climate.vr',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 400>,
+    'translation_key': 'controller',
+    'unique_id': '3454856',
+    'unit_of_measurement': None,
+  })
+# ---
 # name: test_setup_platform[h139906][climate.vr-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -2074,987 +1450,54 @@
     'state': 'heat',
   })
 # ---
-# name: test_setup_platform[h157546][climate.ba-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 15.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Ba******',
+# name: test_setup_platform[sys_006][climate.main_room-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
         <HVACMode.OFF: 'off'>,
         <HVACMode.HEAT: 'heat'>,
       ]),
       <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
       <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
       <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
         'none',
         'temporary',
         'permanent',
       ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 5.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 15.5,
-        }),
-        'zone_id': '10090505',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 5.0,
       <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
-    'context': <ANY>,
-    'entity_id': 'climate.ba',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_setup_platform[h157546][climate.ka-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 16.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Ka*********',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 15.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 16.0,
-        }),
-        'zone_id': '10090507',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 15.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.ka',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[h157546][climate.ka_2-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 17.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Ka*****',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 15.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 17.0,
-        }),
-        'zone_id': '10090508',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 15.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.ka_2',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[h157546][climate.kl-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 17.1,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kl********',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: None,
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-        'home',
-        'Custom',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-        ),
-        'system_id': '10090510',
-        'system_mode_status': dict({
-          'is_permanent': True,
-          'mode': 'Auto',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.kl',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[h157546][climate.sl-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 18.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Sl********',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 18.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 18.0,
-        }),
-        'zone_id': '10090506',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 18.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.sl',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[h157546][climate.wo-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Wo*******',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 19.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.0,
-        }),
-        'zone_id': '10090509',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 19.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.wo',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[minimal][climate.main_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 17.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.0,
-        }),
-        'zone_id': '3432576',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 17.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '0001004')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
     'entity_id': 'climate.main_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[minimal][climate.my_home-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'eco',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-        'home',
-        'Custom',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-        ),
-        'system_id': '3432522',
-        'system_mode_status': dict({
-          'is_permanent': True,
-          'mode': 'AutoWithEco',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
     }),
-    'context': <ANY>,
-    'entity_id': 'climate.my_home',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.bathroom_dn-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Dn',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 5.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.5,
-        }),
-        'zone_id': '3432579',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 5.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
     }),
-    'context': <ANY>,
-    'entity_id': 'climate.bathroom_dn',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.bathroom_up-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Up',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 5.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.5,
-        }),
-        'zone_id': '3449740',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 5.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.bathroom_up',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.dead_zone-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dead Zone',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'permanent',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 5.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': False,
-        }),
-        'zone_id': '3432521',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 5.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.dead_zone',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.front_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Front Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'temporary',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'TemporaryOverride',
-          'target_heat_temperature': 20.0,
-          'until': '2023-10-19T23:30:00+01:00',
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 20.0,
-        }),
-        'zone_id': '3432577',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 20.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.front_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.kids_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kids Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 5.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 20.0,
-        }),
-        'zone_id': '3449703',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 5.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.kids_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.kitchen-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kitchen',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 14.9,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 20.0,
-        }),
-        'zone_id': '3432578',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 14.9,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.kitchen',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.living_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Living room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'away',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-          dict({
-            'fault_type': 'GatewayCommunicationLost',
-            'since': '2023-05-04T18:47:36.772704+02:00',
-          }),
-        ),
-        'system_id': '4187769',
-        'system_mode_status': dict({
-          'is_permanent': False,
-          'mode': 'Away',
-          'time_until': '2023-06-30T01:00:00+02:00',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.living_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.main_bedroom-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 21.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Bedroom',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 5.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 21.0,
-        }),
-        'zone_id': '3432580',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 5.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.main_bedroom',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.main_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'none',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'FollowSchedule',
-          'target_heat_temperature': 14.9,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.5,
-        }),
-        'zone_id': '3432576',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 14.9,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.main_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.my_home-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.8,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: None,
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-        'home',
-        'Custom',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-        ),
-        'system_id': '3432522',
-        'system_mode_status': dict({
-          'is_permanent': True,
-          'mode': 'Auto',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.my_home',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.name_3935922-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 21.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Name 3935922',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'permanent',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 15.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 21.5,
-        }),
-        'zone_id': '3935922',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 15.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.name_3935922',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.name_4368406-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 23.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Name 4368406',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'permanent',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 15.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 23.0,
-        }),
-        'zone_id': '4368406',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 15.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.name_4368406',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.spare_room-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.0,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Spare Room',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'permanent',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 14.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.0,
-        }),
-        'zone_id': '3450733',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 14.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.spare_room',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.summer_house-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 22.2,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Summer House',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: None,
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'eco',
-        'away',
-      ]),
-      'status': dict({
-        'activeSystemFaults': tuple(
-        ),
-        'system_id': '3935923',
-        'system_mode_status': dict({
-          'is_permanent': True,
-          'mode': 'Auto',
-        }),
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 400>,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.summer_house',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'heat',
-  })
-# ---
-# name: test_setup_platform[sys_004][climate.thermostat-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Thermostat',
-      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
-        <HVACMode.OFF: 'off'>,
-        <HVACMode.HEAT: 'heat'>,
-      ]),
-      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
-      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
-      <ClimateEntityStateAttribute.PRESET_MODE: 'preset_mode'>: 'away',
-      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
-        'none',
-        'temporary',
-        'permanent',
-      ]),
-      'status': dict({
-        'activeFaults': tuple(
-        ),
-        'setpoint_status': dict({
-          'setpoint_mode': 'PermanentOverride',
-          'target_heat_temperature': 15.0,
-        }),
-        'setpoints': dict({
-        }),
-        'temperature_status': dict({
-          'is_available': True,
-          'temperature': 19.5,
-        }),
-        'zone_id': '4187768',
-      }),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
-      <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 15.0,
-      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'climate.thermostat',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'auto',
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 401>,
+    'translation_key': None,
+    'unique_id': '0001004',
+    'unit_of_measurement': None,
   })
 # ---
 # name: test_setup_platform[sys_006][climate.main_room-state]
@@ -3109,6 +1552,56 @@
     'state': 'heat',
   })
 # ---
+# name: test_setup_platform[sys_006][climate.main_room_2-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
+        <HVACMode.OFF: 'off'>,
+        <HVACMode.HEAT: 'heat'>,
+      ]),
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35.0,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 5.0,
+      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
+        'none',
+        'temporary',
+        'permanent',
+      ]),
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '0002004')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
+    'entity_id': 'climate.main_room_2',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 401>,
+    'translation_key': None,
+    'unique_id': '0002004',
+    'unit_of_measurement': None,
+  })
+# ---
 # name: test_setup_platform[sys_006][climate.main_room_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -3161,6 +1654,55 @@
     'state': 'auto',
   })
 # ---
+# name: test_setup_platform[sys_006][climate.my_home-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
+        <HVACMode.OFF: 'off'>,
+        <HVACMode.HEAT: 'heat'>,
+      ]),
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
+      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
+        'eco',
+        'away',
+      ]),
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '0001003')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
+    'entity_id': 'climate.my_home',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 400>,
+    'translation_key': 'controller',
+    'unique_id': '0001003',
+    'unit_of_measurement': None,
+  })
+# ---
 # name: test_setup_platform[sys_006][climate.my_home-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -3208,6 +1750,55 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'heat',
+  })
+# ---
+# name: test_setup_platform[sys_006][climate.the_office-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
+        <HVACMode.OFF: 'off'>,
+        <HVACMode.HEAT: 'heat'>,
+      ]),
+      <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 35,
+      <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 7,
+      <ClimateEntityCapabilityAttribute.PRESET_MODES: 'preset_modes'>: list([
+        'eco',
+        'away',
+      ]),
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('evohome', '0002003')]>,
+    'disabled_by': None,
+    'domain': 'climate',
+    'entity_category': None,
+    'entity_id': 'climate.the_office',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'evohome',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <ClimateEntityFeature: 400>,
+    'translation_key': 'controller',
+    'unique_id': '0002003',
+    'unit_of_measurement': None,
   })
 # ---
 # name: test_setup_platform[sys_006][climate.the_office-state]

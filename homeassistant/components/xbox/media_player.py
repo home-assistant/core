@@ -160,6 +160,12 @@ class XboxMediaPlayer(XboxConsoleBaseEntity, MediaPlayerEntity):
 
     @property
     @override
+    def app_id(self) -> str:
+        """Return the ID of the focused application."""
+        return self.data.status.focus_app_aumid
+
+    @property
+    @override
     def media_content_id(self) -> str | None:
         """Content ID of current playing media."""
         return self.data.app_details.product_id if self.data.app_details else None

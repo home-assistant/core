@@ -56,6 +56,11 @@ def short_hostname(hostname: str) -> str:
     return hostname.split(".", maxsplit=1)[0]
 
 
+def _without_blank(values: list[str]) -> list[str]:
+    """Drop empty host or exclude entries."""
+    return [value for value in values if value.strip()]
+
+
 def human_readable_name(hostname: str, vendor: str, mac_address: str) -> str:
     """Generate a human readable name."""
     if hostname:
@@ -123,11 +128,11 @@ async def async_migrate_entry(
     if entry.version == 1:
         new_options = {**entry.options}
         if entry.minor_version < 2:
-            new_options[CONF_HOSTS_LIST] = cv.ensure_list_csv(
-                new_options.get(CONF_HOSTS, [])
+            new_options[CONF_HOSTS_LIST] = _without_blank(
+                cv.ensure_list_csv(new_options.get(CONF_HOSTS, []))
             )
-            new_options[CONF_HOSTS_EXCLUDE] = cv.ensure_list_csv(
-                new_options.get(CONF_EXCLUDE, [])
+            new_options[CONF_HOSTS_EXCLUDE] = _without_blank(
+                cv.ensure_list_csv(new_options.get(CONF_EXCLUDE, []))
             )
             new_options[CONF_MAC_EXCLUDE] = []
 
@@ -200,8 +205,8 @@ class NmapDeviceScanner:
         self._scan_interval = timedelta(
             seconds=config.get(CONF_INTERVAL_SECONDS, TRACKER_SCAN_INTERVAL)
         )
-        self._hosts = config.get(CONF_HOSTS_LIST, [])
-        self._exclude = config.get(CONF_HOSTS_EXCLUDE, [])
+        self._hosts = _without_blank(config.get(CONF_HOSTS_LIST, []))
+        self._exclude = _without_blank(config.get(CONF_HOSTS_EXCLUDE, []))
         self._mac_exclude = config.get(CONF_MAC_EXCLUDE, [])
         self._options = config[CONF_OPTIONS]
         self.home_interval = timedelta(

@@ -77,6 +77,21 @@ EMPTY_SCHEDULE_RESPONSES = [
     "A0008A000000000000000000000000",
 ]
 
+LCR_SCHEDULE_RESPONSES = [
+    # Global status page
+    "A000000000",
+    # Zone 1: 15 min at 06:00 on Monday and Wednesday
+    "A000010F249090909090000A0000",
+    # Zone 2: 10 min at 07:30 on Monday
+    "A000020A2D909090909000020000",
+    # Zones 3-7: disabled
+    "A0000300FFFFFFFFFFFF00000000",
+    "A0000400FFFFFFFFFFFF00000000",
+    "A0000500FFFFFFFFFFFF00000000",
+    "A0000600FFFFFFFFFFFF00000000",
+    "A0000700FFFFFFFFFFFF00000000",
+]
+
 
 @pytest.fixture
 def platforms() -> list[str]:
@@ -221,22 +236,92 @@ async def test_event_state(
     assert entity.unique_id == "4c:a1:61:00:11:22"
 
 
+@pytest.mark.freeze_time("2023-01-21 09:32:00")
 @pytest.mark.parametrize(
-    ("model_and_version_response", "has_entity"),
+    ("model_and_version_response", "mock_schedule_responses", "expected_message"),
     [
-        ("820005090C", True),
-        ("820006090C", False),
+        pytest.param("820005090C", SCHEDULE_RESPONSES, "PGM A", id="ESP-TM2"),
+        pytest.param(
+            "820003090C", LCR_SCHEDULE_RESPONSES, "PGM A: Zone 1", id="ESP-RZXe"
+        ),
+        pytest.param(
+            "820103090C", LCR_SCHEDULE_RESPONSES, "PGM A: Zone 1", id="ESP-RZXe2"
+        ),
+        pytest.param(
+            "820006090C", LCR_SCHEDULE_RESPONSES, "PGM A: Zone 1", id="ST8x-WiFi"
+        ),
+        pytest.param(
+            "820008090C", LCR_SCHEDULE_RESPONSES, "PGM A: Zone 1", id="ST8x-WiFi2"
+        ),
     ],
-    ids=("ESP-TM2", "ST8x-WiFi"),
 )
-async def test_calendar_not_supported_by_device(
-    hass: HomeAssistant,
-    has_entity: bool,
+async def test_calendar_supported_by_device(
+    hass: HomeAssistant, expected_message: str
 ) -> None:
-    """Test calendar upcoming event state."""
+    """Test the calendar entity is created and loads for program and LCR controllers."""
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(TEST_ENTITY)
+    assert state is not None
+    assert state.state == "off"
+    assert state.attributes["message"] == expected_message
+
+
+@pytest.mark.parametrize(
+    "model_and_version_response",
+    [pytest.param("82FFFF090C", id="UNKNOWN")],
+)
+async def test_calendar_not_supported_for_unknown_device(
+    hass: HomeAssistant,
+) -> None:
+    """Test the calendar entity is not created for an unknown model."""
+    assert hass.states.get(TEST_ENTITY) is None
+
+
+@pytest.mark.freeze_time("2023-01-21 09:32:00")
+@pytest.mark.parametrize(
+    ("model_and_version_response", "mock_schedule_responses"),
+    [
+        pytest.param("820003090C", LCR_SCHEDULE_RESPONSES, id="ESP-RZXe"),
+        pytest.param("820103090C", LCR_SCHEDULE_RESPONSES, id="ESP-RZXe2"),
+        pytest.param("820008090C", LCR_SCHEDULE_RESPONSES, id="ST8x-WiFi2"),
+    ],
+)
+async def test_get_zone_events(hass: HomeAssistant, get_events: GetEventsFn) -> None:
+    """Test calendar events and state for LCR per-zone schedules."""
+    events = await get_events("2023-01-20T00:00:00Z", "2023-01-27T00:00:00Z")
+    assert events == [
+        {
+            "summary": "PGM A: Zone 1",
+            "start": {"dateTime": "2023-01-23T06:00:00-06:00"},
+            "end": {"dateTime": "2023-01-23T06:15:00-06:00"},
+            "description": "Zone 1: 15 min",
+        },
+        {
+            "summary": "PGM A: Zone 2",
+            "start": {"dateTime": "2023-01-23T07:30:00-06:00"},
+            "end": {"dateTime": "2023-01-23T07:40:00-06:00"},
+            "description": "Zone 2: 10 min",
+        },
+        {
+            "summary": "PGM A: Zone 1",
+            "start": {"dateTime": "2023-01-25T06:00:00-06:00"},
+            "end": {"dateTime": "2023-01-25T06:15:00-06:00"},
+            "description": "Zone 1: 15 min",
+        },
+    ]
 
     state = hass.states.get(TEST_ENTITY)
-    assert (state is not None) == has_entity
+    assert state is not None
+    assert state.state == "off"
+    assert state.attributes == {
+        "message": "PGM A: Zone 1",
+        "start_time": "2023-01-23 06:00:00",
+        "end_time": "2023-01-23 06:15:00",
+        "all_day": False,
+        "description": "Zone 1: 15 min",
+        "location": "",
+        "friendly_name": "Rain Bird Controller",
+    }
 
 
 @pytest.mark.parametrize(

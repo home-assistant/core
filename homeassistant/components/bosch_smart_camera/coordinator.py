@@ -36,7 +36,7 @@ from bosch_shc_camera_client.states import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -485,12 +485,10 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
 
     async def async_restart_camera(self, camera_id: str) -> None:
         """Restart a camera through the Bosch cloud."""
-        await self._oauth_session.async_ensure_token_valid()
+        token = await self.async_get_access_token()
         try:
             result = await soft_reset(
-                async_get_clientsession(self.hass),
-                str(self._oauth_session.token[CONF_ACCESS_TOKEN]),
-                camera_id,
+                async_get_clientsession(self.hass), token, camera_id
             )
         except BoschCameraAuthError as err:
             self.config_entry.async_start_reauth_if_available(self.hass)
@@ -600,6 +598,15 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
             update_interval=WIFI_SCAN_INTERVAL,
         )
         self._cameras = cameras
+        self._unreachable: set[str] = set()
+        config_entry.async_on_unload(
+            cameras.async_add_listener(self._forget_removed_cameras)
+        )
+
+    @callback
+    def _forget_removed_cameras(self) -> None:
+        """Forget the failures of cameras that left the list."""
+        self._unreachable &= set(self._cameras.data)
 
     @override
     async def _async_update_data(self) -> dict[str, int | None]:
@@ -610,9 +617,10 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
         # The first poll runs before any entity exists; later ones only fetch
         # cameras that have an enabled sensor.
         subscribed = set(self.async_contexts())
+        cameras = self._cameras.data
         camera_ids = [
             camera_id
-            for camera_id in self._cameras.data
+            for camera_id in cameras
             if self.data is None or camera_id in subscribed
         ]
         for camera_id in camera_ids:
@@ -624,8 +632,23 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
                 ) from err
             except BoschCameraConnectionError, BoschCameraInvalidResponseError:
                 # One failing camera must not hide the others; it stays unavailable.
-                _LOGGER.debug("Wi-Fi info of camera %s unavailable", camera_id)
+                # The camera can leave the list while the request is pending.
+                if camera_id not in self._cameras.data:
+                    continue
+                if camera_id not in self._unreachable:
+                    self._unreachable.add(camera_id)
+                    _LOGGER.info(
+                        "The Wi-Fi signal of %s is unreachable",
+                        cameras[camera_id].title,
+                    )
+                _LOGGER.debug("Unable to read the Wi-Fi info", exc_info=True)
                 continue
+            if camera_id in self._unreachable:
+                self._unreachable.discard(camera_id)
+                _LOGGER.info(
+                    "The Wi-Fi signal of %s is reachable again",
+                    cameras[camera_id].title,
+                )
             data[camera_id] = info.signal_strength
         return data
 

@@ -1,12 +1,20 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "unique_id_mismatch": "The inverter at this address is not the one that was originally configured."
     },
     "error": {
       "connection_error": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "step": {
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::ip%]"
+        },
+        "description": "[%key:component::goodwe::config::step::user::description%]",
+        "title": "[%key:component::goodwe::config::step::user::title%]"
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::ip%]"

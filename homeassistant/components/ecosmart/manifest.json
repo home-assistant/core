@@ -9,5 +9,5 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "quality_scale": "silver",
-  "requirements": ["aioecosmart==0.1.0"]
+  "requirements": ["aioecosmart==0.2.0"]
 }

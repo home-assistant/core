@@ -143,6 +143,13 @@ SIMPLE_BINARY_SENSOR_DESCRIPTIONS: dict[
             unique_id_channel=1,
         ),
     ),
+    FunctionalChannelType.BASE_WATER_SENSOR_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="water",
+            device_class=BinarySensorDeviceClass.MOISTURE,
+            value_fn=lambda channel: channel.waterlevelDetected,
+        ),
+    ),
     FunctionalChannelType.RAIN_DETECTION_CHANNEL: (RAIN_DESCRIPTION,),
     FunctionalChannelType.WEATHER_SENSOR_PLUS_CHANNEL: (RAIN_DESCRIPTION,),
     FunctionalChannelType.WEATHER_SENSOR_PRO_CHANNEL: (RAIN_DESCRIPTION,),

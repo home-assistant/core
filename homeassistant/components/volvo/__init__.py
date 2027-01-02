@@ -109,12 +109,8 @@ async def _async_auth_and_create_api(
         entry.data[CONF_VIN],
     )
 
-    try:
-        await api.async_get_access_token()
-    except VolvoAuthException as err:
-        raise ConfigEntryAuthFailed from err
-    except VolvoApiException as err:
-        raise ConfigEntryNotReady from err
+    # Call the session directly, so a setup retry keeps the retry_after of the backoff
+    await oauth_session.async_ensure_token_valid()
 
     return api
 

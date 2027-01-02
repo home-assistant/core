@@ -215,7 +215,7 @@ async def test_setup_location(
     """Test a location gets its alerts with the stored areas, kept up to date."""
     newer = {**GEOCODES, "codes": ["UK012"], "known": ["UK012"]}
     mock_update_geocodes.return_value = newer
-    mock_meteoalert.return_value.async_get_alert.return_value = CURRENT_ALERT
+    mock_meteoalert.return_value.async_get_alerts.return_value = [CURRENT_ALERT]
     await _setup(hass, location_entry)
 
     assert location_entry.state is ConfigEntryState.LOADED
@@ -239,7 +239,7 @@ async def test_setup_location_without_alert(
     mock_meteoalert: MagicMock,
 ) -> None:
     """Test a location without an alert raises no partial-name issue."""
-    mock_meteoalert.return_value.async_get_alert.return_value = {}
+    mock_meteoalert.return_value.async_get_alerts.return_value = []
     mock_meteoalert.return_value.province_matched = False
     await _setup(hass, location_entry)
 
@@ -287,6 +287,8 @@ async def test_setup_location_retries_without_areas(
     await _setup(hass, location_entry)
 
     assert location_entry.state is ConfigEntryState.SETUP_RETRY
+    assert location_entry.error_reason_translation_key == "fetch_areas_failed"
+    assert location_entry.reason == "The MeteoAlarm areas can't be downloaded"
 
     mock_update_geocodes.side_effect = None
     mock_update_geocodes.reset_mock()
@@ -307,7 +309,7 @@ async def test_outdated_areas_are_updated(
     mock_update_geocodes: AsyncMock,
 ) -> None:
     """Test the areas are updated when the feed had a code they don't know."""
-    mock_meteoalert.return_value.async_get_alert.return_value = CURRENT_ALERT
+    mock_meteoalert.return_value.async_get_alerts.return_value = [CURRENT_ALERT]
     await _setup(hass, location_entry)
     newer = {**GEOCODES, "known": ["UK099"]}
     mock_update_geocodes.return_value = newer
@@ -342,7 +344,7 @@ async def test_areas_checked_on_every_update(
     await _setup(hass, location_entry)
     api = mock_meteoalert.return_value
     mock_update_geocodes.reset_mock()
-    api.async_get_alert.reset_mock()
+    api.async_get_alerts.reset_mock()
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -350,11 +352,10 @@ async def test_areas_checked_on_every_update(
 
     assert mock_update_geocodes.call_args.args[1:] == (LATITUDE, LONGITUDE, GEOCODES)
     assert mock_update_geocodes.call_args.kwargs == {"outdated": False}
-    # The areas didn't change, so the feed isn't matched again
-    assert api.async_get_alert.call_count == 1
+    assert api.async_get_alerts.call_count == 1
 
 
-async def test_alert_fetched_again_when_areas_change(
+async def test_alert_for_new_area_shown_in_same_update(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     location_entry: MockConfigEntry,
@@ -363,7 +364,7 @@ async def test_alert_fetched_again_when_areas_change(
 ) -> None:
     """Test a warning for a newly known area is shown in the same update."""
     api = mock_meteoalert.return_value
-    api.async_get_alert.return_value = {}
+    api.async_get_alerts.return_value = []
     await _setup(hass, location_entry)
     assert hass.states.get("binary_sensor.meteoalarm_ullapool").state == STATE_OFF
 
@@ -373,15 +374,17 @@ async def test_alert_fetched_again_when_areas_change(
         "codes": ["UK012"],
         "known": ["UK012"],
     }
-    api.async_get_alert.reset_mock()
-    api.async_get_alert.side_effect = [{}, CURRENT_ALERT]
+    api.async_get_alerts.reset_mock()
+    api.async_get_alerts.side_effect = lambda: (
+        [CURRENT_ALERT] if api.geocodes["codes"] == ["UK012"] else []
+    )
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_update_geocodes.call_args.kwargs == {"outdated": True}
-    assert api.async_get_alert.call_count == 2
+    assert api.async_get_alerts.call_count == 1
     assert hass.states.get("binary_sensor.meteoalarm_ullapool").state == STATE_ON
 
 

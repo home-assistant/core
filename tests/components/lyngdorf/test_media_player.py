@@ -235,8 +235,8 @@ async def test_mute(
 @pytest.mark.parametrize(
     ("entity_id", "attr"),
     [
-        (MAIN_ZONE, "source_selector.select"),
-        (ZONE_B, "zone_b.source_selector.select"),
+        (MAIN_ZONE, "source.select"),
+        (ZONE_B, "zone_b.source.select"),
     ],
 )
 async def test_select_source(
@@ -263,21 +263,21 @@ async def test_select_source(
             MAIN_ZONE,
             MediaPlayerService.SELECT_SOURCE,
             {MediaPlayerServiceArgument.SOURCE: "Bogus"},
-            "source_selector.select",
+            "source.select",
             id="main_source",
         ),
         pytest.param(
             ZONE_B,
             MediaPlayerService.SELECT_SOURCE,
             {MediaPlayerServiceArgument.SOURCE: "Bogus"},
-            "zone_b.source_selector.select",
+            "zone_b.source.select",
             id="zone_b_source",
         ),
         pytest.param(
             MAIN_ZONE,
             MediaPlayerService.SELECT_SOUND_MODE,
             {MediaPlayerServiceArgument.SOUND_MODE: "Bogus"},
-            "sound_mode_selector.select",
+            "sound_mode.select",
             id="sound_mode",
         ),
     ],
@@ -323,7 +323,7 @@ async def test_select_sound_mode(
         },
         blocking=True,
     )
-    mock_receiver.sound_mode_selector.select.assert_awaited_once_with("Movie")
+    mock_receiver.sound_mode.select.assert_awaited_once_with("Movie")
 
 
 async def test_availability(
@@ -356,10 +356,10 @@ async def test_main_zone_state_properties(
     mock_receiver.power.value = True
     mock_receiver.volume.value = -40.0
     mock_receiver.mute.value = False
-    mock_receiver.source_selector.value = "HDMI"
-    mock_receiver.sound_mode_selector.value = "Movie"
-    mock_receiver.source_selector.options = ["HDMI", "Optical"]
-    mock_receiver.sound_mode_selector.options = ["Movie", "Stereo"]
+    mock_receiver.source.value = "HDMI"
+    mock_receiver.sound_mode.value = "Movie"
+    mock_receiver.source.options = ["HDMI", "Optical"]
+    mock_receiver.sound_mode.options = ["Movie", "Stereo"]
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
@@ -404,8 +404,8 @@ async def test_zone_b_state_properties(
     mock_receiver.zone_b.power.value = True
     mock_receiver.zone_b.volume.value = -30.0
     mock_receiver.zone_b.mute.value = True
-    mock_receiver.zone_b.source_selector.value = "Optical"
-    mock_receiver.zone_b.source_selector.options = ["HDMI", "Optical"]
+    mock_receiver.zone_b.source.value = "Optical"
+    mock_receiver.zone_b.source.options = ["HDMI", "Optical"]
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
@@ -717,7 +717,7 @@ async def test_sound_mode_feature_present_with_empty_options(
     mock_receiver: MagicMock,
 ) -> None:
     """Test a sound mode selector with no options still advertises the feature."""
-    assert mock_receiver.sound_mode_selector.options == []
+    assert mock_receiver.sound_mode.options == []
     features = hass.states.get(MAIN_ZONE).attributes[
         EntityStateAttribute.SUPPORTED_FEATURES
     ]

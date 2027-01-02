@@ -1,18 +1,25 @@
 """Test Dynalite __init__."""
 
+from collections.abc import AsyncGenerator
 from typing import Any
-from unittest.mock import call, patch
+from unittest.mock import MagicMock, call, patch
 
 from probatio import MultipleInvalid
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.dynalite import const as dynalite
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.script import Script
 from homeassistant.setup import async_setup_component
 
 
@@ -63,14 +70,6 @@ async def test_service_request_area_preset(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
         mock_req_area_pres.assert_called_once_with(4, 1)
-        mock_req_area_pres.reset_mock()
-        await hass.services.async_call(
-            dynalite.DOMAIN,
-            "request_area_preset",
-            {"host": "6.5.4.3", "area": 5},
-        )
-        await hass.async_block_till_done()
-        mock_req_area_pres.assert_not_called()
         mock_req_area_pres.reset_mock()
         await hass.services.async_call(
             dynalite.DOMAIN,
@@ -137,6 +136,214 @@ async def test_service_request_channel_level(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
         assert mock_req_chan_lvl.mock_calls == [call(4, 5), call(4, 5)]
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data", "library_method"),
+    [
+        ("request_area_preset", {"area": 2}, "request_area_preset"),
+        ("request_channel_level", {"area": 2, "channel": 3}, "request_channel_level"),
+        ("send_packet", {"packet": [28, 1, 100, 0, 0, 0, 255]}, "write"),
+    ],
+)
+async def test_service_without_gateway(
+    hass: HomeAssistant,
+    service: str,
+    service_data: dict[str, Any],
+    library_method: str,
+) -> None:
+    """Test that the actions fail if there is no loaded gateway to send to."""
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
+        patch(
+            f"dynalite_devices_lib.dynalite.Dynalite.{library_method}"
+        ) as mock_request,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        # A host that no gateway has
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                dynalite.DOMAIN,
+                service,
+                {"host": "6.5.4.3", **service_data},
+                blocking=True,
+            )
+        assert exc_info.value.translation_key == "gateway_not_found"
+        assert exc_info.value.translation_placeholders == {"host": "6.5.4.3"}
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+        # The host of a gateway that is not loaded
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                dynalite.DOMAIN,
+                service,
+                {"host": "1.2.3.4", **service_data},
+                blocking=True,
+            )
+        assert exc_info.value.translation_key == "gateway_not_found"
+
+        # All gateways, but none is loaded
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                dynalite.DOMAIN, service, service_data, blocking=True
+            )
+        assert exc_info.value.translation_key == "no_gateway_loaded"
+    mock_request.assert_not_called()
+
+
+@pytest.fixture
+async def two_gateways(hass: HomeAssistant) -> AsyncGenerator[MagicMock]:
+    """Set up two gateways and mock the library's packet write."""
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    entry.add_to_hass(hass)
+    MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "5.6.7.8"}).add_to_hass(
+        hass
+    )
+    with (
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.write_packet"
+        ) as mock_write,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        yield mock_write
+
+
+@pytest.mark.parametrize(
+    ("data", "sent", "writes"),
+    [
+        # 7 bytes: the checksum is added
+        (
+            {"host": "1.2.3.4", "packet": [28, 1, 100, 0, 0, 0, 255]},
+            [28, 1, 100, 0, 0, 0, 255, 128],
+            1,
+        ),
+        # 8 bytes with a valid checksum, to all gateways
+        (
+            {"packet": [28, 1, 100, 0, 0, 0, 255, 128]},
+            [28, 1, 100, 0, 0, 0, 255, 128],
+            2,
+        ),
+        # Device (0x5C) packet
+        (
+            {"host": "5.6.7.8", "packet": [92, 1, 2, 3, 4, 5, 6]},
+            [92, 1, 2, 3, 4, 5, 6, 143],
+            1,
+        ),
+    ],
+)
+async def test_service_send_packet(
+    hass: HomeAssistant,
+    two_gateways: MagicMock,
+    data: dict[str, Any],
+    sent: list[int],
+    writes: int,
+) -> None:
+    """Test sending a raw packet via action call."""
+    await hass.services.async_call(dynalite.DOMAIN, "send_packet", data, blocking=True)
+    assert two_gateways.call_count == writes
+    for write_call in two_gateways.call_args_list:
+        assert write_call.args[0].raw_msg == sent
+
+
+@pytest.mark.parametrize(
+    ("packet", "translation_key", "placeholders"),
+    [
+        ([108, 1, 100, 0, 0, 0, 255], "invalid_packet_sync", {"sync": "108"}),
+        (
+            [28, 1, 100, 0, 0, 0, 255, 127],
+            "invalid_packet_checksum",
+            {"checksum": "127", "expected": "128"},
+        ),
+    ],
+)
+async def test_service_send_packet_invalid(
+    hass: HomeAssistant,
+    two_gateways: MagicMock,
+    packet: list[int],
+    translation_key: str,
+    placeholders: dict[str, str],
+) -> None:
+    """Test that a packet with a wrong sync byte or checksum is rejected."""
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            dynalite.DOMAIN, "send_packet", {"packet": packet}, blocking=True
+        )
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == placeholders
+    two_gateways.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "packet",
+    [
+        [28, 1, 100, 0, 0, 0],
+        [28, 1, 100, 0, 0, 0, 255, 128, 0],
+        [28, 1, 256, 0, 0, 0, 255],
+        [28, 1, -1, 0, 0, 0, 255],
+        ["1c", 1, 100, 0, 0, 0, 255],
+        ["28", 1, 100, 0, 0, 0, 255],
+        [28, 1, 100, 0.5, 0, 0, 255],
+        [28, 1, 100, -0.5, 0, 0, 255],
+        [28, 1, 100, 1.0, 0, 0, 255],
+        [28, 1, 100, True, 0, 0, 255],
+        "28, 1, 100, 0, 0, 0, 255",
+    ],
+)
+async def test_service_send_packet_schema(
+    hass: HomeAssistant, two_gateways: MagicMock, packet: Any
+) -> None:
+    """Test that a packet that is not a list of 7 or 8 bytes is rejected."""
+    with pytest.raises(MultipleInvalid):
+        await hass.services.async_call(
+            dynalite.DOMAIN, "send_packet", {"packet": packet}, blocking=True
+        )
+    two_gateways.assert_not_called()
+
+
+async def test_service_send_packet_template(
+    hass: HomeAssistant, two_gateways: MagicMock
+) -> None:
+    """Test that a byte from a template, rendered to an int, is accepted."""
+    sequence = cv.SCRIPT_SCHEMA(
+        {
+            "action": "dynalite.send_packet",
+            "data": {
+                "host": "1.2.3.4",
+                "packet": [0x1C, 10, 0x0D, 0x48, "{{ 20 + 2 }}", 0, 0xFF],
+            },
+        }
+    )
+    await Script(hass, sequence, "test", dynalite.DOMAIN).async_run(context=Context())
+    two_gateways.assert_called_once()
+    assert two_gateways.call_args.args[0].raw_msg == [28, 10, 13, 72, 22, 0, 255, 112]
+
+
+async def test_service_send_packet_requires_admin(
+    hass: HomeAssistant, two_gateways: MagicMock, hass_read_only_user: MockUser
+) -> None:
+    """Test that only an admin can send a raw packet."""
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            dynalite.DOMAIN,
+            "send_packet",
+            {"packet": [28, 1, 100, 0, 0, 0, 255]},
+            context=Context(user_id=hass_read_only_user.id),
+            blocking=True,
+        )
+    two_gateways.assert_not_called()
 
 
 async def test_unload_entry(hass: HomeAssistant) -> None:

@@ -43,6 +43,11 @@ from . import (
     MOCK_ENTRY_DATA,
     MOCK_HYBRID_MODEL,
     MOCK_HYBRID_SERIAL,
+    MOCK_LEGACY_ENTRY_DATA,
+    MOCK_LEGACY_MODEL,
+    MOCK_LEGACY_SERIAL,
+    MOCK_LEGACY_SINGLE_PHASE_MODEL,
+    MOCK_LEGACY_SINGLE_PHASE_SERIAL,
     MOCK_MODEL,
     MOCK_SERIAL,
     ONLINE_GROUPS_REGISTER,
@@ -50,6 +55,7 @@ from . import (
     refuse_battery_config_mask,
     seed_battery_tower,
     seed_hybrid_inverter,
+    seed_legacy_inverter,
     seed_pv_inverter,
 )
 
@@ -488,3 +494,48 @@ async def test_battery_pack_unavailable_while_its_group_is_offline(
         "battery_pack_0_0_remaining_capacity": "97.8",
         "battery_pack_1_0_remaining_capacity": STATE_UNAVAILABLE,
     }
+
+
+@pytest.mark.parametrize(
+    ("single_phase", "serial", "model"),
+    [
+        pytest.param(False, MOCK_LEGACY_SERIAL, MOCK_LEGACY_MODEL, id="three_phase"),
+        pytest.param(
+            True,
+            MOCK_LEGACY_SINGLE_PHASE_SERIAL,
+            MOCK_LEGACY_SINGLE_PHASE_MODEL,
+            id="single_phase",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_legacy_entities(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
+    single_phase: bool,
+    serial: str,
+    model: str,
+) -> None:
+    """Test an older inverter's sensors after a poll, without missing parts."""
+    connection = MockModbusConnection()
+    unit = connection.for_unit(1)
+    seed_legacy_inverter(unit, single_phase=single_phase)
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=serial, data=MOCK_LEGACY_ENTRY_DATA, title=model
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.sofar.async_get_unit",
+        side_effect=lambda hass, entry, params, unit_id: connection.for_unit(unit_id),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    unit.holding[0x000E] = 4990  # grid_frequency -> 49.90 Hz
+    unit.holding[0x0016] += 5  # solar_generation_total -> 5 kWh more
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)

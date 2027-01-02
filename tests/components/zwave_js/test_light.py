@@ -1407,6 +1407,31 @@ async def test_basic_cc_light(
 
     client.async_send_command.reset_mock()
 
+    # Send value to 50
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": 2,
+            "args": {
+                "commandClassName": "Basic",
+                "commandClass": 32,
+                "endpoint": 0,
+                "property": "currentValue",
+                "newValue": 50,
+                "prevValue": 0,
+                "propertyName": "currentValue",
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(BASIC_LIGHT_ENTITY)
+    assert state
+    assert state.state == STATE_ON
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 129
+
     # Turn off light
     await hass.services.async_call(
         "light",

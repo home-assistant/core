@@ -24,6 +24,9 @@
       "pause_cooking_basket": {
         "default": "mdi:pause"
       },
+      "quit_sync": {
+        "default": "mdi:sync-off"
+      },
       "reset_filter": {
         "default": "mdi:air-filter"
       },
@@ -32,6 +35,12 @@
       },
       "resume_cooking_basket": {
         "default": "mdi:play"
+      },
+      "send_cook": {
+        "default": "mdi:send"
+      },
+      "send_cook_basket": {
+        "default": "mdi:send"
       },
       "stop_cooking": {
         "default": "mdi:stop"
@@ -73,6 +82,18 @@
       }
     },
     "number": {
+      "cook_temp": {
+        "default": "mdi:thermometer"
+      },
+      "cook_temp_basket": {
+        "default": "mdi:thermometer"
+      },
+      "cook_time": {
+        "default": "mdi:timer-outline"
+      },
+      "cook_time_basket": {
+        "default": "mdi:timer-outline"
+      },
       "mist_level": {
         "default": "mdi:water-percent"
       },
@@ -89,6 +110,12 @@
           "quiet": "mdi:volume-low"
         }
       },
+      "cook_mode": {
+        "default": "mdi:chef-hat"
+      },
+      "cook_mode_basket": {
+        "default": "mdi:chef-hat"
+      },
       "night_light_level": {
         "default": "mdi:brightness-6",
         "state": {
@@ -101,6 +128,9 @@
       }
     },
     "sensor": {
+      "active_basket": {
+        "default": "mdi:tray-full"
+      },
       "carbon_filter_life": {
         "default": "mdi:air-filter"
       },

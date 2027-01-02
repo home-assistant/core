@@ -21,6 +21,8 @@ ID_TYPE_SERIAL = "serial"
 FEATUREMAP_ATTRIBUTE_ID = 65532
 CLUSTER_REVISION_ATTRIBUTE_ID = 65533
 
+TEMPERATURE_SCALING_FACTOR = 100
+
 # Maximum Mireds value per the Matter spec is 65279
 # Conversion between Kelvin and Mireds is 1,000,000 / Kelvin,
 # so this corresponds to a minimum color temperature of ~15.3K
@@ -41,17 +43,22 @@ class MatterService(StrEnum):
     CLEAR_HOLIDAY_SCHEDULE = "clear_holiday_schedule"
     CLEAR_LOCK_CREDENTIAL = "clear_lock_credential"
     CLEAR_LOCK_USER = "clear_lock_user"
+    CLEAR_THERMOSTAT_PRESET = "clear_thermostat_preset"
     CLEAR_WEEK_DAY_SCHEDULE = "clear_week_day_schedule"
     CLEAR_YEAR_DAY_SCHEDULE = "clear_year_day_schedule"
     GET_HOLIDAY_SCHEDULE = "get_holiday_schedule"
     GET_LOCK_CREDENTIAL_STATUS = "get_lock_credential_status"
     GET_LOCK_INFO = "get_lock_info"
     GET_LOCK_USERS = "get_lock_users"
+    GET_THERMOSTAT_SCHEDULES = "get_thermostat_schedules"
     GET_WEEK_DAY_SCHEDULE = "get_week_day_schedule"
     GET_YEAR_DAY_SCHEDULE = "get_year_day_schedule"
     SET_HOLIDAY_SCHEDULE = "set_holiday_schedule"
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
+    SET_THERMOSTAT_ACTIVE_SCHEDULE = "set_thermostat_active_schedule"
+    SET_THERMOSTAT_PRESET = "set_thermostat_preset"
+    SET_THERMOSTAT_SETPOINT_HOLD = "set_thermostat_setpoint_hold"
     SET_WEEK_DAY_SCHEDULE = "set_week_day_schedule"
     SET_YEAR_DAY_SCHEDULE = "set_year_day_schedule"
     WATER_HEATER_BOOST = "water_heater_boost"
@@ -68,6 +75,7 @@ class MatterServiceArgument(StrEnum):
     USER_TYPE = "user_type"
     USER_NAME = "user_name"
     CREDENTIAL_RULE = "credential_rule"
+    ENABLED = "enabled"
     DURATION = "duration"
     EMERGENCY_BOOST = "emergency_boost"
     TEMPORARY_SETPOINT = "temporary_setpoint"
@@ -80,6 +88,12 @@ class MatterServiceArgument(StrEnum):
     END_DATE_TIME = "end_date_time"
     HOLIDAY_INDEX = "holiday_index"
     OPERATING_MODE = "operating_mode"
+    PRESET_SCENARIO = "preset_scenario"
+    NAME = "name"
+    HEATING_SETPOINT = "heating_setpoint"
+    COOLING_SETPOINT = "cooling_setpoint"
+    SCHEDULE_HANDLE = "schedule_handle"
+    SCHEDULE_NAME = "schedule_name"
 
 
 # --- Lock domain constants ---
@@ -180,7 +194,7 @@ SCHEDULE_CLEAR_ALL_INDEX = 0xFE
 # reserved elsewhere (CLEAR_ALL_INDEX, Matter's Null), so they stay excluded.
 SCHEDULE_USER_INDEX_MAX = 0xFFFD
 
-# Day-of-week mapping (Matter DoorLock DaysMaskBitmap)
+# DoorLock DaysMaskBitmap and Thermostat ScheduleDayOfWeekBitmap share weekday bits.
 _DaysMaskBitmap = clusters.DoorLock.Bitmaps.DaysMaskBitmap
 WEEKDAY_MAP: dict[str, int] = {
     "monday": _DaysMaskBitmap.kMonday,
@@ -210,3 +224,18 @@ CONCENTRATION_BECQUERELS_PER_CUBIC_METER: Final = "Bq/m³"
 
 # Seconds from Matter 2000 epoch to Unix epoch
 MATTER_2000_TO_UNIX_EPOCH_OFFSET: Final = 946684800
+
+# PresetScenario mapping (Matter Thermostat PresetScenarioEnum)
+_PresetScenario = clusters.Thermostat.Enums.PresetScenarioEnum
+PRESET_SCENARIO_MAP: dict[int, str] = {
+    _PresetScenario.kOccupied: "occupied",
+    _PresetScenario.kUnoccupied: "unoccupied",
+    _PresetScenario.kSleep: "sleep",
+    _PresetScenario.kWake: "wake",
+    _PresetScenario.kVacation: "vacation",
+    _PresetScenario.kGoingToSleep: "going_to_sleep",
+    _PresetScenario.kUserDefined: "user_defined",
+}
+PRESET_SCENARIO_REVERSE_MAP: dict[str, int] = {
+    v: k for k, v in PRESET_SCENARIO_MAP.items()
+}

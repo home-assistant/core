@@ -64,6 +64,7 @@ class UnifiEntityLoader:
                 disable_polling_on_endpoint_not_found=True,
                 poll_interval=FIREWALL_POLICY_POLL_INTERVAL,
             ),
+            id(hub.api.networks): UnifiDataUpdateCoordinator(hub, hub.api.networks),
             id(hub.api.object_oriented_network_configs): UnifiDataUpdateCoordinator(
                 hub,
                 hub.api.object_oriented_network_configs,
@@ -171,6 +172,7 @@ class UnifiEntityLoader:
         self._prune_entities_of_unlisted_clients()
         self._prune_entities_of_unlisted_devices()
         self._prune_devices_of_unlisted_firewall_policies()
+        self._prune_switches_of_unlisted_networks()
         self.wireless_clients.update_clients(set(self.hub.api.clients.values()))
 
     async def _async_update_clients_all(self) -> None:
@@ -356,6 +358,38 @@ class UnifiEntityLoader:
             )
 
     @callback
+    def _prune_switches_of_unlisted_networks(self) -> None:
+        """Remove the internet access switches of networks no longer listed.
+
+        A network deleted while the integration is not loaded sends no event,
+        so its switch is still in the registry at startup.
+        """
+        networks = self.hub.api.networks
+        # A failed fetch leaves the list empty, which would make every network
+        # look unlisted
+        if not self._data_coordinators[id(networks)].fetched:
+            return
+
+        entity_registry = er.async_get(self.hub.hass)
+        prefix = "network_internet_access-"
+        pruned = 0
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, self.hub.config.entry.entry_id
+        ):
+            if (
+                not entry.unique_id.startswith(prefix)
+                or entry.unique_id.removeprefix(prefix) in networks
+            ):
+                continue
+            entity_registry.async_remove(entry.entity_id)
+            pruned += 1
+
+        if pruned:
+            LOGGER.debug(
+                "Pruned the switches of %s UniFi networks no longer listed", pruned
+            )
+
+    @callback
     def register_platform(
         self,
         async_add_entities: AddEntitiesCallback,
@@ -479,7 +513,25 @@ class UnifiEntityLoader:
                     [unifi_platform_entity(obj_id, self.hub, description)]
                 )
 
+        @callback
+        def remove_disabled_entity(
+            description: UnifiEntityDescription, event: ItemEvent, obj_id: str
+        ) -> None:
+            """Remove the registry entry of a disabled entity on event.
+
+            A loaded entity removes itself, a disabled one gets no updates.
+            """
+            obj = (description.key, obj_id)
+            for entity_id, disabled_obj in self.known_but_disabled.items():
+                if disabled_obj == obj:
+                    er.async_get(self.hub.hass).async_remove(entity_id)
+                    return
+
         for description in descriptions:
-            description.api_handler_fn(self.hub.api).subscribe(
+            handler = description.api_handler_fn(self.hub.api)
+            handler.subscribe(
                 partial(create_unifi_entity, description), ItemEvent.ADDED
+            )
+            handler.subscribe(
+                partial(remove_disabled_entity, description), ItemEvent.DELETED
             )

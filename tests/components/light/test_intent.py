@@ -15,7 +15,11 @@ from homeassistant.components.light import (
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
-from homeassistant.helpers.intent import MatchFailedError, async_handle
+from homeassistant.helpers.intent import (
+    IntentHandleError,
+    MatchFailedError,
+    async_handle,
+)
 from homeassistant.setup import async_setup_component
 
 ASSISTANT = "conversation"
@@ -137,6 +141,69 @@ async def test_intent_set_area_only_targets_lights(
     assert calls[0].data.get(LightServiceArgument.BRIGHTNESS_PCT) == 20
 
 
+@pytest.mark.parametrize(
+    "target_slots",
+    [
+        {},
+        {"domain": {"value": []}},
+        {"preferred_area_id": {"value": "kitchen"}},
+    ],
+)
+async def test_intent_set_requires_target(
+    hass: HomeAssistant, target_slots: dict[str, dict[str, object]]
+) -> None:
+    """Test that a call without a target is refused and changes no light."""
+    hass.states.async_set("light.one", "off")
+    hass.states.async_set("light.two", "off")
+    calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
+    await intent.async_setup_intents(hass)
+
+    with pytest.raises(
+        IntentHandleError,
+        match="^Cannot target all devices: give a name, area or floor$",
+    ):
+        await async_handle(
+            hass,
+            "test",
+            intent.INTENT_SET,
+            {**target_slots, "brightness": {"value": "20"}},
+        )
+    await hass.async_block_till_done()
+
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    "target_slots",
+    [
+        {"domain": {"value": "light"}},
+        {"name": {"value": "all"}},
+    ],
+)
+async def test_intent_set_targets_all_lights(
+    hass: HomeAssistant, target_slots: dict[str, dict[str, object]]
+) -> None:
+    """Test that the domain slot alone or the name "all" targets all lights."""
+    hass.states.async_set("light.one", "off")
+    hass.states.async_set("light.two", "off")
+    hass.states.async_set("switch.one", "off")
+    calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
+    await intent.async_setup_intents(hass)
+
+    await async_handle(
+        hass,
+        "test",
+        intent.INTENT_SET,
+        {**target_slots, "brightness": {"value": "20"}},
+    )
+    await hass.async_block_till_done()
+
+    assert {call.data.get(TargetKey.ENTITY_ID) for call in calls} == {
+        "light.one",
+        "light.two",
+    }
+
+
 async def test_intent_set_without_name_or_area_skips_unexposed(
     hass: HomeAssistant,
 ) -> None:
@@ -153,7 +220,7 @@ async def test_intent_set_without_name_or_area_skips_unexposed(
         hass,
         "test",
         intent.INTENT_SET,
-        {"brightness": {"value": "20"}},
+        {"domain": {"value": "light"}, "brightness": {"value": "20"}},
         assistant=ASSISTANT,
     )
     await hass.async_block_till_done()
@@ -178,7 +245,7 @@ async def test_intent_set_without_name_or_area_all_unexposed(
             hass,
             "test",
             intent.INTENT_SET,
-            {"brightness": {"value": "20"}},
+            {"domain": {"value": "light"}, "brightness": {"value": "20"}},
             assistant=ASSISTANT,
         )
 

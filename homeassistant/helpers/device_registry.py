@@ -30,6 +30,7 @@ from yarl import URL
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
     Event,
     HomeAssistant,
     ReleaseChannel,
@@ -2140,6 +2141,7 @@ class DeviceRegistry(BaseRegistry[dict[str, list[dict[str, Any]]]]):
             atomic_writes=True,
             minor_version=STORAGE_VERSION_MINOR,
             serialize_in_event_loop=False,
+            owner=HOMEASSISTANT_DOMAIN,
         )
 
     @property

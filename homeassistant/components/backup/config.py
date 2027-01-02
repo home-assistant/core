@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Self, TypedDict
 
 from cronsim import CronSim
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time
 from homeassistant.helpers.typing import Undefined
@@ -36,6 +36,16 @@ DEFAULT_BACKUP_TIME = dt.time(4, 45)
 # all backups running at the same time.
 BACKUP_START_TIME_JITTER = 60 * 60
 
+# How often to check again for a backup which is due before Home Assistant has
+# started. The backup manager refuses to create backups until then.
+BACKUP_STARTUP_RETRY = 60
+
+# Backups older than the retention days are deleted daily, the first time soon
+# after loading, as Home Assistant may be restarted before it has run for a day.
+# The delay gives the backup agents time to set up.
+RETENTION_DAYS_INTERVAL = timedelta(days=1)
+RETENTION_DAYS_DELAY_AFTER_LOAD = timedelta(minutes=15)
+
 
 class StoredBackupConfig(TypedDict):
     """Represent the stored backup config."""
@@ -46,6 +56,9 @@ class StoredBackupConfig(TypedDict):
     last_attempted_automatic_backup: str | None
     last_completed_automatic_backup: str | None
     last_completed_automatic_backup_size: int | None
+    last_attempted_manual_backup: str | None
+    last_completed_manual_backup: str | None
+    last_completed_manual_backup_size: int | None
     retention: StoredRetentionConfig
     schedule: StoredBackupSchedule
 
@@ -60,6 +73,10 @@ class BackupConfigData:
     last_attempted_automatic_backup: datetime | None = None
     last_completed_automatic_backup: datetime | None = None
     last_completed_automatic_backup_size: int | None = None
+    # Only manual backups that hold Home Assistant
+    last_attempted_manual_backup: datetime | None = None
+    last_completed_manual_backup: datetime | None = None
+    last_completed_manual_backup_size: int | None = None
     retention: RetentionConfig
     schedule: BackupSchedule
 
@@ -82,6 +99,16 @@ class BackupConfigData:
             last_completed = dt_util.parse_datetime(last_attempted_str)
         else:
             last_completed = None
+
+        if last_attempted_str := data["last_attempted_manual_backup"]:
+            last_attempted_manual = dt_util.parse_datetime(last_attempted_str)
+        else:
+            last_attempted_manual = None
+
+        if last_completed_str := data["last_completed_manual_backup"]:
+            last_completed_manual = dt_util.parse_datetime(last_completed_str)
+        else:
+            last_completed_manual = None
 
         if time_str := data["schedule"]["time"]:
             time = dt_util.parse_time(time_str)
@@ -123,6 +150,9 @@ class BackupConfigData:
             last_completed_automatic_backup_size=data[
                 "last_completed_automatic_backup_size"
             ],
+            last_attempted_manual_backup=last_attempted_manual,
+            last_completed_manual_backup=last_completed_manual,
+            last_completed_manual_backup_size=data["last_completed_manual_backup_size"],
             retention=RetentionConfig(
                 copies=retention["copies"],
                 days=retention["days"],
@@ -146,6 +176,16 @@ class BackupConfigData:
         else:
             last_completed = None
 
+        if self.last_attempted_manual_backup:
+            last_attempted_manual = self.last_attempted_manual_backup.isoformat()
+        else:
+            last_attempted_manual = None
+
+        if self.last_completed_manual_backup:
+            last_completed_manual = self.last_completed_manual_backup.isoformat()
+        else:
+            last_completed_manual = None
+
         return StoredBackupConfig(
             agents={
                 agent_id: agent.to_dict() for agent_id, agent in self.agents.items()
@@ -155,6 +195,9 @@ class BackupConfigData:
             last_attempted_automatic_backup=last_attempted,
             last_completed_automatic_backup=last_completed,
             last_completed_automatic_backup_size=self.last_completed_automatic_backup_size,
+            last_attempted_manual_backup=last_attempted_manual,
+            last_completed_manual_backup=last_completed_manual,
+            last_completed_manual_backup_size=self.last_completed_manual_backup_size,
             retention=self.retention.to_dict(),
             schedule=self.schedule.to_dict(),
         )
@@ -178,7 +221,7 @@ class BackupConfig:
     def load(self, stored_config: StoredBackupConfig) -> None:
         """Load config."""
         self.data = BackupConfigData.from_dict(stored_config)
-        self.data.retention.apply(self._manager)
+        self.data.retention.apply(self._manager, delay=RETENTION_DAYS_DELAY_AFTER_LOAD)
         self.data.schedule.apply(self._manager)
 
     @callback
@@ -336,7 +379,9 @@ class BaseRetentionConfig:
 class RetentionConfig(BaseRetentionConfig):
     """Represent the backup retention configuration."""
 
-    def apply(self, manager: BackupManager) -> None:
+    def apply(
+        self, manager: BackupManager, *, delay: timedelta = RETENTION_DAYS_INTERVAL
+    ) -> None:
         """Apply backup retention configuration."""
         agents_retention = {
             agent_id: agent_config.retention
@@ -348,10 +393,11 @@ class RetentionConfig(BaseRetentionConfig):
             for agent_retention in agents_retention.values()
         ):
             LOGGER.debug(
-                "Scheduling next automatic delete of backups older than %s in 1 day",
+                "Scheduling next automatic delete of backups older than %s in %s",
                 self.days,
+                delay,
             )
-            self._schedule_next(manager)
+            self._schedule_next(manager, delay)
         else:
             LOGGER.debug("Unscheduling next automatic delete")
             self._unschedule_next(manager)
@@ -360,13 +406,14 @@ class RetentionConfig(BaseRetentionConfig):
     def _schedule_next(
         self,
         manager: BackupManager,
+        delay: timedelta,
     ) -> None:
-        """Schedule the next delete after days."""
+        """Schedule the next delete of backups older than the retention days."""
         self._unschedule_next(manager)
 
         async def _delete_backups(now: datetime) -> None:
             """Delete backups older than days."""
-            self._schedule_next(manager)
+            self._schedule_next(manager, RETENTION_DAYS_INTERVAL)
 
             def _delete_filter(
                 backups: dict[str, ManagerBackup],
@@ -458,12 +505,12 @@ class RetentionConfig(BaseRetentionConfig):
             )
 
         manager.remove_next_delete_event = async_call_later(
-            manager.hass, timedelta(days=1), _delete_backups
+            manager.hass, delay, _delete_backups
         )
 
     @callback
     def _unschedule_next(self, manager: BackupManager) -> None:
-        """Unschedule the next delete after days."""
+        """Unschedule the next delete of backups older than the retention days."""
         if (remove_next_event := manager.remove_next_delete_event) is not None:
             remove_next_event()
             manager.remove_next_delete_event = None
@@ -574,6 +621,7 @@ class BackupSchedule:
         """Schedule the next backup."""
         self._unschedule_next(manager)
         now = dt_util.now()
+        first_schedule = self.cron_event is None
         if (cron_event := self.cron_event) is None:
             # The stored timestamp has a fixed UTC offset, which does not follow DST
             seed_time = dt_util.as_local(
@@ -586,17 +634,27 @@ class BackupSchedule:
             # schedule a backup at next daily time once
             # if we missed the last scheduled backup
             time = self.time if self.time is not None else DEFAULT_BACKUP_TIME
+            search_from = now
+            if first_schedule and self.time is None:
+                # Today's backup may still be due: without a set time it starts
+                # at a random point in the hour after the default time.
+                last_attempted = manager.config.data.last_attempted_automatic_backup
+                if (
+                    last_attempted is None
+                    or dt_util.as_local(last_attempted).date() < now.date()
+                ):
+                    search_from -= timedelta(seconds=BACKUP_START_TIME_JITTER)
             cron_event = CronSim(
-                CRON_PATTERN_DAILY.format(m=time.minute, h=time.hour), now
+                CRON_PATTERN_DAILY.format(m=time.minute, h=time.hour), search_from
             )
             next_time = next(cron_event)
             # reseed the cron event attribute
             # add a day to the next time to avoid scheduling at the same time again
-            self.cron_event = CronSim(cron_pattern, now + timedelta(days=1))
+            self.cron_event = CronSim(cron_pattern, search_from + timedelta(days=1))
 
             # Compare the computed next time with the next time from the cron pattern
             # to determine if an additional backup has been scheduled
-            cron_event_configured = CronSim(cron_pattern, now)
+            cron_event_configured = CronSim(cron_pattern, search_from)
             next_configured_time = next(cron_event_configured)
             self.next_automatic_backup_additional = next_time < next_configured_time
         else:
@@ -604,6 +662,12 @@ class BackupSchedule:
 
         async def _create_backup(now: datetime) -> None:
             """Create backup."""
+            if manager.hass.state in (CoreState.not_running, CoreState.starting):
+                manager.remove_next_backup_event = async_call_later(
+                    manager.hass, BACKUP_STARTUP_RETRY, _create_backup
+                )
+                return
+
             manager.remove_next_backup_event = None
             self._schedule_next(cron_pattern, manager)
 
@@ -618,7 +682,13 @@ class BackupSchedule:
         if self.time is None:
             # randomize the start time of the backup by up to 60 minutes if the time is
             # not set to avoid all backups running at the same time
-            next_time += timedelta(seconds=random.randint(0, BACKUP_START_TIME_JITTER))
+            # Do not pick a time which has already passed
+            earliest = max(0, int((now - next_time).total_seconds()))
+            next_time += timedelta(
+                seconds=random.randint(
+                    earliest, max(earliest, BACKUP_START_TIME_JITTER)
+                )
+            )
         LOGGER.debug("Scheduling next automatic backup at %s", next_time)
         self.next_automatic_backup = next_time
         manager.remove_next_backup_event = async_track_point_in_time(
@@ -755,7 +825,9 @@ async def delete_backups_exceeding_configured_count(manager: BackupManager) -> N
             return dict(
                 sorted(
                     backups.items(),
-                    key=lambda backup_item: backup_item[1].date,
+                    key=lambda backup_item: dt_util.parse_datetime(
+                        backup_item[1].date, raise_on_error=True
+                    ),
                 )[: max(len(backups) - global_copies, 0)]
             )
 
@@ -791,7 +863,9 @@ async def delete_backups_exceeding_configured_count(manager: BackupManager) -> N
             backups_to_delete_by_agent[agent_id] = dict(
                 sorted(
                     agent_backups.items(),
-                    key=lambda backup_item: backup_item[1].date,
+                    key=lambda backup_item: dt_util.parse_datetime(
+                        backup_item[1].date, raise_on_error=True
+                    ),
                 )[: max(len(agent_backups) - copies, 0)]
             )
 

@@ -15,7 +15,6 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_PAUSED,
     STATE_PLAYING,
@@ -28,6 +27,7 @@ from homeassistant.core import State, callback
 
 from .accessories import TYPES, HomeAccessory
 from .const import (
+    ATTR_ENTITY_ID,
     ATTR_KEY_NAME,
     CATEGORY_RECEIVER,
     CATEGORY_SET_TOP_BOX,

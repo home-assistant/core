@@ -2074,10 +2074,68 @@ async def test_eso_lt_meter(
         (CURRENT_ELECTRICITY_USAGE, "CURRENT_ELECTRICITY_USAGE", "0.145", "kW"),
         (INSTANTANEOUS_VOLTAGE_L1, "INSTANTANEOUS_VOLTAGE_L1", "243.0", "V"),
         (INSTANTANEOUS_CURRENT_L1, "INSTANTANEOUS_CURRENT_L1", "1", "A"),
+        (
+            obis_references.INSTANTANEOUS_REACTIVE_POWER_L1_POSITIVE,
+            "INSTANTANEOUS_REACTIVE_POWER_L1_POSITIVE",
+            "0.085",
+            "kvar",
+        ),
+        (
+            obis_references.ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER,
+            "ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER",
+            "0.683",
+            "kVA",
+        ),
+        (
+            obis_references.ESO_LT_AVERAGE_IMPORT_POWER,
+            "ESO_LT_AVERAGE_IMPORT_POWER",
+            "0.145",
+            "kW",
+        ),
+        (
+            obis_references.SHORT_POWER_FAILURE_COUNT,
+            "SHORT_POWER_FAILURE_COUNT",
+            "10",
+            "",
+        ),
+        (
+            obis_references.VOLTAGE_SAG_L1_COUNT,
+            "VOLTAGE_SAG_L1_COUNT",
+            "3",
+            "",
+        ),
     ):
         telegram.add(
             obis_reference,
             CosemObject((1, 0), [{"value": Decimal(value), "unit": unit}]),
+            obis_name,
+        )
+
+    for obis_reference, obis_name, value in (
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER,
+            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER",
+            "000012345678901234",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE,
+            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE",
+            "000098765432109876",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1,
+            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1",
+            "000000000000123456",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1,
+            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1",
+            "000000000000654321",
+        ),
+    ):
+        telegram.add(
+            obis_reference,
+            CosemObject((1, 0), [{"value": value, "unit": ""}]),
             obis_name,
         )
 
@@ -2110,6 +2168,11 @@ async def test_eso_lt_meter(
     diagnostic_states = (
         ("instantaneous_voltage_l1", "243.0"),
         ("instantaneous_current_l1", "1"),
+        ("instantaneous_reactive_power_l1_positive", "0.085"),
+        ("instantaneous_apparent_import_power", "0.683"),
+        ("average_import_power", "0.145"),
+        ("short_power_failure_count", "10"),
+        ("voltage_sag_l1_count", "3"),
     )
     for entity_key, value in diagnostic_states:
         entity_id = entity_registry.async_get_entity_id(
@@ -2119,6 +2182,20 @@ async def test_eso_lt_meter(
         state = hass.states.get(entity_id)
         assert state is not None
         assert Decimal(state.state) == Decimal(value)
+
+    for entity_key, expected_value in (
+        ("active_firmware_identifier", "000012345678901234"),
+        ("active_firmware_signature", "000098765432109876"),
+        ("active_firmware_identifier_1", "000000000000123456"),
+        ("active_firmware_signature_1", "000000000000654321"),
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected_value
 
     expected_attributes = {
         "electricity_imported_total": ("energy", "kWh", "total_increasing"),
@@ -2134,6 +2211,7 @@ async def test_eso_lt_meter(
         "current_electricity_usage": ("power", "kW", "measurement"),
         "instantaneous_voltage_l1": ("voltage", "V", "measurement"),
         "instantaneous_current_l1": ("current", "A", "measurement"),
+        "average_import_power": ("power", "kW", "measurement"),
     }
     for entity_key, (device_class, unit, state_class) in expected_attributes.items():
         entity_id = entity_registry.async_get_entity_id(
@@ -2145,6 +2223,35 @@ async def test_eso_lt_meter(
         assert state.attributes["device_class"] == device_class
         assert state.attributes["unit_of_measurement"] == unit
         assert state.attributes["state_class"] == state_class
+
+    for entity_key, unit, device_class in (
+        ("instantaneous_reactive_power_l1_positive", "kvar", "reactive_power"),
+        ("instantaneous_apparent_import_power", "kVA", "apparent_power"),
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes["device_class"] == device_class
+        assert state.attributes["unit_of_measurement"] == unit
+        assert state.attributes["state_class"] == "measurement"
+
+
+def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
+    """Test the parser catalog is described without treating every field as present."""
+    parser_objects = {
+        item["value_name"] for item in telegram_specifications.V5_ESO_LT["objects"]
+    }
+    described_objects = {
+        description.obis_reference
+        for description in SENSORS
+        if description.dsmr_versions is None or "5ESOLT" in description.dsmr_versions
+    }
+    assert (
+        parser_objects - {"EQUIPMENT_IDENTIFIER", "TEXT_MESSAGE"}
+    ) <= described_objects
 
 
 def test_parse_eso_lt_telegram() -> None:

@@ -26,9 +26,9 @@ type BitcoinConfigEntry = ConfigEntry[BitcoinDataUpdateCoordinator]
 
 @dataclass(slots=True)
 class BitcoinData:
-    """Network statistics and the exchange rate ticker."""
+    """Network statistics, if available, and the exchange rate ticker."""
 
-    stats: statistics.Stats
+    stats: statistics.Stats | None
     ticker: dict[str, exchangerates.Currency]
 
 
@@ -46,11 +46,26 @@ class BitcoinDataUpdateCoordinator(DataUpdateCoordinator[BitcoinData]):
             name=DOMAIN,
             update_interval=SCAN_INTERVAL,
         )
+        self._stats_available = True
+
+    def _fetch_stats(self) -> statistics.Stats | None:
+        """Fetch the statistics, or return None if they are unavailable."""
+        try:
+            stats = statistics.get()
+        except (*API_ERRORS, KeyError) as err:
+            if self._stats_available:
+                _LOGGER.warning("Blockchain.com statistics are unavailable: %s", err)
+                self._stats_available = False
+            return None
+
+        if not self._stats_available:
+            _LOGGER.info("Blockchain.com statistics are available again")
+            self._stats_available = True
+        return stats
 
     def _fetch(self) -> BitcoinData:
         """Fetch the statistics and the exchange rate ticker."""
         try:
-            stats = statistics.get()
             ticker = exchangerates.get_ticker()
         except API_ERRORS as err:
             raise UpdateFailed(f"Cannot reach blockchain.com: {err}") from err
@@ -61,7 +76,7 @@ class BitcoinDataUpdateCoordinator(DataUpdateCoordinator[BitcoinData]):
         if currency not in ticker and DEFAULT_CURRENCY not in ticker:
             raise UpdateFailed(f"blockchain.com quotes neither {currency} nor USD")
 
-        return BitcoinData(stats=stats, ticker=ticker)
+        return BitcoinData(stats=self._fetch_stats(), ticker=ticker)
 
     @override
     async def _async_update_data(self) -> BitcoinData:

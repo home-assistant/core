@@ -45,6 +45,11 @@ def device_id(device: VeSyncBaseDevice[Any]) -> str:
     return device.cid
 
 
+def fryer_chambers(device: VeSyncFryer) -> tuple[int, ...]:
+    """Return the baskets of a fryer."""
+    return (1, 2) if device.is_dual_chamber else (1,)
+
+
 def is_humidifier(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncHumidifier]:
     """Check if the device represents a humidifier."""
 

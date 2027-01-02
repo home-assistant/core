@@ -76,6 +76,10 @@ async def test_wallbox_number_energy_class(
         blocking=True,
     )
 
+    state = hass.states.get(MOCK_NUMBER_ENTITY_ENERGY_PRICE_ID)
+    assert state.attributes["min"] == -50
+    assert state.attributes["max"] == 50
+
 
 async def test_wallbox_number_icp_power_class(
     hass: HomeAssistant, entry: MockConfigEntry, mock_wallbox

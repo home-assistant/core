@@ -1,8 +1,10 @@
 """Test setting up and unloading PrusaLink."""
 
 from datetime import timedelta
+from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 from httpx2 import ConnectError, ReadError
 from pyprusalink.types import InvalidAuth, PrusaLinkError
 import pytest
@@ -10,9 +12,16 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.prusalink import DOMAIN
 from homeassistant.components.prusalink.config_flow import PrusaLinkConfigFlow
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -67,7 +76,6 @@ async def test_unloading(
 @pytest.mark.parametrize(
     "exception",
     [
-        InvalidAuth,
         PrusaLinkError,
         ConnectError("All connection attempts failed"),
         ReadError("Read failed"),
@@ -107,6 +115,61 @@ async def test_failed_update(
     for state in hass.states.async_all():
         assert state.state == "unavailable"
     assert "Unexpected error fetching" not in caplog.text
+
+
+async def test_reauth_after_auth_failure_while_polling(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_get_status_idle: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test polling resumes after reauth when the printer rejects the login."""
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    with (
+        patch(
+            "homeassistant.components.prusalink.PrusaLink.get_status",
+            side_effect=InvalidAuth,
+        ),
+        patch(
+            "homeassistant.components.prusalink.PrusaLink.get_job",
+            side_effect=InvalidAuth,
+        ),
+    ):
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+    state = hass.states.get("sensor.workshop_mock_title")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"],
+        {CONF_USERNAME: "new-user", CONF_PASSWORD: "new-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    state = hass.states.get("sensor.workshop_mock_title")
+    assert state is not None
+    assert state.state == "idle"
+
+    mock_get_status_idle["printer"]["state"] = "FINISHED"
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.workshop_mock_title")
+    assert state is not None
+    assert state.state == "finished"
 
 
 async def test_migration_from_1_1_to_1_2(

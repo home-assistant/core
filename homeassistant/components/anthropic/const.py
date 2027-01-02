@@ -57,10 +57,6 @@ DEFAULT = {
     CONF_WEB_SEARCH_MAX_USES: 5,
 }
 
-TOOL_SEARCH_UNSUPPORTED_MODELS = [
-    "claude-haiku",
-]
-
 # The Models API does not report fast mode support. Claude Opus 5 is left out
 # because fast mode needs a beta header on it.
 FAST_MODE_MODELS = (

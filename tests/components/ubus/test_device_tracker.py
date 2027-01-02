@@ -924,3 +924,107 @@ async def test_deleted_tracker_waits_for_retrying_owner(
     assert entry.config_entry_id == mock_config_entry.entry_id
     assert entry.device_id == device_id
     assert hass.states.get(entity_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_away_client_not_home_after_reload(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client which is away during setup is not home until it is seen."""
+    await _async_setup_entries(hass, mock_config_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    device_id = entity_registry.async_get(entity_id).device_id
+    get_presence = mock_ubus_client.return_value.get_presence
+    get_presence.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+    assert entity_registry.async_get(entity_id).device_id == device_id
+    assert device_registry.async_get(device_id).name == "my-phone"
+
+    get_presence.side_effect = UbusConnectionError("boom")
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    get_presence.side_effect = None
+    get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_HOME
+    assert device_registry.async_get(device_id).name == "my-phone"
+    assert {
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+    } == {MAC_PHONE, MAC_LAPTOP}
+
+
+async def test_away_client_tracker_stays_disabled_after_reload(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the disabled tracker of a client which is away stays disabled."""
+    await _async_setup_entries(hass, mock_config_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence({})
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id).disabled_by is (
+        er.RegistryEntryDisabler.INTEGRATION
+    )
+    assert hass.states.get(entity_id) is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_away_client_waits_for_all_entries_after_restart(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an away client is not home once every entry is loaded, on one tracker."""
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    for entry in (mock_config_entry, mock_ap_entry):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence({})
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    assert await hass.config_entries.async_setup(mock_ap_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_HOME
+    assert entity_registry.async_get(entity_id).config_entry_id == (
+        mock_config_entry.entry_id
+    )
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_ap_entry.entry_id
+    )

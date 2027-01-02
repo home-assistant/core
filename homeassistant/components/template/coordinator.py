@@ -4,6 +4,8 @@ from collections.abc import Callable, Mapping
 import logging
 from typing import TYPE_CHECKING, Any, TypedDict, cast, override
 
+import probatio
+
 from homeassistant.components.blueprint import CONF_USE_BLUEPRINT
 from homeassistant.const import (
     CONF_ACTIONS,
@@ -14,7 +16,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
 )
 from homeassistant.core import Context, CoreState, Event, HomeAssistant, callback
-from homeassistant.exceptions import TemplateError
+from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import condition, discovery, trigger as trigger_helper
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.script import Script
@@ -177,6 +179,19 @@ class TriggerUpdateCoordinator(DataUpdateCoordinator[TriggerData]):
         variables.update(section.async_simple_render(variables))
         return variables
 
+    def _log_error(
+        self, message: str, err: Exception, *, exc_info: bool = False
+    ) -> None:
+        """Log an error with the entities it affects."""
+        entities = sorted(entity.entity_id for entity in self.entities) or [
+            entity_config_identifier(platform_domain, entity_config)
+            for platform_domain in PLATFORMS
+            for entity_config in self.config.get(platform_domain, [])
+        ]
+        if entities:
+            message = f"{message} for {', '.join(entities)}"
+        self.logger.error("%s: %s", message, err, exc_info=exc_info)
+
     @callback
     def _async_render_variables_and_conditions(
         self, run_variables: TemplateVarsType
@@ -185,17 +200,7 @@ class TriggerUpdateCoordinator(DataUpdateCoordinator[TriggerData]):
         try:
             run_variables = self._render_run_variables(run_variables)
         except TemplateError as err:
-            entities = sorted(entity.entity_id for entity in self.entities) or [
-                entity_config_identifier(platform_domain, entity_config)
-                for platform_domain in PLATFORMS
-                for entity_config in self.config.get(platform_domain, [])
-            ]
-            if entities:
-                self.logger.error(
-                    "Error rendering variables for %s: %s", ", ".join(entities), err
-                )
-            else:
-                self.logger.error("Error rendering variables: %s", err)
+            self._log_error("Error rendering variables", err)
             return None
         if not check_conditions(self._cond_func, run_variables):
             return None
@@ -215,7 +220,15 @@ class TriggerUpdateCoordinator(DataUpdateCoordinator[TriggerData]):
             # This method is only called if there's a script
             assert self._script is not None
 
-        if script_result := await self._script.async_run(run_variables, script_context):
+        try:
+            script_result = await self._script.async_run(run_variables, script_context)
+        except (probatio.Invalid, HomeAssistantError) as err:
+            self._log_error("Error executing actions", err)
+            return
+        except Exception as err:  # noqa: BLE001
+            self._log_error("Unexpected error executing actions", err, exc_info=True)
+            return
+        if script_result:
             self._execute_update(script_result.variables, context)
 
     async def _handle_triggered(

@@ -1,5 +1,6 @@
 """Tests for radio_browser media_source."""
 
+from collections.abc import Callable
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -9,7 +10,7 @@ from radios import FilterBy, Order, RadioBrowserConnectionError, RadioBrowserErr
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import BrowseError, SearchMediaQuery
-from homeassistant.components.media_source import MediaSourceItem
+from homeassistant.components.media_source import MediaSource, MediaSourceItem
 from homeassistant.components.radio_browser.media_source import async_get_media_source
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -49,6 +50,7 @@ async def test_browsing_local(
     assert item.can_search is True
 
     assert item.children[3].title == "Local stations"
+    assert item.children[4].title == "By Country"
 
     item_child = await media_source.async_browse_media(
         hass, item.children[3].media_content_id
@@ -346,6 +348,25 @@ async def test_browsing_stations_by_category(
     assert [child.identifier for child in item.children] == ["1", "2", "3", "4", "5"]
     assert item.children[0].can_play is True
     assert item.children[0].media_content_type == "audio/mpeg"
+
+
+async def test_browsing_countries(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    patch_radios: Callable[[MediaSource], None],
+) -> None:
+    """Test browsing the list of countries."""
+    source = await async_get_media_source(hass)
+    patch_radios(source)
+
+    item = await media_source.async_browse_media(
+        hass, f"{media_source.URI_SCHEME}{DOMAIN}/country"
+    )
+
+    source.radios.countries.assert_awaited_with(order=Order.NAME)
+    assert [child.identifier for child in item.children] == ["country/US"]
+    assert item.children[0].title == "United States"
+    assert item.children[0].can_expand is True
 
 
 async def test_browsing_languages(

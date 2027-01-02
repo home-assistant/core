@@ -9,11 +9,11 @@ from aiohasupervisor.models import ContextType
 import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
-from homeassistant.const import ATTR_NAME
 from homeassistant.core import HomeAssistant
 
 from . import get_addons_list
 from .const import (
+    ATTR_NAME,
     ATTR_SLUG,
     EXTRA_PLACEHOLDERS,
     ISSUE_KEY_ADDON_APP_PORT_CONFLICT,

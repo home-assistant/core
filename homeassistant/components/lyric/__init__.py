@@ -17,6 +17,7 @@ from .api import (
     ConfigEntryLyricClient,
     LyricLocalOAuth2Implementation,
     OAuth2SessionLyric,
+    get_account_id,
 )
 from .const import DOMAIN
 from .coordinator import LyricConfigEntry, LyricDataUpdateCoordinator
@@ -69,6 +70,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: LyricConfigEntry) -> Non
     # Fetch initial data so we have data when entities subscribe
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+
+    # Entries used to share the domain as their unique ID
+    if (
+        entry.unique_id == DOMAIN
+        and (account_id := get_account_id(coordinator.data)) is not None
+        and not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, account_id)
+    ):
+        hass.config_entries.async_update_entry(entry, unique_id=account_id)
 
     # Register the thermostat devices up front so the accessory (room sensor)
     # entities can resolve them as their via_device parent regardless of the

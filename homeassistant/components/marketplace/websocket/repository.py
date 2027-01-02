@@ -25,6 +25,7 @@ from .decorators import (
     ERR_GITHUB_RATE_LIMITED,
     marketplace_command,
     send_marketplace_error,
+    send_repository_busy,
     send_repository_not_found,
     send_translated_error,
 )
@@ -40,19 +41,6 @@ if TYPE_CHECKING:
 def _send_rate_limited(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
     """Answer that GitHub refused the request, the rate limit ran out."""
     send_translated_error(connection, msg_id, ERR_GITHUB_RATE_LIMITED, "rate_limited")
-
-
-def _send_repository_busy(
-    connection: websocket_api.ActiveConnection, msg_id: int, repository: Repository
-) -> None:
-    """Answer that the repository is being installed, it is not an error to log."""
-    send_translated_error(
-        connection,
-        msg_id,
-        "repository_busy",
-        "repository_busy",
-        {"repository": repository.data.full_name},
-    )
 
 
 def _send_refresh_failed(
@@ -308,7 +296,7 @@ async def marketplace_repository_install(
             {"repository": repository.data.full_name, "domain": exception.domain},
         )
     except RepositoryBusyError:
-        _send_repository_busy(connection, msg["id"], repository)
+        send_repository_busy(connection, msg["id"], repository.data.full_name)
     except MarketplaceError as exception:
         repository.logger.error("%s %s", repository.string, exception)
         send_marketplace_error(
@@ -343,7 +331,7 @@ async def marketplace_repository_uninstall(
         return
 
     if repository.installing:
-        _send_repository_busy(connection, msg["id"], repository)
+        send_repository_busy(connection, msg["id"], repository.data.full_name)
         return
 
     if not repository.data.installed:
@@ -387,7 +375,7 @@ async def marketplace_repository_uninstall(
     try:
         await repository.uninstall()
     except RepositoryBusyError:
-        _send_repository_busy(connection, msg["id"], repository)
+        send_repository_busy(connection, msg["id"], repository.data.full_name)
         return
     except MarketplaceError:
         send_translated_error(

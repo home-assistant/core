@@ -1,23 +1,13 @@
 """Test water heater trigger."""
 
-from typing import Any
-
-import pytest
 from pytest_homeassistant.components.common import (
     TargetSupport,
-    TriggerStateDescription,
     arm_trigger,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
-    assert_trigger_options_supported,
-    assert_triggers_target_support,
     parametrize_numerical_attribute_changed_trigger_states,
     parametrize_numerical_attribute_crossed_threshold_trigger_states,
-    parametrize_target_entities,
     parametrize_trigger_states,
-    target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components.water_heater import (
     STATE_ECO,
@@ -46,12 +36,6 @@ ALL_ON_STATES = [
 ALL_STATES = [STATE_OFF, *ALL_ON_STATES]
 
 
-@pytest.fixture
-async def target_water_heaters(hass: HomeAssistant) -> list[str]:
-    """Create multiple water heater entities associated with different targets."""
-    return await target_entities(hass, "water_heater")
-
-
 _WATER_HEATER_UNIT_ATTRIBUTES = {
     WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS
 }
@@ -64,18 +48,18 @@ _CROSSED_THRESHOLD = {
 }
 
 
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "operation_mode_changed": TargetSupport.STANDARD,
-    "target_temperature_changed": TargetSupport.STANDARD,
-    "target_temperature_crossed_threshold": TargetSupport.STANDARD,
-    "turned_off": TargetSupport.STANDARD,
-    "turned_on": TargetSupport.STANDARD,
-}
+class TestWaterHeaterTriggers(EntityTriggerTests):
+    """Test the water heater triggers."""
 
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "operation_mode_changed": TargetSupport.STANDARD,
+        "target_temperature_changed": TargetSupport.STANDARD,
+        "target_temperature_crossed_threshold": TargetSupport.STANDARD,
+        "turned_off": TargetSupport.STANDARD,
+        "turned_on": TargetSupport.STANDARD,
+    }
+    TRIGGER_OPTIONS = [
         ("water_heater.turned_off", {}, True, True),
         ("water_heater.turned_on", {}, True, True),
         (
@@ -96,336 +80,55 @@ _TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
             True,
             True,
         ),
-    ],
-)
-async def test_water_heater_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that water_heater triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *(
-            param
-            for mode in ALL_STATES
-            for param in parametrize_trigger_states(
+    ]
+    TRIGGER_STATES = {
+        "water_heater": [
+            *(
+                param
+                for mode in ALL_STATES
+                for param in parametrize_trigger_states(
+                    trigger="water_heater.operation_mode_changed",
+                    trigger_options={"operation_mode": [mode]},
+                    target_states=[mode],
+                    other_states=[s for s in ALL_STATES if s != mode],
+                )
+            ),
+            *parametrize_trigger_states(
                 trigger="water_heater.operation_mode_changed",
-                trigger_options={"operation_mode": [mode]},
-                target_states=[mode],
-                other_states=[s for s in ALL_STATES if s != mode],
-            )
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.operation_mode_changed",
-            trigger_options={"operation_mode": [STATE_ECO, STATE_ELECTRIC]},
-            target_states=[STATE_ECO, STATE_ELECTRIC],
-            other_states=[
-                s for s in ALL_STATES if s not in (STATE_ECO, STATE_ELECTRIC)
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.turned_off",
-            target_states=[STATE_OFF],
-            other_states=ALL_ON_STATES,
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.turned_on",
-            target_states=ALL_ON_STATES,
-            other_states=[STATE_OFF],
-        ),
-    ],
-)
-async def test_water_heater_state_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_water_heaters: list[str],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test water heater state trigger fires on any state change."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_changed_trigger_states(
-            "water_heater.target_temperature_changed",
-            STATE_ECO,
-            WaterHeaterStateAttribute.TARGET_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "water_heater.target_temperature_crossed_threshold",
-            STATE_ECO,
-            WaterHeaterStateAttribute.TARGET_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_water_heater_state_attribute_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_water_heaters: list[str],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test water heater target temp trigger fires on threshold cross."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *(
-            param
-            for mode in ALL_STATES
-            for param in parametrize_trigger_states(
-                trigger="water_heater.operation_mode_changed",
-                trigger_options={"operation_mode": [mode]},
-                target_states=[mode],
-                other_states=[s for s in ALL_STATES if s != mode],
-            )
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.operation_mode_changed",
-            trigger_options={"operation_mode": [STATE_ECO, STATE_ELECTRIC]},
-            target_states=[STATE_ECO, STATE_ELECTRIC],
-            other_states=[
-                s for s in ALL_STATES if s not in (STATE_ECO, STATE_ELECTRIC)
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.turned_off",
-            target_states=[STATE_OFF],
-            other_states=ALL_ON_STATES,
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.turned_on",
-            target_states=ALL_ON_STATES,
-            other_states=[STATE_OFF],
-        ),
-    ],
-)
-async def test_water_heater_state_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_water_heaters: list[str],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test water heater state trigger fires on first entity change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "water_heater.target_temperature_crossed_threshold",
-            STATE_ECO,
-            WaterHeaterStateAttribute.TARGET_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_water_heater_state_attribute_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_water_heaters: list[str],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[tuple[tuple[str, dict], int]],
-) -> None:
-    """Test water heater temp trigger fires on first entity threshold."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *(
-            param
-            for mode in ALL_STATES
-            for param in parametrize_trigger_states(
-                trigger="water_heater.operation_mode_changed",
-                trigger_options={"operation_mode": [mode]},
-                target_states=[mode],
-                other_states=[s for s in ALL_STATES if s != mode],
-            )
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.operation_mode_changed",
-            trigger_options={"operation_mode": [STATE_ECO, STATE_ELECTRIC]},
-            target_states=[STATE_ECO, STATE_ELECTRIC],
-            other_states=[
-                s for s in ALL_STATES if s not in (STATE_ECO, STATE_ELECTRIC)
-            ],
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.turned_off",
-            target_states=[STATE_OFF],
-            other_states=ALL_ON_STATES,
-        ),
-        *parametrize_trigger_states(
-            trigger="water_heater.turned_on",
-            target_states=ALL_ON_STATES,
-            other_states=[STATE_OFF],
-        ),
-    ],
-)
-async def test_water_heater_state_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_water_heaters: list[str],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test water heater state trigger fires when all entities have changed."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("water_heater"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "water_heater.target_temperature_crossed_threshold",
-            STATE_ECO,
-            WaterHeaterStateAttribute.TARGET_TEMPERATURE,
-            threshold_unit=UnitOfTemperature.CELSIUS,
-            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
-            attribute_required=True,
-        ),
-    ],
-)
-async def test_water_heater_state_attribute_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_water_heaters: list[str],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[tuple[tuple[str, dict], int]],
-) -> None:
-    """Test water heater temp trigger fires when all entities have crossed threshold."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_water_heaters,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+                trigger_options={"operation_mode": [STATE_ECO, STATE_ELECTRIC]},
+                target_states=[STATE_ECO, STATE_ELECTRIC],
+                other_states=[
+                    s for s in ALL_STATES if s not in (STATE_ECO, STATE_ELECTRIC)
+                ],
+            ),
+            *parametrize_trigger_states(
+                trigger="water_heater.turned_off",
+                target_states=[STATE_OFF],
+                other_states=ALL_ON_STATES,
+            ),
+            *parametrize_trigger_states(
+                trigger="water_heater.turned_on",
+                target_states=ALL_ON_STATES,
+                other_states=[STATE_OFF],
+            ),
+            *parametrize_numerical_attribute_changed_trigger_states(
+                "water_heater.target_temperature_changed",
+                STATE_ECO,
+                WaterHeaterStateAttribute.TARGET_TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+            *parametrize_numerical_attribute_crossed_threshold_trigger_states(
+                "water_heater.target_temperature_crossed_threshold",
+                STATE_ECO,
+                WaterHeaterStateAttribute.TARGET_TEMPERATURE,
+                threshold_unit=UnitOfTemperature.CELSIUS,
+                unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+                attribute_required=True,
+            ),
+        ],
+    }
 
 
 async def test_water_heater_target_temperature_trigger_temperature_unit(

@@ -243,6 +243,12 @@
       "node_memory_percentage": {
         "name": "Memory usage percentage"
       },
+      "node_network_in": {
+        "name": "Network input rate"
+      },
+      "node_network_out": {
+        "name": "Network output rate"
+      },
       "node_status": {
         "name": "Status",
         "state": {

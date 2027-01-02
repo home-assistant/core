@@ -11,7 +11,7 @@ from pynintendoparental.device import Device
 from pynintendoparental.exceptions import BedtimeOutOfRangeError
 
 from homeassistant.components.time import TimeEntity, TimeEntityDescription
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -69,11 +69,27 @@ async def async_setup_entry(
     async_add_devices: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the time platform."""
-    async_add_devices(
-        NintendoParentalControlsTimeEntity(entry.runtime_data, device, entity)
-        for device in entry.runtime_data.api.devices.values()
-        for entity in TIME_DESCRIPTIONS
-    )
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
+
+    @callback
+    def _check_devices() -> None:
+        new_devices = [
+            device
+            for device in coordinator.api.devices.values()
+            if device.device_id not in known_devices
+        ]
+        if not new_devices:
+            return
+        known_devices.update(device.device_id for device in new_devices)
+        async_add_devices(
+            NintendoParentalControlsTimeEntity(coordinator, device, entity)
+            for device in new_devices
+            for entity in TIME_DESCRIPTIONS
+        )
+
+    _check_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_check_devices))
 
 
 class NintendoParentalControlsTimeEntity(NintendoDevice, TimeEntity):

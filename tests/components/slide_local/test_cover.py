@@ -23,6 +23,7 @@ from homeassistant.components.slide_local.const import CONF_INVERT_POSITION
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import get_data, setup_platform
 from .const import HOST
@@ -67,6 +68,91 @@ async def test_connection_error(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state == CoverState.OPEN
+
+
+async def test_mac_mismatch(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a MAC mismatch makes the cover unavailable."""
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+
+    mock_slide_api.slide_info.return_value = {
+        **get_data(),
+        "mac": "112233445566",
+    }
+
+    freezer.tick(delta=timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    assert (
+        "The device at 127.0.0.2 returned MAC address 11:22:33:44:55:66, "
+        "but the configured MAC address is 12:34:56:78:90:ab."
+    ) in caplog.text
+
+    mock_slide_api.slide_info.return_value = get_data()
+    freezer.tick(delta=timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == CoverState.OPEN
+
+
+async def test_command_mac_mismatch(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a command is not sent if the MAC at the host does not match."""
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+
+    mock_slide_api.slide_info.return_value = {
+        **get_data(),
+        "mac": "112233445566",
+    }
+
+    with pytest.raises(UpdateFailed) as exc_info:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+
+    assert str(exc_info.value) == (
+        "The device at 127.0.0.2 returned MAC address 11:22:33:44:55:66, "
+        "but the configured MAC address is 12:34:56:78:90:ab. "
+        "Waiting for the configured device to be discovered at a new address"
+    )
+    mock_slide_api.slide_open.assert_not_called()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+async def test_command_without_device_data(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test missing data is not reported as a MAC mismatch."""
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    mock_slide_api.slide_info.return_value = None
+
+    with pytest.raises(UpdateFailed) as exc_info:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "update_error"
+    mock_slide_api.slide_open.assert_not_called()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
 async def test_state_change(

@@ -5,7 +5,7 @@ import contextlib
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
-from typing import override
+from typing import TypeIs, override
 
 from modbus_connection import (
     ModbusConnectionError,
@@ -33,7 +33,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import ATTR_MANUFACTURER, DOMAIN, SILENT_POLLS_BEFORE_RECONNECT
+from .const import ATTR_MANUFACTURER, CONF_LEGACY, DOMAIN, SILENT_POLLS_BEFORE_RECONNECT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,13 +45,13 @@ class SofarDataUpdateCoordinator[DeviceT: SofarDevice](
 ):
     """Class to manage fetching Sofar data."""
 
-    config_entry: SofarConfigEntry
+    config_entry: SofarAnyConfigEntry
     device: DeviceT
 
     def __init__(
         self,
         hass: HomeAssistant,
-        entry: SofarConfigEntry,
+        entry: SofarAnyConfigEntry,
         name: str,
         device: DeviceT,
         poll: Callable[[], Awaitable[UpdateReport]],
@@ -162,20 +162,18 @@ class SofarDataUpdateCoordinator[DeviceT: SofarDevice](
 
 
 @dataclass
-class SofarRuntimeData:
+class SofarRuntimeData[DeviceT: SofarDevice = SofarInverter]:
     """Class to hold runtime data."""
 
-    readings: SofarDataUpdateCoordinator[SofarInverter]
-    settings: SofarDataUpdateCoordinator[SofarInverter]
-    packs: SofarDataUpdateCoordinator[SofarInverter]
+    readings: SofarDataUpdateCoordinator[DeviceT]
+    settings: SofarDataUpdateCoordinator[DeviceT]
+    packs: SofarDataUpdateCoordinator[DeviceT]
     inverter_device_id: str
     served_components: frozenset[str]
     added_battery_strings: set[int] = field(default_factory=set)
     added_battery_packs: set[tuple[int, int]] = field(default_factory=set)
 
-    def coordinator_for(
-        self, component: str
-    ) -> SofarDataUpdateCoordinator[SofarInverter]:
+    def coordinator_for(self, component: str) -> SofarDataUpdateCoordinator[DeviceT]:
         """Which coordinator owns a given component's data."""
         if component == BATTERY_PACKS:
             return self.packs
@@ -185,3 +183,10 @@ class SofarRuntimeData:
 
 
 type SofarConfigEntry = ConfigEntry[SofarRuntimeData]
+type SofarLegacyConfigEntry = ConfigEntry[SofarRuntimeData[SofarLegacyInverter]]
+type SofarAnyConfigEntry = SofarConfigEntry | SofarLegacyConfigEntry
+
+
+def is_legacy_entry(entry: SofarAnyConfigEntry) -> TypeIs[SofarLegacyConfigEntry]:
+    """Whether the entry holds an older-generation inverter."""
+    return CONF_LEGACY in entry.data

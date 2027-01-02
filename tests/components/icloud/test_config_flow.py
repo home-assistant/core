@@ -1,6 +1,9 @@
 """Tests for the iCloud config flow."""
 
+import asyncio
 from contextlib import contextmanager
+import threading
+from typing import Any
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
 from pyicloud.const import AppleAuthError
@@ -37,10 +40,10 @@ from homeassistant.components.icloud.const import (
     DEFAULT_WITH_FAMILY,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 
 from .const import (
     MOCK_CONFIG,
@@ -1321,6 +1324,198 @@ async def test_password_update(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert config_entry.data[CONF_PASSWORD] == PASSWORD_2
+
+
+async def test_reauth_device_failure_after_verification(
+    hass: HomeAssistant, service_2fa: MagicMock
+) -> None:
+    """A failed device read after verification must stay in reauthentication."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, unique_id=USERNAME)
+    entry.add_to_hass(hass)
+    entry.runtime_data = MagicMock(api=None)
+    service = service_2fa.return_value
+    service.two_factor_delivery_method = "trusted_device"
+    _accept_2fa_code(service)
+    type(service).devices = PropertyMock(
+        side_effect=[PyiCloudServiceUnavailable("offline"), [MagicMock()]]
+    )
+
+    flow = await entry.start_reauth_flow(hass)
+    flow_id = flow["flow_id"]
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PASSWORD: PASSWORD_2}
+    )
+    assert result["step_id"] == "verification_code"
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_VERIFICATION_CODE: "123456"}
+    )
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["data_schema"]({}) == {CONF_PASSWORD: ""}
+    assert entry.data == MOCK_CONFIG
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PASSWORD: PASSWORD_2}
+    )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == PASSWORD_2
+    service_2fa.assert_called_once()
+    service.validate_2fa_code.assert_called_once_with("123456")
+
+
+@pytest.mark.parametrize(
+    ("state", "stopped"),
+    [(ConfigEntryState.NOT_LOADED, True), (ConfigEntryState.LOADED, False)],
+)
+async def test_reauth_stops_the_keep_alive_of_a_failed_entry(
+    hass: HomeAssistant, state: ConfigEntryState, stopped: bool
+) -> None:
+    """Test that a reauth flow stops the thread it started on a reused service.
+
+    The flow reads the devices of the entry's service, which starts pyicloud's
+    keep-alive. An entry whose setup failed already ran its unload callbacks, so
+    the flow has to stop the thread; a loaded entry stops it when it unloads.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    api = MagicMock(requires_2fa=True, requires_2sa=False)
+    config_entry.runtime_data = MagicMock(api=api, requires_verification_code=True)
+    config_entry.mock_state(hass, state)
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    api.stop_monitoring.assert_not_called()
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert api.stop_monitoring.call_count == int(stopped)
+
+
+async def test_reauth_stops_the_keep_alive_when_deleted_during_device_read(
+    hass: HomeAssistant,
+) -> None:
+    """Test that deleting an entry while reauth reads devices stops that monitor.
+
+    The flow reads devices in the executor, where pyicloud starts its
+    keep-alive, so the removed flow has to stop it once the read completes.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    config_entry.runtime_data = MagicMock(api=None)
+
+    reading = threading.Event()
+    proceed = threading.Event()
+    removed = threading.Event()
+    devices = MagicMock()
+    api = MagicMock(requires_2fa=False, requires_2sa=False)
+
+    def _read_devices() -> MagicMock:
+        reading.set()
+        assert proceed.wait(5)
+        return devices
+
+    original_async_remove = config_flow_module.IcloudFlowHandler.async_remove
+
+    def _flow_removed(self: config_flow_module.IcloudFlowHandler) -> None:
+        original_async_remove(self)
+        removed.set()
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+
+    with (
+        patch(
+            "homeassistant.components.icloud.config_flow.PyiCloudService",
+            return_value=api,
+        ),
+        patch.object(
+            type(api), "devices", PropertyMock(side_effect=_read_devices), create=True
+        ),
+        patch.object(
+            config_flow_module.IcloudFlowHandler, "async_remove", _flow_removed
+        ),
+    ):
+        configure_task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PASSWORD: PASSWORD_2}
+            )
+        )
+        assert await asyncio.to_thread(reading.wait, 5)
+        remove_task = hass.async_create_task(
+            hass.config_entries.async_remove(config_entry.entry_id)
+        )
+        assert await asyncio.to_thread(removed.wait, 5)
+        proceed.set()
+        with pytest.raises(UnknownFlow):
+            await configure_task
+        await remove_task
+
+    api.stop_monitoring.assert_called()
+
+
+async def test_reauth_stops_the_keep_alive_when_deleted_during_service_creation(
+    hass: HomeAssistant,
+) -> None:
+    """Test that deleting an entry while reauth builds a service stops that monitor.
+
+    The flow manager can call async_remove() while a submitted step is awaiting
+    the executor, before the step has stored the service it just created.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    config_entry.runtime_data = MagicMock(api=None)
+
+    reading = threading.Event()
+    proceed = threading.Event()
+    removed = threading.Event()
+    api = MagicMock(requires_2fa=True, requires_2sa=False)
+
+    def _create_service(*args: Any, **kwargs: Any) -> MagicMock:
+        reading.set()
+        assert proceed.wait(5)
+        return api
+
+    original_async_remove = config_flow_module.IcloudFlowHandler.async_remove
+
+    def _flow_removed(self: config_flow_module.IcloudFlowHandler) -> None:
+        original_async_remove(self)
+        removed.set()
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+
+    with (
+        patch(
+            "homeassistant.components.icloud.config_flow.PyiCloudService",
+            _create_service,
+        ),
+        patch.object(
+            config_flow_module.IcloudFlowHandler, "async_remove", _flow_removed
+        ),
+    ):
+        configure_task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PASSWORD: PASSWORD_2}
+            )
+        )
+        assert await asyncio.to_thread(reading.wait, 5)
+        remove_task = hass.async_create_task(
+            hass.config_entries.async_remove(config_entry.entry_id)
+        )
+        assert await asyncio.to_thread(removed.wait, 5)
+        proceed.set()
+        with pytest.raises(UnknownFlow):
+            await configure_task
+        await remove_task
+
+    api.stop_monitoring.assert_called_once()
 
 
 async def test_password_update_wrong_password(

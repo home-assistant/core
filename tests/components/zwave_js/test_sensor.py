@@ -3,6 +3,7 @@
 from collections import Counter
 import copy
 from datetime import timedelta
+import re
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -24,11 +25,13 @@ from zwave_js_server.const.command_class.multilevel_sensor import MultilevelSens
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand
 from zwave_js_server.model.node import Node
+from zwave_js_server.model.value import Value
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntityCapabilityAttribute,
     SensorStateClass,
+    async_update_suggested_units,
 )
 from homeassistant.components.zwave_js.const import (
     ATTR_METER_TYPE,
@@ -71,10 +74,11 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .common import (
     AIR_TEMPERATURE_SENSOR,
@@ -445,6 +449,7 @@ async def test_battery_list_sensor_metadata_states_change(
     ]
     new_entity_entry = entity_registry.async_get(entity_id)
     assert new_entity_entry
+    assert new_entity_entry.id == entity_entry.id
     assert new_entity_entry.unique_id == entity_entry.unique_id
     assert new_entity_entry.capabilities == {
         SensorEntityCapabilityAttribute.OPTIONS: [
@@ -1144,10 +1149,9 @@ async def test_multilevel_sensor_signal_strength(
             None,
             0,
             "A",
-            # The sensor platform keeps the registry entry unit and converts the value.
-            UnitOfElectricCurrent.MILLIAMPERE,
+            UnitOfElectricCurrent.AMPERE,
             SensorDeviceClass.CURRENT,
-            "50000.0",
+            "50.0",
             id="current_milliampere_to_ampere",
         ),
         pytest.param(
@@ -1159,10 +1163,9 @@ async def test_multilevel_sensor_signal_strength(
             None,
             0,
             "W",
-            # The sensor platform keeps the registry entry unit and converts the value.
-            UnitOfPower.BTU_PER_HOUR,
+            UnitOfPower.WATT,
             SensorDeviceClass.POWER,
-            "170.607081756654",
+            "50.0",
             id="power_btu_per_hour_to_watt",
         ),
         pytest.param(
@@ -2057,6 +2060,73 @@ async def test_notification_sensor_metadata_states_binary_sensor(
     )
 
 
+@pytest.mark.parametrize(
+    "platforms", [[Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_notification_sensor_rediscovery_keeps_idle_button(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    aeotec_smart_switch_7_notification_sensors: Node,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test rediscovery of a sensor doesn't add the idle button of the value again."""
+    node = aeotec_smart_switch_7_notification_sensors
+    unique_id = f"{client.driver.controller.home_id}.9-113-0-UNKNOWN_0x99"
+
+    node.receive_event(
+        _unknown_notification_metadata_updated_event(node, {"0": "idle"})
+    )
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+    button_entity_id = entity_registry.async_get_entity_id(
+        Platform.BUTTON, DOMAIN, f"{unique_id}.notification_idle"
+    )
+    assert button_entity_id
+    button_state = hass.states.get(button_entity_id)
+    assert button_state
+    button_entry = entity_registry.async_get(button_entity_id)
+
+    node.receive_event(
+        _unknown_notification_metadata_updated_event(node, {"0": "idle", "5": "Five"})
+    )
+    await hass.async_block_till_done()
+
+    assert "does not generate unique IDs" not in caplog.text
+    assert hass.states.get(button_entity_id) is button_state
+    assert entity_registry.async_get(button_entity_id) == button_entry
+    assert entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{unique_id}.5"
+    )
+
+
+async def test_notification_sensor_rediscovery_node_not_ready(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeotec_smart_switch_7_notification_sensors: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a sensor keeps its registry entry when discovery waits for the node."""
+    node = aeotec_smart_switch_7_notification_sensors
+    entity_id = "sensor.smart_switch_7_unknown_notification_0x99"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+
+    node.data["ready"] = False
+    node.receive_event(
+        _unknown_notification_metadata_updated_event(node, {"5": "Five"})
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    assert entity_registry.async_get(entity_id) == entity_entry
+
+
 async def test_config_parameter_sensor(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -2591,93 +2661,471 @@ async def test_node_status_sensor_not_ready(
     assert f"There is no value to refresh for {node_status_entity_id}" in caplog.text
 
 
-@pytest.mark.parametrize(
-    ("entity_id", "node_id", "endpoint"),
-    [
-        pytest.param(
-            "sensor.smart_switch_6_electric_consumed_kwh", 102, 0, id="energy_kwh"
-        ),
-        pytest.param(
-            "sensor.smart_switch_6_electric_consumed_a", 102, 0, id="current_ampere"
-        ),
-        pytest.param(
-            "sensor.home_energy_meter_8_clamp_2_electric_consumption_kvah",
-            39,
-            3,
-            id="kvah",
-        ),
-    ],
-)
-async def test_reset_meter(
+SMART_SWITCH_6_RESET_ALL = {
+    "command": "node.set_value",
+    "nodeId": 102,
+    "valueId": {"commandClass": 50, "endpoint": 0, "property": "reset"},
+    "value": True,
+}
+
+
+def _hem8_reset_command(*, endpoint: int, **value_id_extra: int) -> dict[str, Any]:
+    """Return the expected set_value command for a Home Energy Meter 8 reset value."""
+    return {
+        "command": "node.set_value",
+        "nodeId": 39,
+        "valueId": {
+            "commandClass": 50,
+            "endpoint": endpoint,
+            "property": "reset",
+            **value_id_extra,
+        },
+        "value": True,
+    }
+
+
+async def test_reset_meter_device_target(
     hass: HomeAssistant,
     client: MagicMock,
     aeon_smart_switch_6: Node,
+    integration: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test reset_meter sends one reset per endpoint when targeting a device."""
+    client.async_send_command.return_value = {"result": {"status": 255}}
+    device = device_registry.async_get_device_by_identifier(
+        identifier=get_device_id(driver=client.driver, node=aeon_smart_switch_6),
+        config_entry_id=integration.entry_id,
+    )
+    assert device
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.RESET_METER,
+        {CommonServiceArgument.DEVICE_ID: device.id},
+        blocking=True,
+    )
+
+    assert [call.args[0] for call in client.async_send_command.call_args_list] == [
+        SMART_SWITCH_6_RESET_ALL
+    ]
+    assert client.async_send_command_no_wait.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("entity_ids", "expected_commands"),
+    [
+        pytest.param(
+            ["sensor.smart_switch_6_electric_consumed_kwh"],
+            [SMART_SWITCH_6_RESET_ALL],
+            id="one_meter_sensor",
+        ),
+        pytest.param(
+            [
+                "sensor.smart_switch_6_electric_consumed_kwh",
+                "sensor.smart_switch_6_electric_consumed_a",
+                "sensor.smart_switch_6_electric_consumed_v",
+                "sensor.smart_switch_6_electric_consumed_w",
+            ],
+            [SMART_SWITCH_6_RESET_ALL],
+            id="all_meter_sensors_same_endpoint",
+        ),
+        pytest.param(
+            [
+                "sensor.smart_switch_6_electric_consumed_kwh",
+                "sensor.smart_switch_6_node_status",
+            ],
+            [SMART_SWITCH_6_RESET_ALL],
+            id="meter_and_non_meter_sensor",
+        ),
+        pytest.param(
+            [
+                "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh",
+                "sensor.home_energy_meter_8_clamp_1_electric_consumption_kvah",
+            ],
+            [_hem8_reset_command(endpoint=1)],
+            id="two_meter_sensors_same_endpoint",
+        ),
+        pytest.param(
+            [
+                "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh",
+                "sensor.home_energy_meter_8_clamp_2_electric_consumption_kvah",
+            ],
+            [_hem8_reset_command(endpoint=1), _hem8_reset_command(endpoint=3)],
+            id="two_endpoints",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeon_smart_switch_6", "aeotec_zwa046", "integration")
+async def test_reset_meter_entity_targets(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_ids: list[str],
+    expected_commands: list[dict[str, Any]],
+) -> None:
+    """Test reset_meter writes the reset value once per targeted endpoint."""
+    client.async_send_command.return_value = {"result": {"status": 255}}
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id)
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.RESET_METER,
+        {CommonServiceArgument.ENTITY_ID: entity_ids},
+        blocking=True,
+    )
+
+    assert (
+        sorted(
+            (call.args[0] for call in client.async_send_command.call_args_list),
+            key=lambda command: command["valueId"]["endpoint"],
+        )
+        == expected_commands
+    )
+    assert client.async_send_command_no_wait.call_count == 0
+
+
+async def test_reset_meter_per_meter_reset_values(
+    hass: HomeAssistant,
+    client: MagicMock,
     aeotec_zwa046: Node,
     integration: MockConfigEntry,
-    entity_id: str,
-    node_id: int,
-    endpoint: int,
 ) -> None:
-    """Test reset_meter service."""
-    client.async_send_command.return_value = {}
-    client.async_send_command_no_wait.return_value = {}
+    """Test reset_meter writes each per-meter reset value without a reset-all value."""
+    client.async_send_command.return_value = {"result": {"status": 255}}
+    del aeotec_zwa046.values["39-50-1-reset"]
+    del aeotec_zwa046.endpoints[1].values["39-50-1-reset"]
 
-    # Test successful meter reset call
     await hass.services.async_call(
         DOMAIN,
         ZWaveJSService.RESET_METER,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: (
+                "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh"
+            )
         },
         blocking=True,
     )
 
-    assert len(client.async_send_command_no_wait.call_args_list) == 1
-    args = client.async_send_command_no_wait.call_args[0][0]
-    assert args["command"] == "endpoint.invoke_cc_api"
-    assert args["nodeId"] == node_id
-    assert args["endpoint"] == endpoint
-    assert args["args"] == []
+    assert sorted(
+        (call.args[0] for call in client.async_send_command.call_args_list),
+        key=lambda command: command["valueId"]["propertyKey"],
+    ) == [
+        _hem8_reset_command(endpoint=1, propertyKey=65537),
+        _hem8_reset_command(endpoint=1, propertyKey=65793),
+        _hem8_reset_command(endpoint=1, propertyKey=67585),
+    ]
+    assert client.async_send_command_no_wait.call_count == 0
 
-    client.async_send_command_no_wait.reset_mock()
 
-    # Test successful meter reset call with options
+async def test_reset_meter_without_reset_values(
+    hass: HomeAssistant,
+    client: MagicMock,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test reset_meter falls back to the CC API without reset values."""
+    client.async_send_command.return_value = {"response": None}
+    for value_id in (
+        "39-50-1-reset",
+        "39-50-1-reset-65537",
+        "39-50-1-reset-65793",
+        "39-50-1-reset-67585",
+    ):
+        del aeotec_zwa046.values[value_id]
+        del aeotec_zwa046.endpoints[1].values[value_id]
+
     await hass.services.async_call(
         DOMAIN,
         ZWaveJSService.RESET_METER,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: (
+                "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh"
+            )
+        },
+        blocking=True,
+    )
+
+    assert [call.args[0] for call in client.async_send_command.call_args_list] == [
+        {
+            "command": "endpoint.invoke_cc_api",
+            "nodeId": 39,
+            "endpoint": 1,
+            "commandClass": 50,
+            "methodName": "reset",
+            "args": [],
+        }
+    ]
+    assert client.async_send_command_no_wait.call_count == 0
+
+
+def _hem8_cc_api_reset_command(
+    *, meter_type: int, scale: int, target_value: int
+) -> dict[str, Any]:
+    """Return the expected CC API reset command for a Home Energy Meter 8 meter."""
+    return {
+        "command": "endpoint.invoke_cc_api",
+        "nodeId": 39,
+        "endpoint": 1,
+        "commandClass": 50,
+        "methodName": "reset",
+        "args": [
+            {
+                "type": meter_type,
+                "scale": scale,
+                "rateType": 1,
+                "targetValue": target_value,
+            }
+        ],
+    }
+
+
+async def test_reset_meter_meter_type(
+    hass: HomeAssistant,
+    client: MagicMock,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test reset_meter with a meter type writes the reset values of that type."""
+    client.async_send_command.return_value = {"result": {"status": 255}}
+    # Add a gas meter reset value (meter type 2) that must not be written.
+    gas_reset_value_data = copy.deepcopy(
+        aeotec_zwa046.values["39-50-1-reset-65537"].data
+    )
+    gas_reset_value_data["propertyKey"] = 131073
+    gas_reset_value_data["metadata"]["ccSpecific"] = {
+        "meterType": 2,
+        "rateType": 1,
+        "scale": 0,
+    }
+    gas_reset_value = Value(node=aeotec_zwa046, data=gas_reset_value_data)
+    aeotec_zwa046.values[gas_reset_value.value_id] = gas_reset_value
+    aeotec_zwa046.endpoints[1].values[gas_reset_value.value_id] = gas_reset_value
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.RESET_METER,
+        {
+            CommonServiceArgument.ENTITY_ID: (
+                "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh"
+            ),
             ZWaveJSServiceArgument.METER_TYPE: 1,
-            ZWaveJSServiceArgument.VALUE: 2,
         },
         blocking=True,
     )
 
-    assert len(client.async_send_command_no_wait.call_args_list) == 1
-    args = client.async_send_command_no_wait.call_args[0][0]
-    assert args["command"] == "endpoint.invoke_cc_api"
-    assert args["nodeId"] == node_id
-    assert args["endpoint"] == endpoint
-    assert args["args"] == [{"type": 1, "targetValue": 2}]
+    assert sorted(
+        (call.args[0] for call in client.async_send_command.call_args_list),
+        key=lambda command: command["valueId"]["propertyKey"],
+    ) == [
+        _hem8_reset_command(endpoint=1, propertyKey=65537),
+        _hem8_reset_command(endpoint=1, propertyKey=65793),
+        _hem8_reset_command(endpoint=1, propertyKey=67585),
+    ]
+    assert client.async_send_command_no_wait.call_count == 0
 
-    client.async_send_command_no_wait.reset_mock()
 
-    client.async_send_command_no_wait.side_effect = FailedZWaveCommand(
-        "test", 1, "test"
+@pytest.mark.parametrize(
+    ("service_data", "target_value"),
+    [
+        pytest.param({ZWaveJSServiceArgument.VALUE: 5}, 5, id="value"),
+        pytest.param(
+            {ZWaveJSServiceArgument.METER_TYPE: 1, ZWaveJSServiceArgument.VALUE: 0},
+            0,
+            id="meter_type_and_value",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeotec_zwa046", "integration")
+async def test_reset_meter_target_value(
+    hass: HomeAssistant,
+    client: MagicMock,
+    service_data: dict[str, int],
+    target_value: int,
+) -> None:
+    """Test reset_meter with a target value sends the full reset options per meter."""
+    client.async_send_command.return_value = {"response": None}
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.RESET_METER,
+        {
+            CommonServiceArgument.ENTITY_ID: "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh",
+            **service_data,
+        },
+        blocking=True,
     )
 
-    with pytest.raises(HomeAssistantError) as err:
+    assert sorted(
+        (call.args[0] for call in client.async_send_command.call_args_list),
+        key=lambda command: command["args"][0]["scale"],
+    ) == [
+        _hem8_cc_api_reset_command(meter_type=1, scale=0, target_value=target_value),
+        _hem8_cc_api_reset_command(meter_type=1, scale=1, target_value=target_value),
+        _hem8_cc_api_reset_command(meter_type=1, scale=8, target_value=target_value),
+    ]
+    assert client.async_send_command_no_wait.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("entity_ids", "service_data", "match"),
+    [
+        pytest.param(
+            ["sensor.smart_switch_6_node_status"],
+            {},
+            "^None of the targeted entities is an available Z-Wave meter sensor$",
+            id="no_meter_sensor",
+        ),
+        pytest.param(
+            ["sensor.smart_switch_6_electric_consumed_kwh"],
+            {ZWaveJSServiceArgument.METER_TYPE: 1},
+            (
+                "^Node 102 endpoint 0 has no meter that can be reset on its own "
+                "with the given meter type or target value$"
+            ),
+            id="no_single_meter_reset_values",
+        ),
+        pytest.param(
+            ["sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh"],
+            {ZWaveJSServiceArgument.METER_TYPE: 2},
+            (
+                "^Node 39 endpoint 1 has no meter that can be reset on its own "
+                "with the given meter type or target value$"
+            ),
+            id="no_meter_of_type",
+        ),
+        pytest.param(
+            [
+                "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh",
+                "sensor.smart_switch_6_electric_consumed_kwh",
+            ],
+            {ZWaveJSServiceArgument.VALUE: 0},
+            (
+                "^Node 102 endpoint 0 has no meter that can be reset on its own "
+                "with the given meter type or target value$"
+            ),
+            id="one_endpoint_without_single_meter_reset_values",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeon_smart_switch_6", "aeotec_zwa046", "integration")
+async def test_reset_meter_validation_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_ids: list[str],
+    service_data: dict[str, int],
+    match: str,
+) -> None:
+    """Test reset_meter validation errors send nothing."""
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id)
+
+    with pytest.raises(ServiceValidationError, match=match):
         await hass.services.async_call(
             DOMAIN,
             ZWaveJSService.RESET_METER,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {CommonServiceArgument.ENTITY_ID: entity_ids, **service_data},
             blocking=True,
         )
 
-    assert str(err.value) == (
-        f"Failed to reset meters on node Node(node_id={node_id}) endpoint {endpoint}: "
-        "zwave_error: Z-Wave error 1 - test"
+    assert client.async_send_command.call_count == 0
+    assert client.async_send_command_no_wait.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "return_value", "expected_exception", "match"),
+    [
+        pytest.param(
+            FailedZWaveCommand(
+                message_id="test", zwave_error_code=1, zwave_error_message="test"
+            ),
+            None,
+            HomeAssistantError,
+            (
+                r"^Failed to reset meters on node Node\(node_id=102\) endpoint 0: "
+                r"zwave_error: Z-Wave error 1 - test$"
+            ),
+            id="failed_command",
+        ),
+        pytest.param(
+            None,
+            {"result": {"status": 2}},
+            HomeAssistantError,
+            r"^Failed to reset meters on node Node\(node_id=102\) endpoint 0: Fail$",
+            id="failed_set_value",
+        ),
+        pytest.param(
+            ValueError("boom"),
+            None,
+            ValueError,
+            "^boom$",
+            id="unexpected_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeon_smart_switch_6", "integration")
+async def test_reset_meter_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    side_effect: Exception | None,
+    return_value: dict[str, Any] | None,
+    expected_exception: type[Exception],
+    match: str,
+) -> None:
+    """Test reset_meter errors."""
+    client.async_send_command.side_effect = side_effect
+    client.async_send_command.return_value = return_value
+
+    with pytest.raises(expected_exception, match=match):
+        await hass.services.async_call(
+            DOMAIN,
+            ZWaveJSService.RESET_METER,
+            {
+                CommonServiceArgument.ENTITY_ID: "sensor.smart_switch_6_electric_consumed_kwh"
+            },
+            blocking=True,
+        )
+
+    assert [call.args[0] for call in client.async_send_command.call_args_list] == [
+        SMART_SWITCH_6_RESET_ALL
+    ]
+
+
+@pytest.mark.usefixtures("aeotec_zwa046", "integration")
+async def test_reset_meter_failed_multiple_endpoints(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test reset_meter reports the failure of every endpoint."""
+    client.async_send_command.side_effect = FailedZWaveCommand(
+        message_id="test", zwave_error_code=1, zwave_error_message="test"
     )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match=re.escape(
+            "Failed to reset meters on node Node(node_id=39) endpoint 1: "
+            "zwave_error: Z-Wave error 1 - test\n"
+            "Failed to reset meters on node Node(node_id=39) endpoint 3: "
+            "zwave_error: Z-Wave error 1 - test"
+        ),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            ZWaveJSService.RESET_METER,
+            {
+                CommonServiceArgument.ENTITY_ID: [
+                    "sensor.home_energy_meter_8_clamp_2_electric_consumption_kwh",
+                    "sensor.home_energy_meter_8_clamp_1_electric_consumption_kwh",
+                ]
+            },
+            blocking=True,
+        )
+
+    assert sorted(
+        (call.args[0] for call in client.async_send_command.call_args_list),
+        key=lambda command: command["valueId"]["endpoint"],
+    ) == [_hem8_reset_command(endpoint=1), _hem8_reset_command(endpoint=3)]
 
 
 @pytest.mark.parametrize(
@@ -3265,7 +3713,7 @@ def _air_temperature_value_updated_event(
         pytest.param(255, None, "68.0", None, id="invalid_scale"),
     ],
 )
-async def test_new_sensor_scale_change_rediscovers_entity(
+async def test_sensor_scale_change_rediscovers_entity(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     client: MagicMock,
@@ -3276,7 +3724,7 @@ async def test_new_sensor_scale_change_rediscovers_entity(
     expected_state: str,
     expected_unit: str | None,
 ) -> None:
-    """Test a scale change rediscovers the new-style sensor without a reload."""
+    """Test a scale change rediscovers the sensor without a reload."""
     entity_id = AIR_TEMPERATURE_SENSOR
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -3334,12 +3782,259 @@ async def test_new_sensor_scale_change_rediscovers_entity(
     ]
 
 
-async def test_new_sensor_no_rediscovery_without_scale_change(
+async def test_power_sensor_restores_unit_after_temporary_scale_change(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    multisensor_6_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a W power sensor uses W again after a single report in BTU/h."""
+    entity_id = AIR_TEMPERATURE_SENSOR
+    node = await _add_multisensor_6_with_air_temperature_metadata(
+        hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
+    )
+    # The sensor starts in W, so this is the unit to restore
+    state = hass.states.get(entity_id)
+    assert state
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+
+    # Temporarily report the wrong unit
+    node.receive_event(
+        _air_temperature_metadata_updated_event(
+            node, 1, "BTU/h", MultilevelSensorType.POWER
+        )
+    )
+    node.receive_event(_air_temperature_value_updated_event(node, 0.5, 9))
+    await hass.async_block_till_done()
+    # The sensor has no way to tell that the report is wrong, so it shows BTU/h
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0.5"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfPower.BTU_PER_HOUR
+    )
+
+    # Report the correct unit again
+    node.receive_event(
+        _air_temperature_metadata_updated_event(
+            node, 0, "W", MultilevelSensorType.POWER
+        )
+    )
+    node.receive_event(_air_temperature_value_updated_event(node, 0.5, 0.5))
+    await hass.async_block_till_done()
+
+    # The value must be shown as reported, without a conversion to BTU/h
+    state = hass.states.get(entity_id)
+    assert state
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert state.state == "0.5"
+    # A leftover option would affect the unit after later scale changes
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert "sensor.private" not in entity_entry.options
+
+
+async def _report_power(
+    hass: HomeAssistant, node: Node, scale: int, unit: str | None, value: float
+) -> None:
+    """Report a power value with the given scale."""
+    node.receive_event(
+        _air_temperature_metadata_updated_event(
+            node, scale, unit, MultilevelSensorType.POWER
+        )
+    )
+    node.receive_event(_air_temperature_value_updated_event(node, value, 9))
+    await hass.async_block_till_done()
+
+
+async def test_power_sensor_restores_unit_after_reload(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test the unit is restored when the entry reloads between the scale changes."""
+    node = await _add_multisensor_6_with_air_temperature_metadata(
+        hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
+    )
+    # Temporarily report the wrong unit
+    await _report_power(hass, node, 1, "BTU/h", 0.5)
+
+    # Reload while the wrong unit is active
+    await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+    # The wrong unit must survive the reload, or there is nothing to restore
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfPower.BTU_PER_HOUR
+    )
+
+    # Report the correct unit again
+    await _report_power(hass, node, 0, "W", 0.5)
+
+    # The sensor must return to its original unit after the reload
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert state.state == "0.5"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+
+
+@pytest.mark.usefixtures("integration")
+async def test_power_sensor_restores_unit_after_multiple_scale_changes(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6_state: dict[str, Any],
+) -> None:
+    """Test the unit is restored after two different scales without device class."""
+    node = await _add_multisensor_6_with_air_temperature_metadata(
+        hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
+    )
+
+    # Temporarily report an invalid scale
+    await _report_power(hass, node, 255, None, 0.5)
+    # Both wrong reports must take effect, or the test covers only one of them
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+
+    # Temporarily report the wrong unit
+    await _report_power(hass, node, 1, "BTU/h", 0.5)
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfPower.BTU_PER_HOUR
+    )
+
+    # Report the correct unit again
+    await _report_power(hass, node, 0, "W", 0.5)
+
+    # The second wrong report must not prevent the return to the original unit
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert state.state == "0.5"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+
+
+@pytest.mark.usefixtures("integration")
+async def test_power_sensor_keeps_user_unit_after_temporary_scale_change(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    multisensor_6_state: dict[str, Any],
+) -> None:
+    """Test a unit set by the user is used again after a report in BTU/h."""
+    node = await _add_multisensor_6_with_air_temperature_metadata(
+        hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
+    )
+
+    # Let the user pick another unit
+    entity_registry.async_update_entity_options(
+        AIR_TEMPERATURE_SENSOR,
+        Platform.SENSOR,
+        {"unit_of_measurement": UnitOfPower.KILO_WATT},
+    )
+    await hass.async_block_till_done()
+
+    # Temporarily report the wrong unit
+    await _report_power(hass, node, 1, "BTU/h", 500)
+
+    # Report the correct unit again
+    await _report_power(hass, node, 0, "W", 500)
+
+    # The unit set by the user takes precedence over the original unit
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert state.state == "0.5"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfPower.KILO_WATT
+    )
+    # The user's setting itself must not be changed
+    entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert entity_entry
+    assert (
+        entity_entry.options[Platform.SENSOR]["unit_of_measurement"]
+        == UnitOfPower.KILO_WATT
+    )
+
+
+@pytest.mark.parametrize(
+    "fallback_unit",
+    [
+        pytest.param(None, id="without_unit"),
+        pytest.param("K", id="with_unit"),
+    ],
+)
+async def test_temperature_sensor_uses_new_unit_system_after_invalid_scale(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    integration: MockConfigEntry,
+    fallback_unit: str | None,
+) -> None:
+    """Test a unit system change during an invalid scale is respected."""
+    # Temporarily report an invalid scale
+    multisensor_6.receive_event(
+        _air_temperature_metadata_updated_event(multisensor_6, 255, fallback_unit)
+    )
+    multisensor_6.receive_event(
+        _air_temperature_value_updated_event(multisensor_6, 20, 9)
+    )
+    await hass.async_block_till_done()
+    # The sensor must use the invalid scale before the unit system changes
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == fallback_unit
+    )
+
+    # Let the user change the unit system
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    async_update_suggested_units(hass)
+    await hass.async_block_till_done()
+
+    # Report the correct unit again
+    multisensor_6.receive_event(
+        _air_temperature_metadata_updated_event(multisensor_6, 0, "°C")
+    )
+    multisensor_6.receive_event(
+        _air_temperature_value_updated_event(multisensor_6, 25, 20)
+    )
+    await hass.async_block_till_done()
+
+    # The new unit system takes precedence over the original unit
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert state.state == "77.0"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.FAHRENHEIT
+    )
+    # A leftover option would affect the unit after later scale changes
+    entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert entity_entry
+    assert "sensor.private" not in entity_entry.options
+
+
+async def test_sensor_no_rediscovery_without_scale_change(
     hass: HomeAssistant,
     multisensor_6: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test the new-style sensor is not rediscovered when the scale is unchanged."""
+    """Test the sensor is not rediscovered when the scale is unchanged."""
     entity_id = AIR_TEMPERATURE_SENSOR
     state_changed_events = async_capture_events(hass, EVENT_STATE_CHANGED)
 
@@ -4340,6 +5035,192 @@ async def test_energy_production_sensor_state_update(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "150.5"
+
+
+def _energy_production_power_metadata_updated_event(
+    node: Node, scale: int, unit: str
+) -> Event:
+    """Return a metadata updated event for the Energy Production power value."""
+    return Event(
+        "metadata updated",
+        {
+            "source": "node",
+            "event": "metadata updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Energy Production",
+                "commandClass": 144,
+                "endpoint": 0,
+                "property": "value",
+                "propertyKey": 0,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Power",
+                    "ccSpecific": {"parameter": 0, "scale": scale},
+                    "unit": unit,
+                },
+                "propertyName": "value",
+                "propertyKeyName": "0",
+                "nodeId": node.node_id,
+            },
+        },
+    )
+
+
+def _energy_production_power_value_updated_event(
+    node: Node, new_value: float, prev_value: float
+) -> Event:
+    """Return a value updated event for the Energy Production power value."""
+    return Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Energy Production",
+                "commandClass": 144,
+                "endpoint": 0,
+                "property": "value",
+                "propertyKey": 0,
+                "newValue": new_value,
+                "prevValue": prev_value,
+                "propertyName": "value",
+                "propertyKeyName": "0",
+            },
+        },
+    )
+
+
+async def test_energy_production_sensor_rediscovered_on_known_scale(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    energy_production: Node,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a sensor removed for an unknown scale comes back with a known scale."""
+    entity_id = "sensor.node_2_energy_production_power"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "1.23"
+    states = _track_states(hass, entity_id)
+
+    # No schema matches the unknown scale, so the entity is removed.
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 1, "unknown")
+    )
+    await hass.async_block_till_done()
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 5, 1.23)
+    )
+    await hass.async_block_till_done()
+    # More updates with the unknown scale don't add an entity.
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 6, 5)
+    )
+    await hass.async_block_till_done()
+
+    assert states == [STATE_UNAVAILABLE]
+
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 0, "W")
+    )
+    await hass.async_block_till_done()
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 7.5, 6)
+    )
+    await hass.async_block_till_done()
+
+    assert states == [STATE_UNAVAILABLE, "7.5"]
+    new_entity_entry = entity_registry.async_get(entity_id)
+    assert new_entity_entry
+    assert new_entity_entry.id == entity_entry.id
+    assert new_entity_entry.unique_id == entity_entry.unique_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
+    assert "ERROR" not in caplog.text
+
+
+async def test_energy_production_sensor_rediscovered_after_reinterview(
+    hass: HomeAssistant,
+    energy_production: Node,
+    energy_production_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a sensor comes back when the scale was unknown during a re-interview."""
+    entity_id = "sensor.node_2_energy_production_power"
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 1, "unknown")
+    )
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 5, 1.23)
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    energy_production.receive_event(
+        Event(
+            "interview started",
+            {
+                "source": "node",
+                "event": "interview started",
+                "nodeId": energy_production.node_id,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    new_state = copy.deepcopy(energy_production_state)
+    # The ready event model requires string name and location.
+    new_state["name"] = ""
+    new_state["location"] = ""
+    power_value = new_state["values"][3]
+    assert power_value["metadata"]["label"] == "Power"
+    power_value["value"] = 5
+    power_value["metadata"]["ccSpecific"]["scale"] = 1
+    power_value["metadata"]["unit"] = "unknown"
+    energy_production.receive_event(
+        Event(
+            "ready",
+            {
+                "source": "node",
+                "event": "ready",
+                "nodeId": energy_production.node_id,
+                "nodeState": new_state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    energy_production.receive_event(
+        _energy_production_power_metadata_updated_event(energy_production, 0, "W")
+    )
+    energy_production.receive_event(
+        _energy_production_power_value_updated_event(energy_production, 7.5, 5)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "7.5"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
 
 
 @pytest.fixture(name="energy_production_hours")

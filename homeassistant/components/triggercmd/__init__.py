@@ -18,14 +18,14 @@ type TriggercmdConfigEntry = ConfigEntry[ha.Hub]
 async def async_setup_entry(hass: HomeAssistant, entry: TriggercmdConfigEntry) -> None:
     """Set up TRIGGERcmd from a config entry."""
     hass_client = httpx_client.get_async_client(hass)
-    hub = ha.Hub(entry.data[CONF_TOKEN])
-    await hub.async_init(hass_client)
     status_code = await client.async_connection_test(
         entry.data[CONF_TOKEN], hass_client
     )
     if status_code != 200:
         raise ConfigEntryNotReady
 
+    hub = ha.Hub(entry.data[CONF_TOKEN])
+    await hub.async_init(hass_client)
     entry.runtime_data = hub
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

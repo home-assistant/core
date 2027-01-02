@@ -316,9 +316,14 @@ async def test_handle_events(
     await hass.async_block_till_done()
     assert len(service_calls) == 1
 
-    # Make sure second automation fires for long press
-    helper.pairing.testing.update_named_service(
-        "Button 2", {CharacteristicsTypes.INPUT_EVENT: 2}
+    # Make sure second automation fires for long press, even if the same update has
+    # a value for the first button that is outside of the HomeKit specification
+    services = helper.pairing.testing.services
+    button_1 = services["Button 1"][CharacteristicsTypes.INPUT_EVENT]
+    button_2 = services["Button 2"][CharacteristicsTypes.INPUT_EVENT]
+    aid = helper.accessory.aid
+    helper.pairing.testing.update_aid_iid(
+        [(aid, button_1.iid, 110), (aid, button_2.iid, 2)]
     )
 
     await hass.async_block_till_done()

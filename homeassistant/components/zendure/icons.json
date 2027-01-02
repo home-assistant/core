@@ -22,6 +22,17 @@
         "default": "mdi:transmission-tower-export"
       }
     },
+    "select": {
+      "ac_mode": {
+        "default": "mdi:sine-wave"
+      },
+      "grid_feed_in": {
+        "default": "mdi:transmission-tower"
+      },
+      "off_grid_mode": {
+        "default": "mdi:power-socket"
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "default": "mdi:battery-charging"
@@ -65,6 +76,20 @@
       },
       "solar_power_4": {
         "default": "mdi:solar-panel"
+      }
+    },
+    "switch": {
+      "indicator_light": {
+        "default": "mdi:led-on",
+        "state": {
+          "off": "mdi:led-off"
+        }
+      },
+      "temporary_settings": {
+        "default": "mdi:content-save-off",
+        "state": {
+          "off": "mdi:content-save"
+        }
       }
     }
   }
