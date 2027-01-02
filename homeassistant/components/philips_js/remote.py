@@ -59,6 +59,12 @@ class PhilipsTVRemote(PhilipsJsEntity, RemoteEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return if available, a TV that is off needs an automation to turn on."""
+        return super().available or (not self._tv.on and bool(self._turn_on))
+
+    @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if device is on."""
         if not self._tv.on:

@@ -93,6 +93,12 @@ class PhilipsTVMediaPlayer(PhilipsJsEntity, MediaPlayerEntity):
                 )
             )
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if available, a TV that is off needs an automation to turn on."""
+        return super().available or (not self._tv.on and bool(self._turn_on))
+
     async def _async_update_soon(self):
         """Reschedule update task."""
         self.async_write_ha_state()
