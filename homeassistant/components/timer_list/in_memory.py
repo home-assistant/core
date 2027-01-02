@@ -1,13 +1,16 @@
 """Timer list that keeps its timers in memory."""
 
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 import math
-from typing import override
+from typing import Any, override
 
-from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util, ulid as ulid_util
 
 from .const import DOMAIN, TimerListEntityFeature, TimerListEventType, TimerStatus
@@ -172,16 +175,23 @@ class InMemoryTimerListEntity(TimerListEntity):
     def _async_timer_finished(self, timer_id: str, now: datetime) -> None:
         """Archive a timer that reached its finish time."""
         del self._cancel_callbacks[timer_id]
-        self._archive(self._timers[timer_id], TimerStatus.FINISHED)
+        timer = self._timers[timer_id]
+        # When it ran out, which is earlier than now for one that finishes late
+        self._archive(timer, TimerStatus.FINISHED, ended_at=timer.finishes_at)
 
     @callback
-    def _archive(self, timer: TimerItem, status: TimerStatus) -> None:
+    def _archive(
+        self,
+        timer: TimerItem,
+        status: TimerStatus,
+        ended_at: datetime | None = None,
+    ) -> None:
         """Move a timer to a terminal status and notify subscribers."""
         self._unschedule(timer.timer_id)
         timer.status = status
         timer.finishes_at = None
         timer.paused_remaining = None
-        timer.ended_at = dt_util.utcnow()
+        timer.ended_at = ended_at or dt_util.utcnow()
         self._notify(_ARCHIVE_EVENTS[status], timer)
         self._evict_archived()
 
@@ -195,3 +205,145 @@ class InMemoryTimerListEntity(TimerListEntity):
         )
         for _, timer_id in archived[: max(0, len(archived) - MAX_ARCHIVED_TIMERS)]:
             self._notify(TimerListEventType.REMOVED, self._timers.pop(timer_id))
+
+
+def _timer_as_stored(timer: TimerItem) -> dict[str, Any]:
+    """Return a timer as JSON-serializable data to restore it from."""
+    return {
+        "timer_id": timer.timer_id,
+        "name": timer.name,
+        "status": timer.status.value,
+        "created_duration": timer.created_duration.total_seconds(),
+        "created_at": timer.created_at.isoformat(),
+        "total_duration": timer.total_duration.total_seconds(),
+        "finishes_at": timer.finishes_at.isoformat() if timer.finishes_at else None,
+        "paused_remaining": (
+            timer.paused_remaining.total_seconds()
+            if timer.paused_remaining is not None
+            else None
+        ),
+        "ended_at": timer.ended_at.isoformat() if timer.ended_at else None,
+    }
+
+
+def _timer_from_stored(data: dict[str, Any]) -> TimerItem:
+    """Return a timer from data stored by ``_timer_as_stored``."""
+
+    def _datetime(value: str | None) -> datetime | None:
+        if value is None:
+            return None
+        if (parsed := dt_util.parse_datetime(value)) is None:
+            raise ValueError(f"invalid datetime: {value}")
+        return parsed
+
+    def _seconds(value: float | None) -> timedelta | None:
+        return None if value is None else timedelta(seconds=value)
+
+    created_at = _datetime(data["created_at"])
+    created_duration = _seconds(data["created_duration"])
+    if created_at is None or created_duration is None:
+        raise ValueError("timer without creation time or duration")
+    return TimerItem(
+        timer_id=data["timer_id"],
+        name=data["name"],
+        status=TimerStatus(data["status"]),
+        created_duration=created_duration,
+        created_at=created_at,
+        total_duration=_seconds(data["total_duration"]) or timedelta(0),
+        finishes_at=_datetime(data["finishes_at"]),
+        paused_remaining=_seconds(data["paused_remaining"]),
+        ended_at=_datetime(data["ended_at"]),
+    )
+
+
+@dataclass
+class TimerListExtraStoredData(ExtraStoredData):
+    """Timers of a timer list, stored to restore them."""
+
+    timers: list[dict[str, Any]]
+    extra: dict[str, Any] = field(default_factory=dict)
+    """What a subclass stores beside the timers."""
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return the stored timers."""
+        return {**self.extra, "timers": self.timers}
+
+
+LATE_FINISH = timedelta(minutes=15)
+"""How long after its finish time a timer that was missed still finishes.
+
+A timer that ran out while its list was not set up, or while the device that
+rings it was away, finishes late within this time, so it still goes off. One
+that ran out longer ago is archived without ringing: acting on a timer long
+after it ran out, for example by ringing at night, is more surprising than not
+acting at all.
+"""
+
+
+class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
+    """An in-memory timer list that keeps its timers across restarts and reloads.
+
+    An active timer that should have finished while the list was not set up
+    finishes as soon as it is restored, with its event, when that was at most
+    ``LATE_FINISH`` ago, and is archived without an event when it was longer ago.
+    Either way it ended at the time it should have finished. While Home Assistant
+    starts, no restored timer finishes before automations listen for the event.
+    """
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> TimerListExtraStoredData:
+        """Return the timers to restore."""
+        return TimerListExtraStoredData(
+            [_timer_as_stored(timer) for timer in self._timers.values()],
+            self._extra_stored_data(),
+        )
+
+    def _extra_stored_data(self) -> dict[str, Any]:
+        """Return what a subclass stores beside the timers, under its own keys."""
+        return {}
+
+    def _restore_extra_data(self, data: dict[str, Any]) -> None:
+        """Restore what ``_extra_stored_data`` stored, after the timers."""
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore the timers of the previous run."""
+        await super().async_added_to_hass()
+        if (extra_data := await self.async_get_last_extra_data()) is None:
+            return
+        stored = extra_data.as_dict()
+        for data in stored.get("timers", []):
+            try:
+                timer = _timer_from_stored(data)
+            except KeyError, TypeError, ValueError:
+                continue
+            self._timers.setdefault(timer.timer_id, timer)
+        self._archive_missed()
+        self._restore_extra_data(stored)
+        # Automations attach their triggers just before the started event, so a
+        # timer that finished earlier would not trigger them
+        self.async_on_remove(async_at_started(self.hass, self._schedule_restored))
+
+    @callback
+    def _archive_missed(self) -> None:
+        """Archive timers that ran out too long ago to finish late, without an event."""
+        limit = dt_util.utcnow() - LATE_FINISH
+        for timer in self._timers.values():
+            if timer.finishes_at is None or timer.finishes_at >= limit:
+                continue
+            timer.status = TimerStatus.FINISHED
+            timer.ended_at = timer.finishes_at
+            timer.finishes_at = None
+        self._evict_archived()
+
+    @callback
+    def _schedule_restored(self, hass: HomeAssistant) -> None:
+        """Let restored timers finish when they should, or right away and late."""
+        # Again, as startup may have taken some of them past the limit
+        self._archive_missed()
+        self.async_write_ha_state()
+        for timer in self._timers.values():
+            if timer.finishes_at and timer.timer_id not in self._cancel_callbacks:
+                self._schedule(timer, timer.finishes_at)
