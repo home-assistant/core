@@ -38,7 +38,7 @@ async def test_sensors(
     ) as mock_utcnow:
         mock_utcnow.return_value = datetime(2023, 1, 2, 8, 0, 0, tzinfo=dt_util.UTC)
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # Check electric sensors
     entry = entity_registry.async_get(

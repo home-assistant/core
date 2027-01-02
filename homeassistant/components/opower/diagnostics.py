@@ -24,7 +24,8 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: OpowerConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.coordinator
+    statistics_data = entry.runtime_data.statistics_coordinator.data or {}
 
     return async_redact_data(
         {
@@ -57,12 +58,15 @@ async def async_get_config_entry_diagnostics(
                         else None
                     ),
                     "last_changed": (
-                        data.last_changed.isoformat() if data.last_changed else None
+                        stats.last_changed.isoformat()
+                        if stats and stats.last_changed
+                        else None
                     ),
-                    "last_updated": data.last_updated.isoformat(),
+                    "last_updated": (stats.last_updated.isoformat() if stats else None),
                 }
                 for data in coordinator.data.values()
                 for account in (data.account,)
+                for stats in (statistics_data.get(account.utility_account_id),)
             ],
         },
         TO_REDACT,
